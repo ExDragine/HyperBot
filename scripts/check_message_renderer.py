@@ -310,6 +310,15 @@ def composed_source(name, case):
                 "edges": [{"source": "a", "target": "b", "label": "命中"}],
             }
             source += "```flow\n" + json.dumps(flow, ensure_ascii=False) + "\n```\n\n"
+        source += r"""
+| 测试 | 实际公式 |
+| --- | --- |
+| 矩阵 | $A=\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}$ |
+
+::card{title="误差项"}
+若黎曼猜想成立，则 \(\pi(x)=\operatorname{Li}(x)+O\!\left(\sqrt{x}\log x\right)\)。
+::
+"""
     if name == "media":
         source += "\n外部模块之后的普通正文也需要保持间距。\n"
     return source
@@ -449,14 +458,20 @@ async def verify(
 
                     observed["frameImage"] = False
                     if name == "compat":
-                        observed["technical_layout"] = await page.evaluate("""() => {
+                        observed["technical_layout"] = await page.evaluate(r"""() => {
                             const all = selector => [...document.querySelectorAll(selector)];
                             const [sum, short, atomic] = all('#markdown-content > p .katex-display');
                             const chunks = [...sum.querySelector('.katex-html').children];
                             const cells = all('.md-table-records tbody td');
                             const diagram = document.querySelector('.md-flow[data-flow-rendered=true]');
                             const branches = document.querySelector('.md-flow-branches');
+                            const matrix = all('#markdown-content > table td mtable mtr').map(row =>
+                                [...row.querySelectorAll('mtd')].map(cell => cell.textContent));
+                            const errorTerm = all('.md-ui-prose .katex').find(el => el.querySelector('annotation').textContent.includes('Li}'));
                             return {
+                                matrix_rows: JSON.stringify(matrix) === '[["1","2"],["3","4"]]',
+                                tex_spacing: !!errorTerm && !errorTerm.querySelector('.katex-html').textContent.includes('!')
+                                    && errorTerm.querySelector('annotation').textContent.includes('O\\!'),
                                 wrapped_sum: chunks.at(-1).offsetTop > chunks[0].offsetTop
                                     && sum.scrollWidth <= sum.clientWidth + 1
                                     && sum.querySelectorAll('.md-math-term').length === 40

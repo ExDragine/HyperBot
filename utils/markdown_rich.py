@@ -6,8 +6,9 @@ import logging
 import re
 from typing import Annotated, Any, Literal
 
-from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, model_validator
+
+from utils.markdown_math import message_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -424,7 +425,7 @@ _RICH_MODELS: dict[str, type[_RichModel]] = {
 def rich_block_placeholder(kind: str, data: _RichModel) -> str:
     payload = data.model_dump(mode="json", exclude_none=True)
     if kind == "ui":
-        parser = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"]).disable("image")
+        parser = message_markdown().disable("image")
 
         def compile_prose(node: dict[str, Any]) -> None:
             if node.get("type") == "prose":

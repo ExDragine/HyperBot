@@ -2,7 +2,7 @@ import { BarChart, LineChart, PieChart } from "echarts/charts";
 import { AriaComponent, GridComponent, LegendComponent } from "echarts/components";
 import { init, use } from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
-import renderMathInElement from "katex/contrib/auto-render";
+import katex from "katex";
 import mermaid from "mermaid";
 import Prism from "prismjs";
 import "prismjs/components/prism-bash";
@@ -293,26 +293,16 @@ function fitDisplayMath() {
   }
 }
 
-function renderMath(root = document.body, rich = false) {
-  renderMathInElement(root, {
-    delimiters: [
-      { left: "$$", right: "$$", display: true },
-      { left: "$", right: "$", display: false },
-      { left: "\\(", right: "\\)", display: false },
-      { left: "\\[", right: "\\]", display: true },
-    ],
-    throwOnError: false,
-    strict: false,
-    trust: false,
-    ignoredClasses: rich ? ["mermaid"] : ["mermaid", "md-rich-block"],
-    macros: {
-      "\\RR": "\\mathbb{R}",
-      "\\NN": "\\mathbb{N}",
-      "\\ZZ": "\\mathbb{Z}",
-      "\\QQ": "\\mathbb{Q}",
-      "\\CC": "\\mathbb{C}",
-    },
-  });
+function renderMath() {
+  for (const node of document.querySelectorAll(".md-tex")) {
+    const raw = node.textContent;
+    const displayMode = raw.startsWith("$$") || raw.startsWith("\\[");
+    const delimiterLength = raw.startsWith("$") && !displayMode ? 1 : 2;
+    katex.render(raw.slice(delimiterLength, -delimiterLength), node, {
+      displayMode, throwOnError: false, strict: false, trust: false,
+      macros: { "\\RR": "\\mathbb{R}", "\\NN": "\\mathbb{N}", "\\ZZ": "\\mathbb{Z}", "\\QQ": "\\mathbb{Q}", "\\CC": "\\mathbb{C}" },
+    });
+  }
 }
 
 async function renderMermaid() {
@@ -347,10 +337,7 @@ async function renderDocument() {
     renderRichBlocks();
     layoutRecordTables();
     await Promise.allSettled([
-      ["math", () => {
-        renderMath();
-        document.querySelectorAll(".md-ui-prose").forEach(node => renderMath(node, true));
-      }],
+      ["math", renderMath],
       ["mermaid", renderMermaid],
       ["highlight", () => Prism.highlightAll()],
     ].map(async ([kind, render]) => {

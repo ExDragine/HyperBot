@@ -5,19 +5,52 @@ from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
-from markdown_it import MarkdownIt
 
 from utils.markdown_components import has_markdown_components, markdown_components_plugin
+from utils.markdown_math import message_markdown
 from utils.markdown_rich import render_rich_markdown_blocks
 
 
 def _render(source: str) -> BeautifulSoup:
-    md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"]).use(markdown_components_plugin)
+    md = message_markdown().use(markdown_components_plugin)
     return BeautifulSoup(render_rich_markdown_blocks(md.render(source)), "html.parser")
 
 
 def _nodes(document: BeautifulSoup) -> list[dict]:
     return [json.loads(node["data-rich-config"])["children"][0] for node in document.select('[data-rich-kind="ui"]')]
+
+
+@pytest.mark.parametrize(("left", "right"), [("$", "$"), ("$$", "$$"), (r"\(", r"\)"), (r"\[", r"\]")])
+def test_tex_survives_markdown_in_text_table_and_card(left, right):
+    body = r"A=\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix},\quad O\!\left(x\right)"
+    formula = left + body + right
+    source = f"公式 {formula}\n\n| 测试 |\n| --- |\n| {formula} |\n\n::card\n{formula}\n::"
+    document = _render(source)
+    assert [item.get_text() for item in document.select(".md-tex")] == [formula, formula]
+    prose = BeautifulSoup(_nodes(document)[0]["children"][0]["rendered"], "html.parser")
+    assert prose.select_one(".md-tex").get_text() == formula
+
+
+def test_math_blocks_keep_tex_rows_literal_across_markdown_block_boundaries():
+    formula = "$$\n" + r"\begin{aligned}" + "\n  x &= 1 " + r"\\" + "\n\n+ y &= 2\n" + r"\end{aligned}" + "\n$$"
+    document = _render("一段说明\n" + formula + "\n\n**结论**")
+    assert document.select_one(".md-tex").get_text() == formula
+    assert document.strong.get_text() == "结论"
+
+
+def test_math_preserves_html_as_text_and_respects_literal_markdown():
+    formula = r"$\text{<img src=x>} + x_i*y_i + a\_b + \$5$"
+    literal = r"价格 \$5 和 \$6，未闭合 \(，**粗体**。"
+    document = _render(f"{formula}\n\n{literal}\n\n`{formula}`\n\n```tex\n{formula}\n```")
+    assert [node.get_text() for node in document.select(".md-tex")] == [formula]
+    assert not document.find("img")
+    assert document.strong.get_text() == "粗体"
+    assert [code.get_text().strip() for code in document.select("code")] == [formula, formula]
+
+
+def test_adjacent_equations_and_mixed_display_closers_remain_separate():
+    document = _render("$a$$b$\n\n$$\nx$$\n\n$$\ny\n$$")
+    assert [item.get_text() for item in document.select(".md-tex")] == ["$a$", "$b$", "$$\nx$$", "$$\ny\n$$"]
 
 
 def test_markdown_cards_mix_with_prose_and_nested_responsive_layouts():
@@ -244,6 +277,6 @@ def test_old_ui_json_still_renders_alongside_the_new_dialect():
 @pytest.mark.parametrize("name", ["article", "comparison", "guide", "media"])
 def test_markdown_skill_examples_use_real_components_without_fallback(name):
     source = (Path(__file__).resolve().parents[2] / "skills/rich-markdown/examples" / f"{name}.md").read_text()
-    md = MarkdownIt("commonmark", {"html": False}).use(markdown_components_plugin)
+    md = message_markdown().use(markdown_components_plugin)
     components = [token for token in md.parse(source) if token.type == "frontier_component"]
     assert components and all(token.meta.get("node") for token in components)

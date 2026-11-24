@@ -17,6 +17,7 @@ from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
 from pydantic import ValidationError
 
+from utils.markdown_math import message_markdown
 from utils.markdown_rich import (
     MAX_RICH_BLOCK_CHARS,
     MAX_UI_DEPTH,
@@ -38,7 +39,7 @@ _RULE_NAME = "frontier_component"
 
 
 def _plain_parser() -> MarkdownIt:
-    return MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"]).disable("image")
+    return message_markdown().disable("image")
 
 
 def _attributes(source: str) -> dict[str, Any]:
