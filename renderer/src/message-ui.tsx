@@ -255,6 +255,9 @@ function MapView({ config }: { config: Extract<MediaNode, { type: "map" }> }) {
   </>;
 }
 
+const FLOW_NODE_FONT_SIZE = 26;
+const FLOW_EDGE_FONT_SIZE = 24;
+
 function FlowView({ config }: { config: UIFlow }) {
   const host = useRef<HTMLDivElement>(null);
   const [showBranches, setShowBranches] = useState(false);
@@ -287,14 +290,14 @@ function FlowView({ config }: { config: UIFlow }) {
         : { x: 0, y: index * 110 }
       : { x: item.x || 0, y: item.y || 0 },
     data: { label: item.label },
-    style: { background: item.color || "#6366f1", color: "#fff", border: "0", borderRadius: "12px", padding: "10px 14px", fontSize: 22, fontWeight: 650, boxShadow: "0 4px 14px rgb(15 23 42 / 0.16)" },
+    style: { background: item.color || "#6366f1", color: "#fff", border: "0", borderRadius: "12px", padding: "10px 14px", fontSize: FLOW_NODE_FONT_SIZE, fontWeight: 650, boxShadow: "0 4px 14px rgb(15 23 42 / 0.16)" },
   }));
   const edges: Edge[] = (config.edges || []).map((item, index) => ({
     id: `${item.source}-${item.target}-${index}`,
     source: item.source,
     target: item.target,
     label: item.label || undefined,
-    labelStyle: { fontSize: 20 },
+    labelStyle: { fontSize: FLOW_EDGE_FONT_SIZE },
     animated: item.animated,
     style: { stroke: item.color || "#94a3b8", strokeWidth: 2 },
   }));
@@ -304,8 +307,8 @@ function FlowView({ config }: { config: UIFlow }) {
         await flow.fitView();
         if (!host.current) return;
         const previewScale = Math.min(1, 390 / document.documentElement.clientWidth);
-        const labelSize = edges.some(edge => edge.label) ? 20 : 22;
-        if (labelSize * flow.getZoom() * previewScale < 11) setShowBranches(true);
+        const labelSize = edges.some(edge => edge.label) ? FLOW_EDGE_FONT_SIZE : FLOW_NODE_FONT_SIZE;
+        if (labelSize * flow.getZoom() * previewScale < 13) setShowBranches(true);
         else host.current.dataset.flowRendered = "true";
       }}>
       <Background gap={24} size={1} color="#cbd5e1" />

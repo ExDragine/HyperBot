@@ -82,7 +82,7 @@ const CardDescription = React.forwardRef<
   <div
     ref={ref}
     data-slot="card-description"
-    className={cn("text-[20px] text-muted-foreground", className)}
+    className={cn("text-[24px] text-muted-foreground", className)}
     {...props}
   />
 ));
@@ -109,7 +109,7 @@ const CardFooter = React.forwardRef<
     ref={ref}
     data-slot="card-footer"
     className={cn(
-      "flex items-center border-t border-card-accent-border pt-[18px] text-[18px] text-muted-foreground",
+      "flex items-center border-t border-card-accent-border pt-[18px] text-[22px] text-muted-foreground",
       inset,
       className,
     )}

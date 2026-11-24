@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-xl border border-border px-6 py-[22px] text-[20px] leading-relaxed max-[600px]:p-[18px] [&:has(>svg)]:grid [&:has(>svg)]:grid-cols-[24px_minmax(0,1fr)] [&:has(>svg)]:gap-3.5 [&>svg]:mt-[3px] [&>svg]:size-6",
+  "relative w-full rounded-xl border border-border px-6 py-[22px] text-[24px] leading-relaxed max-[600px]:p-[18px] [&:has(>svg)]:grid [&:has(>svg)]:grid-cols-[24px_minmax(0,1fr)] [&:has(>svg)]:gap-3.5 [&>svg]:mt-[3px] [&>svg]:size-6",
   {
     variants: {
       variant: {
@@ -46,7 +46,7 @@ const AlertTitle = React.forwardRef<
     ref={ref}
     data-slot="alert-title"
     className={cn(
-      "m-0 text-[22px] font-semibold leading-snug tracking-tight text-inherit",
+      "m-0 text-[26px] font-semibold leading-snug tracking-tight text-inherit",
       className,
     )}
     {...props}
@@ -62,7 +62,7 @@ const AlertDescription = React.forwardRef<
     ref={ref}
     data-slot="alert-description"
     className={cn(
-      "text-[20px] whitespace-pre-wrap [&_p]:leading-relaxed",
+      "text-[24px] whitespace-pre-wrap [&_p]:leading-relaxed",
       className,
     )}
     {...props}

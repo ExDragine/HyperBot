@@ -179,8 +179,8 @@ def case_checks(name, observed, width, image):
                 "comparison_composition": observed["cards"] == 3
                 and observed["weightedTable"] == 3
                 and observed["footer"]
-                and observed["labelSize"] >= 18
-                and observed["tableSize"] >= 19,
+                and observed["labelSize"] >= 22
+                and observed["tableSize"] >= (25 if width == 1000 else 23),
                 "responsive_grid": len(observed["gridColumns"].split()) == (2 if width == 1000 else 1),
             }
         )
@@ -468,7 +468,12 @@ async def verify(
                             const matrix = all('#markdown-content > table td mtable mtr').map(row =>
                                 [...row.querySelectorAll('mtd')].map(cell => cell.textContent));
                             const errorTerm = all('.md-ui-prose .katex').find(el => el.querySelector('annotation').textContent.includes('Li}'));
+                            const fontSize = selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+                            const minBodySize = document.documentElement.clientWidth <= 600 ? 24 : 26;
                             return {
+                                readable_type: fontSize('.markdown-body') >= minBodySize
+                                    && fontSize('#markdown-content > pre > code.language-python') >= minBodySize
+                                    && fontSize('.md-ui-prose .katex') >= minBodySize * 1.09,
                                 matrix_rows: JSON.stringify(matrix) === '[["1","2"],["3","4"]]',
                                 tex_spacing: !!errorTerm && !errorTerm.querySelector('.katex-html').textContent.includes('!')
                                     && errorTerm.querySelector('annotation').textContent.includes('O\\!'),

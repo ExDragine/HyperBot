@@ -14,7 +14,7 @@ const Table = React.forwardRef<
       ref={ref}
       data-slot="table"
       className={cn(
-        "m-0 w-full text-[21px] max-[600px]:text-[19px]",
+        "m-0 w-full text-[25px] max-[600px]:text-[23px]",
         className,
       )}
       {...props}
@@ -80,7 +80,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "bg-muted/60 p-4 text-left align-top text-[18px] font-medium text-muted-foreground max-[600px]:px-2.5 max-[600px]:py-3 max-[600px]:text-[17px]",
+      "bg-muted/60 p-4 text-left align-top text-[22px] font-medium text-muted-foreground max-[600px]:px-2.5 max-[600px]:py-3 max-[600px]:text-[20px]",
       className,
     )}
     {...props}
@@ -111,7 +111,7 @@ const TableCaption = React.forwardRef<
     ref={ref}
     data-slot="table-caption"
     className={cn(
-      "m-0 border-b border-border bg-secondary p-4 text-left text-[18px] text-muted-foreground",
+      "m-0 border-b border-border bg-secondary p-4 text-left text-[22px] text-muted-foreground",
       className,
     )}
     {...props}

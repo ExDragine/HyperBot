@@ -61,7 +61,7 @@ function chartOption(config) {
       label: { description: config.title || "数据图表" },
     },
     color: CHART_COLORS,
-    textStyle: { fontFamily: "Noto Sans CJK SC, Microsoft YaHei, sans-serif", fontSize: 18, color: "#52525b" },
+    textStyle: { fontFamily: "Noto Sans CJK SC, Microsoft YaHei, sans-serif", fontSize: 22, color: "#52525b" },
     toolbox: { show: false },
     tooltip: { show: false },
   };
@@ -69,13 +69,13 @@ function chartOption(config) {
   if (config.type === "pie") {
     return {
       ...common,
-      legend: config.show_legend ? { type: "plain", bottom: 0, textStyle: { fontSize: 16 } } : { show: false },
+      legend: config.show_legend ? { type: "plain", bottom: 0, textStyle: { fontSize: 20 } } : { show: false },
       series: [{
         type: "pie",
         radius: ["34%", "68%"],
         center: ["50%", "46%"],
         data: config.data,
-        label: { formatter: "{b}: {d}%", overflow: "truncate", fontSize: 16 },
+        label: { formatter: "{b}: {d}%", overflow: "truncate", fontSize: 20 },
         avoidLabelOverlap: true,
         silent: true,
       }],
@@ -91,18 +91,18 @@ function chartOption(config) {
       bottom: config.show_legend ? 82 : 58,
       containLabel: true,
     },
-    legend: config.show_legend ? { bottom: 0, textStyle: { fontSize: 16 } } : { show: false },
+    legend: config.show_legend ? { bottom: 0, textStyle: { fontSize: 20 } } : { show: false },
     xAxis: {
       type: "category",
       data: config.labels,
-      axisLabel: { ...axisLabel(config.labels), fontSize: 16 },
+      axisLabel: { ...axisLabel(config.labels), fontSize: 20 },
       axisTick: { alignWithLabel: true },
     },
     yAxis: {
       type: "value",
       name: config.unit || "",
       scale: config.type === "line",
-      axisLabel: { fontSize: 16 },
+      axisLabel: { fontSize: 20 },
       splitLine: { lineStyle: { color: "#e4e4e7" } },
     },
     series: config.series.map((series) => ({
@@ -311,6 +311,8 @@ async function renderMermaid() {
     securityLevel: "strict",
     htmlLabels: false,
     theme: "neutral",
+    themeVariables: { fontSize: "20px" },
+    flowchart: { rankSpacing: 34 },
   });
 
   for (const node of document.querySelectorAll(".mermaid")) {
