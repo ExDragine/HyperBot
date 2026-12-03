@@ -44,6 +44,7 @@ from utils.llm_factory import (
     create_llm,
     native_web_search_middleware,
     native_web_search_support,
+    provider_hosted_tools_middleware,
     provider_request_overrides,
     provider_supports_tool_search,
     provider_uses_responses_api,
@@ -141,6 +142,20 @@ def _native_media_artifact(block: object) -> AgentArtifact | None:
     if not isinstance(block, Mapping):
         return None
     return _artifact_from_mapping(block)
+
+
+def _ai_media_artifacts(message, *, final: bool):
+    blocks = getattr(message, "content_blocks", None)
+    if blocks is None:
+        blocks = getattr(message, "content", None)
+    if not isinstance(blocks, (list, tuple)):
+        return
+    for block in blocks:
+        # Intermediate model calls may finish a hosted image before requesting a local tool.
+        if not final and not (isinstance(block, Mapping) and block.get("type") == "image" and block.get("base64")):
+            continue
+        if artifact := _native_media_artifact(block):
+            yield artifact
 
 
 def _segment_value(segment: object, *names: str) -> object:
@@ -413,7 +428,15 @@ class FrontierCognitive:
 
         artifacts: list[AgentArtifact] = []
         response_messages = response.get("messages", [])
-        for message in response_messages:
+        final_ai = next((msg for msg in reversed(response_messages) if getattr(msg, "type", None) == "ai"), None)
+        last_human = next((
+            i for i in reversed(range(len(response_messages)))
+            if getattr(response_messages[i], "type", None) == "human"
+            and not getattr(response_messages[i], "additional_kwargs", {}).get("lc_source")
+        ), -1)
+        for index, message in enumerate(response_messages):
+            if index > last_human and getattr(message, "type", None) == "ai":
+                artifacts.extend(_ai_media_artifacts(message, final=message is final_ai))
             if getattr(message, "type", None) != "tool":
                 continue
             raw_artifact = getattr(message, "artifact", None)
@@ -428,19 +451,6 @@ class FrontierCognitive:
             if extracted:
                 artifacts.extend(extracted)
                 logger.info("📤 提取中性媒体工件: %s - 数量: %s", tool_name, len(extracted))
-
-        ai_messages = [message for message in response_messages if getattr(message, "type", None) == "ai"]
-        if ai_messages:
-            final_ai = ai_messages[-1]
-            blocks = getattr(final_ai, "content_blocks", None)
-            if blocks is None:
-                blocks = getattr(final_ai, "content", None)
-            if isinstance(blocks, (list, tuple)):
-                artifacts.extend(
-                    artifact
-                    for block in blocks
-                    if (artifact := _native_media_artifact(block)) is not None
-                )
 
         logger.info("📨 总共提取到 %s 个中性媒体工件", len(artifacts))
         return artifacts
@@ -653,6 +663,11 @@ class FrontierCognitive:
             middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model.profile))
         if search_middleware is not None:
             middleware.append(search_middleware)
+        hosted_middleware = provider_hosted_tools_middleware(
+            EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER, workspace_key=workspace_key,
+        ) if allow_local_tools else None
+        if hosted_middleware is not None:
+            middleware.append(hosted_middleware)
         middleware.append(MediaInputMiddleware(
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
@@ -744,6 +759,8 @@ class FrontierCognitive:
         artifacts = (
             await FrontierCognitive.extract_uni_messages(response) if should_reply else []
         )
+        if should_reply and hosted_middleware is not None:
+            artifacts.extend(await hosted_middleware.additional_artifacts(model, response.get("messages", [])))
         ai_messages = [message for message in response.get("messages", []) if getattr(message, "type", None) == "ai"]
         if should_reply:
             final_response = (

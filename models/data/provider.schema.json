@@ -68,7 +68,10 @@
                   "parallel_tool_calling",
                   "structured_output",
                   "web_search",
-                  "image_generation"
+                  "image_generation",
+                  "code_interpreter",
+                  "file_search",
+                  "tool_search"
                 ]
               }
             },

@@ -10,7 +10,7 @@ from openai.types import Batch, CreateEmbeddingResponse, ModerationCreateRespons
 from openai.types.conversations import Conversation, ConversationDeletedResource
 from openai.types.file_object import FileObject
 from openai.types.moderation_multi_modal_input_param import ModerationMultiModalInputParam
-from openai.types.responses import Response, ResponseInputItemParam, ResponseInputParam
+from openai.types.responses import Response, ResponseInputItemParam, ResponseInputParam, ToolParam
 
 from .client import openai_client
 
@@ -41,20 +41,21 @@ class OpenAIPlatform:
 
     async def respond(
         self, model: str, input_data: ResponseInputParam | str, *, conversation_id: str | None = None,
+        tools: list[ToolParam] | None = None,
     ) -> Response:
         return await self._client.responses.create(
             model=model, input=input_data, conversation=conversation_id or omit,
-            store=False, include=["reasoning.encrypted_content"],
+            store=False, include=["reasoning.encrypted_content"], tools=tools if tools is not None else omit,
         )
 
     async def start_background_response(
         self, model: str, input_data: ResponseInputParam | str, *, completion_window: CompletionWindow = "soonest",
+        tools: list[ToolParam] | None = None,
     ) -> Response:
-        if completion_window == "soonest":
-            return await self._client.responses.create(model=model, input=input_data, background=True, store=False)
         return await self._client.responses.create(
-            model=model, input=input_data, background=True, store=False, service_tier="default",
-            extra_body={"background_options": {"completion_window": completion_window}},
+            model=model, input=input_data, background=True, store=False, tools=tools if tools is not None else omit,
+            service_tier="default" if completion_window != "soonest" else omit,
+            extra_body={"background_options": {"completion_window": completion_window}} if completion_window != "soonest" else None,
         )
 
     async def retrieve_response(self, response_id: str) -> Response:

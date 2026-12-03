@@ -91,7 +91,9 @@ profile 常用字段：
 
 - `base_url`、`api_key`：地址与密钥。OpenAI 适配器的地址依次取 profile 的 `base_url`、`OPENAI_API_BASE`、`OPENAI_BASE_URL` 和官方默认地址。官方能力判定与 SDK 使用同一个地址。
 - `native_web_search`：设置 `false` 关闭托管搜索。支持搜索的官方 OpenAI Responses 模型默认启用 `web_search`，官方 DeepSeek Flash 的 Chat Completions、Responses 和 Anthropic Messages 默认启用其搜索和网页读取工具。兼容 Responses 网关需显式设置 `true`。QQ 默认只发送正文。用户在当前消息明确要求引证时，正文显示编号，来源链接单独发送。同一规则适用于文字和图片。
-- `native_tool_search`：官方 OpenAI Responses 路由仅在目录确认具备工具调用能力的 GPT-5.4 及后续模型上启用。设置 `false` 可关闭。兼容 Responses 网关确认支持后，可用 `true` 显式启用。Chat Completions 使用普通工具绑定。
+- 官方 OpenAI Responses 主 Agent 按模型目录选择内置工具。`native_tool_search = false` 可关闭本地工具的延迟检索。兼容 Responses 网关可用 `native_tool_search = true` 显式启用工具检索。Chat Completions 使用普通工具绑定。
+- `native_code_interpreter` 默认开启，支持该工具的 GPT 可在 OpenAI 容器里运行 Python。原生绘图沿用 `[features].paint_enabled`、媒体权限和 Agent 绘图限流。
+- `file_search_vector_stores` 按 workspace 分配 OpenAI 向量库。仅已分配向量库的会话会获得文件检索工具。[配置示例](openai-platform.md#主-agent-的原生工具)
 - `responses_store`：OpenAI 适配器的 Responses 路由默认发送 `store=false`。设为 `true` 可为支持此选项的路由启用 API 端响应保存。官方 OpenAI 的无状态请求会请求加密推理项，用于后续工具调用。官方 DeepSeek Flash 托管搜索固定使用无状态模式。
 - 官方 OpenAI profile 可设 `native_decisions = true` 并填写官方 `api_key`，同时在 `[models]` 中配置 `decision_model = "gpt-6-luna"` 和对应的 `decision_model_provider`。回复门控、平台事件判断和截图意图将使用 `/v1/decisions`。这是独立于 `api_mode` 的 Decision 开关，默认关闭。接口使用原生判断题、选择题和评分题，无需设置 `decision_extra_body`。[OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions)
 - `structured_output_method`：Decision 结构化策略，`auto`、`json_schema`、`function_calling`、`json_mode`、`text_json`，默认 `auto`。

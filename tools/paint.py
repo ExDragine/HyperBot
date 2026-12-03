@@ -12,12 +12,12 @@ from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
-from utils.paint_service import ImageOptionError, ImageOptions, PaintRateLimiter, paint
+from utils.paint_service import ImageOptionError, ImageOptions, paint
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
+from utils.paint_service import agent_paint_rate_limiter as paint_rate_limiter
 from utils.tool_helpers import ToolStateView
 
 PaintMode = Literal["auto", "generate", "edit"]
-paint_rate_limiter = PaintRateLimiter()
 _DEFAULT_CONFIG = cast(RunnableConfig, None)
 _DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
 

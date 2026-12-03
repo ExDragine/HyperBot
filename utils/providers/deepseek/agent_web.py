@@ -218,7 +218,7 @@ class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
         request = self._with_lookup_context(request)
         if self._hosted_disabled:
             return handler(self._request_without_deepseek_web(request))
-        primary = self._request_with_web_search(request)
+        primary = self._request_with_tools(request)
         try:
             response = handler(primary)
         except _WEB_REQUEST_ERRORS as exc:
@@ -233,7 +233,7 @@ class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
         request = self._with_lookup_context(request)
         if self._hosted_disabled:
             return await handler(self._request_without_deepseek_web(request))
-        primary = self._request_with_web_search(request)
+        primary = self._request_with_tools(request)
         try:
             response = await handler(primary)
         except _WEB_REQUEST_ERRORS as exc:

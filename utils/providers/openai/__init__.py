@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -15,7 +14,6 @@ from ..base import CHAT_COMPLETIONS, RESPONSES, BaseChatAdapter, BaseVendor, Rou
 
 OPENAI_API_HOST = "api.openai.com"
 _OPENAI_API_BASE = f"https://{OPENAI_API_HOST}/v1"
-_TOOL_SEARCH_MODEL = re.compile(r"gpt-(\d+)(?:\.(\d+))?(?:-[a-z0-9.-]+)?")
 
 
 def resolve_openai_base_url(configured: object) -> str:
@@ -30,19 +28,21 @@ def is_official_openai_base(base_url: str) -> bool:
     return is_https_api_base(base_url, OPENAI_API_HOST)
 
 
+def _gpt_responses_features(route: Route) -> tuple[ModelFeature, ...]:
+    if route.api_mode != RESPONSES or not route.model.lower().startswith("gpt-"):
+        return ()
+    card = get_model("openai", route.model)
+    if card is None or ApiMode.RESPONSES not in card.capabilities.api_modes:
+        return ()
+    return card.capabilities.features
+
+
 def openai_tool_search_supported(route: Route) -> bool:
     if route.api_mode != RESPONSES or route.profile.get("native_tool_search") is False:
         return False
     if not is_official_openai_base(route.base_url):
         return route.profile.get("native_tool_search") is True
-    model = route.model.lower()
-    version = _TOOL_SEARCH_MODEL.fullmatch(model)
-    card = get_model("openai", model)
-    return (
-        version is not None and (int(version[1]), int(version[2] or 0)) >= (5, 4)
-        and card is not None and ApiMode.RESPONSES in card.capabilities.api_modes
-        and ModelFeature.TOOL_CALLING in card.capabilities.features
-    )
+    return ModelFeature.TOOL_SEARCH in _gpt_responses_features(route)
 
 
 def validate_native_decisions(model: str, profile: Mapping[str, Any]) -> None:
@@ -119,11 +119,26 @@ class OpenAIVendor(BaseVendor):
     def native_web_search(self, route: Route) -> tuple[bool, str] | None:
         if route.api_mode != RESPONSES:
             return None
-        card = get_model("openai", route.model)
-        if (card is None or ApiMode.RESPONSES not in card.capabilities.api_modes
-                or ModelFeature.WEB_SEARCH not in card.capabilities.features):
+        if ModelFeature.WEB_SEARCH not in _gpt_responses_features(route):
             return False, "model does not declare OpenAI Responses web_search support"
         return True, "official OpenAI Responses web_search"
+
+    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool):
+        features = _gpt_responses_features(route)
+        tools = []
+        if image_generation and ModelFeature.IMAGE_GENERATION in features:
+            tools.append({"type": "image_generation"})
+        if ModelFeature.CODE_INTERPRETER in features and route.profile.get("native_code_interpreter") is not False:
+            tools.append({"type": "code_interpreter", "container": {"type": "auto"}})
+        if ModelFeature.FILE_SEARCH in features:
+            stores = route.profile.get("file_search_vector_stores", {}).get(workspace_key)
+            if stores:
+                tools.append({"type": "file_search", "vector_store_ids": list(stores)})
+        if not tools:
+            return None
+        from .hosted_tools import OpenAIHostedToolsMiddleware
+
+        return OpenAIHostedToolsMiddleware(tools)
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return "json_schema" if capabilities.get("structured_output") is True else None

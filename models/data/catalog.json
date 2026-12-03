@@ -1,7 +1,7 @@
 {
   "schema_version": "1.2",
-  "catalog_version": "2026.11.24",
-  "updated_at": "2026-11-24",
+  "catalog_version": "2026.12.03",
+  "updated_at": "2026-12-03",
   "providers": [
     {
       "id": "ai21",

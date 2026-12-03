@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel, ModelProfile
 
     from utils.decision.models import DecisionProvider
+    from utils.providers.web_search import HostedToolsMiddleware
 
 CHAT_COMPLETIONS = "chat_completions"
 RESPONSES = "responses"
@@ -154,6 +155,10 @@ class Vendor(Protocol):
         """Return ``(supported, reason)``, or ``None`` to use the generic rule."""
         ...
 
+    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedToolsMiddleware | None:
+        """Additional server-executed tools available to this workspace."""
+        ...
+
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         """Return a schema strategy, or ``None`` to defer to the adapter."""
         ...
@@ -253,6 +258,9 @@ class BaseVendor:
         return effort
 
     def native_web_search(self, route: Route) -> tuple[bool, str] | None:
+        return None
+
+    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedToolsMiddleware | None:
         return None
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:

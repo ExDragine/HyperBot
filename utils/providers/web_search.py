@@ -1,4 +1,4 @@
-"""Inject hosted search tool specs at the model call boundary."""
+"""Inject provider-hosted tools at the model call boundary."""
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import SystemMessage
@@ -8,16 +8,22 @@ WEB_SEARCH_PROMPT_HINT = (
 )
 
 
-class NativeWebSearchMiddleware(AgentMiddleware):
+class HostedToolsMiddleware(AgentMiddleware):
     """Inject tool dictionaries after middleware that expects local tool objects."""
 
-    prompt_hint = WEB_SEARCH_PROMPT_HINT
+    prompt_hint = ""
 
-    def __init__(self, tool_types: tuple[str, ...] = ("web_search",)):
-        self.tool_types = tool_types
+    def __init__(self, tools: list[dict]):
+        self.tool_specs = tools
+
+    async def additional_artifacts(self, model, messages) -> list:
+        """Collect hosted outputs beyond the final message's inline media."""
+        return []
 
     @staticmethod
     def _with_tools_and_hint(request, tools, hint):
+        if not hint:
+            return request.override(tools=tools)
         system = request.system_message or SystemMessage(content="")
         content = [*system.content_blocks, {"type": "text", "text": hint}]
         return request.override(tools=tools, system_message=system.model_copy(update={"content": content}))
@@ -25,14 +31,22 @@ class NativeWebSearchMiddleware(AgentMiddleware):
     def _local_tools(self, request):
         return request.tools
 
-    def _request_with_web_search(self, request):
+    def _request_with_tools(self, request):
         tools = self._local_tools(request)
         existing = {tool.get("type") for tool in tools if isinstance(tool, dict)}
-        missing = [{"type": tool_type} for tool_type in self.tool_types if tool_type not in existing]
+        missing = [spec for spec in self.tool_specs if spec["type"] not in existing]
         return self._with_tools_and_hint(request, [*tools, *missing], self.prompt_hint)
 
     def wrap_model_call(self, request, handler):
-        return handler(self._request_with_web_search(request))
+        return handler(self._request_with_tools(request))
 
     async def awrap_model_call(self, request, handler):
-        return await handler(self._request_with_web_search(request))
+        return await handler(self._request_with_tools(request))
+
+
+class NativeWebSearchMiddleware(HostedToolsMiddleware):
+    prompt_hint = WEB_SEARCH_PROMPT_HINT
+
+    def __init__(self, tool_types: tuple[str, ...] = ("web_search",)):
+        super().__init__([{"type": name} for name in tool_types])
+        self.tool_types = tool_types

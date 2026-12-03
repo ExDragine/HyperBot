@@ -28,6 +28,8 @@ def _parser() -> argparse.ArgumentParser:
         source = command.add_mutually_exclusive_group(required=True)
         source.add_argument("--text")
         source.add_argument("--json", type=Path, help="Read an API input value from this JSON file")
+        if name in {"respond", "background-start"}:
+            command.add_argument("--tools-json", type=Path, help="Read Responses API tool definitions from a JSON array")
         if name == "respond":
             command.add_argument("--conversation-id")
         if name == "background-start":
@@ -69,6 +71,11 @@ async def _run(args: argparse.Namespace) -> None:
     profile, command = kwargs.pop("profile"), kwargs.pop("command")
     input_path = kwargs.pop("json", None)
     input_text = kwargs.pop("text", None)
+    if tools_path := kwargs.pop("tools_json", None):
+        tools = json.loads(tools_path.read_text(encoding="utf-8"))
+        if not isinstance(tools, list) or not all(isinstance(t, dict) and isinstance(t.get("type"), str) for t in tools):
+            raise ValueError("工具 JSON 必须是带有 type 字段的工具定义数组")
+        kwargs["tools"] = tools
     if input_path is not None:
         input_data = json.loads(input_path.read_text(encoding="utf-8"))
         if not isinstance(input_data, (str, list)):

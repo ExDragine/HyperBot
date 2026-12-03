@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 from openai import AsyncOpenAI
+from openai.types.responses.tool_param import FunctionShellToolParam
 
 from utils.configs import SpeechRecognitionConfig, SpeechSynthesisConfig
 from utils.providers.openai import audio
@@ -117,8 +118,9 @@ async def test_platform_calls_openai_endpoints_and_downloads_batch_output(tmp_pa
     ) as sdk:
         platform = OpenAIPlatform(sdk)
         conversation = await platform.create_conversation()
-        await platform.respond("gpt-6.2-sol", "你好", conversation_id=conversation.id)
-        response = await platform.start_background_response("gpt-6.2-sol", "摘要", completion_window="2h")
+        shell: FunctionShellToolParam = {"type": "shell", "environment": {"type": "container_auto"}}
+        await platform.respond("gpt-6.2-sol", "你好", conversation_id=conversation.id, tools=[shell])
+        response = await platform.start_background_response("gpt-6.2-sol", "摘要", completion_window="2h", tools=[shell])
         await platform.retrieve_response(response.id)
         await platform.cancel_response(response.id)
         uploaded = await platform.upload_batch_file(batch_input)
@@ -134,9 +136,36 @@ async def test_platform_calls_openai_endpoints_and_downloads_batch_output(tmp_pa
     conversation_body = json.loads(requests[1][2])
     assert conversation_body["conversation"] == "conv_1" and conversation_body["store"] is False
     background_body = json.loads(requests[2][2])
+    assert conversation_body["tools"] == background_body["tools"] == [shell]
     assert background_body["background"] is True and background_body["service_tier"] == "default"
     assert background_body["background_options"] == {"completion_window": "2h"}
     assert b'filename="requests.jsonl"' in requests[5][2] and b"batch" in requests[5][2]
     assert json.loads(requests[6][2]) == {"input_file_id": "file_1", "endpoint": "/v1/responses", "completion_window": "24h"}
     assert download.getvalue() == batch_output
     assert embedding.data[0].embedding == [0.1] and not moderation.results[0].flagged
+
+
+@pytest.mark.asyncio
+async def test_operator_cli_reads_tools_separately_from_input(tmp_path, monkeypatch):
+    from scripts import openai_platform as cli
+
+    tools_path = tmp_path / "tools.json"
+    tools = [{"type": "shell", "environment": {"type": "container_auto"}}]
+    tools_path.write_text(json.dumps(tools), encoding="utf-8")
+    respond = AsyncMock(return_value=SimpleNamespace(model_dump_json=lambda **_: "{}"))
+
+    @asynccontextmanager
+    async def platform(profile):
+        assert profile == "official"
+        yield SimpleNamespace(respond=respond)
+
+    monkeypatch.setattr(cli, "openai_platform", platform)
+    args = cli._parser().parse_args([
+        "--profile", "official", "respond", "--model", "gpt-6.2-sol", "--text", "hello", "--tools-json", str(tools_path),
+    ])
+    await cli._run(args)
+    respond.assert_awaited_once_with(model="gpt-6.2-sol", input_data="hello", tools=tools)
+    tools_path.write_text('{"input":"wrong shape"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="工具"):
+        await cli._run(args)
+    assert respond.await_count == 1
