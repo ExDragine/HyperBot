@@ -84,6 +84,9 @@ if str(_repo_root) not in sys.path:
 
 
 def _ensure_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     monkeypatch.setenv("NICKNAME", '["FrontierBot"]')
     env_path = tmp_path / "env.toml"
     env_path.write_text(
@@ -140,6 +143,10 @@ def load_tool_module(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(tools_pkg, "__path__", [str(_tools_dir)], raising=False)
 
     def _load(module_name: str, *, skill: str | None = None):
+        if skill is None and module_name == "paint":
+            from utils import paint_service
+
+            monkeypatch.setattr(paint_service, "agent_paint_rate_limiter", paint_service.PaintRateLimiter())
         if skill is None:
             package_name = "tools"
             package = tools_pkg

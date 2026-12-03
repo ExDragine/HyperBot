@@ -35,6 +35,9 @@ class ModelFeature(StrEnum):
     STRUCTURED_OUTPUT = "structured_output"
     WEB_SEARCH = "web_search"
     IMAGE_GENERATION = "image_generation"
+    CODE_INTERPRETER = "code_interpreter"
+    FILE_SEARCH = "file_search"
+    TOOL_SEARCH = "tool_search"
 
 
 class ApiMode(StrEnum):

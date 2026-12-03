@@ -94,6 +94,8 @@ class ProviderProfile(BaseModel):
     api_key: str = ""
     native_web_search: bool | None = None
     native_tool_search: bool | None = Field(default=None, strict=True)
+    native_code_interpreter: bool = Field(default=True, strict=True)
+    file_search_vector_stores: dict[str, list[str]] = Field(default_factory=dict)
     responses_store: bool = Field(default=False, strict=True)
     native_decisions: bool = Field(default=False, strict=True)
     structured_output_method: Literal["auto", "json_schema", "function_calling", "json_mode", "text_json"] = "auto"

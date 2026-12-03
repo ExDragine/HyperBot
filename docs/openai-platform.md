@@ -2,6 +2,20 @@
 
 通过 `[providers.openai]` 配置官方 API 密钥。OpenAI 语音和平台操作使用官方端点。绘图另外支持已有的兼容网关。
 
+## 主 Agent 的原生工具
+
+将 `[models].advanced_model_provider` 指向使用 `api_mode = "responses"` 的官方 OpenAI profile。主 Agent 按 GPT 型号的能力绑定网页搜索、工具检索、图像生成和代码解释器。原生绘图与 `get_paint` 共用媒体权限和每用户请求额度。模型调用期间会预留一次绘图额度，普通文字回复会释放这次预留。关闭绘图使用 `[features].paint_enabled = false`，关闭代码解释器使用对应 provider 的 `native_code_interpreter = false`。
+
+要让某个群或私聊检索知识库，在该 profile 中填写已建好的向量库 ID。例如下面的配置仅向群 123 开放群资料，向用户 456 的私聊开放个人资料。
+
+```toml
+[providers.openai.file_search_vector_stores]
+group-123 = ["vs_example_group"]
+dm-456 = ["vs_example_private"]
+```
+
+原生绘图结果通过 QQ 图片投递。代码解释器在最终答案中引用本轮容器文件时，机器人会下载附件，每轮最多 4 个、合计 20 MB。向量检索使用配置的知识库，群文件上传仍使用 HyperBot 的会话附件存储。[OpenAI 内置工具](https://developers.openai.com/api/docs/guides/tools) · [文件检索](https://developers.openai.com/api/docs/guides/tools-file-search) · [代码解释器](https://developers.openai.com/api/docs/guides/tools-code-interpreter)
+
 ## QQ 语音
 
 在 `env.toml` 中按需开启转写或合成。
@@ -57,6 +71,8 @@ uv run --locked python -m scripts.openai_platform moderate --json moderation-inp
 ```
 
 命令还支持查看和删除会话、分页读取会话项，以及取消后台响应和批处理。批处理创建失败后可复用上传返回的文件 ID。后台响应凭响应 ID 查询，有时限的任务也可选择 `8h`；标准请求默认使用 `soonest`。Python 调用方可使用 `async with openai_platform(profile_name)`，通过返回的客户端执行同一组操作。
+
+`respond` 和 `background-start` 支持 `--tools-json tools.json`，文件内容为 Responses API 的 `tools` 数组。例如 `[{"type":"shell","environment":{"type":"container_auto"}}]` 会启用 OpenAI 托管 Shell。Python 调用方可向这两个方法传入 `tools=[...]`。命令返回完整的 API 输出，使用 Computer Use、Apply Patch 或需审批的 MCP 时由调用方处理动作和后续响应。[托管 Shell](https://developers.openai.com/api/docs/guides/tools-shell)
 
 平台命令仅发送显式提供的数据。使用云端会话时，OpenAI 会保留会话项。后台任务会为执行和结果查询临时保存数据。QQ 聊天记录继续由应用的 SQLite 会话管理。
 

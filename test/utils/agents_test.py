@@ -1508,6 +1508,22 @@ async def test_chat_agent_injects_native_web_search_when_supported(monkeypatch, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("allow_tools", [True, False])
+async def test_chat_agent_mounts_hosted_tools_independently_of_web_search(monkeypatch, tmp_path, allow_tools):
+    from utils.providers.openai.hosted_tools import OpenAIHostedToolsMiddleware
+
+    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "official")
+    monkeypatch.setattr(cognitive_mod.EnvConfig, "LLM_PROVIDERS", {"official": {
+        "type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com", "native_web_search": False,
+    }})
+    captured = await _run_chat_agent_with_web_search(
+        monkeypatch, tmp_path, model="gpt-5.4", supported=False, allow_local_tools=allow_tools,
+    )
+    assert any(isinstance(item, OpenAIHostedToolsMiddleware) for item in captured["middleware"]) is allow_tools
+    assert not any(isinstance(item, NativeWebSearchMiddleware) for item in captured["middleware"])
+
+
+@pytest.mark.asyncio
 async def test_chat_agent_skips_web_search_when_route_unsupported(monkeypatch, tmp_path):
     captured = await _run_chat_agent_with_web_search(monkeypatch, tmp_path, supported=False)
 

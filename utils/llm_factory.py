@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
     from utils.decision.models import DecisionProvider
+    from utils.providers.web_search import HostedToolsMiddleware
 
 
 def _clean_optional(value: object) -> str:
@@ -125,6 +126,13 @@ def provider_supports_tool_search(model: str, provider: str | None = None) -> bo
     if route.adapter == "openai":
         return openai_tool_search_supported(route)
     return any(marker in model.lower() for marker in get_adapter(route.adapter).tool_search_model_markers)
+
+
+def provider_hosted_tools_middleware(model: str, provider: str | None, *, workspace_key: str) -> HostedToolsMiddleware | None:
+    route = _route(model, provider)
+    if vendor := vendor_for(route):
+        return vendor.hosted_tools_middleware(route, workspace_key=workspace_key, image_generation=EnvConfig.PAINT_MODULE_ENABLED)
+    return None
 
 
 def normalize_reasoning_effort(

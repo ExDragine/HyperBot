@@ -153,7 +153,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
   - `/memory/{workspace_key}/`: `cache/sandbox/memory/{workspace_key}`
 - 对每个 workspace，如果缺少 memory `SOUL.md`，会创建零字节空文件；群聊按 `group_id` 共享，私聊按 `user_id` 隔离。
 - 核心 middleware 顺序是 `PII → ToolError → ModelCallLimit → ToolCallLimit → ModelRetry → Filesystem → FilesystemFileSearch → Memory`；随后按需追加 `SilentReply`（仅 frontier 档）、`ProviderToolSearch`（允许本地工具且当前模型路由支持时）、`SessionHistory`（QQ 持久轮次）和供应商的原生联网中间件，最后总是追加 `MediaInput`（每次模型调用前做媒体能力检查与预算限制）。没有独立的 `ToolRetryMiddleware` 层。
-- OpenAI 原生工具检索按实际端点和协议启用。官方端点上，模型目录标记为支持 Responses 和工具调用的 GPT-5.4 及后续模型默认启用，可用 `native_tool_search = false` 关闭。兼容 Responses 网关须显式设置 `native_tool_search = true`。OpenAI Chat Completions 使用普通工具绑定。
+- 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - 主模型 SDK 重试关闭，由 ModelRetry 控制模型重试。图工具错误由 ToolError 统一处理：已确认的只读工具异常转换为脱敏的可读结果，写入或未分类工具异常结束当前轮次。平台写操作或未分类工具异常不会自动重复。
 - 主图模型/工具预算由 `[limits].agent_model_call_limit / agent_tool_call_limit` 控制；子代理保留独立预算。
 - QQ 按机器人、群号和用户号持久化会话轮次，首轮从首次触发开始。后续轮次合并同一用户两次触发之间的发言，带入近期群聊背景。每轮构建执行图，确认送达的正文与轮次原子落库。详见 `docs/agent-sessions.md`。

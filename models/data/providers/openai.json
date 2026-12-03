@@ -22,7 +22,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -38,7 +41,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
-          "verified_at": "2026-11-19"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -71,7 +74,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -86,7 +92,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
-          "verified_at": "2026-11-24"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/guides/file-inputs",
@@ -116,7 +122,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -131,7 +140,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
-          "verified_at": "2026-11-19"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -163,7 +172,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -178,7 +190,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
-          "verified_at": "2026-10-08"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -206,7 +218,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -221,7 +236,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6-sol",
-          "verified_at": "2026-10-08"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -249,7 +264,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -264,7 +282,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6-luna",
-          "verified_at": "2026-10-08"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -292,7 +310,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -307,7 +328,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-6-astra",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -339,7 +360,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -354,7 +378,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -386,7 +410,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -401,7 +428,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -433,7 +460,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -448,7 +478,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -480,7 +510,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -495,7 +528,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.5",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -527,7 +560,9 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search"
         ],
         "api_modes": [
           "responses"
@@ -541,7 +576,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.5-pro",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -573,7 +608,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -588,7 +626,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.4",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -619,7 +657,9 @@
           "reasoning",
           "tool_calling",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses"
@@ -633,7 +673,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.4-pro",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -665,7 +705,10 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search",
+          "tool_search"
         ],
         "api_modes": [
           "responses",
@@ -680,7 +723,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",
@@ -712,7 +755,9 @@
           "tool_calling",
           "structured_output",
           "web_search",
-          "image_generation"
+          "image_generation",
+          "code_interpreter",
+          "file_search"
         ],
         "api_modes": [
           "responses",
@@ -727,7 +772,7 @@
       "sources": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.4-nano",
-          "verified_at": "2026-09-17"
+          "verified_at": "2026-12-03"
         },
         {
           "url": "https://developers.openai.com/api/docs/changelog",

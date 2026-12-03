@@ -323,6 +323,8 @@ def test_openai_web_search_respects_switch_and_model_capabilities(monkeypatch):
         ("gpt-5.4", "responses", "https://api.openai.com", None, True),
         ("gpt-6-luna", "responses", "https://api.openai.com", None, True),
         ("gpt-6.2-sol", "responses", "https://api.openai.com", None, True),
+        ("gpt-5.4-nano", "responses", "https://api.openai.com", True, False),
+        ("gpt-5.5-pro", "responses", "https://api.openai.com", True, False),
         ("gpt-5.4", "responses", "https://api.openai.com", False, False),
         ("gpt-5-mini", "responses", "https://api.openai.com", True, False),
         ("gpt-5.4", "chat_completions", "https://api.openai.com", True, False),
@@ -335,6 +337,36 @@ def test_tool_search_uses_effective_provider_route(monkeypatch, model, mode, bas
         "type": "openai", "api_mode": mode, "base_url": base_url, "native_tool_search": setting,
     }})
     assert factory.provider_supports_tool_search(model, "openai") is expected
+
+
+@pytest.mark.parametrize(("model", "mode", "base", "expected"), [
+    ("gpt-6.2-sol", "responses", "https://api.openai.com/v1", {"file_search", "code_interpreter", "image_generation"}),
+    ("gpt-5.4-pro", "responses", "https://api.openai.com", {"file_search", "image_generation"}),
+    ("gpt-6.2-sol", "chat_completions", "https://api.openai.com/v1", set()),
+    ("gpt-6.2-sol", "responses", "https://proxy.example/v1", set()),
+    ("gpt-6.2-sol", "responses", "https://api.openai.com.example/v1", set()),
+    ("gpt-unknown", "responses", "https://api.openai.com", set()),
+    ("gpt-image-2", "responses", "https://api.openai.com", set()),
+    ("other-model", "responses", "https://api.openai.com", set()),
+])
+def test_hosted_tools_follow_official_model_and_workspace(monkeypatch, model, mode, base, expected):
+    profile = {"type": "openai", "api_mode": mode, "file_search_vector_stores": {"group-1": ["vs_group"]}}
+    monkeypatch.setenv("OPENAI_API_BASE", base)
+    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"custom": profile})
+    monkeypatch.setattr(factory.EnvConfig, "PAINT_MODULE_ENABLED", True)
+
+    def specs(workspace):
+        middleware = factory.provider_hosted_tools_middleware(model, "custom", workspace_key=workspace)
+        return {tool["type"]: tool for tool in middleware.tool_specs} if middleware else {}
+
+    actual = specs("group-1")
+    assert actual.keys() == expected
+    if "file_search" in expected:
+        assert actual["file_search"]["vector_store_ids"] == ["vs_group"]
+    assert specs("dm-1").keys() == expected - {"file_search"}
+    profile["native_code_interpreter"] = False
+    monkeypatch.setattr(factory.EnvConfig, "PAINT_MODULE_ENABLED", False)
+    assert specs("group-1").keys() == expected & {"file_search"}
 
 
 def test_openai_environment_endpoint_and_retention_are_used_by_the_same_route(monkeypatch):
