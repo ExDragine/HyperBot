@@ -214,10 +214,10 @@ def _current_media(request: AgentRequest) -> tuple[
     return tuple(images), tuple(audio), tuple(videos)
 
 
-def _mapping_result(result: Mapping[str, Any]) -> AgentRuntimeResult:
+async def _mapping_result(result: Mapping[str, Any], user_text: str) -> AgentRuntimeResult:
     response = result.get("response")
     messages = response.get("messages", []) if isinstance(response, Mapping) else []
-    text, citations = _message_output(messages[-1]) if messages else (str(result.get("text", "")), ())
+    text, citations = await _message_output(messages[-1], user_text) if messages else (str(result.get("text", "")), ())
     raw_artifacts = result.get("artifacts", result.get("uni_messages", ()))
     artifacts = list(_runtime_artifacts(raw_artifacts))
     status = str(result.get("status", "failed" if result.get("error") else "success"))
@@ -280,9 +280,16 @@ class FrontierAgentCore:
         messages = [_history_message(message) for message in request.history]
         messages.append(_current_message(request))
         sender = request.current.sender
+        # The QQ adapter places the triggering text first. Later parts may be
+        # attachment descriptions, prior media or the content of a quoted reply.
+        parts = request.current.parts
+        if request.current.conversation.platform in {"qq", "milky"}:
+            parts = parts[:1]
+        user_text = "\n".join(part.text for part in parts if isinstance(part, TextPart))
         runtime_request = AgentRuntimeRequest(
             session_id=request.request_id,
             prompt=_prompt_text(request.current.parts),
+            citation_request_text=user_text,
             images=images,
             audio=audio,
             messages=tuple(messages),
@@ -299,7 +306,7 @@ class FrontierAgentCore:
             tool_overrides=tuple(tools),
         )
         raw_result = await _invoke_runtime(self._runtime, runtime_request, tools, progress_reporter)
-        result = _mapping_result(raw_result) if isinstance(raw_result, Mapping) else raw_result
+        result = await _mapping_result(raw_result, user_text) if isinstance(raw_result, Mapping) else raw_result
         if not isinstance(result, AgentRuntimeResult):
             raise TypeError("runtime must return AgentRuntimeResult or a legacy result mapping")
         artifacts = tuple(

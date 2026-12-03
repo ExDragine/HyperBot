@@ -1,9 +1,12 @@
 # ruff: noqa: S101
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from utils.agent_protocol import WebCitation
-from utils.agents.citations import cited_message
+from utils.agents.citations import cited_message, wants_web_citations
+from utils.decision import DecisionResult, LLMDecisionProvider
 
 SOURCE = "https://example.com/reports/(final)?a=1&b=2"
 LINK = f"[报告]({SOURCE})"
@@ -38,3 +41,62 @@ def test_offsets_still_address_original_text_after_compacting_multiple_links():
     body, sources = cited_message(message)
     assert body == "结论。〔1〕结论。〔2〕结论。〔1〕"
     assert [source.url for source in sources] == list(urls[:2])
+
+
+@pytest.mark.parametrize("marker", ["〔1〕", "\ue200cite\ue202turn0search0\ue201"])
+def test_annotated_inline_marker_is_rendered_once_or_omitted(marker):
+    claim = f"事实。({LINK}){marker}"
+    message = {"content": [{"type": "text", "text": claim + "后文", "annotations": [
+        {"type": "url_citation", "url": SOURCE, "end_index": len(claim)},
+    ]}]}
+    assert cited_message(message, numbered=False)[0] == "事实。后文"
+    assert cited_message(message, numbered=True)[0] == "事实。〔1〕后文"
+
+
+def test_uncited_body_compacts_links_beyond_the_source_list_limit():
+    parts = []
+    for index in range(10):
+        url = f"https://example.com/{index}"
+        claim = f"事实。([出处]({url}))"
+        parts.append({"type": "text", "text": claim, "annotations": [
+            {"type": "url_citation", "url": url, "end_index": len(claim)},
+        ]})
+    text, sources = cited_message({"content": parts}, numbered=False)
+    assert text == "\n".join(["事实。"] * 10)
+    assert len(sources) == 8
+
+
+def test_default_preserves_a_link_when_it_is_the_entire_answer():
+    message = {"content": [{"type": "text", "text": LINK, "annotations": [
+        {"type": "url_citation", "url": SOURCE, "end_index": len(LINK)},
+    ]}]}
+    assert cited_message(message, numbered=False)[0] == LINK
+
+
+@pytest.mark.parametrize(("prompt", "expected"), [
+    ("帮我联网核实一下", False), ("请标注来源。", True), ("Please cite your sources!", True),
+    ("把下载链接发我", False),
+])
+async def test_simple_citation_preference_is_local(monkeypatch, prompt, expected):
+    decide = AsyncMock()
+    monkeypatch.setattr(LLMDecisionProvider, "decide", decide)
+    assert await wants_web_citations(prompt) is expected
+    decide.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("prompt", "choice"), [
+    ("查一下今天的公告，并给每个结论附上出处", "show"),
+    ("解释一下引用标记是什么，不要标注来源", "omit"),
+    ("请复述这句话：请标注来源", "omit"),
+])
+async def test_citation_decision_reads_the_whole_request(monkeypatch, prompt, choice):
+    decision = DecisionResult({"show_citations": {"type": "choice", "choice": choice}}, "test", 0)
+    decide = AsyncMock(return_value=decision)
+    monkeypatch.setattr(LLMDecisionProvider, "decide", decide)
+    assert await wants_web_citations(prompt) is (choice == "show")
+    assert decide.await_args.args[0] == prompt
+
+
+async def test_unavailable_citation_decision_defaults_to_plain_body(monkeypatch):
+    monkeypatch.setattr(LLMDecisionProvider, "decide", AsyncMock(side_effect=TimeoutError()))
+    assert not await wants_web_citations("这条回复请使用参考文献")
