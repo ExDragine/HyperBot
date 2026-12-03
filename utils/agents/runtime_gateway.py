@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from .execution import AgentResult
     from .prompts import JobPrompt
 
-from .citations import cited_message
+from .citations import cited_message, wants_web_citations
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +62,7 @@ class AgentRuntimeRequest:
     allow_local_tools: bool = True
     allow_native_web_search: bool = True
     job_prompt: JobPrompt | None = None
+    citation_request_text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,9 +131,14 @@ def _message_text(value: object) -> str:
     return _content_text(content)
 
 
-def _message_output(message: object) -> tuple[str, tuple[WebCitation, ...]]:
-    text, citations = cited_message(message)
-    return (text if citations else _message_text(message)).strip(), citations
+async def _message_output(message: object, user_text: str) -> tuple[str, tuple[WebCitation, ...]]:
+    text, sources = cited_message(message, numbered=False)
+    if not sources:
+        return _message_text(message).strip(), ()
+    if await wants_web_citations(user_text):
+        text, sources = cited_message(message)
+        return text.strip(), sources
+    return text.strip(), ()
 
 
 def _runtime_artifact_kind(value: object) -> MediaKind | None:
@@ -351,7 +357,8 @@ class FrontierAgentRuntime:
         status = result.get("status", "failed" if result.get("error") else "success") if isinstance(result, dict) else "failed"
         if isinstance(result, dict) and result.get("should_reply") is False and status == "success":
             status = "silent"
-        text, citations = _message_output(final_message)
+        user_text = request.prompt if request.citation_request_text is None else request.citation_request_text
+        text, citations = await _message_output(final_message, user_text)
         return AgentRuntimeResult(
             text=text,
             artifacts=_runtime_artifacts(result.get("artifacts", result.get("uni_messages", [])))
