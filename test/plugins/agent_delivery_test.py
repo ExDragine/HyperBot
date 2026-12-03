@@ -116,14 +116,16 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
 
     calls = []
     source = "https://example.com/page?a=1&b=2"
+    first_claim = f"事实。([example.com]({source}))"
+    body = f"{first_claim}还有事实。"
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
             return {"response": {"messages": [AIMessage(content=[
                 {"type": "reasoning", "text": "private"},
-                {"type": "text", "text": "事实。还有事实。", "annotations": [
-                    {"type": "url_citation", "end_index": 3, "title": "出处", "url": source},
-                    {"type": "citation", "end_index": 8, "title": "出处", "url": source},
+                {"type": "text", "text": body, "annotations": [
+                    {"type": "url_citation", "end_index": len(first_claim), "title": "出处", "url": source},
+                    {"type": "citation", "end_index": len(body), "title": "出处", "url": source},
                     {"type": "file_citation", "url": "https://example.com/file"},
                     {"type": "url_citation", "url": "file:///citation.txt"},
                 ]},

@@ -1,12 +1,17 @@
 """Turn model-provided web annotations into numbered reply references."""
 
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from markdown_it.helpers import parseLinkDestination
+
 from utils.agent_protocol import WebCitation
 
 _MAX_CITATIONS = 8
+_LINK_LABEL = re.compile(r"(?<![!\\])\[([^\[\]\n]*)\]$")
+_CLOSING_PAREN = {"(": ")", "（": "）"}
 
 
 def _text_blocks(content: Any) -> Iterator[tuple[str, Any]]:
@@ -67,6 +72,27 @@ def _message_text_blocks(message: Any) -> Iterator[tuple[str, Any]]:
         yield from blocks
 
 
+def _text_before_marker(text: str, start: int, end: int, cited_urls: set[str]) -> tuple[str, int]:
+    """Compact a Markdown link only when its destination and annotation position agree."""
+    segment = text[start:end]
+    separator = segment.rfind("](")
+    if separator < 0 or not (label := _LINK_LABEL.search(segment, 0, separator + 1)):
+        return segment, end
+    destination = parseLinkDestination(text, start + separator + 2, end)
+    if not destination.ok or destination.str not in cited_urls or text[destination.pos : destination.pos + 1] != ")":
+        return segment, end
+
+    link_end = destination.pos + 1
+    prefix = segment[:label.start()]
+    closing = _CLOSING_PAREN.get(prefix[-1:])
+    if closing and text.startswith(closing, link_end) and end in (link_end, link_end + 1):
+        return prefix[:-1], link_end + 1
+    if end >= link_end and text[link_end:end] in ("", ")", "）"):
+        name = label[1] if label[1] != destination.str else ""
+        return prefix + name + text[link_end:end], end
+    return segment, end
+
+
 def cited_message(message: Any) -> tuple[str, tuple[WebCitation, ...]]:
     sources: list[WebCitation] = []
     numbers: dict[str, int] = {}
@@ -88,8 +114,8 @@ def cited_message(message: Any) -> tuple[str, tuple[WebCitation, ...]]:
         start = 0
         segments = []
         for end, ids in markers.items():
-            segments.extend((text[start:end], "".join(f"〔{number}〕" for number in ids)))
-            start = end
+            body, start = _text_before_marker(text, start, end, {sources[number - 1].url for number in ids})
+            segments.extend((body, "".join(f"〔{number}〕" for number in ids)))
         parts.append("".join(segments) + text[start:])
     metadata = message.get("response_metadata", {}) if isinstance(message, Mapping) else getattr(message, "response_metadata", {})
     separator = "" if metadata.get("model_provider") == "anthropic" else "\n"
