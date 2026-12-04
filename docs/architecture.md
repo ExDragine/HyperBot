@@ -15,7 +15,7 @@ Agent 与平台解耦的目标架构、统一消息协议、端口和迁移阶�
 | `plugins/dashboard` | FastAPI Dashboard API（auth/status/tasks/messages/settings）与 `/dashboard` 静态前端 |
 | `plugins/news` | 主 Agent 日报的证据校验、`news.db` 归档、`templates/daily_news.*` 渲染和逐目标投递 |
 | `plugins/playground` | `/paint`、`/video` 命令和戳一戳响应，直接调用共享图片/视频服务 |
-| `plugins/toolbox` | `settings.py` 管理模型展示和群唤醒词；`update.py` 管理更新、重启与启动通知；`menu.py` 加载插件内 `templates/vep_menu.*` |
+| `plugins/toolbox` | `settings.py` 管理模型展示和群唤醒词；`update.py` 管理更新、重启与启动通知；`menu.py` 缓存 VE 参数菜单的 A2UI 截图。配置与任务指令通过 `utils/command_cards.py` 发送列表和详情 |
 | `plugins/wolfx` | Wolfx CENC 地震预警 WebSocket 客户端、事件去重、渲染与推送 |
 | `utils` | Agent 执行引擎、DB、模型路由、媒体服务、消息提取、渲染和发送 |
 

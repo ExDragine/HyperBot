@@ -8,6 +8,7 @@ from nonebot.adapters.milky.event import MessageEvent
 
 from models import get_model_display_name
 from utils.alconna import AlconnaQuery, Query, UniMessage, on_alconna
+from utils.command_cards import CardRow, send_command_card
 from utils.configs import EnvConfig, get_provider_profile
 from utils.database import GroupSettingsManager, get_engine
 
@@ -90,56 +91,33 @@ def _is_group_admin_or_owner(event: MessageEvent) -> bool:
     return bool(member and member.role in ("admin", "owner"))
 
 
-def _render_set_menu(event: MessageEvent) -> str:
+def _set_menu_rows(event: MessageEvent) -> list[CardRow]:
     is_group = _event_group_id(event) is not None
     is_admin = _is_group_admin_or_owner(event)
-    visible_items = [
-        item
+    return [
+        CardRow(item.command, item.description)
         for item in SET_MENU_ITEMS
         if (is_group or not item.group_only) and (is_admin or not item.admin_only)
     ]
-    lines = [
-        f"{'└' if index == len(visible_items) - 1 else '├'} {item.command} — {item.description}"
-        for index, item in enumerate(visible_items)
-    ]
-    return "⚙️ 设置菜单\n" + "\n".join(lines)
 
 
-def _current_model_summary() -> str:
-    models = [
-        (
-            "对话模型",
-            _model_display_name(EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER),
-        ),
-        (
-            "辅助模型",
-            _model_display_name(EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER),
-        ),
+def _current_model_rows() -> list[CardRow]:
+    def row(label: str, model: str, provider: str) -> CardRow:
+        return CardRow(label, _model_display_name(model, provider))
+
+    rows = [
+        row("对话模型", EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER),
+        row("辅助模型", EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER),
     ]
     if EnvConfig.PAINT_MODULE_ENABLED:
-        models.append(
-            (
-                "绘图模型",
-                _model_display_name(EnvConfig.PAINT_MODEL, EnvConfig.PAINT_MODEL_PROVIDER),
-            )
-        )
+        rows.append(row("绘图模型", EnvConfig.PAINT_MODEL, EnvConfig.PAINT_MODEL_PROVIDER))
     if EnvConfig.VIDEO_MODULE_ENABLED:
-        models.append(
-            (
-                "视频模型",
-                _model_display_name(EnvConfig.VIDEO_MODEL, EnvConfig.VIDEO_MODEL_PROVIDER),
-            )
-        )
-
-    model_lines = [
-        f"{'└' if index == len(models) - 1 else '├'} {label}：{model}"
-        for index, (label, model) in enumerate(models)
-    ]
-    return "🤖 当前模型配置\n" + "\n".join(model_lines)
+        rows.append(row("视频模型", EnvConfig.VIDEO_MODEL, EnvConfig.VIDEO_MODEL_PROVIDER))
+    return rows
 
 
 async def _send_current_model_summary() -> None:
-    await UniMessage.text(_current_model_summary()).send()
+    await send_command_card("当前模型配置", _current_model_rows())
 
 
 async def _is_plain_wake(_event, _bot, _state, result: Arparma) -> bool:
@@ -169,13 +147,6 @@ async def _require_group_admin(event: MessageEvent) -> int | None:
 
 def _group_settings() -> GroupSettingsManager:
     return GroupSettingsManager(get_engine())
-
-
-def _set_wake_show(group_id: int) -> str:
-    words = _group_settings().get(group_id, SET_WAKE_KEY)
-    if not words:
-        return f"当前群未设置唤醒词，使用默认唤醒词「{EnvConfig.BOT_NAME}」。"
-    return f"当前群唤醒词：{', '.join(words)}"
 
 
 def _set_wake_add(group_id: int, word: str) -> str:
@@ -215,7 +186,7 @@ def _set_wake_clear(group_id: int) -> str:
 
 @settings.assign("$main")
 async def handle_set_menu(event: MessageEvent):
-    await UniMessage.text(_render_set_menu(event)).send()
+    await send_command_card("设置菜单", _set_menu_rows(event))
 
 
 @settings.assign("model")
@@ -228,7 +199,11 @@ async def handle_set_wake_show(event: MessageEvent):
     group_id = await _require_group(event)
     if group_id is None:
         return
-    await UniMessage.text(_set_wake_show(group_id)).send()
+    words = _group_settings().get(group_id, SET_WAKE_KEY)
+    if words:
+        await send_command_card("当前群唤醒词", [CardRow(word) for word in words])
+    else:
+        await UniMessage.text(f"当前群未设置唤醒词，使用默认唤醒词「{EnvConfig.BOT_NAME}」。").send()
 
 
 @settings.assign("wake.add")

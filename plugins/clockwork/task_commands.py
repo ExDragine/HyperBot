@@ -6,6 +6,7 @@ import json
 from nonebot import get_driver, on_command
 from nonebot.adapters.milky.event import MessageEvent
 
+from utils.command_cards import CardRow, send_command_card
 from utils.command_text import strip_command_prefix
 from utils.timeutil import SHANGHAI
 
@@ -46,30 +47,32 @@ def _target_label(metadata) -> str:
     return f"{metadata.target_type}:{metadata.target_id}"
 
 
-def _help_message() -> str:
-    """返回帮助信息"""
-    return (
-        "定时任务管理命令:\n"
-        "/task my [all]                               - 查看我的自动任务\n"
-        "/task info <job_id>                          - 查看任务详情\n"
-        "/task pause <job_id>                         - 暂停我的自动任务\n"
-        "/task resume <job_id>                        - 恢复我的自动任务\n"
-        "/task cancel <job_id>                        - 取消我的自动任务\n"
-        "/task run <job_id>                           - 立即运行我的自动任务\n"
-        "\n管理员命令:\n"
-        "/task list [enabled|disabled|all]           - 列出任务\n"
-        "/task enable <job_id>                        - 启用任务\n"
-        "/task disable <job_id>                       - 禁用任务\n"
-        "/task trigger <job_id> cron <时间>           - 修改cron触发器\n"
-        "    示例: /task trigger apod_everyday cron 20:00\n"
-        "/task trigger <job_id> interval <分钟数>     - 修改interval触发器\n"
-        "    示例: /task trigger eq_usgs interval 5\n"
-        "/task groups <job_id> set <群号1> [群号2...]  - 设置推送群组\n"
-        "/task groups <job_id> add <群号>             - 添加推送群组\n"
-        "/task groups <job_id> remove <群号>          - 移除推送群组\n"
-        "/task history <job_id> [limit]               - 查看执行历史\n"
-        "/task stats <job_id>                         - 查看统计信息"
-    )
+TASK_COMMANDS = (
+    CardRow("/task my [all]", "查看我的自动任务，all 包含已归档任务"),
+    CardRow("/task info <job_id>", "查看任务详情"),
+    CardRow("/task pause <job_id>", "暂停我的自动任务"),
+    CardRow("/task resume <job_id>", "恢复我的自动任务"),
+    CardRow("/task cancel <job_id>", "取消我的自动任务"),
+    CardRow("/task run <job_id>", "立即运行我的自动任务"),
+    CardRow("/task history <job_id> [limit]", "查看执行历史"),
+    CardRow("/task stats <job_id>", "查看执行统计"),
+    CardRow("/task list [enabled|disabled|all]", "列出任务", "管理员"),
+    CardRow("/task enable <job_id>", "启用任务", "管理员"),
+    CardRow("/task disable <job_id>", "禁用任务", "管理员"),
+    CardRow("/task trigger <job_id> cron <时间>", "示例：/task trigger apod_everyday cron 20:00", "管理员"),
+    CardRow("/task trigger <job_id> interval <分钟数>", "示例：/task trigger eq_usgs interval 5", "管理员"),
+    CardRow("/task groups <job_id> set <群号...>", "设置推送群组", "管理员"),
+    CardRow("/task groups <job_id> add <群号>", "添加推送群组", "管理员"),
+    CardRow("/task groups <job_id> remove <群号>", "移除推送群组", "管理员"),
+)
+
+
+def _task_status(task, metadata) -> str:
+    return "已归档" if metadata and metadata.archived else ("启用" if task.enabled else "暂停")
+
+
+def _duration(ms: int | None) -> str:
+    return "无记录" if ms is None else f"{ms} ms"
 
 
 @task_cmd.handle()
@@ -81,8 +84,8 @@ async def handle_task_command(event: MessageEvent):
     is_superuser = _is_superuser(user_id)
 
     text = _strip_task_prefix(event.get_plaintext())
-    if not text:
-        await UniMessage.text(_help_message()).send()
+    if not text or text.lower() in {"help", "帮助", "--help"}:
+        await send_command_card("定时任务命令", TASK_COMMANDS)
         return
 
     args = text.split()
@@ -155,7 +158,7 @@ async def handle_task_command(event: MessageEvent):
         await handle_task_stats(args, user_id=user_id, is_superuser=is_superuser)
         return
 
-    await UniMessage.text(_help_message()).send()
+    await UniMessage.text("无法识别这个任务命令，输入 /task 查看用法。").send()
 
 
 async def handle_task_my(args: list[str], user_id: str):
@@ -169,19 +172,18 @@ async def handle_task_my(args: list[str], user_id: str):
         return
 
     metadata_map = await get_task_manager().get_task_metadata_map([task.job_id for task in tasks])
-    lines = [f"我的自动任务 (共{len(tasks)}个):\n"]
+    rows = []
     for task in tasks:
         metadata = metadata_map.get(task.job_id)
-        status = "📦" if metadata and metadata.archived else ("✅" if task.enabled else "⏸️")
-        next_run = _format_time(task.next_run_time, "%m-%d %H:%M") if task.next_run_time else "无"
-        lines.append(f"{status} {task.name} ({task.job_id})")
-        lines.append(f"   目标: {_target_label(metadata)}")
-        lines.append(f"   下次执行: {next_run}")
+        details = [
+            f"ID：{task.job_id}",
+            f"目标：{_target_label(metadata)}",
+            f"下次执行：{_format_time(task.next_run_time, '%m-%d %H:%M')}",
+        ]
         if metadata:
-            lines.append(f"   Prompt: {metadata.prompt[:80]}")
-        lines.append("")
-
-    await UniMessage.text("\n".join(lines)).send()
+            details.append(f"Prompt：{metadata.prompt[:80]}")
+        rows.append(CardRow(task.name, "\n".join(details), _task_status(task, metadata)))
+    await send_command_card(f"我的任务（{len(rows)} 项）", rows)
 
 
 async def handle_task_list(args: list[str]):
@@ -202,33 +204,30 @@ async def handle_task_list(args: list[str]):
         await UniMessage.text("没有找到任务").send()
         return
 
-    lines = [f"定时任务列表 (共{len(tasks)}个):\n"]
+    rows = []
     metadata_map = await get_task_manager().get_task_metadata_map([task.job_id for task in tasks])
     for task in tasks:
         metadata = metadata_map.get(task.job_id)
-        status = "📦" if metadata and metadata.archived else ("✅" if task.enabled else "⏸️")
         trigger_args = json.loads(task.trigger_args)
 
-        if task.trigger_type == "cron":
-            if "year" in trigger_args:
-                trigger_info = f"cron: {trigger_args.get('year')}-{trigger_args.get('month')}-{trigger_args.get('day')} {trigger_args.get('hour')}:{trigger_args.get('minute')}:{trigger_args.get('second', '00')}"
-            else:
-                trigger_info = f"cron: {trigger_args.get('hour', '*')}:{trigger_args.get('minute', '0')}"
-        elif task.trigger_type == "interval":
-            trigger_info = f"interval: 每{trigger_args.get('minutes', 1)}分钟"
-        else:
-            trigger_info = task.trigger_type
+        timing = ", ".join(f"{key}={value}" for key, value in trigger_args.items())
+        trigger_info = f"{task.trigger_type} · {timing}" if timing else task.trigger_type
 
         next_run = _format_time(task.next_run_time, "%m-%d %H:%M") if task.next_run_time else "无"
 
-        lines.append(f"{status} {task.name} ({task.job_id})")
-        lines.append(f"   类型: {'自动任务' if metadata else '系统任务'}")
-        lines.append(f"   目标: {_target_label(metadata)}")
-        lines.append(f"   触发器: {trigger_info}")
-        lines.append(f"   下次执行: {next_run}")
-        lines.append(f"   成功/失败: {task.success_runs}/{task.failed_runs}\n")
+        details = "\n".join(
+            (
+                f"ID：{task.job_id}",
+                f"类型：{'自动任务' if metadata else '系统任务'}",
+                f"目标：{_target_label(metadata)}",
+                f"触发器：{trigger_info}",
+                f"下次执行：{next_run}",
+                f"成功/失败：{task.success_runs}/{task.failed_runs}",
+            )
+        )
+        rows.append(CardRow(task.name, details, _task_status(task, metadata)))
 
-    await UniMessage.text("\n".join(lines)).send()
+    await send_command_card(f"定时任务（{len(rows)} 项）", rows)
 
 
 async def handle_task_info(args: list[str], user_id: str, is_superuser: bool):
@@ -263,39 +262,31 @@ async def handle_task_info(args: list[str], user_id: str, is_superuser: bool):
 
     success_rate = (task.success_runs / task.total_runs * 100) if task.total_runs > 0 else 0
 
-    info = f"""任务详情:
-📋 名称: {task.name}
-🆔 ID: {task.job_id}
-📝 描述: {task.description or "无"}
-⚙️ 处理函数: {task.handler_module}.{task.handler_function}
-🧭 类型: {"自动任务" if metadata else "系统任务"}
-🎯 目标: {_target_label(metadata)}
-👤 创建者: {metadata.owner_user_id if metadata else "系统"}
-📦 归档: {"是" if metadata and metadata.archived else "否"}
-
-⏰ 触发器:
-  类型: {task.trigger_type}
-  参数: {trigger_str}
-  容错时间: {task.misfire_grace_time}秒
-
-📊 状态:
-  当前状态: {"✅ 启用" if task.enabled else "⏸️ 禁用"}
-  创建时间: {created_at}
-  上次执行: {last_run}
-  下次执行: {next_run}
-
-📈 统计:
-  总执行次数: {task.total_runs}
-  成功次数: {task.success_runs}
-  失败次数: {task.failed_runs}
-  成功率: {success_rate:.1f}%
-
-👥 推送群组: {groups_str}
-"""
+    rows = [
+        CardRow(
+            "基本信息",
+            f"ID：{task.job_id}\n描述：{task.description or '无'}\n处理函数：{task.handler_module}.{task.handler_function}",
+        ),
+        CardRow(
+            "投递",
+            f"类型：{'自动任务' if metadata else '系统任务'}\n目标：{_target_label(metadata)}"
+            f"\n创建者：{metadata.owner_user_id if metadata else '系统'}\n推送群组：{groups_str}",
+        ),
+        CardRow("触发器", f"类型：{task.trigger_type}\n参数：{trigger_str}\n容错时间：{task.misfire_grace_time} 秒"),
+        CardRow(
+            "运行状态",
+            f"归档：{'是' if metadata and metadata.archived else '否'}\n创建时间：{created_at}"
+            f"\n上次执行：{last_run}\n下次执行：{next_run}",
+            "启用" if task.enabled else "禁用",
+        ),
+        CardRow(
+            "执行统计",
+            f"总执行次数：{task.total_runs}\n成功次数：{task.success_runs}\n失败次数：{task.failed_runs}\n成功率：{success_rate:.1f}%",
+        ),
+    ]
     if metadata:
-        info += f"\n🧠 Prompt:\n{metadata.prompt}"
-
-    await UniMessage.text(info).send()
+        rows.append(CardRow("Prompt", metadata.prompt))
+    await send_command_card("任务详情", rows, description=task.name)
 
 
 async def handle_task_enable(args: list[str]):
@@ -523,7 +514,13 @@ async def handle_task_history(args: list[str], user_id: str, is_superuser: bool)
     if not await _can_access_task(job_id, user_id, is_superuser):
         await UniMessage.text(f"没有权限查看任务 {job_id} 的历史").send()
         return
-    limit = int(args[2]) if len(args) > 2 else 20
+    try:
+        limit = int(args[2]) if len(args) > 2 else 20
+        if not 0 < limit <= 2**63 - 1:
+            raise ValueError
+    except ValueError:
+        await UniMessage.text("用法: /task history <job_id> [limit]，limit 请填正整数。").send()
+        return
 
     history = await get_task_manager().get_execution_history(job_id=job_id, limit=limit)
 
@@ -531,25 +528,18 @@ async def handle_task_history(args: list[str], user_id: str, is_superuser: bool)
         await UniMessage.text(f"任务 {job_id} 没有执行历史").send()
         return
 
-    lines = [f"任务 {job_id} 执行历史 (最近{len(history)}条):\n"]
+    rows = []
+    for entry in history:
+        details = [f"耗时：{_duration(entry.duration_ms)}"]
+        if entry.error_message:
+            details.append(f"错误：{entry.error_message[:100]}")
+        if entry.output_summary:
+            details.append(f"输出：{entry.output_summary[:100]}")
+        rows.append(
+            CardRow(_format_time(entry.execution_time, "%m-%d %H:%M:%S"), "\n".join(details), entry.status.upper())
+        )
 
-    for h in history:
-        time_str = _format_time(h.execution_time, "%m-%d %H:%M:%S")
-
-        status_icon = {"success": "✅", "failed": "❌", "skipped": "⏭️", "missed": "⏰"}.get(h.status, "❓")
-
-        duration_str = f"{h.duration_ms}ms" if h.duration_ms else "-"
-
-        line = f"{status_icon} {time_str} | {h.status.upper()} | 耗时: {duration_str}"
-
-        if h.error_message:
-            line += f"\n   错误: {h.error_message[:100]}"
-        if h.output_summary:
-            line += f"\n   输出: {h.output_summary[:100]}"
-
-        lines.append(line)
-
-    await UniMessage.text("\n".join(lines)).send()
+    await send_command_card("执行历史", rows, description=f"{job_id} · 最近 {len(rows)} 条")
 
 
 async def handle_task_stats(args: list[str], user_id: str, is_superuser: bool):
@@ -573,25 +563,17 @@ async def handle_task_stats(args: list[str], user_id: str, is_superuser: bool):
     last_run = _format_time(stats["last_run_time"]) if stats.get("last_run_time") else "从未执行"
     next_run = _format_time(stats["next_run_time"])
 
-    stats_text = f"""任务统计: {stats["name"]} ({stats["job_id"]})
-
-📊 执行统计:
-  总执行次数: {stats["total_runs"]}
-  成功次数: {stats["success_runs"]}
-  失败次数: {stats["failed_runs"]}
-  成功率: {stats["success_rate"] * 100:.1f}%
-
-⏰ 时间信息:
-  上次执行: {last_run}
-  下次执行: {next_run}
-
-📝 最近执行记录:
-"""
-
-    for h in stats.get("recent_history", [])[:5]:
-        exec_time = _format_time(h["execution_time"], "%m-%d %H:%M")
-        status_icon = {"success": "✅", "failed": "❌", "skipped": "⏭️"}.get(h["status"], "❓")
-        duration_str = f"{h['duration_ms']}ms" if h.get("duration_ms") else "-"
-        stats_text += f"  {status_icon} {exec_time} | {duration_str}\n"
-
-    await UniMessage.text(stats_text).send()
+    rows = [
+        CardRow(
+            "执行统计",
+            f"总执行次数：{stats['total_runs']}\n成功次数：{stats['success_runs']}"
+            f"\n失败次数：{stats['failed_runs']}\n成功率：{stats['success_rate'] * 100:.1f}%",
+        ),
+        CardRow("执行时间", f"上次执行：{last_run}\n下次执行：{next_run}"),
+    ]
+    recent = [
+        f"{_format_time(entry['execution_time'], '%m-%d %H:%M')} · {entry['status'].upper()} · {_duration(entry.get('duration_ms'))}"
+        for entry in stats.get("recent_history", [])[:5]
+    ]
+    rows.append(CardRow("最近执行记录", "\n".join(recent) or "暂无记录"))
+    await send_command_card("任务统计", rows, description=f"{stats['name']} · {stats['job_id']}")

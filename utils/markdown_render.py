@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from utils import browser_runtime
-from utils.message_surface import compile_message
+from utils.message_surface import MessageSurface, compile_message
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +196,11 @@ async def markdown_to_image(markdown_text, width=1000, css=None):
         width: 输出图片宽度
         css: 自定义 CSS 样式
     """
-    surface = compile_message(markdown_text)
+    return await surface_to_image(compile_message(markdown_text), width=width, css=css)
+
+
+async def surface_to_image(surface: MessageSurface, width: int = 1000, css: str | None = None):
+    """Render a compiled or programmatically built A2UI surface with the same QQ theme."""
     media = [node for node in surface.components if node["component"] in {"Image", "Iframe", "Map"}]
     if media:
         from utils.markdown_media import prepare_media

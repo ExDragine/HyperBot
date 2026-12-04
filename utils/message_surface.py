@@ -67,6 +67,8 @@ class MessageSurface:
                     label, url = link.get_text(), str(link["href"])
                     link.replace_with(label if label == url else f"{label}（{url}）")
                 return fragment.get_text()
+            if name == "Item":
+                return "\n".join(filter(None, (node.get("title"), node.get("meta"), node.get("description"))))
             header = [node.get(k) for k in ("eyebrow", "title", "description")]
             body = [visit(child) for child in node.get("children", [])]
             return "\n".join(

@@ -22,6 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils import browser_runtime, markdown_media, markdown_render  # noqa: E402
+from utils.command_cards import CardRow, card_page  # noqa: E402
 from utils.task_list_reply import task_list_source  # noqa: E402
 
 ui = {
@@ -151,7 +152,29 @@ def load_cases():
         {"name": "提醒 <乙>", "status": "暂停", "detail": "job-2 → user:200"},
     ]
     cases["bound-tasks"] = {"title": "自动任务（2 项）", "markdown": task_list_source(rows, "")}
+    for name, title, records in (
+        ("command-model", "当前模型配置", [CardRow("对话模型", "gpt-model"), CardRow("辅助模型", "本地模型")]),
+        ("command-task", "任务详情", [
+            CardRow("日报 <甲>", "ID：job_17\n目标：group:42", "暂停"),
+            CardRow("Prompt", "保留 **原文** 和换行：\n<按钮>"),
+        ]),
+    ):
+        page = card_page(title, records)
+        cases[name] = {
+            "title": title, "surface": page,
+            "rows": [[v for v in (row.title, row.meta, row.description) if v] for row in records],
+        }
     return cases
+
+
+def command_card_checks(case, observed):
+    if "surface" in case:
+        expected_text = "\n".join([case["title"], *(field for row in case["rows"] for field in row)])
+        return {
+            "command_card": observed["cards"] == 1 and observed["taskRows"] == case["rows"],
+            "command_plain_text": case["surface"].text() == expected_text,
+        }
+    return {}
 
 
 def case_checks(name, observed, width, image):
@@ -341,6 +364,12 @@ def composed_source(name, case):
     return source
 
 
+async def render_case(name, case, width):
+    if "surface" in case:
+        return await markdown_render.surface_to_image(case["surface"], width=width)
+    return await markdown_render.markdown_to_image(composed_source(name, case), width=width)
+
+
 async def verify(
     output_dir: Path, *, live_media: bool = False, fake_ip_dns: bool = False, iframe_url: str = "https://example.com/"
 ) -> None:
@@ -387,7 +416,6 @@ async def verify(
                 observed = {}
                 page_errors = []
                 remote_requests = []
-                source = composed_source(name, case)
 
                 async def after_load(page, observed=observed, name=name):
                     await original_wait(page)
@@ -535,7 +563,7 @@ async def verify(
 
                 markdown_render._wait_for_renderer_ready = after_load
                 markdown_render._attach_page_logging = logging
-                png = await markdown_render.markdown_to_image(source, width=width)
+                png = await render_case(name, case, width)
                 if not png:
                     raise RuntimeError("Renderer returned no image")
                 image = Image.open(io.BytesIO(png))
@@ -551,10 +579,11 @@ async def verify(
                     "no_horizontal_overflow": observed["scrollWidth"] <= observed["width"],
                     "complete_code_blocks": observed["codeBlocksFit"],
                     "alert_alignment": observed["alertAligned"],
-                    "image_size": image.width == width and image.height > (100 if name in {"express", "bound-tasks"} else 600),
+                    "image_size": image.width == width and image.height > (100 if "surface" in case or name in {"express", "bound-tasks"} else 600),
                     "spacing": all(gap >= 25 for gap in observed["gaps"]),
                     "no_injected_content": observed["scripts"] == 0 and observed["unsafeLinks"] == 0,
                 }
+                checks.update(command_card_checks(case, observed))
                 checks.update(case_checks(name, observed, width, image))
                 result = {
                     "case": name,

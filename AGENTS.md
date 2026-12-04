@@ -76,7 +76,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 `chat_context.py`、`gateway.py`、`attachments.py` 分别负责归一化、引用、媒体预算、回复门控和附件暂存。
 Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常见展示字段，提取来源、标题、摘要和 HTTP(S) 链接并标记为未核实用户数据；当前消息、引用、转发和平台历史工具共用此解析，不自动下载封面或链接正文，失败保留未解析提示。
 `plugins/agent/adapters/` 提供 QQ 适配器；`adapters/__init__.py` 只加载纯 facade，不注册 matcher。
-`plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，专属菜单位于其 `templates/`。
+`plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，模型和设置列表、VE 参数菜单与 `/task` 查询共用 `utils/command_cards.py` 的 A2UI 卡片和纯文本回退，简短操作回执直接发文本。
 `plugins/news` 的日报模板位于插件自己的 `templates/`（`daily_news.html` / `daily_news.css`），研究与编辑提示词是 `editor.py` 中的常量。
 `plugins/news` 由 Clockwork 的 `daily_news` 任务驱动：任务不存在时注册，已存在时只把处理器迁移到
 `plugins.news.scheduler:daily_news`，保留原有时间、启停状态和目标群。
