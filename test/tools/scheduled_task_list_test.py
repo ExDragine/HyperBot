@@ -43,7 +43,7 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
     assert len(returned["response"]["messages"]) == 1
     final = await _mapping_result(returned, "我的任务")
     assert (await markdown_to_text(final.text)).splitlines() == [
-        "你的自动任务（2 个）", '日报 </a2ui> "甲"', "启用", "job-1 → group:42", "旧提醒", "已归档", "job-2 → user:17"
+        "自动任务（2 项）", '日报 </a2ui> "甲"', "启用", "job-1 → group:42", "旧提醒", "已归档", "job-2 → user:17"
     ]
     assert not final.artifacts
     assert "job-1" not in current_task_list([*messages, HumanMessage("新一轮")], rich=True)

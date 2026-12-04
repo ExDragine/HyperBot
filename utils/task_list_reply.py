@@ -23,7 +23,7 @@ def task_list_source(rows: list[dict[str, str]], fallback: str) -> str:
                 {
                     "id": "root",
                     "component": "Document",
-                    "title": f"你的自动任务（{len(rows)} 个）",
+                    "title": f"自动任务（{len(rows)} 项）",
                     "children": {"path": "/tasks", "componentId": "task"},
                 },
                 {

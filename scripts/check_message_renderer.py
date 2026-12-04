@@ -150,7 +150,7 @@ def load_cases():
         {"name": "日报「甲」", "status": "启用", "detail": "job-1 → group:100"},
         {"name": "提醒 <乙>", "status": "暂停", "detail": "job-2 → user:200"},
     ]
-    cases["bound-tasks"] = {"title": "你的自动任务", "markdown": task_list_source(rows, "")}
+    cases["bound-tasks"] = {"title": "自动任务（2 项）", "markdown": task_list_source(rows, "")}
     return cases
 
 
@@ -160,6 +160,7 @@ def case_checks(name, observed, width, image):
         checks["express_cards"] = observed["cards"] == 2 and observed["textNodes"] == ["适合离线使用", "适合多人协作"]
         checks["responsive_grid"] = len(observed["gridColumns"].split()) == (2 if width == 1000 else 1)
     if name == "bound-tasks":
+        checks["task_title_fits"] = observed["singleLineTitle"]
         checks["scoped_rows"] = observed["taskRows"] == [
             ["日报「甲」", "启用", "job-1 → group:100"], ["提醒 <乙>", "暂停", "job-2 → user:200"]
         ]
@@ -401,6 +402,7 @@ async def verify(
                         });
                         const following = doc.parentElement.nextElementSibling?.querySelector('.md-markdown-fragment > *, .md-ui-document');
                         const modules = [...doc.children].map(node => (getComputedStyle(node).display === "contents" ? node.firstElementChild : node).getBoundingClientRect());
+                        const heading = doc.querySelector('.md-ui-title');
                         const table = doc.querySelector('.md-ui-table');
                         const chart = doc.querySelector('.md-chart-canvas svg');
                         const prose = doc.querySelector('.md-ui-prose');
@@ -413,6 +415,7 @@ async def verify(
                         return {
                             title: document.title,
                             textNodes: [...doc.querySelectorAll('.md-ui-text')].map(n => n.innerText),
+                            singleLineTitle: heading && heading.clientHeight <= parseFloat(getComputedStyle(heading).lineHeight) + 1,
                             taskRows: [...doc.querySelectorAll('.md-ui-item-content')].map(row =>
                                 [...row.querySelectorAll('.md-ui-item-title, .md-ui-item-meta, .md-ui-description')].map(n => n.innerText)),
 
