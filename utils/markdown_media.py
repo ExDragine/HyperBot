@@ -17,7 +17,6 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import httpx2
-from bs4 import BeautifulSoup
 from PIL import Image, ImageDraw, ImageOps
 from playwright.async_api import TimeoutError as BrowserTimeoutError
 
@@ -344,25 +343,11 @@ async def load_media(node: dict, browser, fetcher: PublicFetcher, width: int) ->
         node["media_error"] = f"素材未能加载：{reason}，请查看原链接。"
 
 
-def media_nodes(node: dict):
-    if node.get("type") in {"image", "iframe", "map"}:
-        yield node
-    for child in node.get("children", []):
-        yield from media_nodes(child)
-
-
-async def prepare_media(html_content: str, browser, *, width: int, cache_dir: Path) -> str:
+async def prepare_media(components: list[dict], browser, *, width: int, cache_dir: Path) -> dict[str, dict]:
+    """Load trusted local raster assets for the media components of this surface."""
     from utils.configs import EnvConfig
 
-    soup = BeautifulSoup(html_content, "html.parser")
-    documents = []
-    nodes = []
-    for placeholder in soup.select('[data-rich-kind="ui"]'):
-        config = json.loads(placeholder["data-rich-config"])
-        documents.append((placeholder, config))
-        nodes.extend(media_nodes(config))
-    if not nodes:
-        return html_content
+    nodes = [{**component, "type": component["component"].lower()} for component in components]
     async with AsyncClient(
         trust_env=False, timeout=8, limits=httpx2.Limits(max_keepalive_connections=0, max_connections=12)
     ) as client:
@@ -382,6 +367,7 @@ async def prepare_media(html_content: str, browser, *, width: int, cache_dir: Pa
                 await asyncio.gather(*(load(node) for node in nodes[:MAX_MEDIA]))
         except TimeoutError:
             pass
-    for placeholder, config in documents:
-        placeholder["data-rich-config"] = json.dumps(config, ensure_ascii=False, separators=(",", ":"))
-    return str(soup)
+    return {
+        node["id"]: {key: value for key, value in node.items() if key not in component and key != "type"}
+        for component, node in zip(components, nodes, strict=True)
+    }

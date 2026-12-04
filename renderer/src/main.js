@@ -16,7 +16,7 @@ import "prismjs/components/prism-typescript";
 import "prismjs/components/prism-yaml";
 import "./vendor.css";
 import "./theme.css";
-import { renderMessageUI } from "./message-ui";
+import { renderSurface } from "./message-surface";
 
 use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, AriaComponent, SVGRenderer]);
 
@@ -198,32 +198,6 @@ function renderTimeline(container, config) {
   container.append(timeline);
 }
 
-function renderRichBlocks() {
-  document.querySelectorAll(".md-rich-block").forEach((container) => {
-    try {
-      const kind = container.dataset.richKind;
-      const config = JSON.parse(container.dataset.richConfig);
-      if (kind === "chart") renderChart(container, config);
-      else if (kind === "stats") renderStats(container, config);
-      else if (kind === "timeline") renderTimeline(container, config);
-      else if (kind === "three" || kind === "flow") renderMessageUI(container, { children: [config] }, { renderChart, renderStats, renderTimeline, onError: error => {
-        container.dataset.richRendered = "fallback";
-        recordError("rich", error);
-      } });
-      else if (kind === "ui") renderMessageUI(container, config, { renderChart, renderStats, renderTimeline, onError: error => {
-        container.dataset.richRendered = "fallback";
-        recordError("rich", error);
-      } });
-      else throw new Error(`Unsupported rich block: ${kind}`);
-      if (container.dataset.richRendered !== "fallback") container.dataset.richRendered = "true";
-    } catch (error) {
-      container.replaceChildren(element("div", "md-rich-error", "增强内容渲染失败，已保留其余内容。"));
-      container.dataset.richRendered = "fallback";
-      recordError("rich", error);
-    }
-  });
-}
-
 function layoutRecordTables() {
   for (const table of document.querySelectorAll(".md-ui-prose table, table.md-ui-table")) {
     if (table.closest("[data-table-layout]")?.dataset.tableLayout !== "records") continue;
@@ -336,7 +310,8 @@ function nextFrame() {
 async function renderDocument() {
   try {
     if (document.fonts?.ready) await document.fonts.ready;
-    renderRichBlocks();
+    const host = document.getElementById("message-surface");
+    renderSurface(host, { renderChart, renderStats, renderTimeline, onError: error => recordError("a2ui", error) });
     layoutRecordTables();
     await Promise.allSettled([
       ["math", renderMath],
@@ -370,6 +345,8 @@ async function renderDocument() {
     await document.fonts.ready;
     fitDisplayMath();
     await nextFrame();
+  } catch (error) {
+    recordError("a2ui", error);
   } finally {
     renderState.state = "ready";
     document.documentElement.dataset.frontierReady = "true";

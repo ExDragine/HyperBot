@@ -1,0 +1,2126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ExDragine/HyperBot/master/renderer/src/catalogs/message-v1.json",
+  "catalogId": "https://raw.githubusercontent.com/ExDragine/HyperBot/master/renderer/src/catalogs/message-v1.json",
+  "protocolVersion": "1.0",
+  "components": {
+    "Text": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Text"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "variant": {
+          "default": "body",
+          "enum": [
+            "body",
+            "lead",
+            "muted",
+            "small"
+          ],
+          "title": "Variant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Heading": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Heading"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "variant": {
+          "default": "body",
+          "enum": [
+            "body",
+            "lead",
+            "muted",
+            "small"
+          ],
+          "title": "Variant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Code": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Code"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "variant": {
+          "default": "body",
+          "enum": [
+            "body",
+            "lead",
+            "muted",
+            "small"
+          ],
+          "title": "Variant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Mermaid": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Mermaid"
+        },
+        "text": {
+          "type": "string"
+        },
+        "variant": {
+          "default": "body",
+          "enum": [
+            "body",
+            "lead",
+            "muted",
+            "small"
+          ],
+          "title": "Variant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Prose": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Prose"
+        },
+        "text": {
+          "maxLength": 50000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Badge": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Badge"
+        },
+        "text": {
+          "maxLength": 80,
+          "title": "Text",
+          "type": "string"
+        },
+        "status": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "variant": {
+          "default": "secondary",
+          "enum": [
+            "secondary",
+            "outline",
+            "solid"
+          ],
+          "title": "Variant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Link"
+        },
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "label",
+        "url"
+      ]
+    },
+    "Alert": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Alert"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "status": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Callout": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Callout"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "status": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Row"
+        },
+        "columns": {
+          "default": 2,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        },
+        "gap": {
+          "default": "md",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "title": "Gap",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Column"
+        },
+        "columns": {
+          "default": 2,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        },
+        "gap": {
+          "default": "md",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "title": "Gap",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Grid": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Grid"
+        },
+        "columns": {
+          "default": 2,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        },
+        "gap": {
+          "default": "md",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "title": "Gap",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Card": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Card"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "eyebrow": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eyebrow"
+        },
+        "footer": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Footer"
+        },
+        "variant": {
+          "default": "outline",
+          "enum": [
+            "outline",
+            "muted",
+            "ghost"
+          ],
+          "title": "Variant",
+          "type": "string"
+        },
+        "color": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "blue",
+            "emerald",
+            "violet",
+            "amber",
+            "rose",
+            "cyan"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Section"
+        },
+        "table_layout": {
+          "anyOf": [
+            {
+              "enum": [
+                "columns",
+                "records"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Layout"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "eyebrow": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eyebrow"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Steps": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Steps"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "List": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "List"
+        },
+        "variant": {
+          "default": "plain",
+          "enum": [
+            "plain",
+            "divided",
+            "outline"
+          ],
+          "title": "Variant",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UIItem"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "component",
+        "items"
+      ]
+    },
+    "Facts": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Facts"
+        },
+        "columns": {
+          "default": 1,
+          "maximum": 2,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UIFact"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "component",
+        "items"
+      ]
+    },
+    "Separator": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Separator"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "Quote": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Quote"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        },
+        "attribution": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attribution"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Sources": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Sources"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UISource"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "component",
+        "items"
+      ]
+    },
+    "Progress": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Progress"
+        },
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        }
+      },
+      "required": [
+        "component",
+        "label",
+        "value"
+      ]
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Table"
+        },
+        "columns": {
+          "items": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Rows",
+          "type": "array"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
+        "column_widths": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 12,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Widths"
+        }
+      },
+      "required": [
+        "component",
+        "columns",
+        "rows"
+      ]
+    },
+    "Image": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Image"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "alt": {
+          "maxLength": 200,
+          "title": "Alt",
+          "type": "string"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
+        "fit": {
+          "default": "contain",
+          "enum": [
+            "contain",
+            "cover"
+          ],
+          "title": "Fit",
+          "type": "string"
+        },
+        "aspect": {
+          "default": "original",
+          "enum": [
+            "original",
+            "landscape",
+            "portrait",
+            "square"
+          ],
+          "title": "Aspect",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "url",
+        "alt"
+      ]
+    },
+    "Iframe": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Iframe"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "height": {
+          "default": 480,
+          "maximum": 1200,
+          "minimum": 200,
+          "title": "Height",
+          "type": "integer"
+        },
+        "full_page": {
+          "default": true,
+          "title": "Full Page",
+          "type": "boolean"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        }
+      },
+      "required": [
+        "component",
+        "url",
+        "title"
+      ]
+    },
+    "Map": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Map"
+        },
+        "latitude": {
+          "maximum": 85,
+          "minimum": -85,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "zoom": {
+          "default": 13,
+          "maximum": 18,
+          "minimum": 2,
+          "title": "Zoom",
+          "type": "integer"
+        },
+        "height": {
+          "default": 480,
+          "maximum": 1000,
+          "minimum": 200,
+          "title": "Height",
+          "type": "integer"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/UIMapMarker"
+          },
+          "maxItems": 50,
+          "title": "Markers",
+          "type": "array"
+        },
+        "paths": {
+          "items": {
+            "$ref": "#/$defs/UIMapPath"
+          },
+          "maxItems": 20,
+          "title": "Paths",
+          "type": "array"
+        },
+        "analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UIMapAnalysis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "component",
+        "latitude",
+        "longitude"
+      ]
+    },
+    "Three": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Three"
+        },
+        "height": {
+          "default": 480,
+          "maximum": 1000,
+          "minimum": 200,
+          "title": "Height",
+          "type": "integer"
+        },
+        "background": {
+          "default": "#0f172a",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Background",
+          "type": "string"
+        },
+        "camera": {
+          "default": "perspective",
+          "enum": [
+            "perspective",
+            "orthographic"
+          ],
+          "title": "Camera",
+          "type": "string"
+        },
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/UIThreeObject"
+          },
+          "maxItems": 80,
+          "minItems": 1,
+          "title": "Objects",
+          "type": "array"
+        },
+        "grid": {
+          "default": true,
+          "title": "Grid",
+          "type": "boolean"
+        },
+        "axes": {
+          "default": false,
+          "title": "Axes",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "component",
+        "objects"
+      ]
+    },
+    "Flow": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Flow"
+        },
+        "height": {
+          "default": 520,
+          "maximum": 1000,
+          "minimum": 240,
+          "title": "Height",
+          "type": "integer"
+        },
+        "direction": {
+          "default": "TB",
+          "enum": [
+            "TB",
+            "LR"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/UIFlowNode"
+          },
+          "maxItems": 80,
+          "minItems": 1,
+          "title": "Nodes",
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/UIFlowEdge"
+          },
+          "maxItems": 120,
+          "title": "Edges",
+          "type": "array"
+        }
+      },
+      "required": [
+        "component",
+        "nodes"
+      ]
+    },
+    "Chart": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Chart"
+        },
+        "config": {
+          "$ref": "#/$defs/ChartBlock"
+        }
+      },
+      "required": [
+        "component",
+        "config"
+      ]
+    },
+    "Stats": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Stats"
+        },
+        "config": {
+          "$ref": "#/$defs/StatsBlock"
+        }
+      },
+      "required": [
+        "component",
+        "config"
+      ]
+    },
+    "Timeline": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Timeline"
+        },
+        "config": {
+          "$ref": "#/$defs/TimelineBlock"
+        }
+      },
+      "required": [
+        "component",
+        "config"
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Message"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Document": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Document"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "eyebrow": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eyebrow"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "DataPanel": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "DataPanel"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Item": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Item"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Meta"
+        }
+      },
+      "required": [
+        "component",
+        "title"
+      ]
+    },
+    "Markdown": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "Markdown"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "MarkdownGroup": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "const": "MarkdownGroup"
+        },
+        "tag": {
+          "enum": [
+            "blockquote",
+            "ul",
+            "ol",
+            "li"
+          ]
+        },
+        "start": {
+          "type": "integer"
+        },
+        "children": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "tag",
+        "children"
+      ]
+    }
+  },
+  "functions": {},
+  "$defs": {
+    "UIItem": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Meta"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "UIItem",
+      "type": "object"
+    },
+    "UIFact": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 2000,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "title": "UIFact",
+      "type": "object"
+    },
+    "UISource": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 200,
+          "title": "Label",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ],
+      "title": "UISource",
+      "type": "object"
+    },
+    "UIMapMarker": {
+      "additionalProperties": false,
+      "properties": {
+        "latitude": {
+          "maximum": 85,
+          "minimum": -85,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "color": {
+          "default": "#2563eb",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude"
+      ],
+      "title": "UIMapMarker",
+      "type": "object"
+    },
+    "UIMapPath": {
+      "additionalProperties": false,
+      "properties": {
+        "points": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 200,
+          "minItems": 2,
+          "title": "Points",
+          "type": "array"
+        },
+        "color": {
+          "default": "#2563eb",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "weight": {
+          "default": 4,
+          "maximum": 12,
+          "minimum": 1,
+          "title": "Weight",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "points"
+      ],
+      "title": "UIMapPath",
+      "type": "object"
+    },
+    "UIMapAnalysis": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "distance",
+            "area"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "path_index": {
+          "default": 0,
+          "maximum": 19,
+          "minimum": 0,
+          "title": "Path Index",
+          "type": "integer"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "UIMapAnalysis",
+      "type": "object"
+    },
+    "UIThreeObject": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "cube",
+            "sphere",
+            "cylinder",
+            "torus",
+            "plane"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "position": {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "rotation": {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rotation",
+          "type": "array"
+        },
+        "scale": {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Scale",
+          "type": "array"
+        },
+        "color": {
+          "default": "#6366f1",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "size": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "title": "Size",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "UIThreeObject",
+      "type": "object"
+    },
+    "UIFlowNode": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 80,
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 200,
+          "title": "Label",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "title": "Y",
+          "type": "number"
+        },
+        "color": {
+          "default": "#6366f1",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "UIFlowNode",
+      "type": "object"
+    },
+    "UIFlowEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 80,
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 80,
+          "title": "Target",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "color": {
+          "default": "#94a3b8",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "animated": {
+          "default": false,
+          "title": "Animated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "title": "UIFlowEdge",
+      "type": "object"
+    },
+    "ChartBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "bar",
+            "line",
+            "pie"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "labels": {
+          "items": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Labels",
+          "type": "array"
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/ChartSeries"
+          },
+          "maxItems": 8,
+          "title": "Series",
+          "type": "array"
+        },
+        "data": {
+          "items": {
+            "$ref": "#/$defs/PieItem"
+          },
+          "maxItems": 12,
+          "title": "Data",
+          "type": "array"
+        },
+        "show_legend": {
+          "default": true,
+          "title": "Show Legend",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "ChartBlock",
+      "type": "object"
+    },
+    "ChartSeries": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "title": "Name",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ],
+      "title": "ChartSeries",
+      "type": "object"
+    },
+    "PieItem": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "PieItem",
+      "type": "object"
+    },
+    "StatsBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "columns": {
+          "default": 3,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "variant": {
+          "default": "plain",
+          "enum": [
+            "plain",
+            "cards"
+          ],
+          "title": "Variant",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StatItem"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "StatsBlock",
+      "type": "object"
+    },
+    "StatItem": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 200,
+          "title": "Value",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "status": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "title": "StatItem",
+      "type": "object"
+    },
+    "TimelineBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TimelineItem"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "TimelineBlock",
+      "type": "object"
+    },
+    "TimelineItem": {
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "maxLength": 80,
+          "title": "Time",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content"
+        },
+        "status": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "title"
+      ],
+      "title": "TimelineItem",
+      "type": "object"
+    },
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/Text"
+        },
+        {
+          "$ref": "#/components/Heading"
+        },
+        {
+          "$ref": "#/components/Code"
+        },
+        {
+          "$ref": "#/components/Mermaid"
+        },
+        {
+          "$ref": "#/components/Prose"
+        },
+        {
+          "$ref": "#/components/Badge"
+        },
+        {
+          "$ref": "#/components/Link"
+        },
+        {
+          "$ref": "#/components/Alert"
+        },
+        {
+          "$ref": "#/components/Callout"
+        },
+        {
+          "$ref": "#/components/Row"
+        },
+        {
+          "$ref": "#/components/Column"
+        },
+        {
+          "$ref": "#/components/Grid"
+        },
+        {
+          "$ref": "#/components/Card"
+        },
+        {
+          "$ref": "#/components/Section"
+        },
+        {
+          "$ref": "#/components/Steps"
+        },
+        {
+          "$ref": "#/components/List"
+        },
+        {
+          "$ref": "#/components/Facts"
+        },
+        {
+          "$ref": "#/components/Separator"
+        },
+        {
+          "$ref": "#/components/Quote"
+        },
+        {
+          "$ref": "#/components/Sources"
+        },
+        {
+          "$ref": "#/components/Progress"
+        },
+        {
+          "$ref": "#/components/Table"
+        },
+        {
+          "$ref": "#/components/Image"
+        },
+        {
+          "$ref": "#/components/Iframe"
+        },
+        {
+          "$ref": "#/components/Map"
+        },
+        {
+          "$ref": "#/components/Three"
+        },
+        {
+          "$ref": "#/components/Flow"
+        },
+        {
+          "$ref": "#/components/Chart"
+        },
+        {
+          "$ref": "#/components/Stats"
+        },
+        {
+          "$ref": "#/components/Timeline"
+        },
+        {
+          "$ref": "#/components/Message"
+        },
+        {
+          "$ref": "#/components/Document"
+        },
+        {
+          "$ref": "#/components/DataPanel"
+        },
+        {
+          "$ref": "#/components/Item"
+        },
+        {
+          "$ref": "#/components/Markdown"
+        },
+        {
+          "$ref": "#/components/MarkdownGroup"
+        }
+      ]
+    },
+    "anyFunction": {
+      "not": {}
+    }
+  }
+}

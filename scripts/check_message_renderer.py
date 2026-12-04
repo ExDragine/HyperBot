@@ -160,7 +160,7 @@ def case_checks(name, observed, width, image):
                 "prose": observed["bold"] and observed["math"] and observed["images"] == 0,
                 "escaped_text": "window.injection = true" in observed["text"],
                 "responsive_grid": len(observed["gridColumns"].split()) == (2 if width == 1000 else 1),
-                "multiple_react_roots": observed["secondReady"] and observed["secondMath"],
+                "multiple_a2ui_documents": observed["secondReady"] and observed["secondMath"],
                 "ordinary_markdown_styles": observed["markdownListStyle"] == "disc",
                 "highlighted_code": observed["highlightedCode"],
                 "shadcn_primitives": observed["cardSlots"] > 0 and observed["componentSlots"] >= 6,
@@ -383,7 +383,8 @@ async def verify(
                             return map.dataset.mapRendered === 'true' && images.length === 1
                                 && images.every(image => image.complete && image.naturalWidth > 100);
                         });
-                        const modules = [...doc.children].map(node => node.getBoundingClientRect());
+                        const following = doc.parentElement.nextElementSibling?.querySelector('.md-markdown-fragment > *, .md-ui-document');
+                        const modules = [...doc.children].map(node => (getComputedStyle(node).display === "contents" ? node.firstElementChild : node).getBoundingClientRect());
                         const table = doc.querySelector('.md-ui-table');
                         const chart = doc.querySelector('.md-chart-canvas svg');
                         const prose = doc.querySelector('.md-ui-prose');
@@ -402,7 +403,7 @@ async def verify(
                             stepCount: content.querySelectorAll('.md-ui-steps > li').length,
                             stepCode: content.querySelectorAll('.md-ui-steps pre code').length,
                             stepBold: content.querySelectorAll('.md-ui-steps strong').length,
-                            highlightedCode: !!content.querySelector(':scope > pre > code.language-python .token'),
+                            highlightedCode: !!content.querySelector('.md-markdown-fragment > pre > code.language-python .token'),
                             codeBlocksFit: [...content.querySelectorAll('pre')].every(p => p.scrollWidth <= p.clientWidth),
                             allMediaImages: [...content.querySelectorAll('.md-ui-picture')].map(i => i.complete && i.naturalWidth > 100),
                             allMapLayers: mapLayers(content),
@@ -413,9 +414,9 @@ async def verify(
                             cardSlots: doc.querySelectorAll('[data-slot="card"]').length,
                             componentSlots: doc.querySelectorAll('[data-slot]').length,
                             alertAligned: !alertTitle || !!alertIcon && Math.abs(alertTitle.getBoundingClientRect().top - alertIcon.getBoundingClientRect().top) < 10,
-                            secondReady: second?.dataset.richRendered === 'true' && second?.dataset.messageEngine === 'react',
+                            secondReady: second?.dataset.messageEngine === 'a2ui',
                             secondMath: !!second?.querySelector('.katex'),
-                            markdownListStyle: document.querySelector('#markdown-content > ul') ? getComputedStyle(document.querySelector('#markdown-content > ul')).listStyleType : null,
+                            markdownListStyle: document.querySelector('#message-surface a2ui-react-markdowngroup > ul') ? getComputedStyle(document.querySelector('#message-surface a2ui-react-markdowngroup > ul')).listStyleType : null,
                             text: document.body.textContent,
                             width: document.querySelector('#markdown-content').clientWidth,
                             scrollWidth: document.querySelector('#markdown-content').scrollWidth,
@@ -449,9 +450,9 @@ async def verify(
                             frame: !!doc.querySelector('iframe[sandbox=""]'),
                             frameRatio: doc.querySelector('iframe')?.getBoundingClientRect().height / doc.querySelector('iframe')?.getBoundingClientRect().width,
                             colored: [...doc.querySelectorAll('.md-ui-card')].map(c => getComputedStyle(c).backgroundColor),
-                            badgeWidths: [...doc.querySelectorAll('.md-ui-row > .md-ui-badge')].map(b => b.getBoundingClientRect().width),
+                            badgeWidths: [...doc.querySelectorAll('.md-ui-row > a2ui-react-badge > .md-ui-badge')].map(b => b.getBoundingClientRect().width),
                             fallback: !!doc.querySelector('.md-media-fallback'),
-                            trailingGap: doc.nextElementSibling ? doc.nextElementSibling.getBoundingClientRect().top - doc.getBoundingClientRect().bottom : null
+                            trailingGap: following ? following.getBoundingClientRect().top - doc.getBoundingClientRect().bottom : null
                         };
                     }""")
                     )
@@ -460,19 +461,19 @@ async def verify(
                     if name == "compat":
                         observed["technical_layout"] = await page.evaluate(r"""() => {
                             const all = selector => [...document.querySelectorAll(selector)];
-                            const [sum, short, atomic] = all('#markdown-content > p .katex-display');
+                            const [sum, short, atomic] = all('.md-markdown-fragment > p .katex-display');
                             const chunks = [...sum.querySelector('.katex-html').children];
                             const cells = all('.md-table-records tbody td');
                             const diagram = document.querySelector('.md-flow[data-flow-rendered=true]');
                             const branches = document.querySelector('.md-flow-branches');
-                            const matrix = all('#markdown-content > table td mtable mtr').map(row =>
+                            const matrix = all('.md-markdown-fragment > table td mtable mtr').map(row =>
                                 [...row.querySelectorAll('mtd')].map(cell => cell.textContent));
                             const errorTerm = all('.md-ui-prose .katex').find(el => el.querySelector('annotation').textContent.includes('Li}'));
                             const fontSize = selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
                             const minBodySize = document.documentElement.clientWidth <= 600 ? 24 : 26;
                             return {
                                 readable_type: fontSize('.markdown-body') >= minBodySize
-                                    && fontSize('#markdown-content > pre > code.language-python') >= minBodySize
+                                    && fontSize('.md-markdown-fragment > pre > code.language-python') >= minBodySize
                                     && fontSize('.md-ui-prose .katex') >= minBodySize * 1.09,
                                 matrix_rows: JSON.stringify(matrix) === '[["1","2"],["3","4"]]',
                                 tex_spacing: !!errorTerm && !errorTerm.querySelector('.katex-html').textContent.includes('!')
@@ -520,7 +521,7 @@ async def verify(
                     "page_identity": observed["title"] == "Markdown Rendered",
                     "meaningful_content": case["title"] in observed["text"],
                     "ready": observed["state"]["state"] == "ready",
-                    "react_components": observed["messageEngine"] == "react"
+                    "react_components": observed["messageEngine"] == "a2ui"
                     and observed["cardSlots"] == observed["cards"],
                     "no_render_errors": not observed["state"]["errors"] and not page_errors,
                     "no_remote_requests": not remote_requests,

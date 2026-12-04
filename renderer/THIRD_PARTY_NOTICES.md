@@ -6,6 +6,7 @@ resolved dependency graph.
 
 | Package | Version | License | Project |
 | --- | --- | --- | --- |
+| A2UI React / Web Core | 0.17.0 | Apache-2.0 | <https://github.com/a2ui-project/a2ui> |
 | Apache ECharts | 6.1.0 | Apache-2.0 | <https://echarts.apache.org/> |
 | Mermaid | 11.16.0 | MIT | <https://mermaid.js.org/> |
 | KaTeX | 0.16.33 | MIT | <https://katex.org/> |

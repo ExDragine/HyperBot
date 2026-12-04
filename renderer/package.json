@@ -12,6 +12,8 @@
     "node": ">=24 <25"
   },
   "dependencies": {
+    "@a2ui/react": "0.17.0",
+    "@a2ui/web_core": "0.17.0",
     "@radix-ui/react-progress": "1.1.17",
     "@radix-ui/react-separator": "1.1.16",
     "@radix-ui/react-slot": "1.4.0",
