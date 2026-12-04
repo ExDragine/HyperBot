@@ -41,3 +41,18 @@ def unimessage_text_sends(monkeypatch: pytest.MonkeyPatch):
         return sent
 
     return install
+
+
+@pytest.fixture
+def command_card_texts(monkeypatch):
+    """Capture the actual A2UI pages emitted by a matcher, before Chromium opens."""
+    from utils import command_cards
+
+    sent = []
+
+    async def capture(surface):
+        assert any(node["component"] == "Card" for node in surface.message()["createSurface"]["components"])
+        sent.append(surface.text())
+
+    monkeypatch.setattr(command_cards, "send_card_page", capture)
+    return sent

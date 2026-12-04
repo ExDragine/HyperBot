@@ -12,6 +12,7 @@ from utils.delivery import DeliveryResult
 from utils.http_client import get_http_client
 from utils.markdown_components import has_markdown_components
 from utils.markdown_render import markdown_to_image, markdown_to_text
+from utils.message_authoring import authored_body
 from utils.milky_errors import milky_action_failure, milky_error_details
 
 httpx_client = get_http_client("message")
@@ -68,7 +69,7 @@ def extract_message_text(content: Any) -> str:
 
 
 def _message_has_hard_to_text_content(content: str) -> bool:
-    return has_markdown_components(content) or any(
+    return authored_body(content) is not None or has_markdown_components(content) or any(
         pattern.search(content)
         for pattern in (
             _BLOCK_MATH_RE,
@@ -363,6 +364,20 @@ async def send_plain_message(content: str) -> DeliveryResult:
     return result if result is not None else DeliveryResult(attempted=1, errors=("text_delivery_failed",))
 
 
+async def _image_render_failed(content: str, with_reply) -> DeliveryResult:
+    if authored_body(content) is not None:
+        if (delivery := await _send_final_text(content, with_reply)) is not None:
+            return delivery
+    logger.error("图片生成失败 (内容长度: {})", len(content))
+    errors = ("render_failed",)
+    try:
+        await with_reply(UniMessage.text("❌ 消息生成失败，请稍后重试。")).send()
+    except Exception as exc:
+        logger.error("错误消息发送失败: {}{}", type(exc).__name__, milky_error_details(exc, sensitive=content))
+        errors += (type(exc).__name__,)
+    return DeliveryResult(attempted=1, errors=errors)
+
+
 async def send_messages(group_id: int | None, message_id, response: dict[str, list]) -> DeliveryResult:
     """Deliver final text or its rendered image and report only actual content delivery."""
     raw_messages = response.get("messages", [])
@@ -383,14 +398,7 @@ async def send_messages(group_id: int | None, message_id, response: dict[str, li
 
     result = await _markdown_to_image_with_retry(content)
     if not result:
-        logger.error("图片生成失败 (内容长度: {})", len(content))
-        errors = ("render_failed",)
-        try:
-            await with_reply(UniMessage.text("❌ 消息生成失败，请稍后重试。")).send()
-        except Exception as exc:
-            logger.error("错误消息发送失败: {}{}", type(exc).__name__, milky_error_details(exc, sensitive=content))
-            errors += (type(exc).__name__,)
-        return DeliveryResult(attempted=1, errors=errors)
+        return await _image_render_failed(content, with_reply)
     try:
         receipt = await with_reply(UniMessage.image(raw=result)).send()
     except Exception as exc:

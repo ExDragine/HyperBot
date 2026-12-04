@@ -7,7 +7,11 @@ description: Compose longer QQ replies, comparisons, guides and data or media wi
 
 简单聊天和需要原样复制的内容直接写正文。需要解释、比较、组织数据或展示媒体时，再使用 Markdown 和下方组件。普通文本默认达到 500 字符时由系统转图，回复篇幅由任务需要决定。
 
-## 基本组件语法
+## 卡片和对比
+
+当整条回复适合用卡片或并排比较来表达时，优先使用 A2UI Express。读取 [QQ 组件签名和示例](../qq-a2ui/SKILL.md)，用独立行 `<a2ui>` 和 `</a2ui>` 包住整条回复。只展示本次工具查到的自动任务时，直接回复 `[[我的自动任务]]`，任务名、状态和目标由系统填入。需要分析任务时照常用正文回答。
+
+## Markdown 混排的组件语法
 
 组件打开行为 `::名称{属性}`，结束行为独立的 `::`，正文直接写 Markdown。文字属性加引号，数字直接写；无属性时省略花括号。
 
@@ -17,7 +21,7 @@ description: Compose longer QQ replies, comparisons, guides and data or media wi
 ::
 ```
 
-`card` 默认柔和底色，可选 color：neutral/blue/emerald/violet/amber/rose/cyan；variant：muted/outline/ghost。`section` 是无边框分区，可填 title；`grid{columns=2}` 放两列短内容，窄图自动纵向排列。组件可嵌套，每个打开行都要有对应关闭行。基本卡片和分区按上述写法直接输出，无需先读取额外文件。
+`card` 默认柔和底色，可选 color：neutral/blue/emerald/violet/amber/rose/cyan；variant：muted/outline/ghost。`section` 是无边框分区，可填 title；`grid{columns=2}` 放两列短内容，窄图自动纵向排列。组件可嵌套，每个打开行都要有对应关闭行。与 Markdown 正文、表格、公式或媒体混排时使用上述写法。
 
 ## 按内容关系选形式
 

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from bs4 import BeautifulSoup
 from PIL import Image, UnidentifiedImageError
 from playwright.async_api import TimeoutError as BrowserTimeoutError
 
@@ -311,14 +310,12 @@ async def test_prepare_media_limits_loading_and_preserves_failure_fallback(monke
         node["media_error"] = "failed"
 
     monkeypatch.setattr(media, "load_media", load)
-    config = {"children": [{"type": "image", "url": f"https://example.com/{i}", "alt": "demo"} for i in range(8)]}
-    soup = BeautifulSoup('<div data-rich-kind="ui"></div>', "html.parser")
-    soup.div["data-rich-config"] = json.dumps(config)
-    result = await media.prepare_media(str(soup), None, width=1000, cache_dir=tmp_path)
-    result_config = json.loads(BeautifulSoup(result, "html.parser").div["data-rich-config"])
+    nodes = [{"id": str(i), "component": "Image", "url": f"https://example.com/{i}", "alt": "demo"} for i in range(8)]
+    assets = await media.prepare_media(nodes, None, width=1000, cache_dir=tmp_path)
     assert len(calls) == 6
-    assert result_config["children"][0]["media_error"] == "failed"
-    assert "6" in result_config["children"][7]["media_error"]
+    assert assets["0"] == {"media_error": "failed"}
+    assert "6" in assets["7"]["media_error"]
+    assert all("media_error" not in node for node in nodes)
 
 
 @pytest.mark.parametrize(

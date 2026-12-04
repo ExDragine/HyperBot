@@ -72,42 +72,42 @@ async def test_on_startup_creates_files(monkeypatch, tmp_path):
             True,
             True,
             [
-                "├ 对话模型：advanced-test",
-                "├ 辅助模型：basic-test",
-                "├ 绘图模型：paint-test",
-                "└ 视频模型：video-test",
+                "对话模型\nadvanced-test",
+                "辅助模型\nbasic-test",
+                "绘图模型\npaint-test",
+                "视频模型\nvideo-test",
             ],
         ),
         (
             False,
             True,
             [
-                "├ 对话模型：advanced-test",
-                "├ 辅助模型：basic-test",
-                "└ 视频模型：video-test",
+                "对话模型\nadvanced-test",
+                "辅助模型\nbasic-test",
+                "视频模型\nvideo-test",
             ],
         ),
         (
             True,
             False,
             [
-                "├ 对话模型：advanced-test",
-                "├ 辅助模型：basic-test",
-                "└ 绘图模型：paint-test",
+                "对话模型\nadvanced-test",
+                "辅助模型\nbasic-test",
+                "绘图模型\npaint-test",
             ],
         ),
         (
             False,
             False,
             [
-                "├ 对话模型：advanced-test",
-                "└ 辅助模型：basic-test",
+                "对话模型\nadvanced-test",
+                "辅助模型\nbasic-test",
             ],
         ),
     ],
 )
-async def test_handle_model_default(monkeypatch, unimessage_text_sends, paint_enabled, video_enabled, expected_lines):
-    sent = unimessage_text_sends(toolbox)
+async def test_handle_model_default(monkeypatch, command_card_texts, paint_enabled, video_enabled, expected_lines):
+    sent = command_card_texts
     monkeypatch.setattr(toolbox.EnvConfig, "ADVAN_MODEL", "advanced-test")
     monkeypatch.setattr(toolbox.EnvConfig, "ADVAN_MODEL_PROVIDER", "advanced-provider")
     monkeypatch.setattr(toolbox.EnvConfig, "BASIC_MODEL", "basic-test")
@@ -153,7 +153,7 @@ async def test_handle_model_default(monkeypatch, unimessage_text_sends, paint_en
         ctx.receive_event(bot, event)
         ctx.should_finished()
 
-    assert sent == ["🤖 当前模型配置\n" + "\n".join(expected_lines)]
+    assert sent == ["当前模型配置\n" + "\n".join(expected_lines)]
 
 
 def test_model_command_is_public():
@@ -164,9 +164,9 @@ def test_model_command_is_public():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["/model", "/模型", "/模型设置"])
 @pytest.mark.parametrize("message_scene", ["group", "friend"])
-async def test_model_command_accepts_non_superuser(monkeypatch, unimessage_text_sends, command, message_scene):
-    sent = unimessage_text_sends(toolbox)
-    monkeypatch.setattr(toolbox, "_current_model_summary", lambda: "model summary")
+async def test_model_command_accepts_non_superuser(monkeypatch, command_card_texts, command, message_scene):
+    sent = command_card_texts
+    monkeypatch.setattr(toolbox, "_current_model_rows", lambda: [toolbox.CardRow("model summary")])
     if message_scene == "group":
         event = _group_message_event(command, sender_id=456)
     else:
@@ -197,7 +197,7 @@ async def test_model_command_accepts_non_superuser(monkeypatch, unimessage_text_
         ctx.receive_event(bot, event)
         ctx.should_finished()
 
-    assert sent == ["model summary"]
+    assert sent == ["当前模型配置\nmodel summary"]
 
 
 def test_set_menu_filters_group_admin_commands_by_context():
@@ -226,24 +226,24 @@ def test_set_menu_filters_group_admin_commands_by_context():
         )
     )
 
-    private_menu = toolbox._render_set_menu(private_event)
-    member_menu = toolbox._render_set_menu(member_event)
-    admin_menu = toolbox._render_set_menu(admin_event)
-    temp_menu = toolbox._render_set_menu(temp_event)
+    private_menu = [row.title for row in toolbox._set_menu_rows(private_event)]
+    member_menu = [row.title for row in toolbox._set_menu_rows(member_event)]
+    admin_menu = [row.title for row in toolbox._set_menu_rows(admin_event)]
+    temp_menu = [row.title for row in toolbox._set_menu_rows(temp_event)]
 
     assert "/set model" in private_menu
     assert "/set wake" not in private_menu
     assert "/set wake" in member_menu
-    assert "/set wake add" not in member_menu
-    assert "/set wake add" in admin_menu
-    assert "/set wake remove" in admin_menu
+    assert "/set wake add <词>" not in member_menu
+    assert "/set wake add <词>" in admin_menu
+    assert "/set wake remove <词>" in admin_menu
     assert "/set wake clear" in admin_menu
     assert "/set wake" not in temp_menu
 
 
 @pytest.mark.asyncio
-async def test_set_root_routes_to_context_menu(unimessage_text_sends):
-    sent = unimessage_text_sends(toolbox)
+async def test_set_root_routes_to_context_menu(command_card_texts):
+    sent = command_card_texts
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
@@ -268,14 +268,13 @@ async def test_set_root_routes_to_context_menu(unimessage_text_sends):
         ("/set --help", 466),
     ],
 )
-async def test_set_invalid_subcommand_routes_to_context_menu(monkeypatch, unimessage_text_sends, command, sender_id):
-    sent = unimessage_text_sends(toolbox)
+async def test_set_invalid_subcommand_routes_to_context_menu(monkeypatch, command_card_texts, command, sender_id):
+    sent = command_card_texts
 
     def fail_route(*_args, **_kwargs):
         raise AssertionError("invalid commands must not execute a settings action")
 
     monkeypatch.setattr(toolbox, "_send_current_model_summary", fail_route)
-    monkeypatch.setattr(toolbox, "_set_wake_show", fail_route)
     monkeypatch.setattr(toolbox, "_set_wake_clear", fail_route)
 
     async with App().test_matcher() as ctx:
@@ -288,14 +287,14 @@ async def test_set_invalid_subcommand_routes_to_context_menu(monkeypatch, unimes
         ctx.should_finished()
 
     assert len(sent) == 1
-    assert sent[0].startswith("⚙️ 设置菜单\n")
+    assert sent[0].startswith("设置菜单\n")
     assert "/set wake clear" in sent[0]
 
 
 @pytest.mark.asyncio
-async def test_set_model_routes_to_shared_model_summary(monkeypatch, unimessage_text_sends):
-    sent = unimessage_text_sends(toolbox)
-    monkeypatch.setattr(toolbox, "_current_model_summary", lambda: "model summary")
+async def test_set_model_routes_to_shared_model_summary(monkeypatch, command_card_texts):
+    sent = command_card_texts
+    monkeypatch.setattr(toolbox, "_current_model_rows", lambda: [toolbox.CardRow("model summary")])
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
@@ -303,19 +302,19 @@ async def test_set_model_routes_to_shared_model_summary(monkeypatch, unimessage_
         ctx.receive_event(bot, _group_message_event("/set model", sender_id=457))
         ctx.should_finished()
 
-    assert sent == ["model summary"]
+    assert sent == ["当前模型配置\nmodel summary"]
 
 
 @pytest.mark.asyncio
-async def test_set_wake_routes_to_group_lookup(monkeypatch, unimessage_text_sends):
-    sent = unimessage_text_sends(toolbox)
+async def test_set_wake_routes_to_group_lookup(monkeypatch, command_card_texts):
+    sent = command_card_texts
     requested_group_ids = []
 
-    def fake_set_wake_show(group_id):
+    def words(group_id, key):
         requested_group_ids.append(group_id)
-        return "wake summary"
+        return ["小鲸鱼", "HyperBot"]
 
-    monkeypatch.setattr(toolbox, "_set_wake_show", fake_set_wake_show)
+    monkeypatch.setattr(toolbox, "_group_settings", lambda: types.SimpleNamespace(get=words))
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
@@ -324,7 +323,7 @@ async def test_set_wake_routes_to_group_lookup(monkeypatch, unimessage_text_send
         ctx.should_finished()
 
     assert requested_group_ids == [123]
-    assert sent == ["wake summary"]
+    assert sent == ["当前群唤醒词\n小鲸鱼\nHyperBot"]
 
 
 @pytest.mark.asyncio

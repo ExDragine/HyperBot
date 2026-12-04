@@ -22,6 +22,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils import browser_runtime, markdown_media, markdown_render  # noqa: E402
+from utils.command_cards import CardRow, card_page  # noqa: E402
+from utils.task_list_reply import task_list_source  # noqa: E402
 
 ui = {
     "title": "HyperBot · 方案比较与任务说明",
@@ -142,11 +144,49 @@ def load_cases():
             "[危险链接](javascript:alert(1)) ![不加载图片](https://example.com/image.png)",
         }
     )
+    skill = (PROJECT_ROOT / "skills/qq-a2ui/SKILL.md").read_text(encoding="utf-8")
+    example = skill.split("\n<a2ui>\n", 1)[1].split("\n</a2ui>", 1)[0]
+    cases["express"] = {"title": "方案比较", "markdown": f"<a2ui>\n{example}\n</a2ui>"}
+    rows = [
+        {"name": "日报「甲」", "status": "启用", "detail": "job-1 → group:100"},
+        {"name": "提醒 <乙>", "status": "暂停", "detail": "job-2 → user:200"},
+    ]
+    cases["bound-tasks"] = {"title": "自动任务（2 项）", "markdown": task_list_source(rows, "")}
+    for name, title, records in (
+        ("command-model", "当前模型配置", [CardRow("对话模型", "gpt-model"), CardRow("辅助模型", "本地模型")]),
+        ("command-task", "任务详情", [
+            CardRow("日报 <甲>", "ID：job_17\n目标：group:42", "暂停"),
+            CardRow("Prompt", "保留 **原文** 和换行：\n<按钮>"),
+        ]),
+    ):
+        page = card_page(title, records)
+        cases[name] = {
+            "title": title, "surface": page,
+            "rows": [[v for v in (row.title, row.meta, row.description) if v] for row in records],
+        }
     return cases
+
+
+def command_card_checks(case, observed):
+    if "surface" in case:
+        expected_text = "\n".join([case["title"], *(field for row in case["rows"] for field in row)])
+        return {
+            "command_card": observed["cards"] == 1 and observed["taskRows"] == case["rows"],
+            "command_plain_text": case["surface"].text() == expected_text,
+        }
+    return {}
 
 
 def case_checks(name, observed, width, image):
     checks = {}
+    if name == "express":
+        checks["express_cards"] = observed["cards"] == 2 and observed["textNodes"] == ["适合离线使用", "适合多人协作"]
+        checks["responsive_grid"] = len(observed["gridColumns"].split()) == (2 if width == 1000 else 1)
+    if name == "bound-tasks":
+        checks["task_title_fits"] = observed["singleLineTitle"]
+        checks["scoped_rows"] = observed["taskRows"] == [
+            ["日报「甲」", "启用", "job-1 → group:100"], ["提醒 <乙>", "暂停", "job-2 → user:200"]
+        ]
     if name == "compat":
         checks.update(observed["technical_layout"])
         checks.update(
@@ -160,7 +200,7 @@ def case_checks(name, observed, width, image):
                 "prose": observed["bold"] and observed["math"] and observed["images"] == 0,
                 "escaped_text": "window.injection = true" in observed["text"],
                 "responsive_grid": len(observed["gridColumns"].split()) == (2 if width == 1000 else 1),
-                "multiple_react_roots": observed["secondReady"] and observed["secondMath"],
+                "multiple_a2ui_documents": observed["secondReady"] and observed["secondMath"],
                 "ordinary_markdown_styles": observed["markdownListStyle"] == "disc",
                 "highlighted_code": observed["highlightedCode"],
                 "shadcn_primitives": observed["cardSlots"] > 0 and observed["componentSlots"] >= 6,
@@ -324,6 +364,12 @@ def composed_source(name, case):
     return source
 
 
+async def render_case(name, case, width):
+    if "surface" in case:
+        return await markdown_render.surface_to_image(case["surface"], width=width)
+    return await markdown_render.markdown_to_image(composed_source(name, case), width=width)
+
+
 async def verify(
     output_dir: Path, *, live_media: bool = False, fake_ip_dns: bool = False, iframe_url: str = "https://example.com/"
 ) -> None:
@@ -370,7 +416,6 @@ async def verify(
                 observed = {}
                 page_errors = []
                 remote_requests = []
-                source = composed_source(name, case)
 
                 async def after_load(page, observed=observed, name=name):
                     await original_wait(page)
@@ -383,7 +428,9 @@ async def verify(
                             return map.dataset.mapRendered === 'true' && images.length === 1
                                 && images.every(image => image.complete && image.naturalWidth > 100);
                         });
-                        const modules = [...doc.children].map(node => node.getBoundingClientRect());
+                        const following = doc.parentElement.nextElementSibling?.querySelector('.md-markdown-fragment > *, .md-ui-document');
+                        const modules = [...doc.children].map(node => (getComputedStyle(node).display === "contents" ? node.firstElementChild : node).getBoundingClientRect());
+                        const heading = doc.querySelector('.md-ui-title');
                         const table = doc.querySelector('.md-ui-table');
                         const chart = doc.querySelector('.md-chart-canvas svg');
                         const prose = doc.querySelector('.md-ui-prose');
@@ -395,6 +442,11 @@ async def verify(
                         const alertIcon = alertTitle?.closest('.md-ui-alert')?.querySelector('svg');
                         return {
                             title: document.title,
+                            textNodes: [...doc.querySelectorAll('.md-ui-text')].map(n => n.innerText),
+                            singleLineTitle: heading && heading.clientHeight <= parseFloat(getComputedStyle(heading).lineHeight) + 1,
+                            taskRows: [...doc.querySelectorAll('.md-ui-item-content')].map(row =>
+                                [...row.querySelectorAll('.md-ui-item-title, .md-ui-item-meta, .md-ui-description')].map(n => n.innerText)),
+
                             allSections: content.querySelectorAll('.md-ui-section').length,
                             allCards: content.querySelectorAll('.md-ui-card').length,
                             allColors: [...content.querySelectorAll('.md-ui-card')].map(c => getComputedStyle(c).backgroundColor),
@@ -402,7 +454,7 @@ async def verify(
                             stepCount: content.querySelectorAll('.md-ui-steps > li').length,
                             stepCode: content.querySelectorAll('.md-ui-steps pre code').length,
                             stepBold: content.querySelectorAll('.md-ui-steps strong').length,
-                            highlightedCode: !!content.querySelector(':scope > pre > code.language-python .token'),
+                            highlightedCode: !!content.querySelector('.md-markdown-fragment > pre > code.language-python .token'),
                             codeBlocksFit: [...content.querySelectorAll('pre')].every(p => p.scrollWidth <= p.clientWidth),
                             allMediaImages: [...content.querySelectorAll('.md-ui-picture')].map(i => i.complete && i.naturalWidth > 100),
                             allMapLayers: mapLayers(content),
@@ -413,9 +465,9 @@ async def verify(
                             cardSlots: doc.querySelectorAll('[data-slot="card"]').length,
                             componentSlots: doc.querySelectorAll('[data-slot]').length,
                             alertAligned: !alertTitle || !!alertIcon && Math.abs(alertTitle.getBoundingClientRect().top - alertIcon.getBoundingClientRect().top) < 10,
-                            secondReady: second?.dataset.richRendered === 'true' && second?.dataset.messageEngine === 'react',
+                            secondReady: second?.dataset.messageEngine === 'a2ui',
                             secondMath: !!second?.querySelector('.katex'),
-                            markdownListStyle: document.querySelector('#markdown-content > ul') ? getComputedStyle(document.querySelector('#markdown-content > ul')).listStyleType : null,
+                            markdownListStyle: document.querySelector('#message-surface a2ui-react-markdowngroup > ul') ? getComputedStyle(document.querySelector('#message-surface a2ui-react-markdowngroup > ul')).listStyleType : null,
                             text: document.body.textContent,
                             width: document.querySelector('#markdown-content').clientWidth,
                             scrollWidth: document.querySelector('#markdown-content').scrollWidth,
@@ -449,9 +501,9 @@ async def verify(
                             frame: !!doc.querySelector('iframe[sandbox=""]'),
                             frameRatio: doc.querySelector('iframe')?.getBoundingClientRect().height / doc.querySelector('iframe')?.getBoundingClientRect().width,
                             colored: [...doc.querySelectorAll('.md-ui-card')].map(c => getComputedStyle(c).backgroundColor),
-                            badgeWidths: [...doc.querySelectorAll('.md-ui-row > .md-ui-badge')].map(b => b.getBoundingClientRect().width),
+                            badgeWidths: [...doc.querySelectorAll('.md-ui-row > a2ui-react-badge > .md-ui-badge')].map(b => b.getBoundingClientRect().width),
                             fallback: !!doc.querySelector('.md-media-fallback'),
-                            trailingGap: doc.nextElementSibling ? doc.nextElementSibling.getBoundingClientRect().top - doc.getBoundingClientRect().bottom : null
+                            trailingGap: following ? following.getBoundingClientRect().top - doc.getBoundingClientRect().bottom : null
                         };
                     }""")
                     )
@@ -460,19 +512,19 @@ async def verify(
                     if name == "compat":
                         observed["technical_layout"] = await page.evaluate(r"""() => {
                             const all = selector => [...document.querySelectorAll(selector)];
-                            const [sum, short, atomic] = all('#markdown-content > p .katex-display');
+                            const [sum, short, atomic] = all('.md-markdown-fragment > p .katex-display');
                             const chunks = [...sum.querySelector('.katex-html').children];
                             const cells = all('.md-table-records tbody td');
                             const diagram = document.querySelector('.md-flow[data-flow-rendered=true]');
                             const branches = document.querySelector('.md-flow-branches');
-                            const matrix = all('#markdown-content > table td mtable mtr').map(row =>
+                            const matrix = all('.md-markdown-fragment > table td mtable mtr').map(row =>
                                 [...row.querySelectorAll('mtd')].map(cell => cell.textContent));
                             const errorTerm = all('.md-ui-prose .katex').find(el => el.querySelector('annotation').textContent.includes('Li}'));
                             const fontSize = selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
                             const minBodySize = document.documentElement.clientWidth <= 600 ? 24 : 26;
                             return {
                                 readable_type: fontSize('.markdown-body') >= minBodySize
-                                    && fontSize('#markdown-content > pre > code.language-python') >= minBodySize
+                                    && fontSize('.md-markdown-fragment > pre > code.language-python') >= minBodySize
                                     && fontSize('.md-ui-prose .katex') >= minBodySize * 1.09,
                                 matrix_rows: JSON.stringify(matrix) === '[["1","2"],["3","4"]]',
                                 tex_spacing: !!errorTerm && !errorTerm.querySelector('.katex-html').textContent.includes('!')
@@ -511,7 +563,7 @@ async def verify(
 
                 markdown_render._wait_for_renderer_ready = after_load
                 markdown_render._attach_page_logging = logging
-                png = await markdown_render.markdown_to_image(source, width=width)
+                png = await render_case(name, case, width)
                 if not png:
                     raise RuntimeError("Renderer returned no image")
                 image = Image.open(io.BytesIO(png))
@@ -520,17 +572,18 @@ async def verify(
                     "page_identity": observed["title"] == "Markdown Rendered",
                     "meaningful_content": case["title"] in observed["text"],
                     "ready": observed["state"]["state"] == "ready",
-                    "react_components": observed["messageEngine"] == "react"
+                    "react_components": observed["messageEngine"] == "a2ui"
                     and observed["cardSlots"] == observed["cards"],
                     "no_render_errors": not observed["state"]["errors"] and not page_errors,
                     "no_remote_requests": not remote_requests,
                     "no_horizontal_overflow": observed["scrollWidth"] <= observed["width"],
                     "complete_code_blocks": observed["codeBlocksFit"],
                     "alert_alignment": observed["alertAligned"],
-                    "image_size": image.width == width and image.height > 600,
+                    "image_size": image.width == width and image.height > (100 if "surface" in case or name in {"express", "bound-tasks"} else 600),
                     "spacing": all(gap >= 25 for gap in observed["gaps"]),
                     "no_injected_content": observed["scripts"] == 0 and observed["unsafeLinks"] == 0,
                 }
+                checks.update(command_card_checks(case, observed))
                 checks.update(case_checks(name, observed, width, image))
                 result = {
                     "case": name,

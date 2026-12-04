@@ -1,4 +1,3 @@
-import html
 import logging
 import re
 import secrets
@@ -6,12 +5,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from bs4 import BeautifulSoup
-
 from utils import browser_runtime
-from utils.markdown_components import markdown_components_plugin
-from utils.markdown_math import message_markdown
-from utils.markdown_rich import render_rich_markdown_blocks
+from utils.message_surface import MessageSurface, compile_message
 
 logger = logging.getLogger(__name__)
 
@@ -99,17 +94,7 @@ def _remove_temp_file(path: Path) -> None:
 
 
 async def markdown_to_text(markdown_text):
-    md_html = (
-        message_markdown()
-        .use(markdown_components_plugin, plain_text=True)
-        .render(markdown_text)
-    )
-    document = BeautifulSoup(md_html, "html.parser")
-    for link in document.find_all("a", href=True):
-        label = link.get_text()
-        url = str(link["href"])
-        link.replace_with(label if label == url else f"{label}（{url}）")
-    return document.get_text()
+    return compile_message(markdown_text).text()
 
 
 def _markdown_asset_paths() -> tuple[Path, Path]:
@@ -194,6 +179,8 @@ async def _wait_for_renderer_ready(page) -> None:
         render_errors = await page.evaluate("window.__FRONTIER_RENDER__?.errors ?? []")
     except Exception as e:
         raise RuntimeError("Markdown local renderer did not become ready") from e
+    if any(error.get("kind") == "a2ui" for error in render_errors):
+        raise RuntimeError("A2UI surface could not be rendered")
     if render_errors:
         logger.warning("Markdown 部分内容已降级渲染: %s", render_errors)
     else:
@@ -209,26 +196,21 @@ async def markdown_to_image(markdown_text, width=1000, css=None):
         width: 输出图片宽度
         css: 自定义 CSS 样式
     """
-    md = message_markdown().use(markdown_components_plugin)
-    html_content = md.render(markdown_text)
+    return await surface_to_image(compile_message(markdown_text), width=width, css=css)
 
-    def replace_mermaid(match):
-        code_content = html.unescape(match.group(1))
-        return f'<div class="mermaid">{html.escape(code_content)}</div>'
 
-    html_content = re.sub(
-        r"<pre><code class=\"language-mermaid\">(.*?)</code></pre>",
-        replace_mermaid,
-        html_content,
-        flags=re.DOTALL,
-    )
-    html_content = render_rich_markdown_blocks(html_content)
-    if any(f'"type":"{kind}"' in html.unescape(html_content) for kind in ("image", "iframe", "map")):
+async def surface_to_image(surface: MessageSurface, width: int = 1000, css: str | None = None):
+    """Render a compiled or programmatically built A2UI surface with the same QQ theme."""
+    media = [node for node in surface.components if node["component"] in {"Image", "Iframe", "Map"}]
+    if media:
         from utils.markdown_media import prepare_media
 
-        html_content = await prepare_media(
-            html_content, await _get_browser(), width=width, cache_dir=CACHE_DIR / "message-media" / "tiles"
+        surface.assets.update(
+            await prepare_media(
+                media, await _get_browser(), width=width, cache_dir=CACHE_DIR / "message-media" / "tiles"
+            )
         )
+    html_content = surface.page_payload()
 
     if css is None:
         style_block = f'<link rel="stylesheet" href="{(TEMPLATES_DIR / "markdown_render.css").as_uri()}">'

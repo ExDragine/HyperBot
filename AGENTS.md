@@ -76,7 +76,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 `chat_context.py`、`gateway.py`、`attachments.py` 分别负责归一化、引用、媒体预算、回复门控和附件暂存。
 Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常见展示字段，提取来源、标题、摘要和 HTTP(S) 链接并标记为未核实用户数据；当前消息、引用、转发和平台历史工具共用此解析，不自动下载封面或链接正文，失败保留未解析提示。
 `plugins/agent/adapters/` 提供 QQ 适配器；`adapters/__init__.py` 只加载纯 facade，不注册 matcher。
-`plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，专属菜单位于其 `templates/`。
+`plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，模型和设置列表、VE 参数菜单与 `/task` 查询共用 `utils/command_cards.py` 的 A2UI 卡片和纯文本回退，简短操作回执直接发文本。
 `plugins/news` 的日报模板位于插件自己的 `templates/`（`daily_news.html` / `daily_news.css`），研究与编辑提示词是 `editor.py` 中的常量。
 `plugins/news` 由 Clockwork 的 `daily_news` 任务驱动：任务不存在时注册，已存在时只把处理器迁移到
 `plugins.news.scheduler:daily_news`，保留原有时间、启停状态和目标群。
@@ -165,7 +165,7 @@ Prompt 加载链：
 - 自定义 `MemoryMiddleware` 从当前 workspace 的 `/memory/{workspace_key}/SOUL.md` 注入动态人设及其写入约束。日报归档不注入 SOUL。
 - QQ 主回复与兼容 QQ 入口每轮在输入状态中传 `pinned_skills=["rich-markdown"]`，由 Skills middleware 在首个模型调用前注入精简的排版决策正文，无需模型先调用 `read_file`。本轮后续工具循环不重复注入。显式非 QQ 平台按需加载该技能。
 - 框架注入的技能 HumanMessage 带 `lc_source=pinned_skill`，属于当轮操作说明。持久会话保存本人输入和确认送达的回复正文。
-- `/skills/rich-markdown/SKILL.md` 定义内容关系与基本 Markdown 组件语法；正文直接写 Markdown，按需插入 `::card`、分区、分栏、步骤或媒体，基本卡片无需先读取参考文件。详细字段、数据与媒体契约位于其 `references/`；旧 ui JSON 契约位于 `references/legacy-ui.md`。短聊天与需要复制的回复保持文字，500 字转图规则只控制发送方式。
+- `/skills/rich-markdown/SKILL.md` 定义内容关系与基本 Markdown 组件语法；正文直接写 Markdown，按需插入 `::card`、分区、分栏、步骤或媒体，整条卡片或比较回复优先按 `/skills/qq-a2ui/SKILL.md` 编写 A2UI Express。该技能由官方 SDK 从静态组件目录生成。详细字段、数据与媒体契约位于其 `references/`；旧 ui JSON 契约位于 `references/legacy-ui.md`。短聊天与需要复制的回复保持文字，500 字转图规则只控制发送方式。
 - `plugins/agent/prompts/reply_check.md` 用于群聊是否应主动回复的 Decision LLM 判断。
 - 每日新闻技能位于 `/skills/daily-news/SKILL.md`。主 Agent 可按聊天请求加载，定时和预览入口固定加载同一技能。`plugins/news/editor.py` 根据主模型返回的搜索摘要校验 `NewsPayload` 引证。模板位于 `plugins/news/templates/`。
 - ENS 工作流位于 `/skills/ens-weather/SKILL.md`。QQ 的 `vep` 请求会固定加载该技能，专业工具仍由原始消息前缀门控。
@@ -253,7 +253,7 @@ Agent 提取工件时延迟从 `utils.alconna` 加载 `UniMessage`，只接受�
 
 - 短文本优先走 QQ 文本。
 - 普通文字达到 `[agent].message_image_text_threshold`（默认 500 字符）、Markdown 表格、LaTeX、Mermaid，以及 `chart`/`stats`/`timeline`/`ui` 增强块与有效 Markdown 组件走 Markdown → 图片。短标题、列表和代码块本身不强制转图。
-- Markdown 组件由 `utils/markdown_components.py` 作为 MarkdownIt block rule 解析，字面量属性与正文转换为同一受控组件树；代码块中的语法示例不执行，无效组件保留正文。正文保持原生 Markdown，步骤支持格式化正文和代码；旧 `ui` JSON 继续兼容。组件树组合正文、无边框分区、彩色卡片、列表、属性、引文、来源、状态、数据和媒体组件。地图/图片/iframe 经 `utils/markdown_media.py` 预加载；外部页面在无会话的隔离 context 中截图，最终 iframe 仅装载离线快照。所有远程资源逐次校验公网地址并固定连接 IP，禁止写请求、内网、文件和 WebSocket；原始消息页面仍阻止远程请求。组合层位于 `renderer/src/message-ui.tsx`，使用 React + TypeScript、Tailwind CSS 与定制的 shadcn/ui 源码组件；主题位于 `renderer/src/theme.css`，Markdown 排版位于 `templates/markdown_render.css`。Python 校验模型通过 `scripts/generate_renderer_types.py` 生成 TypeScript 类型，CI 检查同步；Vite 输出本地 IIFE，生产不需要 Node.js。契约与容量限制位于 `utils/markdown_rich.py` 和 `/skills/rich-markdown/references/`。`prose`（含步骤正文）的 HTML 仅由服务端关闭 HTML/图片的 Markdown 解析器生成，不接受模型提供的 `rendered` 字段。不允许原始 HTML、任意样式或交互控件。保留 QQ 可点开和放大的完整长图。
+- Markdown 组件由 `utils/markdown_components.py` 作为 MarkdownIt block rule 解析，字面量属性与正文转换为同一受控组件树；代码块中的语法示例不执行，无效组件保留正文。正文保持原生 Markdown，步骤支持格式化正文和代码；旧 `ui` JSON 继续兼容。组件树组合正文、无边框分区、彩色卡片、列表、属性、引文、来源、状态、数据和媒体组件。地图/图片/iframe 经 `utils/markdown_media.py` 预加载；外部页面在无会话的隔离 context 中截图，最终 iframe 仅装载离线快照。所有远程资源逐次校验公网地址并固定连接 IP，禁止写请求、内网、文件和 WebSocket；原始消息页面仍阻止远程请求。整条回复由 `utils/message_surface.py` 编译为 A2UI 1.0 界面。查询自己的自动任务时，渲染器从本轮工具快照绑定模板行，纯文本和截图共用同一份数据。纯文本按组件顺序提取，截图由 `renderer/src/message-surface.tsx` 通过官方 MessageProcessor 和 A2uiSurface 渲染。组件视图位于 `renderer/src/message-ui.tsx`，使用 React + TypeScript、Tailwind CSS 与定制的 shadcn/ui 源码组件；主题位于 `renderer/src/theme.css`，Markdown 排版位于 `templates/markdown_render.css`。Python 校验模型通过 `scripts/generate_renderer_types.py` 生成 TypeScript 类型与 A2UI 目录，CI 检查同步；Vite 输出本地 IIFE，生产不需要 Node.js。契约与容量限制位于 `utils/markdown_rich.py` 和 `/skills/rich-markdown/references/`。`prose`（含步骤正文）的 HTML 仅由服务端关闭 HTML/图片的 Markdown 解析器生成，不接受模型提供的 `rendered` 字段。不允许原始 HTML、任意样式或交互控件。保留 QQ 可点开和放大的完整长图。
 - 文本发送失败时会尝试图片回退。
 - 多段媒体工件会拆分并串行发送，避免 QQ 消息顺序混乱。
 

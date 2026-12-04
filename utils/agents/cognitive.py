@@ -51,6 +51,7 @@ from utils.llm_factory import (
 )
 from utils.media import detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
+from utils.task_list_reply import result_messages
 
 from .capture import detect_browser_capture_intent
 from .execution import current_run_id, managed_agent_turn
@@ -779,7 +780,9 @@ class FrontierCognitive:
         )
 
         return {
-            "response": {"messages": response.get("messages", []) if include_messages else [final_response]},
+            "response": {"messages": result_messages(
+                response.get("messages", []), final_response, include_messages=include_messages, rich=profile == "qq"
+            )},
             "total_time": processing_time,
             "artifacts": artifacts,
             "uni_messages": artifacts,

@@ -6,8 +6,6 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
-import { createRoot, type Root } from "react-dom/client";
 import * as L from "leaflet";
 import * as THREE from "three";
 import area from "@turf/area";
@@ -57,7 +55,7 @@ import type { UIFlow } from "./message-schema";
 
 type HeaderFields = Pick<MessageDocument, "title" | "description" | "eyebrow">;
 
-function Header({
+export function Header({
   config,
   document = false,
 }: {
@@ -112,7 +110,7 @@ function Prose({ config }: { config: MessageProse }) {
   );
 }
 
-function ItemContent({ item }: { item: UIItem | MessageProse }) {
+export function ItemContent({ item }: { item: UIItem | MessageProse }) {
   if ("type" in item)
     return (
       <div className="md-ui-item-content">
@@ -130,18 +128,6 @@ function ItemContent({ item }: { item: UIItem | MessageProse }) {
       )}
     </div>
   );
-}
-
-function Children({
-  nodes,
-  renderers,
-}: {
-  nodes: MessageNode[];
-  renderers: Renderers;
-}) {
-  return nodes.map((config, index) => (
-    <MessageComponent key={index} config={config} renderers={renderers} />
-  ));
 }
 
 function Media({ config }: { config: MediaNode }) {
@@ -447,12 +433,12 @@ function DataBlock({
   return <div className="md-ui-data" ref={node} />;
 }
 
-function MessageComponent({
-  config,
-  renderers,
+export function MessageComponent({
+  config, renderers, children,
 }: {
   config: MessageNode;
   renderers: Renderers;
+  children?: ReactNode;
 }): ReactNode {
   switch (config.type) {
     case "row":
@@ -467,7 +453,7 @@ function MessageComponent({
               : undefined
           }
         >
-          <Children nodes={config.children} renderers={renderers} />
+          {children}
         </div>
       );
     case "card":
@@ -495,7 +481,7 @@ function MessageComponent({
             </CardHeader>
           )}
           <CardContent className="md-ui-content">
-            <Children nodes={config.children} renderers={renderers} />
+            {children}
           </CardContent>
           {config.footer && (
             <CardFooter className="md-ui-card-footer">
@@ -509,7 +495,7 @@ function MessageComponent({
         <section className="md-ui-section" data-table-layout={config.table_layout}>
           <Header config={config} />
           <div className="md-ui-content">
-            <Children nodes={config.children} renderers={renderers} />
+            {children}
           </div>
         </section>
       );
@@ -599,30 +585,12 @@ function MessageComponent({
       );
     case "mermaid":
       return <div className="mermaid">{config.text}</div>;
-    case "steps":
-    case "list": {
-      const Tag = config.type === "steps" ? "ol" : "ul";
+    case "list":
       return (
-        <Tag
-          className={
-            config.type === "steps"
-              ? "md-ui-steps"
-              : `md-ui-list md-list-${config.variant || "plain"}`
-          }
-        >
-          {config.items.map((item, index) => (
-            <li key={index} className="md-ui-item">
-              {config.type === "steps" && (
-                <span className="md-ui-step-number">{index + 1}</span>
-              )}
-              <ItemContent
-                item={typeof item === "string" ? { title: item } : item}
-              />
-            </li>
-          ))}
-        </Tag>
+        <ul className={`md-ui-list md-list-${config.variant || "plain"}`}>
+          {config.items.map((item, index) => <li key={index} className="md-ui-item"><ItemContent item={item} /></li>)}
+        </ul>
       );
-    }
     case "facts":
       return (
         <dl
@@ -692,7 +660,7 @@ function MessageComponent({
   }
 }
 
-class MessageBoundary extends Component<
+export class MessageBoundary extends Component<
   { children: ReactNode; onError: Renderers["onError"] },
   { failed: boolean }
 > {
@@ -710,32 +678,4 @@ class MessageBoundary extends Component<
       this.props.children
     );
   }
-}
-
-const roots = new WeakMap<HTMLElement, { root: Root; revision: number }>();
-
-export function renderMessageUI(
-  container: HTMLElement,
-  config: MessageDocument,
-  renderers: Renderers,
-) {
-  container.classList.add("md-ui-document");
-  container.dataset.messageEngine = "react";
-  let mounted = roots.get(container);
-  if (!mounted) {
-    mounted = {
-      root: createRoot(container, { onCaughtError: () => {} }),
-      revision: 0,
-    };
-    roots.set(container, mounted);
-  }
-  const { root } = mounted;
-  flushSync(() =>
-    root.render(
-      <MessageBoundary key={++mounted.revision} onError={renderers.onError}>
-        <Header config={config} document />
-        <Children nodes={config.children} renderers={renderers} />
-      </MessageBoundary>,
-    ),
-  );
 }

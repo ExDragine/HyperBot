@@ -10,19 +10,19 @@ async def test_toolbox_loads_and_caches_its_menu_from_another_directory(monkeypa
 
     calls = []
 
-    async def render(html, **kwargs):
-        calls.append((html, kwargs))
+    async def render(surface):
+        calls.append(surface)
         return b"rendered-menu"
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(menu, "_vep_menu_cache", None)
-    monkeypatch.setattr(menu, "html_to_image", render)
-    assert await menu._get_vep_menu() == b"rendered-menu"
-    assert await menu._get_vep_menu() == b"rendered-menu"
-    assert len(calls) == 1
-    assert "<" in calls[0][0]
-    assert calls[0][1]["css"]
-    assert calls[0][1]["width"] == 480
+    monkeypatch.setattr(menu, "surface_to_image", render)
+    surface = menu.card_page("VE 专业模式参数", menu.VEP_PARAMETERS)
+    assert await menu._get_vep_menu(surface) == b"rendered-menu"
+    assert await menu._get_vep_menu(surface) == b"rendered-menu"
+    assert calls == [surface]
+    assert all(term in surface.text() for term in ("6 生物", "13 WPD", "1 火点", "8 温克尔Ⅲ", "animoff"))
+
 
 
 def test_clockwork_daily_news_is_a_compatibility_wrapper():
