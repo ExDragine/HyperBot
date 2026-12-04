@@ -1,4 +1,4 @@
-"""Video generation through the OpenAI Videos API."""
+"""Video generation through compatible gateways that still implement the Sora API."""
 
 import asyncio
 import base64
@@ -103,7 +103,9 @@ async def _create_video_job(
         default_mime_type=_guess_video_mime_type(video) if isinstance(video, bytes) else "video/mp4",
     )
     if video_ref is not None:
-        return await client.videos.edit(prompt=prompt, video=_file_tuple(video_ref, stem="reference"))
+        return await client.videos.edit(  # ty: ignore[deprecated]
+            prompt=prompt, video=_file_tuple(video_ref, stem="reference")
+        )
 
     image_ref = _coerce_media_reference(
         image,
@@ -118,7 +120,7 @@ async def _create_video_job(
     seconds = str(EnvConfig.VIDEO_SECONDS).strip()
     if seconds:
         options["seconds"] = cast(VideoSeconds, seconds)
-    return await client.videos.create(**options)
+    return await client.videos.create(**options)  # ty: ignore[deprecated]
 
 
 async def _poll_video_job(client: AsyncOpenAI, job):
@@ -127,7 +129,7 @@ async def _poll_video_job(client: AsyncOpenAI, job):
         async with asyncio.timeout(timeout_seconds if timeout_seconds > 0 else None):
             while getattr(job, "status", None) in {"queued", "in_progress"}:
                 await asyncio.sleep(max(0, EnvConfig.VIDEO_POLL_INTERVAL_SECONDS))
-                job = await client.videos.retrieve(job.id)
+                job = await client.videos.retrieve(job.id)  # ty: ignore[deprecated]
     except TimeoutError:
         logger.warning("视频网关轮询超时: timeout={}s", timeout_seconds)
         return None

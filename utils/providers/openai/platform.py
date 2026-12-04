@@ -1,6 +1,6 @@
 """Explicit first-party operations for OpenAI platform workflows."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -103,6 +103,6 @@ class OpenAIPlatform:
 
 
 @asynccontextmanager
-async def openai_platform(profile_name: str = "openai") -> AsyncIterator[OpenAIPlatform]:
+async def openai_platform(profile_name: str = "openai") -> AsyncGenerator[OpenAIPlatform]:
     async with openai_client(profile_name) as client:
         yield OpenAIPlatform(client)

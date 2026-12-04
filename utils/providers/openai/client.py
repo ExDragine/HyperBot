@@ -1,6 +1,6 @@
 """First-party OpenAI SDK clients scoped to a configured provider profile."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
@@ -16,7 +16,7 @@ class OpenAIProfileError(ValueError):
 
 
 @asynccontextmanager
-async def openai_client(profile_name: str = "openai", *, timeout: float = 60.0) -> AsyncIterator[AsyncOpenAI]:
+async def openai_client(profile_name: str = "openai", *, timeout: float = 60.0) -> AsyncGenerator[AsyncOpenAI]:
     from utils.configs import get_provider_profile
 
     profile = get_provider_profile(profile_name)
@@ -33,7 +33,7 @@ async def openai_client(profile_name: str = "openai", *, timeout: float = 60.0) 
 
 
 @asynccontextmanager
-async def realtime_session(profile_name: str, *, model: str) -> AsyncIterator[AsyncRealtimeConnection]:
+async def realtime_session(profile_name: str, *, model: str) -> AsyncGenerator[AsyncRealtimeConnection]:
     async with openai_client(profile_name) as client:
         async with client.realtime.connect(model=model, max_retries=0) as connection:
             yield connection

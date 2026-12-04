@@ -57,7 +57,7 @@ class DeepSeekMessagesChat(ChatAnthropic):
         original = {
             key: block
             for message in messages if isinstance(message, AIMessage) and isinstance(message.content, list)
-            for block in message.content if (key := _web_block_key(block))
+            for block in message.content if isinstance(block, dict) and (key := _web_block_key(block))
         }
         for message in payload["messages"]:
             for block in message["content"] if isinstance(message["content"], list) else ():
