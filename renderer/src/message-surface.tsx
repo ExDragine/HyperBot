@@ -1,6 +1,6 @@
 import { A2uiSurface, createComponentImplementation, type ReactCatalogComponent } from "@a2ui/react";
 import { Catalog, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core";
-import { Fragment, type ReactNode } from "react";
+import { Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import catalogDocument from "./catalogs/message-v1.json";
@@ -19,8 +19,11 @@ export function renderSurface(host: HTMLElement, renderers: Renderers) {
     createComponentImplementation(api, ({ props, buildChild, context }) => {
       const id = context.componentModel.id;
       const asset = local[id];
-      const childIds: string[] = props.children ?? [];
-      const children = childIds.map(key => <Fragment key={key}>{buildChild(key)}</Fragment>);
+      const references: (string | { id: string; basePath: string })[] = props.children ?? [];
+      const children = references.map(ref => {
+        const { id, basePath } = typeof ref === "string" ? { id: ref, basePath: undefined } : ref;
+        return <Fragment key={id}>{buildChild(id, basePath)}</Fragment>;
+      });
       switch (name) {
         case "Message":
           return <>{children}</>;
@@ -42,8 +45,8 @@ export function renderSurface(host: HTMLElement, renderers: Renderers) {
                 dangerouslySetInnerHTML={{ __html: asset.rendered }} />
             : <div>{props.text}</div>;
         case "Steps":
-          return <ol className="md-ui-steps">{children.map((child: ReactNode, i: number) =>
-            <li key={childIds[i]} className="md-ui-item">
+          return <ol className="md-ui-steps">{children.map((child, i) =>
+            <li key={child.key} className="md-ui-item">
               <span className="md-ui-step-number">{i + 1}</span><div className="md-ui-item-content">{child}</div>
             </li>)}</ol>;
         case "Item":

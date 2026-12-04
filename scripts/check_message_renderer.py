@@ -22,6 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils import browser_runtime, markdown_media, markdown_render  # noqa: E402
+from utils.task_list_reply import task_list_source  # noqa: E402
 
 ui = {
     "title": "HyperBot · 方案比较与任务说明",
@@ -142,11 +143,26 @@ def load_cases():
             "[危险链接](javascript:alert(1)) ![不加载图片](https://example.com/image.png)",
         }
     )
+    skill = (PROJECT_ROOT / "skills/qq-a2ui/SKILL.md").read_text(encoding="utf-8")
+    example = skill.split("\n<a2ui>\n", 1)[1].split("\n</a2ui>", 1)[0]
+    cases["express"] = {"title": "方案比较", "markdown": f"<a2ui>\n{example}\n</a2ui>"}
+    rows = [
+        {"name": "日报「甲」", "status": "启用", "detail": "job-1 → group:100"},
+        {"name": "提醒 <乙>", "status": "暂停", "detail": "job-2 → user:200"},
+    ]
+    cases["bound-tasks"] = {"title": "你的自动任务", "markdown": task_list_source(rows, "")}
     return cases
 
 
 def case_checks(name, observed, width, image):
     checks = {}
+    if name == "express":
+        checks["express_cards"] = observed["cards"] == 2 and observed["textNodes"] == ["适合离线使用", "适合多人协作"]
+        checks["responsive_grid"] = len(observed["gridColumns"].split()) == (2 if width == 1000 else 1)
+    if name == "bound-tasks":
+        checks["scoped_rows"] = observed["taskRows"] == [
+            ["日报「甲」", "启用", "job-1 → group:100"], ["提醒 <乙>", "暂停", "job-2 → user:200"]
+        ]
     if name == "compat":
         checks.update(observed["technical_layout"])
         checks.update(
@@ -396,6 +412,10 @@ async def verify(
                         const alertIcon = alertTitle?.closest('.md-ui-alert')?.querySelector('svg');
                         return {
                             title: document.title,
+                            textNodes: [...doc.querySelectorAll('.md-ui-text')].map(n => n.innerText),
+                            taskRows: [...doc.querySelectorAll('.md-ui-item-content')].map(row =>
+                                [...row.querySelectorAll('.md-ui-item-title, .md-ui-item-meta, .md-ui-description')].map(n => n.innerText)),
+
                             allSections: content.querySelectorAll('.md-ui-section').length,
                             allCards: content.querySelectorAll('.md-ui-card').length,
                             allColors: [...content.querySelectorAll('.md-ui-card')].map(c => getComputedStyle(c).backgroundColor),
@@ -528,7 +548,7 @@ async def verify(
                     "no_horizontal_overflow": observed["scrollWidth"] <= observed["width"],
                     "complete_code_blocks": observed["codeBlocksFit"],
                     "alert_alignment": observed["alertAligned"],
-                    "image_size": image.width == width and image.height > 600,
+                    "image_size": image.width == width and image.height > (100 if name in {"express", "bound-tasks"} else 600),
                     "spacing": all(gap >= 25 for gap in observed["gaps"]),
                     "no_injected_content": observed["scripts"] == 0 and observed["unsafeLinks"] == 0,
                 }

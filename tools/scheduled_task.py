@@ -138,25 +138,29 @@ async def create_scheduled_task(
     )
 
 
-@tool(response_format="content")
-async def list_my_scheduled_tasks(include_archived: bool = False, config: RunnableConfig = _DEFAULT_CONFIG) -> str:
-    """列出当前用户创建的自动任务。"""
+@tool(response_format="content_and_artifact")
+async def list_my_scheduled_tasks(
+    include_archived: bool = False, config: RunnableConfig = _DEFAULT_CONFIG
+) -> tuple[str, dict | None]:
+    """列出当前用户创建的自动任务。QQ 中仅展示列表时，最终回复只写 [[我的自动任务]]，系统会填入本次查询结果。"""
     from plugins.clockwork import task_manager
 
     owner_user_id = _owner_user_id(config)
     if not owner_user_id:
-        return "缺少用户上下文，无法查询自动任务"
+        return "缺少用户上下文，无法查询自动任务", None
     tasks = await task_manager.list_tasks(owner_user_id=owner_user_id, include_archived=include_archived)
     if not tasks:
-        return "你还没有自动任务。"
+        return "你还没有自动任务。", {"tasks": []}
     metadata_map = await task_manager.get_task_metadata_map([task.job_id for task in tasks])
     lines = [f"你的自动任务（{len(tasks)} 个）："]
+    rows = []
     for task in tasks:
         metadata = metadata_map.get(task.job_id)
         archived = "已归档" if metadata and metadata.archived else ("启用" if task.enabled else "暂停")
         target = f"{metadata.target_type}:{metadata.target_id}" if metadata else "未知目标"
         lines.append(f"- {task.job_id} [{archived}] {task.name} -> {target}")
-    return "\n".join(lines)
+        rows.append({"name": task.name, "status": archived, "detail": f"{task.job_id} → {target}"})
+    return "\n".join(lines), {"tasks": rows}
 
 
 async def _manage_my_task(job_id: str, config: RunnableConfig | None, operation: str) -> str:

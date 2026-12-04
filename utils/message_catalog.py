@@ -54,6 +54,11 @@ def build_catalog() -> dict:
     define("Document", {**schema["properties"], "children": children}, ["children"])
     define("DataPanel", {"children": children}, ["children"])
     define("Item", definitions["UIItem"]["properties"], ["title"])
+    for name in ("Document", "Card", "Section", "Heading", "Text", "Item"):
+        properties = components[name]["properties"]
+        for key in ("title", "eyebrow", "description", "footer", "text", "meta"):
+            if key in properties:
+                properties[key] = {"$ref": f"{COMMON}#/$defs/DynamicString"}
     define("Markdown", {"text": {"type": "string"}}, ["text"])
     define(
         "MarkdownGroup",

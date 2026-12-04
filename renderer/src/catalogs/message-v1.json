@@ -11,9 +11,7 @@
           "const": "Text"
         },
         "text": {
-          "maxLength": 2000,
-          "title": "Text",
-          "type": "string"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "variant": {
           "default": "body",
@@ -39,9 +37,7 @@
           "const": "Heading"
         },
         "text": {
-          "maxLength": 2000,
-          "title": "Text",
-          "type": "string"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "variant": {
           "default": "body",
@@ -379,56 +375,16 @@
           "const": "Card"
         },
         "title": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Title"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "description": {
-          "anyOf": [
-            {
-              "maxLength": 2000,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Description"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "eyebrow": {
-          "anyOf": [
-            {
-              "maxLength": 80,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Eyebrow"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "footer": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Footer"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "variant": {
           "default": "outline",
@@ -486,43 +442,13 @@
           "title": "Table Layout"
         },
         "title": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Title"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "description": {
-          "anyOf": [
-            {
-              "maxLength": 2000,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Description"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "eyebrow": {
-          "anyOf": [
-            {
-              "maxLength": 80,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Eyebrow"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "children": {
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
@@ -1152,43 +1078,13 @@
           "const": "Document"
         },
         "title": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Title"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "eyebrow": {
-          "anyOf": [
-            {
-              "maxLength": 80,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Eyebrow"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "description": {
-          "anyOf": [
-            {
-              "maxLength": 2000,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Description"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "children": {
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
@@ -1221,35 +1117,13 @@
           "const": "Item"
         },
         "title": {
-          "maxLength": 200,
-          "title": "Title",
-          "type": "string"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "description": {
-          "anyOf": [
-            {
-              "maxLength": 2000,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Description"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "meta": {
-          "anyOf": [
-            {
-              "maxLength": 80,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Meta"
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         }
       },
       "required": [

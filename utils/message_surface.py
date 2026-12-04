@@ -13,6 +13,7 @@ from markdown_it.tree import SyntaxTreeNode
 from utils.markdown_components import markdown_components_plugin
 from utils.markdown_math import message_markdown
 from utils.markdown_rich import UIBlock, parse_rich_block
+from utils.message_authoring import authored_body, compile_authored
 from utils.message_catalog import CATALOG_ID
 
 RICH_FENCES = {"ui", "three", "flow", "chart", "stats", "timeline"}
@@ -26,6 +27,9 @@ class MessageSurface:
     assets: dict[str, dict] = field(default_factory=dict)
     surface_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
+    data_model: dict = field(default_factory=dict)
+    authored_text: str | None = None
+
     def add(self, name: str, props: dict, *, root: bool = False) -> str:
         key = "root" if root else f"n{len(self.components)}"
         self.components.append({"id": key, "component": name, **props})
@@ -38,6 +42,7 @@ class MessageSurface:
                 "surfaceId": self.surface_id,
                 "catalogId": CATALOG_ID,
                 "components": self.components,
+                **({"dataModel": self.data_model} if self.data_model else {}),
             },
         }
 
@@ -49,6 +54,8 @@ class MessageSurface:
         return f'<div id="message-surface" data-payload="{html.escape(payload, quote=True)}"></div>'
 
     def text(self) -> str:
+        if self.authored_text is not None:
+            return self.authored_text
         nodes = {node["id"]: node for node in self.components}
 
         def visit(key: str) -> str:
@@ -171,6 +178,14 @@ class _MessageCompiler:
 
 
 def compile_message(source: str) -> MessageSurface:
+    if authored := authored_body(source):
+        surface = MessageSurface()
+        try:
+            surface.components, surface.data_model, surface.authored_text = compile_authored(*authored, surface.surface_id)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, SyntaxError, RecursionError):
+            # Invalid authoring stays copyable, with no Markdown/HTML interpretation.
+            surface.add("Text", {"text": authored[1]}, root=True)
+        return surface
     compiler = _MessageCompiler(source)
     children = [compiler.block(child) for child in compiler.tree.children]
     compiler.surface.add("Message", {"children": children}, root=True)
