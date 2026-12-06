@@ -196,7 +196,7 @@ Dashboard 设置页通过 `/api/dashboard/settings/*` 读写 `env.toml`：
 - Agent 默认工作区是 `cache/sandbox/workspaces/{workspace_key}`；`/memory/{workspace_key}/` 映射到 memory 目录，`/skills/` 映射到仓库内置只读 Skill。
 - 消息图片和上传文件保存在 `cache/sandbox/memory/{workspace_key}/...`；历史图片可重新注入为模型输入。
 - 当前版本使用带 `group-` / `dm-` 前缀的会话目录；启动不会移动历史裸 `{id}` 目录，旧部署需先用包含迁移工具的历史版本完成升级。
-- QQ 主 Agent 接收当前触发、区间背景和本人的近期轮次。`[sessions]` 设置回读上下文的预算，更早的聊天原文可通过聊天工具查询。详见 [QQ 持久会话](agent-sessions.md)。
+- QQ 主 Agent 接收当前触发、区间背景和本人的近期轮次。所有群聊默认还可按引用或近期送达时间续接本群其他成员的公开问答。个人轮次和共享问答使用同一份历史预算。详见 [QQ 持久会话](agent-sessions.md)。
 
 ## 诊断
 

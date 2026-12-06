@@ -255,4 +255,4 @@ async def test_settings_reader_waits_until_failed_reload_has_rolled_back(setting
     settings = (await read)["config"]
     assert settings["config_version"] == original["config_version"]
     assert settings["limits"]["agent_job_timeout_seconds"] == original["limits"]["agent_job_timeout_seconds"]
-    assert settings["sessions"] == SessionConfig().model_dump()
+    assert settings["sessions"] == SessionConfig().model_dump(mode="json")

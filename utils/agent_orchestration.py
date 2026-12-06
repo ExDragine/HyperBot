@@ -104,15 +104,19 @@ def _assistant_message(
     """Convert a delivered neutral response to the history representation."""
 
     reply_refs = receipt.message_refs if receipt.text_message_refs is None else receipt.text_message_refs
+    text_ids = tuple(ref.message_id for ref in reply_refs) if all(
+        ref.conversation == message.conversation and ref.platform == message.conversation.platform for ref in reply_refs
+    ) else ()
     metadata: dict[str, object] = {
         "run_id": response.run_id,
         "artifact_count": len(response.artifacts),
         "delivery_status": receipt.status.value,
+        "text_message_ids": text_ids,
     }
     return ChatMessage(
         role="assistant",
         content=receipt.delivered_text if receipt.delivered_text is not None else response.text,
-        message_id=reply_refs[-1].message_id if reply_refs else None,
+        message_id=text_ids[-1] if text_ids else None,
         conversation=message.conversation,
         created_at=datetime.now(UTC),
         metadata=metadata,

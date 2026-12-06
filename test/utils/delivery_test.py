@@ -43,6 +43,11 @@ def test_combined_deliveries_preserve_message_sequences():
     assert first.combine(second).message_ids == (900, 901)
 
 
+def test_incomplete_multipart_receipt_cannot_identify_the_whole_answer():
+    receipt = SimpleNamespace(msg_ids=[SimpleNamespace(message_seq=900), SimpleNamespace(message_seq=None)])
+    assert message._receipt_message_ids(receipt) == ()
+
+
 @pytest.mark.asyncio
 async def test_artifacts_preserve_captions_and_order_and_ignore_structured_results(monkeypatch):
     sent = []

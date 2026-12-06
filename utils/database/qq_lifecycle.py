@@ -2,6 +2,7 @@
 
 from sqlalchemy import Engine, delete, exists, func
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import aliased
 from sqlmodel import Field, Session, SQLModel, col, select
 
 from .engine import _run_database
@@ -13,6 +14,13 @@ class QqRecall(SQLModel, table=True):
     __tablename__ = "qq_message_recalls"
 
     platform_key: str = Field(primary_key=True)
+
+
+class QqGroupReplyRef(SQLModel, table=True):
+    __tablename__ = "qq_group_reply_refs"
+
+    platform_key: str = Field(primary_key=True)
+    trigger_id: int = Field(index=True, foreign_key="qq_group_exchanges.trigger_id", ondelete="CASCADE")
 
 
 class QqIngress(SQLModel, table=True):
@@ -33,8 +41,16 @@ class QqMembership(SQLModel, table=True):
     message_floor: int
 
 
+def _contains_recalled_reply_part(platform_key):
+    """The stored body may cover multiple QQ receipts."""
+    owner = aliased(QqGroupReplyRef)
+    part = aliased(QqGroupReplyRef)
+    return exists().where(owner.platform_key == platform_key, part.trigger_id == owner.trigger_id,
+                          QqRecall.platform_key == part.platform_key)
+
+
 def visible_qq_message():
-    return ~exists().where(QqRecall.platform_key == Message.platform_key)
+    return ~exists().where(QqRecall.platform_key == Message.platform_key) & ~_contains_recalled_reply_part(Message.platform_key)
 
 
 def close_ingress(session: Session, platform_key: str | None) -> None:
@@ -50,7 +66,11 @@ def recalled_sequences(session: Session, bot_id: int, group_id: int, sequences) 
     keys = {recall_key(bot_id, group_id, sequence) for sequence in sequences if sequence is not None}
     if not keys:
         return set()
-    found = session.exec(select(QqRecall.platform_key).where(col(QqRecall.platform_key).in_(keys))).all()
+    direct = select(QqRecall.platform_key).where(col(QqRecall.platform_key).in_(keys))
+    multipart = select(QqGroupReplyRef.platform_key).where(
+        col(QqGroupReplyRef.platform_key).in_(keys), _contains_recalled_reply_part(QqGroupReplyRef.platform_key),
+    )
+    found = session.execute(direct.union_all(multipart)).scalars()
     return {key.rsplit(":", 1)[-1] for key in found}
 
 

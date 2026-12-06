@@ -156,7 +156,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - 主模型 SDK 重试关闭，由 ModelRetry 控制模型重试。图工具错误由 ToolError 统一处理：已确认的只读工具异常转换为脱敏的可读结果，写入或未分类工具异常结束当前轮次。平台写操作或未分类工具异常不会自动重复。
 - 主图模型/工具预算由 `[limits].agent_model_call_limit / agent_tool_call_limit` 控制；子代理保留独立预算。
-- QQ 按机器人、群号和用户号持久化会话轮次，首轮从首次触发开始。后续轮次合并同一用户两次触发之间的发言，带入近期群聊背景。每轮构建执行图，确认送达的正文与轮次原子落库。详见 `docs/agent-sessions.md`。
+- QQ 按机器人、群号和用户号保存个人轮次及两次触发之间的本人补充。所有群默认按引用或近期送达时间跨成员续接本群同一机器人的公开问答。每轮构建执行图，确认送达的正文、回执索引和轮次原子落库。详见 `docs/agent-sessions.md`。
 - `managed_agent_turn` 收集 LangChain 用量，成功/失败返回 `usage`，取消也保留进程内统计；Dashboard `/api/dashboard/status/usage` 返回最近 100 轮无正文记录。详见 `docs/agent-execution-controls.md`。
 - 内置 skills 路径通过 FilesystemPermission 禁止写入。
 

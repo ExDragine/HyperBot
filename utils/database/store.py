@@ -26,7 +26,8 @@ from .models import (
     MessageAttachment,
     MessageInsertResult,
 )
-from .qq_lifecycle import QqIngress, QqLifecycleStore, visible_qq_message
+from .qq_group_history import QqGroupExchange
+from .qq_lifecycle import QqGroupReplyRef, QqIngress, QqLifecycleStore, group_boundaries, visible_qq_message
 from .qq_sessions import QqSession, QqSessionStore, QqSessionTurn, persist_session_reply, qq_session_metrics
 from .rows import (
     _REPLY_CONTEXT_UNSET,
@@ -43,7 +44,8 @@ from .search import _MessageSearchMixin
 class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
     def __init__(self):
         self.engine = get_engine()
-        validate_database_schema(self.engine, Message, MessageAttachment, QqSession, QqSessionTurn)
+        validate_database_schema(self.engine, Message, MessageAttachment, QqSession, QqSessionTurn,
+                                 QqGroupExchange, QqGroupReplyRef)
         self._attachments = _MessageAttachmentManager(self.engine)
         Message.metadata.create_all(self.engine)
         self.qq_sessions = QqSessionStore(self.engine)
@@ -75,6 +77,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         directly_mentions_bot: bool = False,
         session_trigger_id: int | None = None,
         delivery_status: str = "delivered",
+        text_sequences: tuple[str, ...] | None = None,
         track_qq_ingress: bool = False,
     ) -> MessageInsertResult:
         def _do():
@@ -109,7 +112,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     directly_mentions_bot=directly_mentions_bot,
                 )
                 if session_trigger_id is not None:
-                    result = persist_session_reply(session, session_trigger_id, message, delivery_status)
+                    result = persist_session_reply(session, session_trigger_id, message, delivery_status, text_sequences)
                     session.commit()
                     return result
                 session.add(message)
@@ -204,6 +207,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         before_time: int,
         after_time: int,
         limit: int = 20,
+        bot_user_id: int | None = None,
     ) -> Message | None:
         """Return the newest same-sender message carrying raw image/file segments.
 
@@ -226,6 +230,13 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     conditions.extend((Message.group_id.is_(None), Message.user_id == user_id))
                 else:
                     conditions.extend((Message.group_id == group_id, Message.user_id == user_id))
+                if bot_user_id is not None:
+                    conditions.append(Message.bot_user_id == bot_user_id)
+                    if group_id is not None:
+                        boundaries = group_boundaries(session, bot_user_id, group_id, user_id)
+                        if any(not item.active for item in boundaries):
+                            return None
+                        conditions.append(Message.id > max((item.message_floor for item in boundaries), default=0))
                 statement = (
                     select(Message)
                     .where(*conditions)
@@ -252,6 +263,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         msg_id: int,
         group_id: int | None,
         peer_user_id: int | None = None,
+        bot_user_id: int | None = None,
     ) -> Message | None:
         if group_id is None and peer_user_id is None:
             raise ValueError("私聊消息查询必须提供 peer_user_id")
@@ -259,6 +271,8 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         def _do():
             with Session(self.engine) as session:
                 statement = select(Message).where(Message.msg_id == msg_id)
+                if bot_user_id is not None:
+                    statement = statement.where(Message.bot_user_id == bot_user_id)
                 statement = statement.where(Message.source_type == MESSAGE_SOURCE_TYPE_NORMAL, visible_qq_message())
                 if group_id is None:
                     statement = statement.where(Message.group_id.is_(None))  # type: ignore

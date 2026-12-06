@@ -982,7 +982,7 @@ async def test_agent_appends_local_quoted_text_to_current_message(monkeypatch): 
         async def prepare_message(self, *_args, **_kwargs):
             return []
 
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             assert msg_id == 900
             assert group_id == 123
             return types.SimpleNamespace(
@@ -1080,7 +1080,7 @@ async def test_rejected_reply_does_not_resolve_quoted_images(monkeypatch):  # no
         async def prepare_message(self, *_args, **_kwargs):
             return []
 
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             assert (msg_id, group_id) == (900, 123)
             return types.SimpleNamespace(
                 time=500,
@@ -1179,7 +1179,7 @@ async def test_agent_fetches_unindexed_quoted_image_from_milky(monkeypatch):  # 
         async def finalize_message_context(self, **kwargs):
             captured["finalized_context"] = kwargs
 
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             assert msg_id == 900
             assert group_id == 123
             return types.SimpleNamespace(

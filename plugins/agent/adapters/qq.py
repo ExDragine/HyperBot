@@ -475,6 +475,7 @@ class QqHistoryStore:
         session_fields = {
             "session_trigger_id": self._session_trigger_id,
             "delivery_status": message.metadata["delivery_status"],
+            "text_sequences": message.metadata.get("text_message_ids"),
         } if self._session_trigger_id is not None else {}
         result = await insert(
             time=int(message.created_at.timestamp() * 1000) if message.created_at else 0,

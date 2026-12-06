@@ -26,6 +26,15 @@ async def test_session_defaults_can_be_saved_as_a_new_config_section(tmp_path, m
     assert saved['history_max_tokens'] == 32000
 
 
+async def test_retired_group_lists_are_ignored_when_loading_session_settings(tmp_path, monkeypatch):
+    path = tmp_path / "settings.toml"
+    path.write_text("config_version = 2\n[sessions]\nshared_group_ids = []\nobserve_group_ids = [20]\nhistory_max_tokens = 7000\n",
+                    encoding="utf-8")
+    monkeypatch.setattr(settings_routes, "TOML_PATH", path)
+    section = (await settings_routes.get_section("sessions", user={}))["config"]
+    assert section == {"history_max_tokens": 7000, "history_window_fraction": 0.25}
+
+
 @pytest.mark.asyncio
 async def test_login_rate_limit(monkeypatch):
     monkeypatch.setattr(auth_routes, "check_rate_limit", lambda _ip: False)

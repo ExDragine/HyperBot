@@ -509,6 +509,8 @@ def parse_config(config: Mapping[str, Any]) -> FrontierSettings:
     ):
         normalized["features"].pop(key, None)
     normalized["limits"].pop("agent_ptc_call_limit", None)
+    normalized["sessions"].pop("shared_group_ids", None)
+    normalized["sessions"].pop("observe_group_ids", None)
     normalized["agent"].pop("tool_long_text_forward_threshold", None)
     normalized["features"].setdefault("video_enabled", normalized["features"].get("paint_enabled", True))
     normalized["storage"].setdefault("media_ttl_days", normalized["storage"].get("image_ttl_days", 30))

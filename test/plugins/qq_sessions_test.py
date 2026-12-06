@@ -44,7 +44,7 @@ def _turn_row(database, trigger_id):
         return session.get(QqSessionTurn, trigger_id)
 
 
-async def _run(agent, key, trigger_id, sequence, text):
+async def _run(agent, key, trigger_id, sequence, text, *, when=1000, quote=None):
     from plugins.agent.session_admission import reserve
 
     admission = reserve(key)
@@ -52,7 +52,7 @@ async def _run(agent, key, trigger_id, sequence, text):
     context = agent.AgentRequestContext(
         event=SimpleNamespace(self_id=str(key.bot_id)),
         user_id=str(key.user_id), user_name=str(key.user_id), group_id=key.group_id,
-        event_id=sequence, message_id=trigger_id, msg_time=1_000, text=text,
+        event_id=sequence, message_id=trigger_id, msg_time=when, text=text, reply_to=quote,
         quoted_images=[], images=[], videos=[], direct_mention=True, admission=admission,
     )
     try:
@@ -63,7 +63,7 @@ async def _run(agent, key, trigger_id, sequence, text):
 
 
 @pytest.mark.asyncio
-async def test_qq_turns_continue_only_for_the_same_person_and_bundle_the_interval(agent, database, monkeypatch):
+async def test_personal_turns_bundle_the_interval_and_mark_replies_delivered_after_trigger(agent, database, monkeypatch):
     seen = {}
 
     class Cognitive:
@@ -110,6 +110,65 @@ async def test_qq_turns_continue_only_for_the_same_person_and_bundle_the_interva
     assert json.loads(messages[0]["content"])["reply_receipt"]["reply_row_id"] == prior.reply_message_id
     assert "群聊背景" not in _turn_row(database, follow_up).input_json
     assert "生产库有写入" not in _turn_row(database, follow_up).input_json
+
+
+async def test_group_history_reaches_qq_agent_by_default_and_keeps_the_requesting_member(agent, database, monkeypatch):
+    import time
+
+    seen = []
+
+    async def chat(messages, **kwargs):
+        seen.append((messages, kwargs))
+        return {"response": {"messages": [AIMessage(content="确认安排")]}}
+
+    alice, bob = QqSessionKey(99, 20, 10), QqSessionKey(99, 20, 11)
+    monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "send_messages", AsyncMock(return_value=DeliveryResult(1, 1, message_ids=(42, 43))))
+    first = await _user(database, 41, "周日排练")
+    assert await _run(agent, alice, first, 41, "周日排练")
+    monkeypatch.setattr(agent, "send_messages", AsyncMock(return_value=DeliveryResult(1, 1, message_ids=(45,))))
+    now = time.time_ns() // 1_000_000 + 1
+    second = await _user(database, 44, "那几点？", when=now, user=11)
+    assert await _run(agent, bob, second, 44, "那几点？", when=now, quote={"message_id": "42", "content": "确认"})
+    (history, current), kwargs = seen[-1]
+    assert json.loads(history["content"])["sender"]["user_id"] == "10"
+    assert json.loads(history["content"])["question"]["content"] == "周日排练"
+    assert json.loads(current["content"][0]["text"])["sender"]["user_id"] == "11"
+    assert kwargs["user_id"] == "11"
+    assert "周日排练" not in _turn_row(database, second).input_json
+
+
+async def test_recall_of_shared_source_while_generating_stops_delivery(agent, database, monkeypatch):
+    from nonebot.adapters.milky.event import MessageRecallEvent
+
+    alice, bob = QqSessionKey(99, 20, 10), QqSessionKey(99, 20, 11)
+    first = await _user(database, 71, "排练时间")
+    await database.qq_sessions.enqueue(alice, first)
+    await database.qq_sessions.start(alice, first, 1000, {"message_id": "71"}, limit=5)
+    await database.qq_sessions.begin_delivery(first)
+    await database.insert(2000, 72, 99, 20, "机器人", "assistant", "周日", bot_user_id=99, session_trigger_id=first)
+    followup = await _user(database, 73, "几点？", user=11, when=3000)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def chat(messages, **kwargs):
+        assert json.loads(messages[0]["content"])["reply"]["content"] == "周日"
+        started.set()
+        await release.wait()
+        return {"response": {"messages": [AIMessage(content="继续")]}}
+
+    send = AsyncMock()
+    monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "send_messages", send)
+    async with asyncio.timeout(8), asyncio.TaskGroup() as tasks:
+        run = tasks.create_task(_run(agent, bob, followup, 73, "几点？", when=3000))
+        await started.wait()
+        await agent.handle_session_notice(MessageRecallEvent(time=4, self_id=99, data={
+            "message_scene": "group", "peer_id": 20, "sender_id": 10, "message_seq": 71,
+            "operator_id": 10, "display_suffix": "",
+        }))
+        release.set()
+    assert not run.result()
+    send.assert_not_awaited()
 
 
 @pytest.mark.asyncio

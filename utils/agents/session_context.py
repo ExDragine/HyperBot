@@ -57,6 +57,12 @@ class SessionHistoryMiddleware(AgentMiddleware):
         reserved += sum(len(str(getattr(tool, "args", tool))) for tool in request.tools) // 3 + 4096
         budget = history_budget(self.settings, self.profile, reserved_tokens=reserved)
         history = recent_complete_turns(messages[:cutoff], budget)
+        shared = [item for item in history if (item.id or "").startswith("qq:group:turn:")]
+        if shared:
+            from utils.database.qq_sessions import qq_session_metrics
+
+            qq_session_metrics["group_model_calls"] += 1
+            qq_session_metrics["group_history_tokens_estimated"] += count_tokens_approximately(shared)
         return request.override(messages=[*history, *current])
 
     def wrap_model_call(self, request, handler):

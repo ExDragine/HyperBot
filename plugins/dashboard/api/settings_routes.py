@@ -121,6 +121,7 @@ def _settings_view(config: dict) -> dict:
     }
     for section, values in effective.items():
         view[section] = {**values, **view.get(section, {})}
+    view["sessions"] = effective["sessions"]
     providers = view.get("providers", {})
     view["providers"] = {
         name: {

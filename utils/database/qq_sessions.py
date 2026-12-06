@@ -4,6 +4,7 @@ import json
 import time
 from collections import Counter
 from dataclasses import dataclass
+from logging import getLogger
 
 from sqlalchemy import CheckConstraint, Engine, exists, update
 from sqlalchemy.dialects.sqlite import insert
@@ -13,6 +14,7 @@ from utils.agent_protocol import ChatMessage
 
 from .engine import _run_database
 from .models import MESSAGE_SOURCE_TYPE_NORMAL, Message, MessageInsertResult
+from .qq_group_history import QqGroupExchange, link_group_reply, select_group_exchanges
 from .qq_lifecycle import (
     QqIngress,
     cancelled_sequences,
@@ -24,6 +26,7 @@ from .qq_lifecycle import (
 from .rows import _message_agent_payload
 
 qq_session_metrics: Counter[str] = Counter()
+logger = getLogger(__name__)
 
 _OWN_BATCH_CHARS = 8_000
 _GROUP_BACKGROUND_CHARS = 4_000
@@ -75,6 +78,7 @@ class QqTurnContext:
     group_background: list[dict[str, object]]
     later_replies: list[dict[str, int]]
     source_sequences: frozenset[str] = frozenset()
+    hide_quote: bool = False
 
 
 def _bounded_messages(rows, max_chars: int) -> list[dict[str, object]]:
@@ -131,7 +135,8 @@ def _input_sources(content):
     return [trigger, trigger.get("quote") or {}, *content["own_messages"]]
 
 
-def persist_session_reply(session: Session, trigger_id: int, message: Message, delivery_status: str) -> MessageInsertResult:
+def persist_session_reply(session: Session, trigger_id: int, message: Message, delivery_status: str,
+                          text_sequences=None) -> MessageInsertResult:
     """Link confirmed text and its settled turn in the caller's transaction."""
     if message.role != "assistant" or delivery_status not in {"delivered", "partial"}:
         raise ValueError("Only confirmed QQ assistant text can settle a turn")
@@ -150,6 +155,8 @@ def persist_session_reply(session: Session, trigger_id: int, message: Message, d
         reply.content = message.content
         reply.model_content = None
     session.get(QqSessionTurn, trigger_id).reply_message_id = reply.id
+    if message.group_id is not None:
+        link_group_reply(session, trigger_id, reply, message.time, text_sequences)
     return MessageInsertResult(message_id=reply.id, time=reply.time, inserted=existing is None)
 
 
@@ -161,6 +168,27 @@ def _transition(session: Session, trigger_id: int, expected: str, status: str, *
     )
     if result.rowcount != 1:
         raise ValueError(f"QQ turn must be {expected} to transition to {status}")
+
+
+def _group_history(session, key, trigger_id, trigger_time, quote, limit, prior):
+    if key.group_id is None:
+        return [], False, {}
+    started = time.perf_counter_ns()
+    original = session.get(Message, trigger_id)
+    if (original.bot_user_id, original.group_id, original.sender_user_id) != (key.bot_id, key.group_id, key.user_id):
+        raise ValueError("QQ group trigger does not belong to this requester")
+    session.add(QqGroupExchange(trigger_id=trigger_id, bot_id=key.bot_id, group_id=key.group_id))
+    exchanges, hide_quote = select_group_exchanges(session, key, trigger_id, trigger_time, quote, limit)
+    metrics = {
+        "group_shared_turns": 1,
+        "group_lookup_us": (time.perf_counter_ns() - started) // 1000,
+        "group_candidates": len(exchanges),
+        "group_quote_lookups": int(quote is not None),
+        "group_quote_hits": int(bool(quote and exchanges)),
+    }
+    logger.debug("QQ group history trigger=%s personal=%s group=%s", trigger_id,
+                 [turn.trigger_message_id for turn, _ in prior], [item.trigger_id for item in exchanges])
+    return exchanges, hide_quote, metrics
 
 
 class QqSessionStore:
@@ -199,14 +227,34 @@ class QqSessionStore:
                 previous = prior[0][0].trigger_message_id if prior else None
                 own, public = self._interval(session, key, previous, trigger_id, limit)
                 turn.previous_trigger_id = previous
-                turn.input_json = json.dumps({"own_messages": own, "trigger": current}, ensure_ascii=False)
                 queued_at = turn.queued_at_ms
+                exchanges, hide_quote, metrics = _group_history(
+                    session, key, trigger_id, trigger_time, current.get("quote"), limit, prior,
+                )
+                stored_current = {k: v for k, v in current.items() if k != "quote"} if hide_quote else current
+                turn.input_json = json.dumps({"own_messages": own, "trigger": stored_current}, ensure_ascii=False)
+                # The member's own turns include their supplementary messages. Keep those
+                # intact and move selected personal turns to the end for history budgeting.
+                if exchanges:
+                    selected = {item.trigger_id for item in exchanges}
+                    prior = sorted(prior, key=lambda row: row[0].trigger_message_id not in selected)
                 history, later_replies, sources = _session_history(session, key, prior, trigger_time)
+                personal = {row.trigger_message_id for row, _ in prior}
+                selected_sources = {seq for exchange in exchanges for seq in exchange.sources}
+                history.extend(exchange.message for exchange in exchanges if exchange.trigger_id not in personal)
+                sources.update(selected_sources)
+                if key.group_id is not None and (quote := current.get("quote")) and (hide_quote or quote.get("content")):
+                    quoted_id = str(quote.get("message_id"))
+                    selected_sources.add(quoted_id)
+                    own = [item for item in own if str(item.get("message_id")) != quoted_id]
+                if selected_sources:
+                    public = [item for item in public if str(item.get("message_id")) not in selected_sources]
                 session.commit()
                 sources.update(str(item["message_id"]) for item in [*own, *public] if item.get("message_id") is not None)
-                return QqTurnContext(history, own, public, later_replies, frozenset(sources)), queued_at
+                return QqTurnContext(history, own, public, later_replies, frozenset(sources), hide_quote), queued_at, metrics
 
-        context, queued_at = await _run_database(self.engine, write)
+        context, queued_at, metrics = await _run_database(self.engine, write)
+        qq_session_metrics.update(metrics)
         qq_session_metrics["started"] += 1
         qq_session_metrics["continued"] += bool(context.history)
         qq_session_metrics["queue_ms"] += max(0, _now_ms() - queued_at)

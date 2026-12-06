@@ -97,6 +97,7 @@ async def hydrate_recent_media_context(
         before_time=before_time,
         after_time=before_time - RECENT_MEDIA_LOOKBACK_MILLISECONDS,
         limit=RECENT_MEDIA_MESSAGE_LIMIT,
+        bot_user_id=int(event.self_id) if group_id is not None else None,
     )
     if recent is None or recent.msg_id is None:
         return [], [], False
@@ -589,6 +590,8 @@ async def load_message_context(  # noqa: C901
     if await source_message_recalled(messages_db, source, reply_seq):
         return None, []
     select_kwargs: dict[str, int] = {}
+    if group_id is not None:
+        select_kwargs["bot_user_id"] = int(source.bot_user_id)
     private_peer_user_id = source.peer_id if group_id is None else None
     if group_id is None and private_peer_user_id is None:
         logger.warning("忽略无法确定 peer_user_id 的私聊引用 message_seq={}", reply_seq)

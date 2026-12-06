@@ -130,6 +130,8 @@ async def load_historical_attachments(
     lookup = {"msg_id": message_seq, "group_id": source.group_id}
     if source.group_id is None:
         lookup["peer_user_id"] = source.peer_id
+    else:
+        lookup["bot_user_id"] = int(source.bot_user_id)
     message = await db.select_by_msg_id(**lookup)
     if message is not None and getattr(message, "bot_user_id", None) not in (None, int(source.bot_user_id)):
         return {"error": "该消息不属于当前机器人账号。"}

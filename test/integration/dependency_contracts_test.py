@@ -65,7 +65,7 @@ async def run():
             bot = SimpleNamespace(get_message=get_message, get_forwarded_messages=get_forwarded_messages)
             stored = await database.insert(
                 time=sequence, msg_id=sequence, user_id=111, group_id=123, user_name="Alice",
-                role="user", content="[图片]", normalized_version=NORMALIZED_VERSION,
+                bot_user_id=999, role="user", content="[图片]", normalized_version=NORMALIZED_VERSION,
                 normalized_status="complete",
                 raw_segments_json=segments_to_raw_json(segments) if source != "forward" else None,
             )

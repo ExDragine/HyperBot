@@ -93,7 +93,7 @@ async def test_hydrate_recent_media_context_reuses_reply_hydrator(monkeypatch, t
         return {"attachments": [{"kind": "file", "path": "/memory/group-123/report.txt"}]}, [b"image"]
 
     monkeypatch.setattr(reply_context, "build_reply_context", fake_build_reply_context)
-    event = types.SimpleNamespace(data=types.SimpleNamespace(message_scene="group", peer_id=123))
+    event = types.SimpleNamespace(self_id="999", data=types.SimpleNamespace(message_scene="group", peer_id=123))
     images, attachments, found = await hydrate_recent_media_context(
         object(),
         cast(Any, event),
@@ -109,6 +109,7 @@ async def test_hydrate_recent_media_context_reuses_reply_hydrator(monkeypatch, t
     assert images == [b"image"]
     assert attachments == [{"kind": "file", "path": "/memory/group-123/report.txt"}]
     assert calls["select"] == {
+        "bot_user_id": 999,
         "user_id": 111,
         "group_id": 123,
         "before_time": 1_000_000,
@@ -124,7 +125,7 @@ async def test_build_reply_context_expands_forwarded_messages_into_message_db():
     inserted = {}
 
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             return None
 
         async def insert(self, **kwargs):
@@ -323,6 +324,7 @@ async def test_build_reply_context_loads_quoted_images_from_attachments(monkeypa
         user_name="Alice",
         role="user",
         content="看图",
+        bot_user_id=1,
     )
     await database.insert_attachment(
         msg_time=500,
@@ -378,6 +380,7 @@ async def test_build_reply_context_reuses_cached_quoted_file(monkeypatch, tmp_pa
         user_name="Alice",
         role="user",
         content="[文件:report.pdf (11字节)]",
+        bot_user_id=999,
         raw_segments_json=segments_to_raw_json(
             [{"type": "file", "data": {"file_id": "file-1", "file_name": "report.pdf", "file_size": 11}}]
         ),
@@ -457,6 +460,7 @@ async def test_build_reply_context_downloads_and_indexes_quoted_group_file(monke
         user_name="Alice",
         role="user",
         content="[文件:report.txt (11字节)]",
+        bot_user_id=999,
         raw_segments_json=segments_to_raw_json([file_segment]),
         normalized_version=NORMALIZED_VERSION,
         normalized_status="complete",
@@ -595,7 +599,7 @@ async def test_build_reply_context_refreshes_private_quoted_file_with_peer_hash(
 @pytest.mark.asyncio
 async def test_build_reply_context_marks_unavailable_unindexed_image():
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             assert (msg_id, group_id) == (900, 123)
             return types.SimpleNamespace(
                 time=500,
@@ -642,7 +646,7 @@ async def test_build_reply_context_restores_image_directly_from_raw_milky_segmen
     cached = {}
 
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             return types.SimpleNamespace(
                 time=500,
                 msg_id=msg_id,
@@ -715,7 +719,7 @@ async def test_reply_image_cache_failure_keeps_markers_and_still_uses_fetched_im
     from plugins.agent import reply_context
 
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             assert (msg_id, group_id) == (900, 123)
             return types.SimpleNamespace(
                 time=500,
@@ -774,7 +778,7 @@ async def test_partial_reply_image_cache_is_not_overwritten_by_remote_subset(mon
     insert_called = False
 
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id):
+        async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
             return types.SimpleNamespace(
                 time=500,
                 msg_id=msg_id,
@@ -841,6 +845,7 @@ async def test_build_reply_context_rebuilds_stale_forward_quote_from_raw_segment
         user_name="Alice",
         role="user",
         content="[合并转发:旧标题 - 旧摘要]",
+        bot_user_id=1,
         raw_segments_json=segments_to_raw_json(
             [
                 {

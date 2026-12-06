@@ -331,12 +331,13 @@ async def _markdown_to_image_with_retry(content: str) -> bytes | None:
 
 
 def _receipt_message_ids(receipt: object) -> tuple[int, ...]:
-    """Read Milky message sequences without letting an absent receipt retry a send."""
+    """Only a complete set of sequences can identify a delivered body after recall."""
     sequences = []
     for result in getattr(receipt, "msg_ids", None) or []:
         sequence = getattr(result, "message_seq", None)
-        if isinstance(sequence, int) and not isinstance(sequence, bool):
-            sequences.append(sequence)
+        if not isinstance(sequence, int) or isinstance(sequence, bool):
+            return ()
+        sequences.append(sequence)
     return tuple(sequences)
 
 

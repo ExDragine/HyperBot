@@ -2,6 +2,7 @@
 
 # ruff: noqa: S101
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -115,6 +116,23 @@ class MultiMessageDelivery(FakeDelivery):
                 MessageRef(platform=target.platform, conversation=target, message_id="text-1"),
             ),
         )
+
+
+async def test_mixed_conversation_text_receipts_do_not_identify_a_history_message(message):
+    class MixedDelivery:
+        async def send(self, target, response):
+            foreign = replace(target, account_id="another-bot")
+            return DeliveryReceipt(DeliveryStatus.DELIVERED, text_message_refs=(
+                MessageRef(target.platform, target, "42"), MessageRef(target.platform, foreign, "43"),
+            ))
+
+    history = FakeHistory()
+    outcome = await ConversationOrchestrator(FakeCore()).handle(
+        message, policy=FakePolicy(True), history=history, delivery=MixedDelivery(),
+    )
+    assert outcome.status == TurnStatus.DELIVERED
+    assert history.appended[0].message_id is None
+    assert history.appended[0].metadata["text_message_ids"] == ()
 
 
 @pytest.mark.asyncio

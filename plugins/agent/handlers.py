@@ -496,6 +496,10 @@ async def _process_agent_request(
             logger.warning("QQ 会话历史准备失败: {}", type(exc).__name__)
             return await _send_qq_neutral_notice(context, "本轮上下文准备失败，请稍后重试。")
         sequences = turn.source_sequences
+        if turn.hide_quote:
+            context.reply_to = None
+            context.reply_seq = None
+            context.quoted_images = []
         if quote := (context.reply_to or {}).get("message_id"):
             sequences = sequences | {str(quote)}
         context.admission.sources = sequences
@@ -518,6 +522,8 @@ def _turn_trigger(context: AgentRequestContext) -> dict[str, object]:
             "message_id": context.reply_to.get("message_id"),
             "content": str(context.reply_to.get("content") or "")[:2_000],
         }
+    elif context.reply_seq is not None:
+        trigger["quote"] = {"message_id": str(context.reply_seq)}
     return trigger
 
 

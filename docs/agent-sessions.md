@@ -1,6 +1,6 @@
 # QQ 持久会话
 
-同一机器人和用户在私聊中共享一个会话。同一用户在不同群有独立会话，同群成员也各有独立会话。群工作区、群人设和群投递队列仍按群号使用。群管理工具在写入前向 Milky 复核请求者的实时权限。
+每个机器人与每位私聊用户各有独立会话。每个群都可以续接本群已确认送达的公开问答，个人轮次仍归属原发言人。群工作区、人设和投递队列按群使用，群管理工具在写入前向 Milky 复核当轮请求者的实时权限。
 
 ## 对话轮次
 
@@ -36,3 +36,29 @@ history_window_fraction = 0.25
 `[storage].query_message_numbers` 限制每次读取的历史轮次数，并分别限制本人补充和群聊背景的候选消息数。历史 token 同时受绝对上限及模型输入窗口比例限制，已知窗口还预留当前输入、系统提示、工具声明与响应空间。模型目录外的窗口使用 8000 token 的上限。本轮的补充和群聊背景另有大小上限。
 
 Dashboard 的 **QQ 会话** 显示已开始及续接轮数、平均排队时间、平均读取上下文大小、失败和投递结果不明次数。这些指标按进程累计。轮次记录保存在 SQLite 中。
+
+## 群聊共享问答
+
+群聊共享默认对所有群生效。同一机器人在每个群分别积累公开问答，同一群内的不同机器人各自保存会话。升级后，新轮次从确认送达起可供其他成员续接。已有共享索引继续可用，此前只保存为个人历史的轮次仍按原归属读取。旧配置的 `[sessions].observe_group_ids` 和 `shared_group_ids` 会被忽略，可以删除。
+
+### 哪些问答进入模型
+
+- 引用优先。引用问题或者机器人任一段已确认正文，都可定位原问答。普通 QQ 消息仍走显式引用与媒体路径。没有引用时最多选择过去五分钟内的两组问答，并受 `query_message_numbers` 限制。多组候选由模型结合当前消息判断，指代仍不清时再询问。
+- 共享问答带有原发言人、问题与回复的 QQ 序号和送达时间。每段正文最多 2,000 字符。只在已收到当前触发之前入库、且送达时间严格早于当前消息时使用。部分投递只采纳确认送达的正文，缺少正文回执的回答仍按个人规则处理。
+- 选中的问答位于较早个人历史之后，按完整问答参与模型的历史 token 裁剪。已在个人历史或本轮引用中出现的相同内容避免重复注入。当前提问和引用媒体走原有输入路径。历史媒体通过原消息序号按需读取。
+- 群成员重入或机器人重新入群后，共享候选必须来自新边界之后。问题或任一段回复被撤回后整组退出候选。读取快照和投递前使用原有撤回、取消和实时权限检查。共享其他成员的问答只提供对话背景。
+- 新表 `qq_group_exchanges` 记录符合条件的轮次及确认时间，`qq_group_reply_refs` 关联正文的各个 QQ 回执。两者都引用现有轮次；升级时自动建表。近期查询使用群和确认时间的复合索引，显式引用按平台消息键查找。
+
+### 观察与验证
+
+Dashboard 的 `/api/dashboard/status/overview` 在 `agent_sessions` 内返回群聊轮数（`group_shared_turns`）、候选总数、引用查询与命中数（`group_candidates`、`group_quote_lookups`、`group_quote_hits`），以及累计查询微秒数（`group_lookup_us`）。`group_history_tokens_estimated` 是模型调用前保留下来的共享问答的估算 token 累计，`group_model_calls` 统计这些调用。开启 `utils.database.qq_sessions` 的 DEBUG 日志可比较个人与共享候选的数据库行号。指标和此日志均省略正文。
+
+```bash
+uv run --locked python -X utf8 -m pytest test/plugins/qq_shared_session_replay_test.py test/plugins/qq_sessions_test.py test/integration/qq_group_replay_runtime_test.py -q
+```
+
+[存储回放](../test/plugins/qq_shared_session_replay_test.py) 覆盖跨成员接话、多话题、平台账号与私聊隔离、跨群隔离和重启恢复、多段回执与撤回，以及含 3,000 个问答的查询计划。[Agent 对照回放](../test/integration/qq_group_replay_runtime_test.py) 在临时目录用相同的合成消息，对比首次发言者仅带个人历史和带入共享问答时的回答。默认使用离线模型检查实际到达模型的上下文。显式提供评测配置会用其中的主模型跑四组成对请求，输出每例最终回答、预期结果、历史 token 估算与供应商返回的用量。
+
+```bash
+uv run --locked python -X utf8 test/integration/qq_group_replay_runtime_test.py --config path/to/eval-env.toml
+```
