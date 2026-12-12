@@ -67,7 +67,7 @@ from .adapters import (
     QqReplyPolicy,
     QqToolProvider,
 )
-from .attachments import cleanup_staged_message_files, extract_message_files, stage_message_files
+from .attachments import PendingAttachments, cleanup_staged_message_files, extract_message_files, stage_message_files
 from .document_parsing import parse_staged_files
 from .gateway import message_gateway
 from .message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
@@ -495,7 +495,7 @@ async def _process_agent_request(
         except Exception as exc:
             logger.warning("QQ 会话历史准备失败: {}", type(exc).__name__)
             return await _send_qq_neutral_notice(context, "本轮上下文准备失败，请稍后重试。")
-        sequences = turn.source_sequences
+        sequences = turn.source_sequences | context.admission.sources
         if turn.hide_quote:
             context.reply_to = None
             context.reply_seq = None
@@ -673,10 +673,10 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
         await common.finish(f"{EnvConfig.BOT_NAME}飞升了,暂时不可用")
 
     try:
-        bot = get_bot()
-    except ValueError:
+        bot = get_bot(str(event.self_id))
+    except (KeyError, ValueError):
         bot = getattr(event, "bot", None)
-        if bot is None:
+        if str(getattr(bot, "self_id", "")) != str(event.self_id):
             await common.finish()
     user_id = event.get_user_id()
     user_name, user_nickname, user_card = sender_names_from_milky_message(event.data)
@@ -845,6 +845,8 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
             files_task,
         )
         agent_reply_payload, quoted_images = None, []
+    pending_files = PendingAttachments(staged_files)
+    scope.callback(pending_files.close)
     resolved_reply_payload = agent_reply_payload or reply_payload
 
     recent_images: list[bytes] = []
@@ -859,7 +861,7 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
     )
     if should_hydrate_recent:
         try:
-            recent_images, recent_attachments, _recent_media_found = await hydrate_recent_media_context(
+            recent_images, recent_attachments, recent_seq = await hydrate_recent_media_context(
                 bot,
                 event,
                 user_id=int(user_id),
@@ -869,6 +871,8 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
                 workspace_key=_agent_workspace_key(user_id, group_id),
                 memory_dir=_agent_memory_dir(user_id, group_id),
             )
+            if recent_seq is not None and admission is not None and (recent_images or recent_attachments):
+                admission.sources |= {str(recent_seq)}
         except Exception as exc:
             logger.warning("按需恢复近期媒体失败（不影响回复）: {}: {}", type(exc).__name__, exc)
 
@@ -912,125 +916,111 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
                 logger.warning("语音转写历史保存失败（本轮仍可使用）: {}", type(exc).__name__)
     agent_text = _remove_attached_image_placeholders(current_text, persisted_image_count).strip()
 
-    indexed_staged_paths: set[Path] = set()
     if staged_files and hasattr(messages_db, "insert_attachment"):
         expires_at = int(time.time() * 1000) + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
         for staged_file in staged_files:
             try:
-                await messages_db.insert_attachment(
+                await pending_files.index(
+                    messages_db, staged_file,
                     msg_time=msg_time,
                     **message_identity,
                     msg_id=event_id,
                     user_id=int(user_id),
                     group_id=group_id,
                     kind="file",
-                    physical_path=str(staged_file.local_path),
-                    virtual_path=staged_file.virtual_path,
-                    file_name=staged_file.file_name,
-                    mime_type=staged_file.mime_type,
-                    file_size=staged_file.file_size,
-                    sha256=staged_file.sha256,
                     expires_at=expires_at,
                 )
             except Exception as e:
                 logger.warning(f"⚠️ 文件附件索引失败（不影响主流程）: {e}")
-            else:
-                indexed_staged_paths.add(Path(staged_file.local_path))
-    unindexed_staged_files = [
-        staged_file for staged_file in staged_files if Path(staged_file.local_path) not in indexed_staged_paths
-    ]
 
-    try:
-        ocr_text, parsed_documents = await parse_staged_files(
-            staged_files,
-            EnvConfig.DOCUMENT_PARSING,
-        )
-        if ocr_text:
-            agent_text = f"{agent_text}\n\n{ocr_text}".strip()
-            update_normalization = getattr(messages_db, "update_message_normalization", None)
-            if message_id is not None and callable(update_normalization):
-                try:
-                    await update_normalization(
-                        time=msg_time,
-                        message_id=message_id,
-                        content=f"{current_text}\n\n{ocr_text}".strip(),
-                        raw_segments_json=None,
-                        normalized_version=normalized_message.normalized_version,
-                        normalized_status=normalized_message.status,
-                    )
-                except Exception as exc:
-                    logger.warning("OCR 结果历史保存失败（本轮仍可使用）: {}: {}", type(exc).__name__, exc)
-            logger.info(
-                "DeepSeek OCR 完成 files={} pages={} chars={}",
-                len(parsed_documents),
-                sum(document.page_count for document in parsed_documents),
-                sum(len(document.text) for document in parsed_documents),
-            )
-        current_attachment_refs = [
-            dict(
-                build_agent_attachment_payload(
-                    kind=attachment.kind,
-                    mime_type=attachment.mime_type,
-                    file_name=attachment.file_name,
-                    path=attachment.virtual_path,
+    ocr_text, parsed_documents = await parse_staged_files(
+        staged_files,
+        EnvConfig.DOCUMENT_PARSING,
+    )
+    if ocr_text:
+        agent_text = f"{agent_text}\n\n{ocr_text}".strip()
+        update_normalization = getattr(messages_db, "update_message_normalization", None)
+        if message_id is not None and callable(update_normalization):
+            try:
+                await update_normalization(
+                    time=msg_time,
+                    message_id=message_id,
+                    content=f"{current_text}\n\n{ocr_text}".strip(),
+                    raw_segments_json=None,
+                    normalized_version=normalized_message.normalized_version,
+                    normalized_status=normalized_message.status,
                 )
+            except Exception as exc:
+                logger.warning("OCR 结果历史保存失败（本轮仍可使用）: {}: {}", type(exc).__name__, exc)
+        logger.info(
+            "DeepSeek OCR 完成 files={} pages={} chars={}",
+            len(parsed_documents),
+            sum(document.page_count for document in parsed_documents),
+            sum(len(document.text) for document in parsed_documents),
+        )
+    current_attachment_refs = [
+        dict(
+            build_agent_attachment_payload(
+                kind=attachment.kind,
+                mime_type=attachment.mime_type,
+                file_name=attachment.file_name,
+                path=attachment.virtual_path,
             )
-            for attachment in persisted_attachments
-        ]
-        current_attachment_refs.extend(
-            dict(
-                build_agent_attachment_payload(
-                    kind="file",
-                    mime_type=staged_file.mime_type,
-                    file_name=staged_file.file_name,
-                    path=staged_file.virtual_path,
-                )
+        )
+        for attachment in persisted_attachments
+    ]
+    current_attachment_refs.extend(
+        dict(
+            build_agent_attachment_payload(
+                kind="file",
+                mime_type=staged_file.mime_type,
+                file_name=staged_file.file_name,
+                path=staged_file.virtual_path,
             )
-            for staged_file in staged_files
         )
-        known_attachment_paths = {str(attachment.get("path", "")) for attachment in current_attachment_refs}
-        attachment_refs = [
-            *current_attachment_refs,
-            *(
-                attachment
-                for attachment in recent_attachments
-                if str(attachment.get("path", "")) not in known_attachment_paths
-            ),
-        ]
-        if recent_attachments:
-            agent_text = f"{agent_text}\n[以上附件来自用户刚才发送的历史消息]".strip()
-        context = AgentRequestContext(
-            event=event,
-            user_id=user_id,
-            user_name=user_name,
-            user_nickname=user_nickname,
-            user_card=user_card,
-            event_id=event_id,
-            group_id=group_id,
-            msg_time=msg_time,
-            text=agent_text,
-            quoted_images=quoted_images,
-            recent_images=recent_images,
-            images=images,
-            audio=audio,
-            videos=videos,
-            attachments=attachment_refs,
-            current_attachments=current_attachment_refs,
-            recent_attachments=recent_attachments,
-            reply_to=resolved_reply_payload,
-            reply_seq=reply_seq,
-            direct_mention=direct_mention,
-            message_id=message_id,
-            admission=admission if message_id is not None else None,
-        )
-        preparation_deadline.reschedule(None)
-        await _run_agent_turn(
-            bot=bot,
-            context=context,
-            history_messages=gateway_messages,
-            previous_reply_payload=reply_payload,
-            fetched_reply_payload=agent_reply_payload,
-            original_text=text,
-        )
-    finally:
-        cleanup_staged_message_files(unindexed_staged_files)
+        for staged_file in staged_files
+    )
+    known_attachment_paths = {str(attachment.get("path", "")) for attachment in current_attachment_refs}
+    attachment_refs = [
+        *current_attachment_refs,
+        *(
+            attachment
+            for attachment in recent_attachments
+            if str(attachment.get("path", "")) not in known_attachment_paths
+        ),
+    ]
+    if recent_attachments:
+        agent_text = f"{agent_text}\n[以上附件来自用户刚才发送的历史消息]".strip()
+    context = AgentRequestContext(
+        event=event,
+        user_id=user_id,
+        user_name=user_name,
+        user_nickname=user_nickname,
+        user_card=user_card,
+        event_id=event_id,
+        group_id=group_id,
+        msg_time=msg_time,
+        text=agent_text,
+        quoted_images=quoted_images,
+        recent_images=recent_images,
+        images=images,
+        audio=audio,
+        videos=videos,
+        attachments=attachment_refs,
+        current_attachments=current_attachment_refs,
+        recent_attachments=recent_attachments,
+        reply_to=resolved_reply_payload,
+        reply_seq=reply_seq,
+        direct_mention=direct_mention,
+        message_id=message_id,
+        admission=admission if message_id is not None else None,
+    )
+    preparation_deadline.reschedule(None)
+    await _run_agent_turn(
+        bot=bot,
+        context=context,
+        history_messages=gateway_messages,
+        previous_reply_payload=reply_payload,
+        fetched_reply_payload=agent_reply_payload,
+        original_text=text,
+    )

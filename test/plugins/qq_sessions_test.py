@@ -4,11 +4,14 @@
 
 import asyncio
 import json
+import threading
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy import event
 from sqlmodel import Session, select
 
 from utils.agent_protocol import DeliveryReceipt, DeliveryStatus
@@ -308,7 +311,7 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
             return {"response": {"messages": [AIMessage(content="回复")]}}
 
     monkeypatch.setattr(agent, "f_cognitive", Cognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: SimpleNamespace(send_group_message_reaction=AsyncMock()))
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: SimpleNamespace(send_group_message_reaction=AsyncMock()))
     monkeypatch.setattr(agent, "message_extract", extract)
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
     monkeypatch.setattr(agent, "normalize_segments", normalize)
@@ -440,7 +443,7 @@ async def test_cancel_only_stops_request_owned_by_command_sender(agent, database
             entry.release()
 
     monkeypatch.setattr(agent.common, "finish", finish)
-    monkeypatch.setattr(agent, "get_bot", lambda: object())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
     monkeypatch.setattr(agent, "sender_names_from_milky_message", lambda _message: ("user", None, None))
 
     async def send_cancel(user_id, command_sequence):
@@ -520,3 +523,128 @@ def test_admission_caps_person_and_group():
         for entry in entries:
             if entry is not None:
                 entry.release()
+
+
+def _incoming_followup():
+    return SimpleNamespace(
+        self_id="99", get_user_id=lambda: "10", is_tome=lambda: True,
+        data=SimpleNamespace(
+            message_seq=102, sender_id=10, group=SimpleNamespace(group_id=20),
+            segments=[{"type": "text", "data": {"text": "分析刚才的图片"}}],
+        ),
+    )
+
+
+@pytest.mark.parametrize("withdraw", [True, False])
+async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, database, monkeypatch, withdraw):
+    import nonebot
+
+    from plugins.agent.session_admission import QqAdmission, reserve
+
+    bots = {key: SimpleNamespace(self_id=key, send_group_message_reaction=AsyncMock()) for key in ("88", "99")}
+    monkeypatch.setattr(nonebot, "get_bots", lambda: bots)
+    hydrate = AsyncMock(return_value=([b"photo"], [], 101))
+    chat = AsyncMock(return_value={"response": {"messages": [AIMessage(content="ok")]}})
+    monkeypatch.setattr(agent, "hydrate_recent_media_context", hydrate)
+    monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
+    monkeypatch.setattr(agent, "send_messages", AsyncMock(return_value=DeliveryResult(attempted=1, sent=1)))
+    await _user(database, 101, "[图片]")
+    ahead = reserve(QqSessionKey(99, 20, 10))
+    waiting = asyncio.Event()
+    wait = QqAdmission.wait
+
+    async def notify(entry):
+        waiting.set()
+        await wait(entry)
+
+    monkeypatch.setattr(QqAdmission, "wait", notify)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        tasks.create_task(agent.handle_common(_incoming_followup()))
+        try:
+            await waiting.wait()
+            assert hydrate.await_args.args[0] is bots["99"]
+            if withdraw:
+                # Simulate a recall persisted by another worker, without an in-process notice.
+                await database.qq_lifecycle.recall(99, 20, 101)
+        finally:
+            ahead.release()
+    if withdraw:
+        chat.assert_not_awaited()
+    else:
+        assert chat.await_args.kwargs["image_inputs"] == [b"photo"]
+    bots["88"].send_group_message_reaction.assert_not_awaited()
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_cancel_during_file_index_only_cleans_unindexed_files(agent, database, monkeypatch, tmp_path, committed):
+    from plugins.agent.attachments import stage_message_bytes
+
+    files = []
+    blocked = asyncio.Event()
+    insert = database.insert_attachment
+
+    async def stage(*args, **kwargs):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            files.append(await stage_message_bytes(
+                b"test", name, memory_dir=tmp_path, workspace_key="group-20",
+                message_time=kwargs["message_time"], message_id=kwargs["message_id"],
+            ))
+        return files
+
+    async def index(**kwargs):
+        if kwargs["file_name"] == "b.txt":
+            if committed:
+                await insert(**kwargs)
+            blocked.set()
+            await asyncio.Future()
+        return await insert(**kwargs)
+
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
+    monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
+    monkeypatch.setattr(agent, "stage_message_files", stage)
+    monkeypatch.setattr(database, "insert_attachment", index)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        request = tasks.create_task(agent.handle_common(_incoming_followup()))
+        await blocked.wait()
+        request.cancel()
+    assert request.cancelled()
+    assert [file.local_path.exists() for file in files] == [True, committed, False]
+
+
+async def test_cancel_waits_for_inflight_sqlite_commit_before_removing_file(database, tmp_path):
+    from plugins.agent.attachments import PendingAttachments, stage_message_bytes
+
+    message_id = await _user(database, 101, "file")
+    item = await stage_message_bytes(
+        b"test", "document.txt", memory_dir=tmp_path, workspace_key="group-20",
+        message_time=1000, message_id=message_id,
+    )
+    committing, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    @event.listens_for(database.engine, "commit", once=True)
+    def delay_commit(connection):
+        loop.call_soon_threadsafe(committing.set)
+        assert release.wait(5)
+
+    async def index():
+        with closing(PendingAttachments([item])) as pending:
+            await pending.index(
+                database, item, msg_time=1000, message_id=message_id, msg_id=101,
+                user_id=10, group_id=20, kind="file", expires_at=9_999_999_999_999,
+            )
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        request = tasks.create_task(index())
+        try:
+            await committing.wait()
+            request.cancel()
+            await asyncio.sleep(0)
+            assert not request.done()
+        finally:
+            release.set()
+    assert request.cancelled()
+    indexed = await database.select_attachments_by_msg_time(1000, message_id=message_id)
+    assert [row.physical_path for row in indexed] == [str(item.local_path)]
+    assert item.local_path.read_bytes() == b"test"

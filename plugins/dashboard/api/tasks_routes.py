@@ -82,15 +82,8 @@ async def list_tasks(
     task_manager: Any = Depends(task_manager_dependency),
 ):
     """列出所有任务"""
-    tasks = await task_manager.list_tasks(enabled=enabled, keyword=keyword, include_archived=include_archived)
-    metadata_map = await task_manager.get_task_metadata_map([task.job_id for task in tasks])
-
-    result = []
-    for task in tasks:
-        groups = await task_manager.get_task_groups(task.job_id)
-        metadata = metadata_map.get(task.job_id)
-        result.append(task_payload(task, groups, metadata))
-
+    rows = await task_manager.list_task_details(enabled=enabled, keyword=keyword, include_archived=include_archived)
+    result = [task_payload(task, groups, metadata) for task, groups, metadata in rows]
     return {"tasks": result, "count": len(result)}
 
 
@@ -101,14 +94,10 @@ async def get_task(
     task_manager: Any = Depends(task_manager_dependency),
 ):
     """获取单个任务详情"""
-    task = await task_manager.get_task(job_id)
-    if not task:
+    rows = await task_manager.list_task_details(job_id=job_id, include_archived=True)
+    if not rows:
         raise HTTPException(status_code=404, detail="任务不存在")
-
-    groups = await task_manager.get_task_groups(job_id)
-    metadata = await task_manager.get_task_metadata(job_id)
-
-    return task_payload(task, groups, metadata, detailed=True)
+    return task_payload(*rows[0], detailed=True)
 
 
 @router.put("/{job_id}/enable")
@@ -158,11 +147,11 @@ async def run_task(
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
-    success = await task_manager.run_task_now(job_id)
-    if not success:
-        raise HTTPException(status_code=400, detail="运行任务失败，请查看日志")
-
-    return {"message": "任务已运行", "job_id": job_id}
+    result = await task_manager.run_task_now(job_id)
+    if result.status != "success":
+        code = {"busy": 409, "skipped": 409, "timeout": 504}.get(result.status, 502)
+        raise HTTPException(status_code=code, detail=result.message)
+    return {"message": result.message, "job_id": job_id, "status": result.status, "messages_sent": result.messages_sent}
 
 
 @router.delete("/{job_id}")
@@ -208,7 +197,7 @@ async def update_groups(
     """修改任务推送群组"""
     success = await task_manager.update_task_groups(job_id, body.group_ids)
     if not success:
-        raise HTTPException(status_code=400, detail="更新群组失败")
+        raise HTTPException(status_code=400, detail="更新失败。请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群")
 
     return {"message": "群组配置已更新", "job_id": job_id}
 

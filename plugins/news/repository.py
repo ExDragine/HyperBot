@@ -155,26 +155,50 @@ class NewsRepository:
 
         await self._run(stage)
 
+    async def claim_delivery(self, report_id, target, ttl):
+        """Only one worker may leave pending. Expired sends need reconciliation."""
+        token = uuid.uuid4().hex
+
+        def claim(database):
+            now = time.time()
+            changed = database.execute(
+                "UPDATE news_deliveries SET state='sending',lease=?,lease_until=?,updated_at=?,"
+                "error=NULL,attempts=attempts+1 WHERE report_id=? AND target=? AND state='pending'",
+                (token, now + ttl, now, report_id, target),
+            ).rowcount
+            return token if changed else None
+
+        return await self._run(claim)
+
     async def deliveries(self, report_id):
-        return await self._run(
-            lambda database: [
+        def read(database):
+            now = time.time()
+            database.execute(
+                "UPDATE news_deliveries SET state='unknown',error='LeaseExpired',lease=NULL,lease_until=0,updated_at=? "
+                "WHERE report_id=? AND state='sending' AND lease_until<=?",
+                (now, report_id, now),
+            )
+            return [
                 dict(row)
                 for row in database.execute(
-                    "SELECT * FROM news_deliveries WHERE report_id=? ORDER BY target",
-                    (report_id,),
-                ).fetchall()
+                    "SELECT * FROM news_deliveries WHERE report_id=? ORDER BY target", (report_id,)
+                )
             ]
-        )
 
-    async def mark_delivery(self, report_id, target, state, error=None):
-        now = time.time()
-        await self._run(
+        return await self._run(read)
+
+    async def mark_delivery(self, report_id, target, state, error=None, *, token):
+        if state not in {"sent", "failed", "unknown"}:
+            raise ValueError("invalid delivery result")
+        changed = await self._run(
             lambda database: database.execute(
-                "UPDATE news_deliveries SET state=?,error=?,attempts=attempts+1,updated_at=? "
-                "WHERE report_id=? AND target=?",
-                (state, error, now, report_id, target),
+                "UPDATE news_deliveries SET state=?,error=?,lease=NULL,lease_until=0,updated_at=? "
+                "WHERE report_id=? AND target=? AND state='sending' AND lease=?",
+                (state, error, time.time(), report_id, target, token),
             ).rowcount
         )
+        if not changed:
+            raise RuntimeError("news delivery lease lost")
 
     async def retry_failed(self, report_id, targets):
         now = time.time()
@@ -201,8 +225,8 @@ class NewsRepository:
             rows = database.execute(
                 "SELECT id FROM news_reports WHERE updated_at<? AND lease_until<=? "
                 "AND NOT EXISTS (SELECT 1 FROM news_deliveries WHERE report_id=news_reports.id "
-                "AND (updated_at>=? OR state='pending'))",
-                (cutoff, now, cutoff),
+                "AND (updated_at>=? OR state='pending' OR (state='sending' AND lease_until>?)))",
+                (cutoff, now, cutoff, now),
             ).fetchall()
             for row in rows:
                 database.execute("DELETE FROM news_deliveries WHERE report_id=?", (row["id"],))

@@ -22,6 +22,26 @@ event_database = EventDatabase()
 httpx_client = get_http_client("task_handlers")
 
 
+async def _send_to_groups(messages, group_ids) -> TaskRunResult:
+    """Count actual sends in the original message-first delivery order."""
+    groups = [int(group) for group in group_ids]
+    sent = set()
+    count = 0
+    try:
+        for message in messages:
+            for group in groups:
+                await message.send(target=Target.group(str(group)))
+                sent.add(group)
+                count += 1
+    except Exception as exc:
+        logger.warning("内置任务投递中断: {}", type(exc).__name__)
+        return TaskRunResult(
+            status="partial" if count else "unknown", groups_sent=sorted(sent),
+            messages_sent=count, output_summary=type(exc).__name__,
+        )
+    return TaskRunResult(groups_sent=sorted(sent), messages_sent=count)
+
+
 async def apod_everyday(**kwargs):
     """NASA每日一图 - 每天19:00推送"""
     url = "https://api.nasa.gov/planetary/apod"
@@ -35,9 +55,7 @@ async def apod_everyday(**kwargs):
         UniMessage(Text(slm_reply or intro)),
         UniMessage(Image(raw=image)),
     ]
-    for message in messages:
-        for group in EnvConfig.APOD_GROUP_ID:
-            await message.send(target=Target.group(str(group)))
+    return await _send_to_groups(messages, EnvConfig.APOD_GROUP_ID)
 
 
 async def earth_now(**kwargs):
@@ -49,9 +67,9 @@ async def earth_now(**kwargs):
         response.raise_for_status()
         content = await response.aread()
     except HTTPError as e:
-        logger.warning(f"获取Earth Now图片失败: {e}", "准备重试...")
+        logger.warning("获取 Earth Now 图片失败: {}", type(e).__name__)
     if not content:
-        return
+        return TaskRunResult(status="failed", reason="获取地球图片失败")
 
     with PILImage.open(BytesIO(content)) as image:
         resized = image.resize(
@@ -68,9 +86,7 @@ async def earth_now(**kwargs):
         ),
         UniMessage(Image(raw=content)),
     ]
-    for message in messages:
-        for group in EnvConfig.EARTH_NOW_GROUP_ID:
-            await message.send(target=Target.group(str(group)))
+    return await _send_to_groups(messages, EnvConfig.EARTH_NOW_GROUP_ID)
 
 
 async def eq_usgs(**kwargs):
@@ -83,7 +99,7 @@ async def eq_usgs(**kwargs):
 
     if not content or not content.get("features"):
         logger.debug("USGS API 返回空数据或缺少 features，跳过")
-        return
+        return TaskRunResult()
 
     data = content["features"][0]
     event_id = str(data["id"])
@@ -97,7 +113,7 @@ async def eq_usgs(**kwargs):
             await event_database.update(EVENT_NAME, event_id)
     else:
         logger.debug(f"USGS 地震已处理过 (event_id={event_id})，跳过")
-        return
+        return TaskRunResult()
     logger.debug(f"检测到{properties['place']}发生{properties['mag']}级地震")
     detail = [
         {
@@ -129,10 +145,9 @@ async def eq_usgs(**kwargs):
         },
     )
 
-    if img:
-        message = UniMessage().image(raw=img)
-        for group in EnvConfig.EARTHQUAKE_GROUP_ID:
-            await message.send(target=Target.group(str(group)))
+    if not img:
+        return TaskRunResult(status="failed", reason="地震速报渲染失败")
+    return await _send_to_groups([UniMessage().image(raw=img)], EnvConfig.EARTHQUAKE_GROUP_ID)
 
 
 async def daily_news(**kwargs):
@@ -146,24 +161,26 @@ async def happy_new_year(**kwargs):
     message = UniMessage().text("新年快乐！祝大家在新的一年里身体健康，万事如意！🎉🎊")
     milky_bot = get_bot()
     group_list = await milky_bot.get_group_list()
-    for group in group_list:
-        await message.send(target=Target.group(str(group.group_id)))
+    return await _send_to_groups([message], [group.group_id for group in group_list])
 
 
-async def _send_merchant_alert(image: bytes, hit_names: str) -> list[int]:
+async def _send_merchant_alert(image: bytes, hit_names: str) -> TaskRunResult:
     groups_sent: list[int] = []
+    count = 0
+    interrupted = False
     for group in EnvConfig.NRC_MERCHANT_GROUP_ID:
-        try:
-            if hit_names:
-                await UniMessage.text(f"⚠️ 远行商人上架提醒：{hit_names} 已上架！").send(
-                    target=Target.group(str(group))
-                )
-            await UniMessage.image(raw=image).send(target=Target.group(str(group)))
-            groups_sent.append(int(group))
-        except Exception as e:
-            logger.error(f"NRC 商人提醒推送到群 {group} 失败: {e}")
-
-    return groups_sent
+        messages = [UniMessage.image(raw=image)]
+        if hit_names:
+            messages.insert(0, UniMessage.text(f"⚠️ 远行商人上架提醒：{hit_names} 已上架！"))
+        result = await _send_to_groups(messages, [group])
+        groups_sent.extend(result.groups_sent or [])
+        count += result.messages_sent
+        if not result:
+            interrupted = True
+    return TaskRunResult(
+        status=("partial" if count else "unknown") if interrupted else "success",
+        groups_sent=groups_sent, messages_sent=count,
+    )
 
 
 def _merchant_period_end(now: datetime.datetime) -> datetime.datetime | None:
@@ -187,7 +204,7 @@ async def nrc_merchant_alert(**kwargs):
     period_end = _merchant_period_end(now)
     if period_end is None:
         logger.debug(f"NRC 商人提醒：当前时间 {now.strftime('%H:%M')} 不在任何推送时段内")
-        return None
+        return TaskRunResult()
 
     first_failure_notified = False
 
@@ -208,14 +225,9 @@ async def nrc_merchant_alert(**kwargs):
             css = merchant._load_css()
             image = await html_to_image(html, css=css, width=480)
 
-            groups_sent = await _send_merchant_alert(image, hit_names)
-
-            msg_count = len(groups_sent) * (2 if hits else 1)
-            return TaskRunResult(
-                groups_sent=groups_sent,
-                messages_sent=msg_count,
-                output_summary=f"nrc_merchant_alert [{source}] → {hit_names or '无目标'} ({groups_sent})",
-            )
+            result = await _send_merchant_alert(image, hit_names)
+            result.output_summary = f"nrc_merchant_alert [{source}] → {hit_names or '无目标'} ({result.groups_sent})"
+            return result
 
         if not first_failure_notified:
             first_failure_notified = True
@@ -237,3 +249,4 @@ async def nrc_merchant_alert(**kwargs):
             f"(当前 {datetime.datetime.now(SHANGHAI).strftime('%H:%M:%S')}, 时段结束 {period_end.strftime('%H:%M')})"
         )
         await asyncio.sleep(30 * 60)
+    return TaskRunResult(status="failed", reason="本时段未能获取商人数据")

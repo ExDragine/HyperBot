@@ -13,8 +13,9 @@ async def deliver(repo, report, targets, cfg, *, stage=True):
     if stage:
         await repo.stage_deliveries(report["id"], list(target_ids))
     sent = []
-    for row in await repo.deliveries(report["id"]):
-        if row["target"] not in target_ids or row["state"] not in {"pending", "failed"}:
+    for target in sorted(target_ids):
+        token = await repo.claim_delivery(report["id"], target, ttl=cfg.send_timeout + 30)
+        if not token:
             continue
         try:
             message = (
@@ -24,10 +25,14 @@ async def deliver(repo, report, targets, cfg, *, stage=True):
             )
             bot = get_bot(cfg.bot_id) if cfg.bot_id else None
             async with asyncio.timeout(cfg.send_timeout):
-                await message.send(target=Target.group(row["target"]), bot=bot)
+                await message.send(target=Target.group(target), bot=bot)
+        except asyncio.CancelledError:
+            await asyncio.shield(repo.mark_delivery(report["id"], target, "unknown", "CancelledError", token=token))
+            raise
         except Exception as exc:
-            await repo.mark_delivery(report["id"], row["target"], "failed", error=type(exc).__name__)
+            await repo.mark_delivery(report["id"], target, "failed", type(exc).__name__, token=token)
         else:
-            await repo.mark_delivery(report["id"], row["target"], "sent")
-            sent.append(int(row["target"]))
+            # A persistence error after QQ accepted the send must never become retryable.
+            await repo.mark_delivery(report["id"], target, "sent", token=token)
+            sent.append(int(target))
     return sent

@@ -16,69 +16,55 @@ class TaskExecutor:
     def __init__(self, task_manager):
         self.task_manager = task_manager
 
-    async def execute(self, job_id: str) -> None:
-        """
-        执行任务的统一入口
-        1. 检查任务是否启用
-        2. 获取任务配置和群组列表
-        3. 执行原始任务函数
-        4. 记录执行结果
-        """
-        start_time = time.time()
-        execution_time = int(start_time)
+    async def execute(self, job_id: str) -> TaskRunResult:
+        """Manual and scheduled invocations share the same durable claim and outcome."""
+        start = time.monotonic()
+        execution_time = int(time.time())
+        manager = self.task_manager
+        claimed = manager.claim_execution(job_id, EnvConfig.AGENT_JOB_TIMEOUT_SECONDS)
+        if isinstance(claimed, TaskRunResult):
+            if claimed.status in {"skipped", "failed"}:
+                await manager.log_execution(job_id, claimed.status, execution_time, error_message=claimed.reason)
+            return claimed
 
+        task, metadata, token, account = claimed
+        error = trace = None
         try:
-            task = await self.task_manager.get_task(job_id)
-            if not task or not task.enabled:
-                await self.task_manager.log_execution(job_id, "skipped", execution_time)
-                return
-            metadata = await self.task_manager.get_task_metadata(job_id)
-            if metadata and metadata.archived:
-                await self.task_manager.log_execution(job_id, "skipped", execution_time)
-                return
-
             handler = self._load_handler(task.handler_module, task.handler_function)
-
-            group_ids = await self.task_manager.get_task_groups(job_id)
-
-            timeout = (
-                EnvConfig.AGENT_JOB_TIMEOUT_SECONDS
-                if task.handler_module == "plugins.clockwork.agent_task_handler"
-                else None
-            )
-            async with asyncio.timeout(timeout):
+            if manager.is_agent_task(task):
+                async with asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS):
+                    result = await handler(
+                        job_id=job_id, claim_token=token, bot_user_id=account, manager=manager, metadata=metadata,
+                    )
+            else:
                 result = await handler(job_id=job_id)
             if not isinstance(result, TaskRunResult):
-                result = TaskRunResult(groups_sent=group_ids, messages_sent=len(group_ids))
-
-            duration = int((time.time() - start_time) * 1000)
-            await self.task_manager.log_execution(
-                job_id=job_id,
-                status=result.status,
-                execution_time=execution_time,
-                duration_ms=duration,
-                output_summary=result.output_summary,
-                groups_sent=result.groups_sent if result.groups_sent is not None else group_ids,
-                messages_sent=result.messages_sent,
-            )
-            if task.trigger_type == "date" and result.status == "success":
-                await self.task_manager.archive_task(job_id)
-
+                result = TaskRunResult(status="unknown", reason="处理器未返回执行结果，请核对发送记录")
         except asyncio.CancelledError:
-            await self.task_manager.log_execution(job_id, "cancelled", execution_time)
+            await manager.log_execution(job_id, "cancelled", execution_time, claim_token=token)
             raise
-        except Exception as e:
-            duration = int((time.time() - start_time) * 1000)
-            error_traceback = traceback.format_exc()
-            await self.task_manager.log_execution(
-                job_id=job_id,
-                status="timeout" if isinstance(e, TimeoutError) else "failed",
-                execution_time=execution_time,
-                duration_ms=duration,
-                error_message=str(e),
-                error_traceback=error_traceback,
-            )
-            self.task_manager.logger.error(f"任务 {job_id} 执行失败: {e}\n{error_traceback}")
+        except Exception as exc:
+            error = str(exc)
+            trace = traceback.format_exc()
+            result = TaskRunResult(status="timeout" if isinstance(exc, TimeoutError) else "failed")
+            manager.logger.error(f"任务 {job_id} 执行失败: {error}\n{trace}")
+
+        # Never classify a persistence failure as a handler failure and retry settlement.
+        recorded_status = await manager.log_execution(
+            job_id=job_id,
+            status=result.status,
+            execution_time=execution_time,
+            duration_ms=int((time.monotonic() - start) * 1000),
+            error_message=error or result.reason,
+            error_traceback=trace,
+            output_summary=result.output_summary,
+            groups_sent=result.groups_sent,
+            messages_sent=result.messages_sent,
+            claim_token=token,
+        )
+        if recorded_status == "unknown":
+            result.status = "unknown"
+        return result
 
     def _load_handler(self, module_name: str, function_name: str):
         """动态加载任务处理函数"""

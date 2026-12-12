@@ -241,3 +241,26 @@ async def test_legacy_text_only_record_refreshes_original_segments(database, tmp
     assert result["attachments"][0]["status"] == "ready"
     record = await database.select_by_msg_id(msg_id=77, group_id=123)
     assert json.loads(record.raw_segments_json) == [_image("old")]
+
+
+async def test_private_recent_and_explicit_attachment_lookup_filter_account(database, tmp_path, monkeypatch):
+    await _store(database, [_image("mine")], group_id=None, user_id=456)
+    await _store(database, [_image("foreign")], group_id=None, user_id=456, bot_user_id=888)
+    await database.insert(2000, 78, 456, None, "Alice", "user", "[图片]", bot_user_id=888,
+                          raw_segments_json=json.dumps([_image("newer")]))
+    seen = []
+
+    async def download(_bot, segment):
+        seen.append(segment["data"]["resource_id"])
+        return _image_bytes()
+
+    monkeypatch.setattr(reply_context, "_download_milky_image", download)
+    event = SimpleNamespace(self_id="999", data=SimpleNamespace(message_scene="friend", peer_id=456))
+    images, _, seq = await reply_context.hydrate_recent_media_context(
+        object(), event, user_id=456, group_id=None, before_time=3000,
+        messages_db=database, workspace_key="dm-456", memory_dir=tmp_path,
+    )
+    assert seq == 77 and images == [_image_bytes()]
+    result = await _load(database, tmp_path, source=MessageSource("999", "friend", 456))
+    assert result["attachments"][0]["status"] == "ready"
+    assert set(seen) == {"mine"}

@@ -54,7 +54,7 @@ async def test_file_upload_and_download_tools_call_milky(file_bot, tmp_path):
     local_file.write_bytes(b"pdf")
 
     private_file = await milky_file.upload_private_file(
-        file_uri=f"file://{local_file}",
+        file_uri=local_file.as_uri(),
         file_name="report.pdf",
         config=_config(),
     )

@@ -142,7 +142,7 @@ def test_binary_kwargs_from_uri_handles_file_scheme(tmp_path):
     f = tmp_path / "data.bin"
     f.write_text("data")
 
-    result = binary_kwargs_from_uri(f"file://{f}")
+    result = binary_kwargs_from_uri(f.as_uri())
     assert result == {"path": str(f)}
 
 

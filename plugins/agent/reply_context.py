@@ -3,6 +3,7 @@ import json
 import re
 import time
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,7 +82,7 @@ async def hydrate_recent_media_context(
     messages_db: MessageDatabase,
     workspace_key: str,
     memory_dir: str | Path,
-) -> tuple[list[bytes], list[dict[str, object]], bool]:
+) -> tuple[list[bytes], list[dict[str, object]], int | None]:
     """Lazily restore the newest same-sender image/file message.
 
     The explicit-reply hydration path remains the single downloader and cache
@@ -90,17 +91,17 @@ async def hydrate_recent_media_context(
     """
     select_recent = getattr(messages_db, "select_recent_media_message", None)
     if not callable(select_recent):
-        return [], [], False
+        return [], [], None
     recent = await select_recent(
         user_id=user_id,
         group_id=group_id,
         before_time=before_time,
         after_time=before_time - RECENT_MEDIA_LOOKBACK_MILLISECONDS,
         limit=RECENT_MEDIA_MESSAGE_LIMIT,
-        bot_user_id=int(event.self_id) if group_id is not None else None,
+        bot_user_id=int(event.self_id),
     )
     if recent is None or recent.msg_id is None:
-        return [], [], False
+        return [], [], None
     payload, images = await build_reply_context(
         bot,
         event,
@@ -111,7 +112,7 @@ async def hydrate_recent_media_context(
         memory_dir=memory_dir,
     )
     attachments = payload.get("attachments", []) if isinstance(payload, dict) else []
-    return images, list(attachments) if isinstance(attachments, list) else [], True
+    return images, list(attachments) if isinstance(attachments, list) else [], int(recent.msg_id)
 
 
 def sender_names_from_milky_message(message) -> tuple[str, str | None, str | None]:
@@ -313,48 +314,42 @@ async def _quoted_file_context(  # noqa: C901
             user_id=quoted.user_id,
             group_id=quoted.group_id,
         )
-        insert_attachment = getattr(messages_db, "insert_attachment", None)
-        expires_at = now_ms + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
-        for staged_file in staged_files:
-            if not callable(insert_attachment):
-                attachments.cleanup_staged_message_files([staged_file])
-                continue
-            try:
-                await insert_attachment(
-                    msg_time=quoted.time,
-                    **({"message_id": quoted.id} if getattr(quoted, "id", None) is not None else {}),
-                    msg_id=quoted.msg_id,
-                    user_id=quoted.user_id,
-                    group_id=quoted.group_id,
-                    kind="file",
-                    physical_path=str(staged_file.local_path),
-                    virtual_path=staged_file.virtual_path,
-                    file_name=staged_file.file_name,
-                    mime_type=staged_file.mime_type,
-                    file_size=staged_file.file_size,
-                    sha256=staged_file.sha256,
-                    expires_at=expires_at,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "⚠️ 写入引用文件缓存失败 message_seq={} file={}: {}: {}",
-                    reply_seq,
-                    staged_file.file_name,
-                    type(exc).__name__,
-                    exc,
-                )
-                attachments.cleanup_staged_message_files([staged_file])
-            else:
-                refs.append(
-                    dict(
-                        build_agent_attachment_payload(
-                            kind="file",
-                            mime_type=staged_file.mime_type,
-                            file_name=staged_file.file_name,
-                            path=staged_file.virtual_path,
+        with closing(attachments.PendingAttachments(staged_files)) as pending:
+            insert_attachment = getattr(messages_db, "insert_attachment", None)
+            expires_at = now_ms + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
+            for staged_file in staged_files:
+                if not callable(insert_attachment):
+                    continue
+                try:
+                    await pending.index(
+                        messages_db, staged_file,
+                        msg_time=quoted.time,
+                        **({"message_id": quoted.id} if getattr(quoted, "id", None) is not None else {}),
+                        msg_id=quoted.msg_id,
+                        user_id=quoted.user_id,
+                        group_id=quoted.group_id,
+                        kind="file",
+                        expires_at=expires_at,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "⚠️ 写入引用文件缓存失败 message_seq={} file={}: {}: {}",
+                        reply_seq,
+                        staged_file.file_name,
+                        type(exc).__name__,
+                        exc,
+                    )
+                else:
+                    refs.append(
+                        dict(
+                            build_agent_attachment_payload(
+                                kind="file",
+                                mime_type=staged_file.mime_type,
+                                file_name=staged_file.file_name,
+                                path=staged_file.virtual_path,
+                            )
                         )
                     )
-                )
 
     unique_refs = {str(ref["path"]): ref for ref in refs}
     return list(unique_refs.values()), max(0, expected_count - len(unique_refs))
@@ -589,9 +584,7 @@ async def load_message_context(  # noqa: C901
     group_id = source.group_id
     if await source_message_recalled(messages_db, source, reply_seq):
         return None, []
-    select_kwargs: dict[str, int] = {}
-    if group_id is not None:
-        select_kwargs["bot_user_id"] = int(source.bot_user_id)
+    select_kwargs = {"bot_user_id": int(source.bot_user_id)}
     private_peer_user_id = source.peer_id if group_id is None else None
     if group_id is None and private_peer_user_id is None:
         logger.warning("忽略无法确定 peer_user_id 的私聊引用 message_seq={}", reply_seq)

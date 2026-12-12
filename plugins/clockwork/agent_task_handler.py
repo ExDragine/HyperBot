@@ -2,17 +2,18 @@
 
 import time
 
-from nonebot import get_bot, logger
+from nonebot import get_bot, get_bots, logger
 from nonebot.adapters.milky.message import MessageSegment
 from nonebot_plugin_alconna import Target, UniMessage
 
-from plugins.agent.adapters.qq import qq_artifact_messages
+from plugins.agent.adapters.qq import QqMessageAdapter, qq_artifact_messages
 from utils.agents import FrontierCognitive
 from utils.agents.message_envelope import build_agent_message_payload, serialize_agent_payload
+from utils.agents.runtime import conversation_workspace_key
 from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
 from utils.message import outgoing_message_content, sanitize_outgoing_text
 
-from .task_models import TaskRunResult
+from .task_models import ScheduledTaskMetadata, TaskRunResult
 
 
 def _target(metadata):
@@ -23,9 +24,9 @@ def _target(metadata):
     raise ValueError(f"不支持的任务目标类型: {metadata.target_type}")
 
 
-async def _send_final_text(metadata, target: Target, final_text: str, mention_user_id: str | None) -> None:
+async def _send_final_text(bot, metadata, target: Target, final_text: str, mention_user_id: str | None) -> None:
     if metadata.target_type == "group" and mention_user_id:
-        await get_bot().send_group_message(
+        await bot.send_group_message(
             group_id=int(metadata.target_id),
             message=[
                 MessageSegment.mention(int(mention_user_id)),
@@ -33,7 +34,7 @@ async def _send_final_text(metadata, target: Target, final_text: str, mention_us
             ],
         )
         return
-    await UniMessage.text(final_text).send(target=target)
+    await UniMessage.text(final_text).send(target=target, bot=bot)
 
 
 def _require_agent_success(result) -> None:
@@ -49,16 +50,26 @@ def _require_agent_success(result) -> None:
         raise RuntimeError(message)
 
 
-async def run_agent_task(job_id: str = "", **kwargs) -> TaskRunResult:  # noqa: C901
+async def run_agent_task(  # noqa: C901
+    job_id: str = "", *, claim_token: str | None = None, bot_user_id: str | None = None,
+    manager=None, metadata: ScheduledTaskMetadata | None = None,
+) -> TaskRunResult:
     """执行统一自动任务：跑 Agent，并把最终结果投递到任务目标。"""
-    from plugins.clockwork import task_manager
+    if manager is None:
+        from plugins.clockwork import task_manager
 
-    metadata = await task_manager.get_task_metadata(job_id)
+        return await task_manager.run_task_now(job_id)
     if not metadata:
         raise RuntimeError(f"任务 {job_id} 缺少 ScheduledTaskMetadata")
     if metadata.archived:
         raise RuntimeError(f"任务 {job_id} 已归档")
 
+    if bot_user_id is None:
+        bots = get_bots()
+        if len(bots) > 1:
+            raise RuntimeError("旧自动任务未绑定机器人账号，请使用目标账号重新创建")
+        bot_user_id = next(iter(bots), None)
+    bot = get_bot(bot_user_id) if bot_user_id else get_bot()
     target = _target(metadata)
     group_id = int(metadata.target_id) if metadata.target_type == "group" else None
     owner_user_id = metadata.owner_user_id or str(metadata.target_id)
@@ -88,40 +99,46 @@ async def run_agent_task(job_id: str = "", **kwargs) -> TaskRunResult:  # noqa: 
         user_id=owner_user_id,
         user_name=f"ScheduledTask:{job_id}",
         group_id=group_id,
+        conversation=QqMessageAdapter(bot_user_id).conversation(
+            group_id=group_id, user_id=metadata.target_id,
+        ) if bot_user_id else None,
+        workspace_key=conversation_workspace_key(owner_user_id, group_id),
         job_prompt="scheduled-task",
     ))
     _require_agent_success(result)
     if result.get("should_reply") is False:
         return TaskRunResult(output_summary="Agent chose not to reply")
 
-    messages_sent = 0
-    if metadata.delivery_mode != "none":
-        artifacts = result.get("artifacts", result.get("uni_messages", [])) or []
-        if artifacts:
-            try:
-                native_messages = qq_artifact_messages(artifacts)
-            except ValueError as exc:
-                raise RuntimeError(f"任务 {job_id} 媒体工件无效: {exc}") from exc
-            for artifact in native_messages:
-                await artifact.send(target=target)
-                messages_sent += 1
-
     response = result.get("response") or {}
     response_messages = response.get("messages") or []
-    output_summary = ""
-    if response_messages:
-        output_summary = outgoing_message_content(response_messages[-1]).strip()
-
+    output_summary = outgoing_message_content(response_messages[-1]).strip() if response_messages else ""
     final_text = await sanitize_outgoing_text(output_summary)
-    if metadata.delivery_mode == "final" and final_text:
-        await _send_final_text(metadata, target, final_text, mention_user_id)
-        messages_sent += 1
-    elif metadata.delivery_mode not in {"final", "none"}:
-        logger.warning(f"任务 {job_id} 使用未知 delivery_mode={metadata.delivery_mode!r}，已跳过最终投递")
+    artifacts = result.get("artifacts", result.get("uni_messages", [])) or []
+    native_messages = qq_artifact_messages(artifacts) if artifacts and metadata.delivery_mode != "none" else []
+    send_text = metadata.delivery_mode == "final" and final_text
+    if not send_text and not native_messages:
+        return TaskRunResult(output_summary=output_summary[:1000] or None)
 
-    groups_sent = [int(metadata.target_id)] if metadata.target_type == "group" and messages_sent else []
+    manager.begin_agent_delivery(job_id, claim_token, metadata.target_type, metadata.target_id)
+
+    messages_sent = 0
+    try:
+        for artifact in native_messages:
+            await artifact.send(target=target, bot=bot)
+            messages_sent += 1
+        if send_text:
+            await _send_final_text(bot, metadata, target, final_text, mention_user_id)
+            messages_sent += 1
+    except Exception as exc:
+        logger.warning("任务 {} 投递中断: {}", job_id, type(exc).__name__)
+        return TaskRunResult(
+            status="partial" if messages_sent else "unknown",
+            messages_sent=messages_sent,
+            groups_sent=[group_id] if group_id is not None and messages_sent else [],
+            output_summary=type(exc).__name__,
+        )
     return TaskRunResult(
-        groups_sent=groups_sent,
+        groups_sent=[group_id] if group_id is not None and messages_sent else [],
         messages_sent=messages_sent,
-        output_summary=output_summary[:1000] if output_summary else None,
+        output_summary=output_summary[:1000] or None,
     )

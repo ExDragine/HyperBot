@@ -267,3 +267,20 @@ async def test_ordinary_group_quote_appears_only_in_the_current_input(db):
     assert not context.hide_quote
     assert not selected(context)
     assert context.group_background == []
+
+
+@pytest.mark.parametrize("sort", ["time", "relevance"])
+async def test_multipart_recall_filters_fts_before_pagination(db, sort):
+    query = "uniquephrase"
+    if not db._can_use_fts(query):
+        pytest.skip("FTS5 unavailable")
+    await db.insert(500, 700, 10, 20, "user", "user", query, bot_user_id=99)
+    trigger, _ = await ask(db, 701, "question", 1000)
+    await deliver(db, trigger, 703, query, 2000, refs=("702", "703"))
+    args = {"group_id": 20, "user_id": None, "bot_user_id": 99, "content_query": query, "sort": sort, "limit": 1}
+    assert (await db.search_messages(**args))[0].msg_id == 703
+    await db.qq_lifecycle.recall(99, 20, 702)
+    assert [item.msg_id for item in await db.search_messages(**args)] == [700]
+    details = await db.search_message_details(**args)
+    assert [(item.message.msg_id, item.score is not None) for item in details] == [(700, True)]
+    assert not await db.search_message_details(**args, offset=1)

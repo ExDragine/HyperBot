@@ -157,7 +157,9 @@ async def get_message(
     if attachment_index is not None:
         raise ToolInputError("指定 attachment_index 时需设置 include_attachments=true。")
     resolved_peer_id = require_peer(message_scene, peer_id, config)
-    bot = get_bot()
+    conversation = getattr(getattr(runtime, "context", None), "conversation", None)
+    account_id = conversation.account_id if conversation is not None else configurable(config).get("bot_user_id")
+    bot = get_bot(str(account_id)) if account_id is not None else get_bot()
     if message_scene == "group" and str(getattr(bot, "self_id", "")).isdigit():
         from utils.database import get_engine
         from utils.database.qq_lifecycle import QqLifecycleStore
@@ -200,7 +202,8 @@ async def _message_with_attachments(message_scene, message_seq, peer_id, attachm
         or conversation.kind != ("group" if current_scene == "group" else "private")
     ):
         raise ToolInputError("当前运行时会话与 QQ 目标不匹配。")
-    bot = get_bot(conversation.account_id) if conversation is not None else get_bot()
+    account_id = conversation.account_id if conversation is not None else cfg.get("bot_user_id")
+    bot = get_bot(str(account_id)) if account_id is not None else get_bot()
     result = await load_historical_attachments(
         bot, MessageSource(str(bot.self_id), current_scene, current_peer), message_seq, MessageDatabase(),
         workspace_key=workspace_key, memory_dir=memory_dir, attachment_index=attachment_index,

@@ -1,4 +1,5 @@
 import functools
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -204,6 +205,8 @@ def binary_kwargs_from_uri(  # noqa: C901
         return {"url": raw}
     if parsed.scheme == "file":
         path = unquote(parsed.path)
+        if os.name == "nt" and not parsed.netloc and path.startswith("/") and path[2:4] == ":/":
+            path = str(Path(path[1:]))
         if parsed.netloc and not path:
             path = unquote(parsed.netloc)
         if not path:

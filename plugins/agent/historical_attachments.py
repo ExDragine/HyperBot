@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from contextlib import closing
 from pathlib import Path
 
 from nonebot import logger
@@ -98,19 +99,14 @@ async def _prepare_one(bot, source, message, ref, segments, records, refs, db, *
     metadata = {"segment_index": ref["segment_index"]}
     if cached is not None:
         metadata["supersedes_attachment_id"] = cached.id
-    try:
-        await db.insert_attachment(
+    with closing(attachments.PendingAttachments([staged])) as pending:
+        await pending.index(
+            db, staged,
             msg_time=message.time, message_id=message.id, msg_id=message.msg_id,
             user_id=message.user_id, group_id=message.group_id, kind=ref["kind"],
-            physical_path=str(staged.local_path), virtual_path=staged.virtual_path,
-            file_name=staged.file_name, mime_type=staged.mime_type,
-            file_size=staged.file_size, sha256=staged.sha256,
             expires_at=int(time.time() * 1000) + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000,
             metadata_json=json.dumps(metadata),
         )
-    except BaseException:
-        attachments.cleanup_staged_message_files([staged])
-        raise
     return {**ref, "status": "ready", "path": staged.virtual_path, "mime_type": staged.mime_type}
 
 
@@ -127,11 +123,9 @@ async def load_historical_attachments(
     """Stage selected files; paths are references, not evidence of model perception."""
     if await reply_context.source_message_recalled(db, source, message_seq):
         return {"error": "该消息已撤回。"}
-    lookup = {"msg_id": message_seq, "group_id": source.group_id}
+    lookup = {"msg_id": message_seq, "group_id": source.group_id, "bot_user_id": int(source.bot_user_id)}
     if source.group_id is None:
         lookup["peer_user_id"] = source.peer_id
-    else:
-        lookup["bot_user_id"] = int(source.bot_user_id)
     message = await db.select_by_msg_id(**lookup)
     if message is not None and getattr(message, "bot_user_id", None) not in (None, int(source.bot_user_id)):
         return {"error": "该消息不属于当前机器人账号。"}

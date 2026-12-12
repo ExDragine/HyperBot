@@ -250,11 +250,12 @@ const TasksPage = {
 
         const runTask = async (jobId) => {
             try {
-                await ApiClient.post(`/tasks/${jobId}/run`, {});
-                showToast('任务已运行', 'success');
-                await fetchTasks();
+                const result = await ApiClient.post(`/tasks/${jobId}/run`, {});
+                showToast(result.message, 'success');
             } catch (err) {
-                showToast('运行失败: ' + err.message, 'error');
+                showToast(err.message, 'error');
+            } finally {
+                await fetchTasks();
             }
         };
 
@@ -292,7 +293,8 @@ const TasksPage = {
 
         const statusClass = (status) => {
             if (status === 'success') return 'bg-green-100 text-green-800';
-            if (status === 'failed') return 'bg-red-100 text-red-800';
+            if (['failed', 'timeout'].includes(status)) return 'bg-red-100 text-red-800';
+            if (['partial', 'unknown'].includes(status)) return 'bg-amber-100 text-amber-800';
             return 'bg-gray-100 text-gray-800';
         };
 

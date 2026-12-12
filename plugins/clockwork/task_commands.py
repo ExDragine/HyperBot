@@ -34,7 +34,7 @@ def _strip_task_prefix(text: str) -> str:
 def _format_time(ts: int | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
     if not ts:
         return "无"
-    return datetime.datetime.fromtimestamp(ts).astimezone(SHANGHAI).strftime(fmt)
+    return datetime.datetime.fromtimestamp(ts, tz=SHANGHAI).strftime(fmt)
 
 
 async def _can_access_task(job_id: str, user_id: str, is_superuser: bool) -> bool:
@@ -379,8 +379,8 @@ async def handle_task_run(args: list[str], user_id: str, is_superuser: bool):
     if not await _can_access_task(job_id, user_id, is_superuser):
         await UniMessage.text(f"没有权限运行任务 {job_id}").send()
         return
-    success = await get_task_manager().run_task_now(job_id)
-    await UniMessage.text(f"任务 {job_id} 已运行" if success else f"运行任务 {job_id} 失败").send()
+    result = await get_task_manager().run_task_now(job_id)
+    await UniMessage.text(f"任务 {job_id} {result.message}").send()
 
 
 async def handle_task_trigger(args: list[str]):
@@ -447,10 +447,9 @@ async def handle_task_groups(args: list[str]):
 
         success = await get_task_manager().update_task_groups(job_id, new_groups)
         if success:
-            await get_task_manager().initialize()
             await UniMessage.text(f"任务 {job_id} 群组已设置为: {', '.join(map(str, new_groups))}").send()
         else:
-            await UniMessage.text("设置失败，请检查任务是否存在").send()
+            await UniMessage.text("设置失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
 
     elif operation in {"add", "添加"}:
         if len(args) < 4:
@@ -470,10 +469,9 @@ async def handle_task_groups(args: list[str]):
         new_groups = current_groups + [group_to_add]
         success = await get_task_manager().update_task_groups(job_id, new_groups)
         if success:
-            await get_task_manager().initialize()
             await UniMessage.text(f"已添加群组 {group_to_add} 到任务 {job_id}").send()
         else:
-            await UniMessage.text("添加失败，请检查任务是否存在").send()
+            await UniMessage.text("添加失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
 
     elif operation in {"remove", "移除", "删除"}:
         if len(args) < 4:
@@ -493,10 +491,9 @@ async def handle_task_groups(args: list[str]):
         new_groups = [g for g in current_groups if g != group_to_remove]
         success = await get_task_manager().update_task_groups(job_id, new_groups)
         if success:
-            await get_task_manager().initialize()
             await UniMessage.text(f"已从任务 {job_id} 移除群组 {group_to_remove}").send()
         else:
-            await UniMessage.text("移除失败，请检查任务是否存在").send()
+            await UniMessage.text("移除失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
 
     else:
         await UniMessage.text("操作必须是 set、add 或 remove").send()

@@ -94,7 +94,7 @@ async def test_hydrate_recent_media_context_reuses_reply_hydrator(monkeypatch, t
 
     monkeypatch.setattr(reply_context, "build_reply_context", fake_build_reply_context)
     event = types.SimpleNamespace(self_id="999", data=types.SimpleNamespace(message_scene="group", peer_id=123))
-    images, attachments, found = await hydrate_recent_media_context(
+    images, attachments, source_seq = await hydrate_recent_media_context(
         object(),
         cast(Any, event),
         user_id=111,
@@ -105,7 +105,7 @@ async def test_hydrate_recent_media_context_reuses_reply_hydrator(monkeypatch, t
         memory_dir=tmp_path / "group-123",
     )
 
-    assert found is True
+    assert source_seq == 77
     assert images == [b"image"]
     assert attachments == [{"kind": "file", "path": "/memory/group-123/report.txt"}]
     assert calls["select"] == {
@@ -223,8 +223,10 @@ async def test_private_reply_context_selects_only_current_peer(monkeypatch, tmp_
     database = MessageDatabase()
     database.engine = engine
     Message.metadata.create_all(engine)
-    await database.insert(1000, 7, 111, None, "Alice", "user", "Alice private")
-    await database.insert(2000, 7, 222, None, "Bob", "user", "Bob private")
+    await database.insert(1000, 7, 111, None, "Alice", "user", "Alice private", bot_user_id=999)
+    await database.insert(2000, 7, 222, None, "Bob", "user", "Bob private", bot_user_id=999)
+    await database.insert(3000, 7, 111, None, "Alice", "user", "Another bot", bot_user_id=888)
+    await database.insert(4000, 7, 111, None, "Alice", "user", "No account")
 
     class DummyBot:
         async def get_message(self, **_kwargs):
@@ -256,8 +258,8 @@ async def test_fetched_private_assistant_quote_separates_scope_and_sender():
     inserted = {}
 
     class DummyMessagesDb:
-        async def select_by_msg_id(self, *, msg_id, group_id, peer_user_id):
-            assert (msg_id, group_id, peer_user_id) == (7, None, 111)
+        async def select_by_msg_id(self, *, msg_id, group_id, peer_user_id, bot_user_id):
+            assert (msg_id, group_id, peer_user_id, bot_user_id) == (7, None, 111, 999)
             return None
 
         async def insert(self, **kwargs):
@@ -541,6 +543,7 @@ async def test_build_reply_context_refreshes_private_quoted_file_with_peer_hash(
         user_name="Alice",
         role="user",
         sender_user_id=999 if self_sent else 111,
+        bot_user_id=999,
         content="[文件:private.txt (12字节)]",
         raw_segments_json=segments_to_raw_json(
             [

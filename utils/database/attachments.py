@@ -1,5 +1,6 @@
 """Attachment persistence: atomic file staging, indexing and cleanup."""
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -213,7 +214,15 @@ class _MessageAttachmentManager:
             with _lock_attachment_paths([physical_path]):
                 return _do()
 
-        return await _run_database(self.engine, _locked_do)
+        # Cancelling to_thread does not stop a pending SQLite commit. Settle the
+        # worker before the caller checks ownership and removes staged files.
+        write = asyncio.create_task(_run_database(self.engine, _locked_do))
+        try:
+            return await asyncio.shield(write)
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                await write
+            raise
 
     async def insert_images(
         self, msg_time: int, user_id: int, group_id: int | None, images: list[bytes],

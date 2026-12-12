@@ -2,6 +2,7 @@
 
 import json
 import time
+import uuid
 from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
@@ -28,8 +29,8 @@ def _default_target(config: RunnableConfig | None) -> tuple[str, str] | tuple[No
     return None, None
 
 
-async def _validate_target(target_type: str, target_id: str) -> str | None:
-    bot = get_bot()
+async def _validate_target(target_type: str, target_id: str, bot_user_id: str | None) -> str | None:
+    bot = get_bot(bot_user_id) if bot_user_id else get_bot()
     if target_type == "group":
         groups = await bot.get_group_list()
         if any(str(getattr(group, "group_id", "")) == str(target_id) for group in groups):
@@ -84,24 +85,34 @@ async def create_scheduled_task_record(
 
     target_type = str(target_type)
     target_id = str(target_id)
+    account = configurable(config).get("bot_user_id")
+    bot_user_id = str(account) if account is not None else None
     if validate_target:
-        error = await _validate_target(target_type, target_id)
+        error = await _validate_target(target_type, target_id, bot_user_id)
         if error:
             return error
 
-    job_id = f"scheduled_{owner_user_id}_{int(time.time() * 1000)}"
-    await task_manager.register_scheduled_task(
-        job_id=job_id,
-        name=name[:80] or "自动任务",
-        prompt=prompt,
-        trigger_type=trigger_type,
-        trigger_args=trigger_args,
-        owner_user_id=owner_user_id,
-        target_type=target_type,
-        target_id=target_id,
-        description=prompt[:120],
-        created_from=created_from,
-    )
+    for _ in range(3):
+        job_id = f"scheduled_{owner_user_id}_{uuid.uuid4().hex}_{int(time.time() * 1000)}"
+        try:
+            await task_manager.register_scheduled_task(
+                job_id=job_id,
+                name=name[:80] or "自动任务",
+                prompt=prompt,
+                trigger_type=trigger_type,
+                trigger_args=trigger_args,
+                owner_user_id=owner_user_id,
+                target_type=target_type,
+                target_id=target_id,
+                description=prompt[:120],
+                created_from=created_from,
+                bot_user_id=bot_user_id,
+            )
+        except FileExistsError:
+            continue
+        break
+    else:
+        return "自动任务 ID 冲突，创建失败，请稍后重试"
     return f"已创建自动任务 {job_id}，触发时间：{_trigger_label(trigger_type, trigger_args)}，目标：{target_type}:{target_id}"
 
 

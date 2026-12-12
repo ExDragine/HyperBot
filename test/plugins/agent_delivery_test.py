@@ -215,7 +215,7 @@ async def test_duplicate_event_stops_before_gateway_and_media_download(monkeypat
     async def reject(*_args, **_kwargs):
         raise AssertionError("duplicate event must not query history, download, or execute")
 
-    monkeypatch.setattr(agent, "get_bot", lambda: object())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
     monkeypatch.setattr(agent, "messages_db", Database())
     monkeypatch.setattr(agent.common, "finish", finish)
     monkeypatch.setattr(agent, "message_gateway", reject)

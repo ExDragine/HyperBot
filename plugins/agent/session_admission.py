@@ -74,5 +74,5 @@ def cancel_group_work(bot_id: int, group_id: int, *, user_id: int | None = None,
         if (key.bot_id, key.group_id) != (bot_id, group_id) or (user_id is not None and user_id != key.user_id):
             continue
         for entry in queue:
-            if sequence is None or entry.sequence == sequence or entry.running:
+            if sequence is None or entry.sequence == sequence or str(sequence) in entry.sources or entry.running:
                 entry.cancel()

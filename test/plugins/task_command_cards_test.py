@@ -178,3 +178,14 @@ async def test_ambiguous_image_send_never_replays_as_text(monkeypatch):
             render=AsyncMock(return_value=b"PNG"),
         )
     transport.text.assert_not_called()
+
+
+async def test_manual_run_reports_failure_to_qq(manager, unimessage_text_sends):
+    import nonebot_plugin_alconna
+
+    from plugins.clockwork.task_models import TaskRunResult
+
+    sent = unimessage_text_sends(nonebot_plugin_alconna)
+    manager.run_task_now.return_value = TaskRunResult(status="failed")
+    await dispatch("/task run job_17", "17")
+    assert "失败" in sent[0] and "已运行" not in sent[0]

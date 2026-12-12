@@ -223,7 +223,7 @@ async def test_set_group_avatar_converts_image_uri_for_milky(group_bot, tmp_path
     group, bot = group_bot
     avatar_path = tmp_path / "avatar.png"
 
-    result = await group.set_group_avatar(image_uri=f"file://{avatar_path}", config=_group_config())
+    result = await group.set_group_avatar(image_uri=avatar_path.as_uri(), config=_group_config())
 
     assert result == "已更新群 123 的头像"
     assert bot.calls == [("set_group_avatar", {"group_id": 123, "path": str(avatar_path)})]

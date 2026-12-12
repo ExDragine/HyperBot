@@ -194,7 +194,8 @@ async def test_retention_protects_active_generation_and_pending_delivery(repo, e
     await repo.stage_deliveries(edition.report_id, ["1"])
     await repo._run(lambda db: db.execute("UPDATE news_reports SET updated_at=?", (cutoff,)))
     assert await repo.prune(30) == 0
-    await repo.mark_delivery(edition.report_id, "1", "sent")
+    lease = await repo.claim_delivery(edition.report_id, "1", ttl=30)
+    await repo.mark_delivery(edition.report_id, "1", "sent", token=lease)
     await repo._run(lambda db: db.execute("UPDATE news_reports SET updated_at=?", (cutoff,)))
     await repo._run(lambda db: db.execute("UPDATE news_deliveries SET updated_at=?", (cutoff,)))
     assert await repo.prune(30) == 1
@@ -250,19 +251,23 @@ async def test_deliver_timeout_is_failed_and_retryable(repo, sender):
     row = (await repo.deliveries("r"))[0]
     assert row["state"] == "failed" and row["error"] == "TimeoutError"
     sender.side_effect = None
+    assert await deliver(repo, report(), [1], NewsConfig()) == []
+    assert sender.await_count == 1
     assert await repo.retry_failed("r", ["1"]) == ["1"]
     assert await deliver(repo, report(), ["1"], NewsConfig(), stage=False) == [1]
     assert (await repo.deliveries("r"))[0]["state"] == "sent"
 
 
 @pytest.mark.asyncio
-async def test_cancelled_send_stays_pending(repo, sender):
+async def test_cancelled_inflight_send_is_not_replayed(repo, sender):
     from plugins.news.delivery import deliver
 
     sender.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await deliver(repo, report(), [1], NewsConfig())
-    assert (await repo.deliveries("r"))[0]["state"] == "pending"
+    assert (await repo.deliveries("r"))[0]["state"] == "unknown"
+    assert await deliver(repo, report(), [1], NewsConfig()) == []
+    assert sender.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -273,7 +278,8 @@ async def test_retry_only_existing_failed_target(repo, sender, state):
     if state != "absent":
         await repo.stage_deliveries("r", ["1"])
         if state != "pending":
-            await repo.mark_delivery("r", "1", state)
+            lease = await repo.claim_delivery("r", "1", ttl=30)
+            await repo.mark_delivery("r", "1", state, token=lease)
     targets = await repo.retry_failed("r", ["1"])
     sent = await deliver(repo, report(), targets, NewsConfig(), stage=False)
     assert sent == ([1] if state == "failed" else [])
@@ -333,3 +339,36 @@ async def test_editor_receives_validation_feedback(monkeypatch, edition):
     )
     data = run.call_args.args[1]
     assert data["validation_error"] == "the same article cannot fill multiple news slots"
+
+
+async def test_concurrent_deliveries_claim_each_target_once(repo, sender):
+    from plugins.news.delivery import deliver
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(**kwargs):
+        entered.set()
+        await release.wait()
+
+    sender.side_effect = send
+    other = NewsRepository(repo.path)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(deliver(repo, report(), [1], NewsConfig()))
+        await entered.wait()
+        assert await deliver(other, report(), [1], NewsConfig()) == []
+        release.set()
+    assert first.result() == [1] and sender.await_count == 1
+    assert (await repo.deliveries("r"))[0]["attempts"] == 1
+
+
+async def test_expired_delivery_cannot_be_claimed_or_overwritten(repo):
+    await repo.stage_deliveries("r", ["1"])
+    token = await repo.claim_delivery("r", "1", ttl=30)
+    with pytest.raises(RuntimeError, match="lease"):
+        await repo.mark_delivery("r", "1", "sent", token=token + "-foreign")
+    await repo._run(lambda db: db.execute("UPDATE news_deliveries SET lease_until=0"))
+    assert (await repo.deliveries("r"))[0]["state"] == "unknown"
+    assert not await repo.claim_delivery("r", "1", ttl=30)
+    with pytest.raises(RuntimeError, match="lease"):
+        await repo.mark_delivery("r", "1", "sent", token=token)

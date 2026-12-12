@@ -24,19 +24,24 @@ class ParsedDocument:
     page_count: int
 
 
-def _page_text(result: dict) -> str:
-    pages = result.get("pages", [])
-    if not isinstance(pages, list):
-        return ""
+def _page_text(result: dict) -> tuple[str, int]:
+    if not isinstance(result, dict) or not isinstance(result.get("pages"), list):
+        raise DeepSeekMediaError("invalid_ocr_result")
+    pages = result["pages"]
+    page_count = result.get("page_count")
+    if not isinstance(page_count, int) or page_count < 0:
+        page_count = len(pages)
     sections: list[str] = []
     for page in pages:
         if not isinstance(page, dict):
             continue
         text = str(page.get("text") or "").strip()
         if text:
-            index = page.get("index", len(sections))
-            sections.append(f"[第 {int(index) + 1} 页]\n{text}")
-    return "\n\n".join(sections)
+            index = page.get("index")
+            if not isinstance(index, int) or index < 0:
+                index = len(sections)
+            sections.append(f"[第 {index + 1} 页]\n{text}")
+    return "\n\n".join(sections), page_count
 
 
 async def parse_staged_files(staged_files, settings: DocumentParsingConfig) -> tuple[str, tuple[ParsedDocument, ...]]:
@@ -52,6 +57,8 @@ async def parse_staged_files(staged_files, settings: DocumentParsingConfig) -> t
     parsed: list[ParsedDocument] = []
     remaining = settings.max_text_chars
     for staged in staged_files[: settings.max_files_per_message]:
+        if remaining <= 0:
+            break
         path = Path(staged.local_path)
         if path.suffix.lower() not in SUPPORTED_SUFFIXES:
             continue
@@ -64,14 +71,15 @@ async def parse_staged_files(staged_files, settings: DocumentParsingConfig) -> t
                 ocr_file(data, staged.file_name, provider=settings.credentials_profile, purpose=settings.purpose),
                 timeout=settings.timeout_seconds,
             )
-            text = _page_text(result)
-        except (OSError, TimeoutError, DeepSeekMediaError) as exc:
+            text, page_count = _page_text(result)
+            text = text[:remaining]
+        except Exception as exc:
+            # Enrichment is optional per file. Cancellation still propagates.
             logger.warning("DeepSeek OCR 失败 name={} code={}", staged.file_name, getattr(exc, "code", type(exc).__name__))
             continue
-        if not text or remaining <= 0:
+        if not text:
             continue
-        text = text[:remaining]
-        parsed.append(ParsedDocument(staged.file_name, text, int(result.get("page_count") or 0)))
+        parsed.append(ParsedDocument(staged.file_name, text, page_count))
         remaining -= len(text)
 
     if not parsed:

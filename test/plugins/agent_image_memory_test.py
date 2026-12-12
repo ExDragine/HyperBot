@@ -301,7 +301,7 @@ async def test_agent_image_placeholders_follow_persistence(  # noqa: C901
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: _NoopBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "send_messages", fake_send_messages)
@@ -416,7 +416,7 @@ async def test_agent_lazily_hydrates_recent_media_followup(monkeypatch):  # noqa
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: _NoopBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "hydrate_recent_media_context", fake_hydrate)
     monkeypatch.setattr(agent, "send_messages", _delivered)
@@ -542,7 +542,7 @@ async def test_agent_injects_staged_file_memory_path_even_if_indexing_fails(  # 
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: _NoopBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
     monkeypatch.setattr(agent, "send_messages", _delivered)
@@ -688,7 +688,7 @@ async def test_rejected_group_file_message_does_not_stage_file_before_gateway(mo
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: DummyBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_MODULE_ENABLED", True)
@@ -811,7 +811,7 @@ async def test_agent_stores_expanded_forward_message_and_derived_nodes(monkeypat
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: DummyBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
@@ -904,7 +904,7 @@ async def test_agent_does_not_duplicate_normalized_video_marker(monkeypatch):  #
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: _NoopBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "download_media", fake_download_media)
     monkeypatch.setattr(agent, "send_messages", _delivered)
@@ -1012,7 +1012,7 @@ async def test_agent_appends_local_quoted_text_to_current_message(monkeypatch): 
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: DummyBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "IMAGE_ENABLED", True)
@@ -1112,7 +1112,7 @@ async def test_rejected_reply_does_not_resolve_quoted_images(monkeypatch):  # no
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: types.SimpleNamespace())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: types.SimpleNamespace())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_MODULE_ENABLED", True)
@@ -1254,7 +1254,7 @@ async def test_agent_fetches_unindexed_quoted_image_from_milky(monkeypatch):  # 
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: DummyBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setitem(agent.build_reply_context.__globals__, "_httpx_client", types.SimpleNamespace(get=fake_get))
@@ -1655,7 +1655,7 @@ async def test_gateway_approved_message_routes_directly_to_agent(monkeypatch):  
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda: _NoopBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr("utils.message.UniMessage", _recording_unimessage(sent_messages))
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
@@ -1793,7 +1793,7 @@ async def test_gateway_queue_routing(case, monkeypatch):  # noqa: C901
 
     monkeypatch.setattr(agent, "run_serialized", fake_run_serialized)
     monkeypatch.setattr(agent, "messages_db", CaseMessagesDb())
-    monkeypatch.setattr(agent, "get_bot", lambda: CaseBot())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: CaseBot())
     monkeypatch.setattr("utils.message.UniMessage", _recording_unimessage(sent_messages))
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)

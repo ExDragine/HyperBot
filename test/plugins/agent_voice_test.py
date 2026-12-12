@@ -94,7 +94,7 @@ async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_tex
         captured["context"] = context
 
     monkeypatch.setattr(agent, "messages_db", Database())
-    monkeypatch.setattr(agent, "get_bot", lambda: object())
+    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
     monkeypatch.setattr(agent, "message_extract", extract)
     monkeypatch.setattr(agent, "message_gateway", gate)
     monkeypatch.setattr(agent, "_process_queued_agent_request", process)

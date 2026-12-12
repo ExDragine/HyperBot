@@ -147,6 +147,40 @@ def cleanup_staged_message_files(staged_files: list[StagedMessageFile]) -> None:
             path.parent.rmdir()
 
 
+class PendingAttachments:
+    """Own the files until their TTL index rows have been committed."""
+
+    def __init__(self, files: list[StagedMessageFile]):
+        self._pending = {item.local_path: item for item in files}
+
+    def close(self) -> None:
+        cleanup_staged_message_files(list(self._pending.values()))
+        self._pending.clear()
+
+    async def index(self, db, item: StagedMessageFile, **fields) -> None:
+        path = str(item.local_path)
+        try:
+            await db.insert_attachment(
+                physical_path=path, virtual_path=item.virtual_path, file_name=item.file_name,
+                mime_type=item.mime_type, file_size=item.file_size, sha256=item.sha256, **fields,
+            )
+        except asyncio.CancelledError:
+            # The database waits for its worker before propagating cancellation.
+            # A late commit owns the file even if we never received its result.
+            lookup = getattr(db, "select_attachments_by_msg_time", None)
+            if callable(lookup):
+                try:
+                    rows = await lookup(fields["msg_time"], message_id=fields.get("message_id"))
+                except Exception as exc:
+                    logger.warning("取消后无法确认附件索引，保留待核对文件: {}", type(exc).__name__)
+                    self._pending.pop(item.local_path, None)
+                else:
+                    if any(row.physical_path == path for row in rows):
+                        self._pending.pop(item.local_path, None)
+            raise
+        self._pending.pop(item.local_path, None)
+
+
 def _write_staged_file(target_path: Path, data: bytes) -> None:
     temp_path = target_path.with_name(f".{target_path.name}.frontier-pending-{os.getpid()}-{time.time_ns()}")
     try:

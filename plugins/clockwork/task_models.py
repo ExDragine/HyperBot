@@ -84,6 +84,22 @@ class ScheduledTaskMetadata(SQLModel, table=True):
     updated_at: int = Field(default_factory=lambda: int(datetime.datetime.now().timestamp()))
 
 
+class ScheduledTaskAccount(SQLModel, table=True):
+    """Keep account bindings separate so existing task metadata requires no column migration."""
+
+    job_id: str = Field(primary_key=True)
+    bot_user_id: str
+
+
+class TaskExecutionClaim(SQLModel, table=True):
+    """Persist ownership across scheduler and manual execution entry points."""
+
+    job_id: str = Field(primary_key=True)
+    token: str
+    expires_at: float
+    sending: bool = False
+
+
 @dataclass(slots=True)
 class TaskRunResult:
     """任务 handler 返回给 TaskExecutor 的结构化结果。"""
@@ -91,4 +107,25 @@ class TaskRunResult:
     groups_sent: list[int] | None = None
     messages_sent: int = 0
     output_summary: str | None = None
-    status: Literal["success", "failed"] = "success"
+    status: Literal["success", "failed", "timeout", "skipped", "busy", "unknown", "partial"] = "success"
+    reason: str | None = None
+
+    def __bool__(self) -> bool:
+        return self.status == "success"
+
+    @property
+    def message(self) -> str:
+        if self.reason:
+            return self.reason
+        if self.status == "success":
+            return f"执行成功，已发送 {self.messages_sent} 条消息" if self.messages_sent else "执行成功，本次未发送消息"
+        if self.messages_sent:
+            return f"部分投递成功，已发送 {self.messages_sent} 条消息"
+        return {
+            "failed": "执行失败，请查看任务历史",
+            "timeout": "执行超时，请查看任务历史",
+            "skipped": "任务未执行",
+            "busy": "任务正在执行，请勿重复触发",
+            "unknown": "投递结果不明，请先核对发送记录",
+            "partial": "仅部分投递成功",
+        }[self.status]

@@ -14,7 +14,11 @@ The archives require sources with a usable date inside the edition window and a 
 
 ## Delivery semantics
 
-A report is archived before delivery. Each QQ group has its own state. `sent` is terminal; `failed` may be retried explicitly. A previously sent edition is reused without sending it again. Clockwork records a failed task result when any requested target lacks a confirmed `sent` state.
+Each archived edition has a separate delivery record for each QQ group. Only one sender can claim a pending record. Clockwork reports failure if any requested target lacks a confirmed `sent` state.
+
+- `sent` is terminal. Reusing the edition skips this target.
+- `failed` requires an explicit `/news retry <group-id>`. Check the QQ conversation first, especially after a timeout.
+- A cancelled send or expired sending lease leaves the result `unknown`. Automatic delivery and `/news retry` both skip that target. Verify the conversation and resend manually only if needed.
 
 ## Recovery and retention
 

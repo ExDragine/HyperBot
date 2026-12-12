@@ -103,7 +103,7 @@ async def test_system_write_tools_call_milky(system_bot, tmp_path):
     avatar = tmp_path / "avatar.png"
 
     pin = await system.set_peer_pin(message_scene="group", peer_id=123, is_pinned=False)
-    avatar_result = await system.set_avatar(image_uri=f"file://{avatar}")
+    avatar_result = await system.set_avatar(image_uri=avatar.as_uri())
     nickname = await system.set_nickname(new_nickname="新昵称")
     bio = await system.set_bio(new_bio="新的个签")
 
