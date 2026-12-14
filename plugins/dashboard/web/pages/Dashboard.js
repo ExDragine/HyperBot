@@ -70,6 +70,28 @@ const DashboardPage = {
                 <p v-if="overview.agent_usage?.usage_missing_calls" class="text-sm text-amber-700 mt-3">
                     有 {{ overview.agent_usage.usage_missing_calls }} 次模型调用未返回用量，token 统计可能不完整。
                 </p>
+                <details v-if="overview.agent_usage?.last_calls?.length" class="mt-4">
+                    <summary class="cursor-pointer text-sm font-medium text-gray-700">最近一次任务的上下文用量</summary>
+                    <p class="my-2 text-xs text-gray-500">每行代表一次模型调用。分项为估算值，输入与缓存来自供应商，缓存已包含在输入中。横线表示无数据。</p>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-right text-sm whitespace-nowrap">
+                            <thead class="text-gray-600">
+                                <tr><th v-for="label in ['调用', '模型', '系统', '工具声明', '历史', '技能', '当前输入', '工具结果', '助手', '输入', '缓存']"
+                                        :key="label" class="p-2">{{ label }}</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(call, index) in overview.agent_usage.last_calls" :key="index" class="border-t">
+                                    <td class="p-2">{{ index + 1 }} · {{ call.component }}</td>
+                                    <td class="p-2">{{ call.model }}</td>
+                                    <td v-for="key in ['system', 'tools', 'history', 'skills', 'current', 'tool_results', 'assistant']"
+                                        :key="key" class="p-2">{{ call.estimated?.[key] ?? '—' }}</td>
+                                    <td class="p-2 font-medium">{{ call.input_tokens ?? '—' }}</td>
+                                    <td class="p-2">{{ call.cache_read_tokens ?? '—' }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
             </div>
 
             <div v-if="overview.agent_sessions" class="bg-white rounded-lg shadow p-6">

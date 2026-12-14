@@ -276,7 +276,7 @@ agent.load_system_prompt = lambda group_id: "Answer the current request."
 
 result = asyncio.run(agent.chat_agent(
     [{"role": "user", "content": "Create an illustration."}],
-    user_id="contract", user_name="Contract",
+    user_id="contract", user_name="Contract", pinned_skills=("rich-markdown",),
 ))
 assert not result.get("error"), result
 assert result["status"] == "success", result

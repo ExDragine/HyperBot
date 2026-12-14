@@ -18,7 +18,7 @@ from utils.http_client import HTTPError, get_http_client
 TOOL_NAMES = frozenset({"deepseek_web_search", "deepseek_web_fetch"})
 SEARCH_PROMPT_HINT = (
     "\n\n本轮可调用独立工具 `deepseek_web_search` 和 `deepseek_web_fetch` 搜索和读取网页。"
-    "搜索默认返回 20 条结果。"
+    "搜索默认返回 6 条结果。"
     "长正文返回 content_path 时用 read_file 继续读取。"
     "仅在结果不足、服务不可用或交叉核验时选择其他已有搜索工具。"
     "status=empty 表示无匹配结果，status=error 表示调用失败。"
@@ -218,10 +218,17 @@ def _valid_url(url: str) -> bool:
         return False
 
 
+def _summary(item: _SearchResult) -> dict:
+    text = item.summary or item.snippet
+    if len(text) > 600:
+        return {"summary": text[:600] + "…", "summary_truncated": True}
+    return {"summary": text}
+
+
 async def search_web(
     query: str,
     *,
-    count: int = 20,
+    count: int = 6,
     need_content: bool = False,
     ori_question: str | None = None,
     workspace_dir: str | Path | None = None,
@@ -249,7 +256,7 @@ async def search_web(
     for rank, item in enumerate(data.results[:count], 1):
         result = item.model_dump(exclude={"snippet", "content"})
         result["rank"] = rank
-        result["summary"] = item.summary or item.snippet
+        result.update(_summary(item))
         if need_content and item.content:
             body, remaining = await _body(item.content, workspace_dir, remaining)
             result.update(body)

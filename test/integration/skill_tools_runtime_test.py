@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
-from tools import ModuleTools
+from tools import ModuleTools, _QQ_SKILLS
 from utils.agents.skill_tools import TurnSkillsMiddleware
 from utils.agents.workspace import SKILLS_BACKEND_PATH, build_agent_backend
 from utils.providers.deepseek.tools import balance
@@ -71,6 +71,11 @@ for manifest in backend.download_files(paths):
     if names:
         manifests[frontmatter["name"]] = set(names)
 
+direct, deferred = registry.split_qq_tools(registry.direct_tools_for(frozenset({"platform:qq"})))
+for name in set(_QQ_SKILLS.values()):
+    assert manifests.pop(name) == {t.name for t in deferred if _QQ_SKILLS[registry.tool_metadata[t.name]["module"]] == name}
+assert {"get_message", "search_messages", "send_plain_text"} <= {t.name for t in direct}
+assert len(direct) + len(deferred) == len(registry.direct_tools)
 registered = {item.name for item in registry.subagent_tools["skills"]}
 declared = set().union(*manifests.values())
 assert declared == registered, (declared - registered, registered - declared)

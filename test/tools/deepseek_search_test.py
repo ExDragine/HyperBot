@@ -64,12 +64,12 @@ def install(monkeypatch, *responses):
 
 
 @pytest.mark.asyncio
-async def test_default_twenty_results_and_model_facing_fields(configured, monkeypatch, load_tool_module):
+async def test_default_six_results_and_model_facing_fields(configured, monkeypatch, load_tool_module):
     client = install(monkeypatch, (200, {"results": [result(i) for i in range(20)]}))
     tool = load_tool_module("deepseek_search")
     data = json.loads(await tool.deepseek_web_search("DeepSeek site:example.com after:2026", ori_question="原问题"))
-    assert data["status"] == "ok" and data["count"] == 20
-    assert [item["rank"] for item in data["results"]] == list(range(1, 21))
+    assert data["status"] == "ok" and data["count"] == 6
+    assert [item["rank"] for item in data["results"]] == list(range(1, 7))
     assert data["results"][0] == {
         "title": "页面 0",
         "url": "https://example.com/0",
@@ -84,7 +84,7 @@ async def test_default_twenty_results_and_model_facing_fields(configured, monkey
     assert url == "https://api.deepseek.com/v1/tools/search"
     assert request["json"] == {
         "query": "DeepSeek site:example.com after:2026",
-        "count": 20,
+        "count": 6,
         "need_content": False,
         "ori_question": "原问题",
     }
@@ -273,3 +273,13 @@ async def test_search_and_fetch_have_separate_process_shared_rate_gates(monkeypa
     await web._wait_for_slot("search-test")
     await web._wait_for_slot("search-test")
     assert sleeps == [0.25, 0.25]
+
+
+@pytest.mark.asyncio
+async def test_explicit_larger_search_retains_rank_and_marks_long_previews(configured, monkeypatch):
+    client = install(monkeypatch, (200, {"results": [result(i, summary="文" * 800) for i in range(20)]}))
+    data = await web.search_web("query", count=20)
+    assert client.calls[0][1]["json"]["count"] == 20
+    assert len(data["results"]) == 20
+    assert data["results"][0]["summary_truncated"]
+    assert data["results"][0]["summary"] == "文" * 600 + "…"

@@ -142,7 +142,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - 在 `[models]` 中用 `advanced_reasoning_effort` 和 `basic_reasoning_effort` 分别设置主模型和辅助模型的思考强度。两项均支持 `responses` 和 `chat_completions`。辅助 Agent、文档子代理和逆地理编码共用辅助模型设置。
 - Responses 主模型的思考强度留空时沿用 `[agent].reasoning_effort`（默认 `medium`）。其他留空情况使用供应商默认值。主 Agent 在 Responses 路由下还会传入 `verbosity = "low"`。
 - 根据模型自身的 `capabilities` 判断是否保留视觉输入；不支持 vision 时会移除图片并追加“图片已省略”提示。
-- 主 Agent 默认接收当前消息以及 `[storage].query_message_numbers` 控制的最近历史，并直接持有当前会话的最近对话、聊天搜索和平台历史工具；超出窗口的前文按需调用工具获取。通用搜索和平台能力直接可用，领域工具由相应技能按需公开。两者均通过主图调用，共享模型和工具预算；`document-agent` 继承当前 backend 并仅读分析 workspace / memory 文件。
+- 主 Agent 默认接收当前消息以及 `[storage].query_message_numbers` 控制的最近历史，并直接持有当前会话的最近对话、聊天搜索和平台历史工具；超出窗口的前文按需调用工具获取。通用搜索和基础消息能力直接可用，其他平台及领域工具按需公开。两者均通过主图调用，共享模型和工具预算；`document-agent` 继承当前 backend 并仅读分析 workspace / memory 文件。
 - 文档子代理定义位于 `utils/agents/subagents/`，以声明式配置继承当前 backend，只读访问 workspace / memory 文件；不反向依赖工具注册器。
 - HyperBot 为四类模型 provider 注册统一 Harness Profile，关闭 Deep Agents 自动添加且工具面重复的 `general-purpose` subagent。
 - 模型目录会转换为 LangChain `ModelProfile` 注入模型实例，为 Deep Agents 提供上下文窗口、输出上限和能力元数据；目录外模型继续按未知模型降级。
@@ -163,7 +163,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 Prompt 加载链：
 - `FrontierCognitive.load_system_prompt()` 组合 `prompts/AGENTS.md` 的全局规范与入口专属说明。QQ 使用 `[bot].system_prompt` 基础人设、`prompts/qq.md` 和当前会话风格，`{name}` 按唤醒词注入。定时任务和日报归档使用各自的任务说明。
 - 自定义 `MemoryMiddleware` 从当前 workspace 的 `/memory/{workspace_key}/SOUL.md` 注入动态人设及其写入约束。日报归档不注入 SOUL。
-- QQ 主回复与兼容 QQ 入口每轮在输入状态中传 `pinned_skills=["rich-markdown"]`，由 Skills middleware 在首个模型调用前注入精简的排版决策正文，无需模型先调用 `read_file`。本轮后续工具循环不重复注入。显式非 QQ 平台按需加载该技能。
+- QQ 按需读取 rich-markdown 和 qq-a2ui，显式 pinned_skills 仍有效。无原生工具检索时，平台适配器的工具合并后再由 split_qq_tools 拆分，按 qq-group、qq-files、qq-account、qq-media、qq-tasks 的 include_tools 在当轮公开。
 - 框架注入的技能 HumanMessage 带 `lc_source=pinned_skill`，属于当轮操作说明。持久会话保存本人输入和确认送达的回复正文。
 - `/skills/rich-markdown/SKILL.md` 定义内容关系与基本 Markdown 组件语法；正文直接写 Markdown，按需插入 `::card`、分区、分栏、步骤或媒体，整条卡片或比较回复优先按 `/skills/qq-a2ui/SKILL.md` 编写 A2UI Express。该技能由官方 SDK 从静态组件目录生成。详细字段、数据与媒体契约位于其 `references/`；旧 ui JSON 契约位于 `references/legacy-ui.md`。短聊天与需要复制的回复保持文字，500 字转图规则只控制发送方式。
 - `plugins/agent/prompts/reply_check.md` 用于群聊是否应主动回复的 Decision LLM 判断。
@@ -273,7 +273,7 @@ Milky 群管理工具会读取 `RunnableConfig.configurable.group_member_role` �
 
 4. Browser capture 工具不是普通兜底工具。`webpage_screenshot` / `webpage_recording` 只有在 Decision LLM 判断用户明确要求网页外观/录屏时才暴露。
 
-5. 提示词分层：`prompts/AGENTS.md` 全局规范适用所有主 Agent 入口。QQ 基本人设来自 `env.toml`，消息信封和聊天工具说明在 `prompts/qq.md`。workspace `SOUL.md` 由 Memory middleware 注入，QQ 富文本决策技能通过 `pinned_skills` 每轮预加载，详细工作流与组件契约按需读取。
+5. 提示词分层：`prompts/AGENTS.md` 全局规范适用所有主 Agent 入口。QQ 基本人设来自 `env.toml`，消息信封和聊天工具说明在 `prompts/qq.md`。workspace `SOUL.md` 由 Memory middleware 注入，QQ 富文本决策技能按需读取，详细工作流与组件契约按需读取。
 
 6. 测试依赖 monkeypatch 和第三方 stub。插件测试通常先 patch `nonebot.require`，再延迟 import `plugins.agent.handlers`。
 

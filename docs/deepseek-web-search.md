@@ -20,7 +20,7 @@ api_key = ""
 
 独立工具 `deepseek_web_search` 和 `deepseek_web_fetch` 由 HyperBot 调用 DeepSeek Search / Fetch 接口，复用 `[search].provider` 的 API Key。默认复用 `deepseek_responses`，已有 `[search]` 配置可以继续使用。`[search].enabled = false` 可关闭独立工具。
 
-DeepSeek 服务端联网失败并触发回退时，当前轮会改用独立工具。主模型无服务端联网时，已配置的独立工具可以直接使用。搜索默认返回 20 条，网页正文过长时可通过 `content_path` 读取全文。独立接口按成功请求计费。 [DeepSeek Search & Fetch](https://api-docs.deepseek.com/zh-cn/guides/search/)
+DeepSeek 服务端联网失败并触发回退时，当前轮会改用独立工具。主模型无服务端联网时，已配置的独立工具可以直接使用。搜索默认返回 6 条，显式指定 count 可取 1–50 条。摘要超过 600 字符时标记 summary_truncated，可按 URL 获取正文，网页正文过长时可通过 `content_path` 读取全文。独立接口按成功请求计费。 [DeepSeek Search & Fetch](https://api-docs.deepseek.com/zh-cn/guides/search/)
 
 ## 每日新闻
 

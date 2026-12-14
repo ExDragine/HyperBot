@@ -240,7 +240,7 @@ async def test_get_history_messages_is_locked_to_current_group_or_private_chat(l
 
     assert calls == [
         {"message_scene": "group", "peer_id": 123, "start_message_seq": None, "limit": 30},
-        {"message_scene": "friend", "peer_id": 456, "start_message_seq": 9, "limit": 20},
+        {"message_scene": "friend", "peer_id": 456, "start_message_seq": 9, "limit": 10},
     ]
     assert "next_message_seq=0" in group_result
     assert "old" in private_result
@@ -256,3 +256,23 @@ def test_history_tool_accepts_only_pagination_and_injected_config(load_tool_modu
 
     recent_fields = set(inspect.signature(mod.get_recent_conversation).parameters)
     assert recent_fields == {"config", "limit", "content_max_chars"}
+
+
+@pytest.mark.asyncio
+async def test_memory_defaults_offer_short_previews_and_explicit_expansion(load_tool_module, monkeypatch):
+    mod = load_tool_module("memory")
+    limits = []
+
+    class Store:
+        async def search_messages(self, **kwargs):
+            limits.append(kwargs["limit"])
+            return [_message(content="记" * 600)]
+
+    monkeypatch.setattr(mod, "message_db", Store())
+    config = {"configurable": {"user_id": "456", "group_id": 123}}
+    for tool in (mod.get_recent_conversation, mod.search_messages):
+        preview = await tool(config=config)
+        expanded = await tool(config=config, limit=30, content_max_chars=700)
+        assert "记" * 399 + "…" in preview
+        assert "记" * 600 in expanded
+    assert limits == [10, 30, 10, 30]

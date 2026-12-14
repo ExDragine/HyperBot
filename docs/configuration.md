@@ -169,7 +169,7 @@ NASA 每日一图、每日地球、日报与 NRC 商人提醒的初始群分别�
 
 ### `[storage]`
 
-`query_message_numbers` 限制回复网关判断和历史准备时查询的近期消息数，这些近期历史会作为背景随当前请求交给主 Agent（编排层再截取最近 50 条）；`image_enabled`、`image_ttl_days`、`media_ttl_days`、`max_inline_images`、`max_inline_media_bytes`、`image_auto_cleanup` 控制附件缓存、内联媒体预算和清理。附件与历史语义见 [消息、上下文与投递边界](message_flow.md)，数据库结构见 [数据库说明](database-identity-migration.md)。
+`query_message_numbers` 默认 20，限制回复网关的近期消息数和 QQ 会话的候选轮数。模型输入还会按 [历史预算](agent-sessions.md) 裁剪；`image_enabled`、`image_ttl_days`、`media_ttl_days`、`max_inline_images`、`max_inline_media_bytes`、`image_auto_cleanup` 控制附件缓存、内联媒体预算和清理。附件与历史语义见 [消息、上下文与投递边界](message_flow.md)，数据库结构见 [数据库说明](database-identity-migration.md)。
 
 ### `[debug]`
 
