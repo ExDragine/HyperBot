@@ -19,11 +19,11 @@ async def test_session_defaults_can_be_saved_as_a_new_config_section(tmp_path, m
     monkeypatch.setattr(settings_routes, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(settings_routes, "_reload_env_config", lambda _config: None)
     settings = (await settings_routes.get_settings(user={}))['config']
-    assert settings['sessions']['history_window_fraction'] == 0.25
+    assert settings['sessions']['history_window_fraction'] == 0.10
     await settings_routes._update_section('sessions', {'history_window_fraction': 0.3})
     saved = (await settings_routes.get_section('sessions', user={}))['config']
     assert saved['history_window_fraction'] == 0.3
-    assert saved['history_max_tokens'] == 32000
+    assert saved['history_max_tokens'] == 4000
 
 
 async def test_retired_group_lists_are_ignored_when_loading_session_settings(tmp_path, monkeypatch):
@@ -32,7 +32,7 @@ async def test_retired_group_lists_are_ignored_when_loading_session_settings(tmp
                     encoding="utf-8")
     monkeypatch.setattr(settings_routes, "TOML_PATH", path)
     section = (await settings_routes.get_section("sessions", user={}))["config"]
-    assert section == {"history_max_tokens": 7000, "history_window_fraction": 0.25}
+    assert section == {"history_max_tokens": 7000, "history_window_fraction": 0.10}
 
 
 @pytest.mark.asyncio

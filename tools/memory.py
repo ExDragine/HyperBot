@@ -152,12 +152,12 @@ def _format_recent_conversation(
 @tool(response_format="content")
 async def get_recent_conversation(
     config: RunnableConfig,
-    limit: int = 20,
-    content_max_chars: int = 800,
+    limit: int = 10,
+    content_max_chars: int = 400,
 ) -> str:
     """读取当前群聊或私聊的最近对话，按时间从早到晚返回。
 
-    当用户的当前请求依赖前文、上一轮、刚才的话题或近期会话时，先调用此工具。
+    仅在已有上下文不足时调用。需要更长正文可提高 content_max_chars。
     不能指定其他会话；需要关键词、日期、用户或角色筛选时使用 search_messages。
 
     Args:
@@ -207,9 +207,9 @@ async def search_messages(  # noqa: C901
     end_date: str | None = None,
     role: Literal["user", "assistant"] | None = None,
     sort: Literal["auto", "time", "relevance"] = "auto",
-    limit: int = 50,
+    limit: int = 10,
     offset: int = 0,
-    content_max_chars: int = 800,
+    content_max_chars: int = 400,
 ) -> str:
     """搜索当前群聊或私聊的本地聊天记忆。
 
@@ -301,7 +301,7 @@ async def search_messages(  # noqa: C901
 async def get_history_messages(
     config: RunnableConfig,
     start_message_seq: int | None = None,
-    limit: int = 20,
+    limit: int = 10,
 ) -> str:
     """从 QQ 平台读取当前群聊或私聊的最近消息，不能指定其他会话。
 

@@ -39,6 +39,17 @@ _MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
     "milky_message": frozenset({"qq:message"}),
     "milky_system": frozenset({"qq:system"}),
 }
+_QQ_SKILLS = {
+    "milky_group": "qq-group",
+    "milky_file": "qq-files",
+    "milky_friend": "qq-account",
+    "milky_system": "qq-account",
+    "paint": "qq-media",
+    "video": "qq-media",
+    "speech": "qq-media",
+    "scheduled_task": "qq-tasks",
+    "reminder": "qq-tasks",
+}
 _BROAD_QQ_CAPABILITIES = frozenset({"qq", "platform:qq", "qq:tools"})
 
 
@@ -160,6 +171,15 @@ class ModuleTools:
     def direct_tools(self):
         """Return regular Agent tools, including network search and page reading."""
         return [*self._filtered_main_tools(frozenset()), *self.mcp_tools]
+
+    def split_qq_tools(self, tools):
+        """Partition an already capability-filtered snapshot, preserving injected tools."""
+        deferred, direct = [], []
+        for tool in tools:
+            module = self.tool_metadata.get(tool.name, {}).get("module")
+            target = deferred if id(tool) in self._registered_tool_ids and module in _QQ_SKILLS else direct
+            target.append(tool)
+        return direct, deferred
 
     def is_read_only_tool(self, tool: BaseTool) -> bool:
         """Classify registered query objects without trusting name prefixes alone."""

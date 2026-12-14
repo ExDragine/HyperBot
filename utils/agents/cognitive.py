@@ -67,7 +67,13 @@ from .progress import (
 from .prompts import JobPrompt, PromptProfile, build_workspace_soul_prompt
 from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import agent_thread_id, conversation_workspace_key, normalize_workspace_key
-from .session_context import QQ_TRIGGER_ID_PREFIX, SessionHistoryMiddleware, history_budget, recent_complete_turns
+from .session_context import (
+    QQ_TRIGGER_ID_PREFIX,
+    SessionHistoryMiddleware,
+    compact_history,
+    history_budget,
+    recent_complete_turns,
+)
 from .skill_tools import TurnSkillsMiddleware
 from .subagents import build_document_subagent
 from .tool_errors import WEB_SEARCH_TOOL_NAMES, tool_error_middleware
@@ -543,6 +549,9 @@ class FrontierCognitive:
             profile = "qq" if conversation is None or conversation.platform == "qq" else "chat"
         system_prompt = self.load_system_prompt(group_id) if profile == "qq" else self.load_system_prompt(profile=profile)
 
+        native_search = allow_local_tools and provider_supports_tool_search(
+            EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER,
+        )
         effective_tools = []
         skill_tools = []
         if allow_local_tools:
@@ -551,9 +560,14 @@ class FrontierCognitive:
                 effective_tools = [tool for tool in effective_tools if tool.name != "send_plain_text"]
             if allow_silent_reply:
                 effective_tools = _stable_named_items([*effective_tools, skip_reply])
+            # Apply after merging adapter overrides so broad QQ capabilities cannot re-add deferred tools.
+            split = getattr(agent_tools, "split_qq_tools", None)
+            if profile == "qq" and not native_search and callable(split):
+                effective_tools, skill_tools = split(effective_tools)
             direct_tool_names = {tool.name for tool in effective_tools}
             skill_tools = _merge_named_items(
-                tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names
+                skill_tools,
+                (tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names),
             )
         if allowed_capture_tools:
             for restricted_tool in _stable_named_items(agent_tools.restricted_tools):
@@ -594,7 +608,10 @@ class FrontierCognitive:
         history_ids = set()
         if has_qq_history:
             messages = [
-                *recent_complete_turns(messages[:-1], history_budget(EnvConfig.SESSIONS, model.profile)),
+                *recent_complete_turns(
+                    compact_history(messages[:-1], messages[-1]), history_budget(EnvConfig.SESSIONS, model.profile),
+                    EnvConfig.ADVAN_MODEL,
+                ),
                 messages[-1],
             ]
             history_ids = {message["id"] for message in messages[:-1] if isinstance(message, dict) and "id" in message}
@@ -654,14 +671,14 @@ class FrontierCognitive:
             ))
         if allow_silent_reply:
             middleware.append(SilentReplyMiddleware())
-        if allow_local_tools and provider_supports_tool_search(EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER):
+        if native_search:
             middleware.append(
                 ProviderToolSearchMiddleware(
                     searchable_tools=[tool for tool in effective_tools if tool is not skip_reply]
                 )
             )
         if has_qq_history:
-            middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model.profile))
+            middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model.profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
         hosted_middleware = provider_hosted_tools_middleware(
@@ -730,8 +747,6 @@ class FrontierCognitive:
         skill_names = list(pinned_skills)
         if skill_tools and _ens_prefix.get() == "vep":
             skill_names.append("ens-weather")
-        if allow_local_tools and profile == "qq":
-            skill_names.append("rich-markdown")
         if skill_names:
             input_data["pinned_skills"] = list(dict.fromkeys(skill_names))
         stream = await agent.astream_events(

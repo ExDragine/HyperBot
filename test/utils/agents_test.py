@@ -775,8 +775,8 @@ async def test_chat_agent_sends_only_explicit_effort_when_chat_completions(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("platform,expected_skills", [
-    (None, ["rich-markdown"]),
-    ("qq", ["rich-markdown"]),
+    (None, []),
+    ("qq", []),
     ("feishu", []),
 ])
 async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, platform, expected_skills):

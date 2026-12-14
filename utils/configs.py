@@ -227,8 +227,8 @@ class LimitConfig(_FrozenConfig):
 
 
 class SessionConfig(_FrozenConfig):
-    history_max_tokens: int = Field(default=32000, ge=1)
-    history_window_fraction: float = Field(default=0.25, gt=0, le=1)
+    history_max_tokens: int = Field(default=4000, ge=1)
+    history_window_fraction: float = Field(default=0.10, gt=0, le=1)
 
 
 class NotificationConfig(_FrozenConfig):
@@ -242,7 +242,7 @@ class NotificationConfig(_FrozenConfig):
 
 
 class StorageConfig(_FrozenConfig):
-    query_message_numbers: int = Field(default=100, ge=1)
+    query_message_numbers: int = Field(default=20, ge=1)
     image_enabled: bool = True
     image_ttl_days: int = Field(default=30, ge=1)
     media_ttl_days: int = Field(default=30, ge=1)
