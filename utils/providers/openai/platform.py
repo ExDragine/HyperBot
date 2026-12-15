@@ -7,10 +7,10 @@ from typing import Literal
 
 from openai import AsyncOpenAI, omit
 from openai.types import Batch, CreateEmbeddingResponse, ModerationCreateResponse
-from openai.types.conversations import Conversation, ConversationDeletedResource
+from openai.types.conversations import Conversation, ConversationDeletedResource, ConversationInputItemParam
 from openai.types.file_object import FileObject
 from openai.types.moderation_multi_modal_input_param import ModerationMultiModalInputParam
-from openai.types.responses import Response, ResponseInputItemParam, ResponseInputParam, ToolParam
+from openai.types.responses import Response, ResponseInputParam, ToolParam
 
 from .client import openai_client
 
@@ -27,7 +27,7 @@ class OpenAIPlatform:
     def __init__(self, client: AsyncOpenAI):
         self._client = client
 
-    async def create_conversation(self, *, items: list[ResponseInputItemParam] | None = None) -> Conversation:
+    async def create_conversation(self, *, items: list[ConversationInputItemParam] | None = None) -> Conversation:
         return await self._client.conversations.create(items=items if items is not None else omit)
 
     async def retrieve_conversation(self, conversation_id: str) -> Conversation:

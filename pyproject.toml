@@ -12,11 +12,12 @@ dependencies = [
   "nb-cli",
   "langchain-core",
   "langchain-openai",
-  "langchain[mcp]>=1.5.2,<1.6",
+  "openai>=3.69.1,<4",
+  "langchain[mcp]>=1.6.0,<1.7",
   "langchain-google-genai",
   "langchain-anthropic",
   "langchain-deepseek",
-  "deepagents>=0.7.41,<0.8",
+  "deepagents>=0.7.53,<0.8",
   "beautifulsoup4",
   "playwright",
   "httpx2[http2]",
@@ -38,7 +39,7 @@ dependencies = [
 
 [project.optional-dependencies]
 local-tokenizer = [
-    "tokenizers>=0.23.3",
+    "tokenizers>=0.23.3,<1",
 ]
 
 [[tool.uv.index]]
