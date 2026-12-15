@@ -99,6 +99,7 @@ def install_all_third_party_stubs():
         FilesystemBackend=DummyFilesystemBackend,
         LocalShellBackend=DummyLocalShellBackend,
         StateBackend=type("StateBackend", (), {}),
+        StoreBackend=type("StoreBackend", (), {"__init__": lambda self, **kwargs: self.__dict__.update(kwargs)}),
     )
     install_stub(
         "langchain.agents",

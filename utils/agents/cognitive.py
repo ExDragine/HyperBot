@@ -74,7 +74,7 @@ from .session_context import (
     history_budget,
     recent_complete_turns,
 )
-from .skill_tools import TurnSkillsMiddleware
+from .skill_tools import CompactSkillsMiddleware, TurnSkillsMiddleware
 from .subagents import build_document_subagent
 from .tool_errors import WEB_SEARCH_TOOL_NAMES, tool_error_middleware
 from .workspace import SKILLS_BACKEND_PATH, build_agent_backend
@@ -418,7 +418,10 @@ class FrontierCognitive:
         *,
         profile: PromptProfile = "qq",
     ) -> str:
-        return compose_system_prompt(group_id, profile=profile)
+        system_prompt = compose_system_prompt(group_id, profile=profile)
+        if profile != "daily-news":
+            system_prompt += "\n查文件内容优先用 grep，大小写不确定时设置 ignore_case=true。长文件先用 read_file(limit=120) 定位，再按需分页。"
+        return system_prompt
 
     @staticmethod
     async def extract_artifacts(response) -> list[AgentArtifact]:
@@ -597,6 +600,10 @@ class FrontierCognitive:
         subagents = []
         if allow_local_tools and (document_subagent := getattr(self, "document_subagent", None)):
             subagents.append(document_subagent)
+            system_prompt += (
+                "\n简单查找、短文阅读和结果核对由主代理直接完成。仅在大型文档需分段分析或多文档对比时"
+                "委派 document-agent，给出范围和目标，避免重复读取。"
+            )
 
         messages = filter_messages_for_model_capabilities(
             messages,
@@ -690,8 +697,13 @@ class FrontierCognitive:
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))
+        # Only the isolated editor has a closed skill set. A pin in chat is additive.
+        isolated_news = profile == "daily-news" and not allow_local_tools and pinned_skills == ("daily-news",)
+        skill_sources = [f"{SKILLS_BACKEND_PATH}/daily-news" if isolated_news else SKILLS_BACKEND_PATH]
         if skill_tools:
-            middleware.append(TurnSkillsMiddleware(backend=backend, sources=[SKILLS_BACKEND_PATH], tools=skill_tools))
+            middleware.append(TurnSkillsMiddleware(backend=backend, sources=skill_sources, tools=skill_tools))
+        elif not isolated_news:
+            middleware.append(CompactSkillsMiddleware(backend=backend, sources=skill_sources))
         agent = create_deep_agent(
             name=EnvConfig.BOT_NAME,
             model=model,
@@ -699,7 +711,7 @@ class FrontierCognitive:
             tools=effective_tools,
             subagents=subagents,
             middleware=middleware,
-            skills=[SKILLS_BACKEND_PATH],
+            skills=skill_sources,
             memory=None if profile == "daily-news" else [soul_path],
             permissions=filesystem_permissions,
             backend=backend,

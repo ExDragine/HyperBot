@@ -5,7 +5,8 @@ import os
 import time
 from pathlib import Path
 
-from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
+from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend, StoreBackend
+from langgraph.store.memory import InMemoryStore
 
 SKILLS_BACKEND_PATH = "/skills"
 MEMORY_BACKEND_PATH = "/memory"
@@ -41,6 +42,9 @@ def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool 
     }
     if qq_group:
         routes["/.qq-turn/"] = StateBackend()
+        # StateBackend disables binary offloading. Keep blobs outside checkpoints
+        # and outside the shared group filesystem, with a fresh store per turn.
+        routes["/.qq-turn/blobs/"] = StoreBackend(store=InMemoryStore(), namespace=lambda _: ("blobs",))
     return CompositeBackend(
         default=FilesystemBackend(root_dir=workspace_dir, virtual_mode=True),
         routes=routes,
