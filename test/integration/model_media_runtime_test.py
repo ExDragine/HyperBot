@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 
-def test_real_tool_images_are_normalized_before_next_model_call(tmp_path):
+@pytest.mark.parametrize("group", [False, True])
+def test_real_tool_images_are_normalized_before_next_model_call(tmp_path, group):
     script = r'''
 import asyncio
 import base64
@@ -17,6 +18,8 @@ from io import BytesIO
 sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from langchain.agents import create_agent
+from deepagents.middleware.filesystem import FilesystemMiddleware
+from utils.agents.workspace import build_agent_backend
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
@@ -47,7 +50,11 @@ async def main():
         AIMessage(content="done"),
     ])
 
+    group = sys.argv[2] == "True"
+    backend = build_agent_backend("sandbox", "group-123", qq_group=True)
+    middleware = [FilesystemMiddleware(backend=backend, offload_binary_content=True)] if group else []
     graph = create_agent(model, tools=[read_test_image], middleware=[
+        *middleware,
         MediaInputMiddleware("test", max_images=4, max_bytes=1024 * 1024)
     ])
     result = await graph.ainvoke({"messages": [{"role": "user", "content": "read the image"}]})
@@ -61,11 +68,18 @@ async def main():
         assert image.format == "JPEG"
     # Boundary conversion does not overwrite the persisted tool result.
     original = next(message for message in result["messages"] if isinstance(message, ToolMessage))
-    assert inline_media_bytes(original.content[0])[0] == raw.getvalue()
+    if group:
+        assert "data:image" not in str(original.content)
+        files = backend.ls("/.qq-turn/blobs/").entries
+        assert files
+        fresh = build_agent_backend("sandbox", "group-123", qq_group=True)
+        assert not fresh.ls("/.qq-turn/blobs/").entries
+    else:
+        assert inline_media_bytes(original.content[0])[0] == raw.getvalue()
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), str(group)],
         cwd=tmp_path, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr

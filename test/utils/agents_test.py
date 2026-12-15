@@ -831,6 +831,7 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
     expected_routes = {"/skills/", "/memory/group-123/"}
     if platform == "qq":
         expected_routes.add("/.qq-turn/")
+        expected_routes.add("/.qq-turn/blobs/")
         assert backend.artifacts_root == "/.qq-turn"
     assert set(backend.routes) == expected_routes
     assert backend.routes["/skills/"].root_dir == str(workspace_mod.PROJECT_ROOT / "skills")
@@ -1060,7 +1061,7 @@ async def test_chat_agent_passes_base_system_prompt_from_load_method(monkeypatch
         user_name="test",
     )
 
-    assert captured["system_prompt"] == "base prompt"
+    assert captured["system_prompt"].startswith("base prompt\n")
 
 
 def test_agent_thread_id_isolated_by_group_and_user():
@@ -1353,6 +1354,8 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
     )
     assert [tool.name for tool in skill_middleware.tools] == ["ens_normal", "get_china_earthquake"]
     assert captured["subagents"] == [frontier.document_subagent]
+    assert "委派 document-agent" in captured["system_prompt"]
+    assert "ignore_case=true" in captured["system_prompt"]
 
 
 @pytest.mark.asyncio
@@ -1433,6 +1436,7 @@ async def _run_chat_agent_with_web_search(
         captured["middleware"] = list(kwargs.get("middleware") or [])
         captured["system_prompt"] = kwargs.get("system_prompt", "")
         captured["memory"] = kwargs.get("memory")
+        captured["skills"] = kwargs.get("skills")
         return DummyAgent()
 
     monkeypatch.setattr(cognitive_mod, "create_deep_agent", fake_create_deep_agent)
@@ -1475,6 +1479,7 @@ async def test_daily_news_graph_uses_json_prompt_without_qq_persona_or_memory(mo
     assert "QQ-only persona" not in prompt
     assert "send_plain_text" not in prompt
     assert prompt.count("不要在输出中使用 Markdown 链接。") == 1
+    assert captured["skills"] == ["/skills/daily-news"]
     assert captured["payload"]["pinned_skills"] == ["daily-news"]
     assert captured["memory"] is None
     assert not any(isinstance(item, cognitive_mod.MemoryMiddleware) for item in captured["middleware"])
