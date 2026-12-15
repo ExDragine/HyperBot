@@ -1061,7 +1061,7 @@ async def test_chat_agent_passes_base_system_prompt_from_load_method(monkeypatch
         user_name="test",
     )
 
-    assert captured["system_prompt"].startswith("base prompt\n")
+    assert captured["system_prompt"] == "base prompt"
 
 
 def test_agent_thread_id_isolated_by_group_and_user():
