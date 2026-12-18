@@ -1,23 +1,6 @@
-"""Shared per-run Harness controls and optional graph settings."""
+"""Shared per-run Harness controls."""
 
 from pydantic_ai_harness import DetectLoops
-
-FRONTIER_HARNESS_PROVIDERS = ("openai", "anthropic", "google_genai", "deepseek")
-
-
-def register_frontier_harness_profiles() -> None:
-    """Disable the redundant auto-added general-purpose subagent."""
-    from deepagents import (
-        GeneralPurposeSubagentProfile,
-        HarnessProfile,
-        register_harness_profile,
-    )
-
-    profile = HarnessProfile(
-        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-    )
-    for provider in FRONTIER_HARNESS_PROVIDERS:
-        register_harness_profile(provider, profile)
 
 
 def repetition_guard() -> DetectLoops:

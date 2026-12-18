@@ -56,7 +56,7 @@ def recent_complete_turns(messages, max_tokens: int, model: str = ""):
             message.get("additional_kwargs", {}) if isinstance(message, dict)
             else getattr(message, "additional_kwargs", {})
         )
-        if metadata.get("lc_source") == "pinned_skill":
+        if metadata.get("context_source") == "pinned_skill":
             continue
         if role in {"user", "human"}:
             turns.append([])
@@ -80,7 +80,7 @@ class SessionHistory:
         self.settings = settings
         self.profile = profile
 
-    def _request(self, request):
+    def prepare_request(self, request):
         messages = request.messages
         cutoff = next((index for index, message in enumerate(messages) if message.id == self.current_id), None)
         if cutoff is None:

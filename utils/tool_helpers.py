@@ -38,7 +38,7 @@ class ToolStateView:
                 role = getattr(message, "role", None) or getattr(message, "type", None)
                 content = getattr(message, "content", None)
                 metadata = getattr(message, "additional_kwargs", {})
-            if isinstance(metadata, dict) and metadata.get("lc_source") == "pinned_skill":
+            if isinstance(metadata, dict) and metadata.get("context_source") == "pinned_skill":
                 continue
             if role in {"user", "human"}:
                 return content

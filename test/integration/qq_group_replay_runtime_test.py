@@ -1,4 +1,4 @@
-"""Paired QQ replays through the real graph, with an optional explicitly selected live model."""
+"""Paired QQ replays through the real Harness, with an optional explicitly selected live model."""
 
 # ruff: noqa: S101
 
@@ -22,15 +22,27 @@ CASES = [
 ]
 
 
-async def replay(live):
-    from langchain_core.callbacks import get_usage_metadata_callback
-    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-    from langchain_core.messages import AIMessage
-    from langchain_core.messages.utils import count_tokens_approximately
+def _questions(parts):
+    from pydantic_ai.messages import UserPromptPart
 
+    rows = []
+    for part in parts:
+        if isinstance(part, UserPromptPart) and isinstance(part.content, str):
+            try:
+                row = json.loads(part.content)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and "question" in row:
+                rows.append(row)
+    return rows
+
+
+async def replay(live):
     from plugins.agent.adapters import QqMessageAdapter
+    from test.integration.scripted_model import answer, scripted_model
     from utils.agent_protocol import AgentRequest
     from utils.agents import cognitive
+    from utils.agents.context_tokens import message_tokens
     from utils.agents.neutral_core import FrontierAgentCore
     from utils.agents.runtime_gateway import FrontierAgentRuntime
     from utils.configs import EnvConfig
@@ -39,16 +51,11 @@ async def replay(live):
 
     captured = []
 
-    class Capture(FakeMessagesListChatModel):
-        def bind_tools(self, tools, **kwargs):
-            return self
-
-        def _generate(self, messages, *args, **kwargs):
-            captured.append([json.loads(m.content) for m in messages if (m.id or "").startswith("qq:group:turn:")])
-            return super()._generate(messages, *args, **kwargs)
+    def observe(names, parts):
+        captured.append(_questions(parts))
 
     if not live:
-        cognitive.create_llm = lambda **_: Capture(responses=[AIMessage(content="offline")])
+        cognitive.create_agent_model = lambda **_: scripted_model([answer("offline")], observe=observe)
     EnvConfig.SYSTEM_PROMPT = "你是测试群的助手。按群里约定的虚构事实回答。"
     db = MessageDatabase()
     adapter = QqMessageAdapter(99)
@@ -84,17 +91,16 @@ async def replay(live):
                                           created_at=datetime.fromtimestamp(5, UTC), quoted_payload=quote,
                                           metadata={"qq_trigger_id": row.message_id})
             request = AgentRequest(str(seq), current, history, "group-20", frozenset(), "qq")
-            with get_usage_metadata_callback() as usage:
-                result = await core.run(request)
+            result = await core.run(request)
             assert result.status == "success", result.status
             if not live:
                 selected = captured[-1]
                 assert len(selected) == (count if mode == "shared" else 0)
                 if quoted and selected:
                     assert "银杏" in selected[0]["question"]["content"]
-            tokens = count_tokens_approximately([{"role": m.role, "content": m.content} for m in history])
+            tokens = sum(message_tokens({"role": m.role, "content": m.content}) for m in history)
             print(json.dumps({"case": name, "mode": mode, "expected_shared": expected, "history_tokens_estimated": tokens,
-                              "answer": result.text if live else None, "usage": usage.usage_metadata}, ensure_ascii=False))
+                              "answer": result.text if live else None, "usage": dict(result.usage)}, ensure_ascii=False))
             await db.qq_sessions.silent(row.message_id)
     db.engine.dispose()
 
@@ -113,7 +119,7 @@ if __name__ == "__main__":
     config = parser.parse_args().config
     config = config.resolve(strict=True) if config else None
     sys.path.insert(0, str(ROOT))
-    os.environ.update(PYTHON_DOTENV_DISABLED="1", LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false")
+    os.environ.update(PYTHON_DOTENV_DISABLED="1")
     os.environ.setdefault("NICKNAME", '["Test"]')
     previous = Path.cwd()
     with TemporaryDirectory(prefix="qq-group-eval-", ignore_cleanup_errors=True) as directory:

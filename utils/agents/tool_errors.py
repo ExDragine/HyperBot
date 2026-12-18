@@ -1,4 +1,4 @@
-"""Shared tool error policy for the main graph and read-only subagents."""
+"""Shared tool error policy for the main agent and read-only subagents."""
 
 import logging
 
@@ -43,19 +43,3 @@ def tool_failure(exc: Exception, name: str, arguments, *, read_only: bool) -> st
     if read_only:
         return read_only_error_message(exc)
     raise ToolExecutionUncertainError(name) from None
-
-
-def tool_error_middleware(*, read_only_tools=(), all_read_only: bool = False):
-    from langchain.agents.middleware import ToolErrorMiddleware
-    from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
-    from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
-
-    names = {tool if isinstance(tool, str) else tool.name for tool in read_only_tools}
-
-    def on_error(exc, request):
-        if isinstance(exc, (*BUDGET_ERRORS, ToolExecutionUncertainError, ModelCallLimitExceededError, ToolCallLimitExceededError)):
-            return None
-        name = request.tool_call["name"]
-        return tool_failure(exc, name, request.tool_call.get("args"), read_only=all_read_only or name in names)
-
-    return ToolErrorMiddleware(on_error=on_error)

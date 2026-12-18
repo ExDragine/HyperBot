@@ -7,8 +7,6 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from utils.mcp import build_mcp_adapter
-
 logger = logging.getLogger(__name__)
 
 _MCP_STARTUP_TIMEOUT_SECONDS = 30
@@ -100,7 +98,6 @@ class _Server:
     retry_at: float = 0
 
 
-_servers: dict[str, _Server] | None = None
 _RETRY_SECONDS = 60
 
 
@@ -111,30 +108,16 @@ def _error_summary(exc: BaseException) -> str:
     return f"{type(exc).__name__} (HTTP {status})" if status is not None else type(exc).__name__
 
 
-async def _discover(name: str, server: _Server, *, factory=None) -> None:
+async def _discover(name: str, server: _Server, *, factory) -> None:
     if server.tools is not None or time.monotonic() < server.retry_at:
         return
     try:
         async with asyncio.timeout(server.config.get("startup_timeout_seconds", _MCP_STARTUP_TIMEOUT_SECONDS)):
-            server.tools = await (factory or build_mcp_adapter)(server.config).list_tools()
+            server.tools = await factory(server.config).list_tools()
         logger.info("MCP 服务 '%s' 已加载 %d 个工具", name, len(server.tools))
     except Exception as exc:
         server.retry_at = time.monotonic() + _RETRY_SECONDS
         logger.warning("MCP 服务 '%s' 发现失败: %s；%ds 后可重试", name, _error_summary(exc), _RETRY_SECONDS)
-
-
-async def mcp_get_tools_async() -> list:
-    """Cache discovered LangChain tools until restart."""
-    from utils.agents.runtime import run_serialized
-
-    async def load():
-        global _servers
-        if _servers is None:
-            _servers = {name: _Server(entry) for name, entry in _load_and_validate().items()}
-        await asyncio.gather(*(_discover(name, server) for name, server in _servers.items()))
-        return [tool for server in _servers.values() for tool in server.tools or []]
-
-    return await run_serialized("mcp-discovery", load)
 
 
 _native_servers: dict[str, _Server] | None = None

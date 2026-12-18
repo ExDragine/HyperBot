@@ -15,14 +15,12 @@ import asyncio
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-from anthropic import APIStatusError, AsyncAnthropic
-from httpx2 import AsyncClient, MockTransport, Response
-from langchain_core.messages import HumanMessage, ToolMessage, message_chunk_to_message
-from langchain_core.tools import tool
+from httpx2 import AsyncClient, Response
+from utils.agents.transcript import TurnMessage
 from utils.agents.citations import cited_message
 from utils.configs import EnvConfig
-from utils.llm_factory import create_llm, native_web_search_tools, provider_request_overrides
-from utils.providers.deepseek.agent_web import _deepseek_web_request_failed, deepseek_web_calls
+from utils.llm_factory import native_web_search_tools, provider_request_overrides
+from utils.providers.deepseek.agent_web import deepseek_web_calls
 
 NAME = "deepseek-flash"
 PROVIDER = "deepseek_anthropic"
@@ -33,11 +31,6 @@ READ_ID = "srvtoolu_rl_test"
 EnvConfig.reload({"config_version": 2, "providers": {PROVIDER: {
     "api_key": "test-key", "title": {"enabled": True},
 }}})
-
-@tool
-def read_image() -> str:
-    'Read the requested image.'
-    return "image"
 
 WEB_BLOCKS = [
     {"type": "server_tool_use", "id": SEARCH_ID, "name": "deepseek_web_search", "kind": "deep_search",
@@ -63,29 +56,7 @@ def body(content, stop):
     return {"id": "msg_test", "type": "message", "role": "assistant", "model": NAME,
             "content": content, "stop_reason": stop, "stop_sequence": None, "usage": USAGE}
 
-def stream():
-    events = []
-
-    def event(kind, **fields):
-        events.append(f"event: {kind}\ndata: {json.dumps({'type': kind, **fields})}\n\n")
-
-    event("message_start", message=body([], None))
-    for index, block in enumerate(WEB_BLOCKS):
-        event("content_block_start", index=index, content_block=block)
-        event("content_block_stop", index=index)
-    for index, text in enumerate(["已查", "证。"], start=len(WEB_BLOCKS)):
-        event("content_block_start", index=index, content_block={"type": "text", "text": ""})
-        event("content_block_delta", index=index, delta={"type": "text_delta", "text": text})
-        if index == len(WEB_BLOCKS):
-            event("content_block_delta", index=index, delta={"type": "citations_delta", "citation": CITATION})
-        event("content_block_stop", index=index)
-    event("content_block_start", index=6, content_block=TOOL_USE)
-    event("content_block_stop", index=6)
-    event("message_delta", delta={"stop_reason": "tool_use", "stop_sequence": None}, usage=USAGE)
-    event("message_stop")
-    return Response(200, headers={"content-type": "text/event-stream"}, text="".join(events))
-
-async def run(streaming, native=False):
+async def run():
     seen = []
 
     def handle(request):
@@ -100,8 +71,6 @@ async def run(streaming, native=False):
         assert payload["title"] == {"enabled": True}
         assert payload["metadata"] == {"user_id": "workspace-id"}
         if len(seen) == 1:
-            if streaming:
-                return stream()
             text = [{"type": "text", "text": "已查", "citations": [CITATION]}, {"type": "text", "text": "证。"}]
             return Response(200, json=body([*WEB_BLOCKS, *text, TOOL_USE], "tool_use"))
 
@@ -120,61 +89,34 @@ async def run(streaming, native=False):
         }
         return Response(200, json=body([{"type": "text", "text": "done"}], "end_turn"))
 
-    if native:
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from pydantic_ai.models import Model, ModelRequestParameters
-        from pydantic_ai.tools import ToolDefinition
-        from utils.agents.pydantic_messages import request_model
-        from utils.llm_factory import create_agent_model
-
-        EnvConfig.AGENT_RUNTIME = "pydantic_ai"
-        model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
-            NAME, PROVIDER, user_id="workspace-id", cache_key="test",
-        ))
-        assert isinstance(model, Model)
-        request = SimpleNamespace(model=model, messages=[HumanMessage("Search and read the source")],
-            tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
-            system_message=HumanMessage("System"))
-        originals = {}
-        async def send(client, req, **kwargs):
-            response = handle(req)
-            response.request = req
-            return response
-        async def predict():
-            return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
-                                       originals=originals, component="main")
-        with patch.object(AsyncClient, "send", send):
-            answer = await predict()
-            check_evidence(answer)
-            request.messages.extend([answer, ToolMessage(
-                [{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
-                name="read_image")])
-            assert (await predict()).text == "done"
-        assert len(seen) == 2
-        return
-
-    model = create_llm(NAME, PROVIDER, max_retries=0, **provider_request_overrides(
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from pydantic_ai.models import Model, ModelRequestParameters
+    from pydantic_ai.tools import ToolDefinition
+    from utils.agents.pydantic_messages import request_model
+    from utils.llm_factory import create_agent_model
+    model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
         NAME, PROVIDER, user_id="workspace-id", cache_key="test",
     ))
-    async with AsyncClient(transport=MockTransport(handle)) as http:
-        model._async_client = AsyncAnthropic(api_key="test-key", base_url="https://api.deepseek.com/anthropic",
-                                             http_client=http)
-        bound = model.bind_tools([read_image, *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))])
-        history = [HumanMessage("Search and read the source")]
-        if streaming:
-            received = None
-            async for part in bound.astream(history):
-                received = part if received is None else received + part
-            result = message_chunk_to_message(received)
-        else:
-            result = await bound.ainvoke(history)
-        check_evidence(result)
-        result = await bound.ainvoke([*history, result, ToolMessage(
-            [{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
-        )])
-        assert result.text == "done"
-
+    assert isinstance(model, Model)
+    request = SimpleNamespace(model=model, messages=[TurnMessage(type="human", content="Search and read the source")],
+        tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
+        system_message=TurnMessage(type="system", content="System"))
+    originals = {}
+    async def send(client, req, **kwargs):
+        response = handle(req)
+        response.request = req
+        return response
+    async def predict():
+        return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
+                                   originals=originals, component="main")
+    with patch.object(AsyncClient, "send", send):
+        answer = await predict()
+        check_evidence(answer)
+        request.messages.extend([answer, TurnMessage(type="tool", content=[{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
+            name="read_image")])
+        assert (await predict()).text == "done"
+    assert len(seen) == 2
 def check_evidence(result):
     assert [(call["name"], call["id"]) for call in result.tool_calls] == [("read_image", "toolu_test")]
     text, sources = cited_message(result)
@@ -184,31 +126,7 @@ def check_evidence(result):
     assert search["action"]["sources"][0]["published_at"] == DATE
     assert search["action"]["sources"][0]["snippet"] == "Verbatim evidence"
 
-async def check_stream_error():
-    def handle(request):
-        error = {"type": "error", "error": {"type": "api_error", "message": "Generation failed"}}
-        return Response(200, headers={"content-type": "text/event-stream"},
-                        text=f"event: error\ndata: {json.dumps(error)}\n\n")
-
-    model = create_llm(NAME, PROVIDER, max_retries=0)
-    async with AsyncClient(transport=MockTransport(handle)) as http:
-        model._async_client = AsyncAnthropic(api_key="test-key", base_url="https://api.deepseek.com/anthropic",
-                                             http_client=http)
-        try:
-            async for _ in model.astream("Search the web"):
-                pass
-        except APIStatusError as exc:
-            assert _deepseek_web_request_failed(exc)
-        else:
-            raise AssertionError("Expected an API error from the Anthropic SSE stream")
-
-async def main():
-    await run(False)
-    await run(True)
-    await check_stream_error()
-    await run(False, native=True)
-
-asyncio.run(main())
+asyncio.run(run())
 """
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],

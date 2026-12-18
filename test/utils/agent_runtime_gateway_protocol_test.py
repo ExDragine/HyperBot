@@ -1,14 +1,14 @@
 # ruff: noqa: S101
 
-"""Verify the runtime gateway bridges neutral identity into the legacy graph."""
+"""Verify the runtime gateway bridges neutral identity into the Harness."""
 
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant
 from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
+from utils.agents.transcript import TurnMessage
 
 
 @pytest.mark.asyncio
@@ -163,7 +163,7 @@ async def test_runtime_prompt_drops_responses_reasoning_blocks():
             return {
                 "response": {
                     "messages": [
-                        AIMessage(
+                        TurnMessage(type="ai",
                             content=[
                                 {
                                     "type": "reasoning",

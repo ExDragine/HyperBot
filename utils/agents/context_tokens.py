@@ -78,12 +78,7 @@ def tool_tokens(tools, model: str = "") -> int:
         elif hasattr(tool, "parameters_json_schema"):
             schema = {"name": tool.name, "description": tool.description, "parameters": tool.parameters_json_schema}
         else:
-            try:
-                from langchain_core.utils.function_calling import convert_to_openai_tool
-
-                schema = convert_to_openai_tool(tool)
-            except Exception:
-                schema = {key: getattr(tool, key, None) for key in ("name", "description", "args")}
+            schema = {key: getattr(tool, key, None) for key in ("name", "description", "args")}
         total += _schema_tokens(_json(schema), model)
     return total
 
@@ -130,7 +125,7 @@ def context_breakdown(messages, tools, model: str) -> dict[str, int]:
             key = "system"
         elif mid.startswith(("qq:session:turn:", "qq:session:reply:", "qq:group:turn:")):
             key = "history"
-        elif (field(message, "additional_kwargs") or {}).get("lc_source") in {"pinned_skill", "skill"}:
+        elif (field(message, "additional_kwargs") or {}).get("context_source") in {"pinned_skill", "skill"}:
             key = "skills"
         elif role == "tool":
             key = "skills" if field(message, "tool_call_id") in skill_calls else "tool_results"

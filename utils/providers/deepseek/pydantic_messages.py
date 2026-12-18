@@ -3,6 +3,7 @@
 from dataclasses import replace
 from typing import Any, cast
 
+from pydantic_ai import exceptions as pai_errors
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
@@ -45,6 +46,23 @@ class DeepSeekMessagesModel(AnthropicModel):
         return prepared
 
     def _process_response(self, response: Any, *args, **kwargs) -> ModelResponse:
+        # A protocol error may arrive inside a successful HTTP response.
+        if getattr(response, "type", None) == "error":
+            error = getattr(response, "error", None)
+            fields = error if isinstance(error, dict) else {}
+            kind = fields.get("type")
+            category = {
+                "api_error": pai_errors.ModelServerError,
+                "overloaded_error": pai_errors.ModelOverloadedError,
+                "rate_limit_error": pai_errors.ModelRateLimitError,
+                "authentication_error": pai_errors.ModelAuthenticationError,
+                "permission_error": pai_errors.ModelAuthenticationError,
+                "not_found_error": pai_errors.ModelNotFoundError,
+            }.get(kind, pai_errors.ModelRequestRejectedError)
+            code = fields.get("code") or kind
+            if "content exists risk" in str(fields.get("message", "")).lower():
+                code = "content_policy_violation"
+            raise category(self.model_name, "DeepSeek Messages failed", provider_error_code=code)
         raw = [
             item if isinstance(item, dict) else item.model_dump(mode="json", exclude_none=True)
             for item in response.content

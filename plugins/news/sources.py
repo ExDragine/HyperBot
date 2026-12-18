@@ -1,4 +1,4 @@
-"""News collection through DeepSeek Search, with the legacy Exa adapter retained for compatibility."""
+"""News collection through DeepSeek Search, with optional Exa MCP support."""
 
 import asyncio
 import datetime as dt
@@ -8,8 +8,6 @@ import re
 from collections import Counter
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
-
-from utils.tool_registry import native_runtime
 
 from .schemas import Article, canonical_url, compact, eligible
 
@@ -45,7 +43,7 @@ def publication_time(value, default_timezone=None):
 
 
 def _mcp_value(value):
-    """Unwrap the common LangChain/FastMCP tool result containers."""
+    """Unwrap the common FastMCP tool result containers."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
@@ -211,49 +209,23 @@ class ExaMcpSource:
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self._tool = None
 
     async def _get_tool(self):
-        if native_runtime():
-            from tools.mcp_client import native_mcp_function
-
-            try:
-                tool = await native_mcp_function("web_search_advanced_exa", "web_search_exa")
-            except Exception as exc:
-                raise SourceError("mcp_unavailable", retryable=True) from exc
-            if tool is None:
-                raise SourceError("mcp_tool_missing")
-            return tool
-        if self._tool is not None:
-            return self._tool
+        from tools.mcp_client import native_mcp_function
         try:
-            from tools.mcp_client import mcp_get_tools_async
-
-            tools = await mcp_get_tools_async()
+            tool = await native_mcp_function("web_search_advanced_exa", "web_search_exa")
         except Exception as exc:
             raise SourceError("mcp_unavailable", retryable=True) from exc
-        self._tool = next(
-            (
-                tool
-                for tool in tools
-                if getattr(tool, "name", "") == "web_search_advanced_exa"
-            ),
-            None,
-        ) or next(
-            (tool for tool in tools if getattr(tool, "name", "") == "web_search_exa"),
-            None,
-        )
-        if self._tool is None:
+        if tool is None:
             raise SourceError("mcp_tool_missing")
-        return self._tool
+        return tool
 
     async def search(self, query, edition):
         tool = await self._get_tool()
         args = _mcp_tool_arguments(tool, query, edition, self.cfg.source_results)
         try:
             async with asyncio.timeout(self.cfg.source_timeout):
-                invoke = getattr(tool, "call", None) or tool.ainvoke
-                result = await invoke(args)
+                result = await tool.call(args)
         except SourceError:
             raise
         except Exception as exc:

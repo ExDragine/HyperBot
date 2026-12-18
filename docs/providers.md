@@ -2,13 +2,13 @@
 
 `utils/providers/` 按供应商组织实现。`utils/llm_factory.py` 解析路由并通过注册表分发，主 Agent 使用对应路由提供的能力。
 
-默认调用 `create_agent_model`，由 `utils/providers/pydantic_models.py` 将 `Route` 和请求设置映射到 Pydantic AI 模型。模型能力从本地目录读取。只有选择兼容运行时才通过 `create_llm` 创建 LangChain 模型。
+主模型、文档代理与辅助模型通过 `create_agent_model` 创建。`utils/providers/pydantic_models.py` 将 `Route` 和请求设置映射到 Pydantic AI 模型。模型能力从本地目录读取。
 
 ## 两个角色
 
 | 角色 | 负责什么 | 以什么为键 | 现有实现 |
 | --- | --- | --- | --- |
-| `ChatAdapter` | 声明协议、默认结构化输出策略及旧运行时的模型构造参数 | `[providers.<name>].type` | `openai`、`google`、`anthropic`、`deepseek` |
+| `ChatAdapter` | 声明协议、默认结构化输出策略 | `[providers.<name>].type` | `openai`、`google`、`anthropic`、`deepseek` |
 | `Vendor` | 官方服务的请求语义：识别官方端点、专属请求字段、推理强度取值、托管搜索、结构化输出覆盖 | 官方端点 | `deepseek`、`openai`、`anthropic` |
 
 两者分开，是因为它们各自独立变化：DeepSeek 一家厂商可经三种适配器到达（`deepseek`、`openai` Responses、`anthropic` Messages）；`openai` 适配器又同时服务任意兼容代理，这些代理不能收到 OpenAI 专属字段。没有 `Vendor` 认领的路由一律按兼容代理处理，不发送任何专属字段。
@@ -21,7 +21,6 @@
 
 `ChatAdapter`：
 
-- `create_chat_model(route, kwargs, *, catalog_profile, vendor)` 仅用于旧运行时，过滤 SDK 参数并构造模型。
 - `structured_output_method(route, capabilities)` 选择适配器的默认结构化输出策略。
 - `structured_output_options(method)` 将策略映射到 SDK 参数。OpenAI 适配器在 JSON Schema 模式下启用 `strict`。
 - `api_modes` 和 `default_api_mode` 声明支持的协议和缺省协议，路由和配置校验读取同一份声明。
@@ -29,12 +28,12 @@
 `Vendor`：
 
 - `serves(route)`：路由是否到达本厂商的官方端点。
-- `request_overrides(route, *, user_id, cache_key)`：只有官方 API 接受的 `create_llm` 参数。
+- `request_overrides(route, *, user_id, cache_key)`：官方 API 的专用请求参数。
 - `normalize_reasoning_effort(route, effort)`：把通用强度名映射为厂商取值。
 - `native_web_search(route)`：返回 `(是否支持, 原因)`；返回 `None` 表示走通用规则。
 - `structured_output_method(route, capabilities)`：返回 `None` 表示交给适配器决定。
 - `native_search_tools` 声明启用托管搜索后可注入的工具类型。
-- `prepare_chat_model(route, model_class, params)` 让官方端点按需扩展适配器。DeepSeek 在 Flash 的三种协议上用它保留原生联网工具的请求类型。Chat Completions 适配器也负责思考内容回传与工具图片的传输，Messages 适配器负责保留读链签名等原始内容块字段。
+- `hosted_tools_middleware(...)` 根据官方路由和工作区授权提供托管工具。DeepSeek 的三种协议由原生模型适配层保留联网工具调用、思考内容和读链签名。
 - `web_search_middleware(...)` 可为官方路由提供专属联网中间件。DeepSeek 在这里处理同名工具、短追问和同一轮内的降级。
 - `standalone_web_search_hint(tool_names)` 根据实际暴露的独立工具提供提示。
 - `decision_backend(route, ...)` 提供已启用的官方原生决策接口。OpenAI Decisions 的 SDK 调用和负载转换位于 `openai/decisions.py`。
@@ -49,7 +48,7 @@
 1. 在 `utils/providers/` 新建供应商包，实现 `BaseChatAdapter` 并声明其协议、内置 profile 和 SDK 参数。
 2. 在 `utils/providers/__init__.py` 的 `_ADAPTERS` 登记。`_ADAPTERS` 的顺序就是按模型名推断的顺序。
 3. 厂商提供官方端点扩展时实现 `Vendor`，并登记到 `_VENDORS`。`serves()` 根据协议和实际主机名识别官方端点。
-4. 测试替换 SDK 类时 patch 供应商模块，例如 `utils.providers.openai.ChatOpenAI`。
+4. 在 `utils/providers/pydantic_models.py` 接入原生模型。使用离线 HTTP 响应测试实际请求和返回值，或用 `FunctionModel` 测试工具执行。
 
 ## 约束
 

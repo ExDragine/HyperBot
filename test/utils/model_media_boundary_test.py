@@ -4,10 +4,10 @@ import base64
 from io import BytesIO
 
 import pytest
-from langchain_core.messages import HumanMessage, ToolMessage
 from PIL import Image
 
 from utils.agents import inputs
+from utils.agents.transcript import TurnMessage
 from utils.media import inline_media_bytes, normalize_image_for_model
 
 
@@ -22,7 +22,7 @@ async def test_boundary_normalizes_tool_and_restored_messages_without_mutation(m
     monkeypatch.setattr(inputs, "model_supports", lambda *_args, **_kwargs: True)
     raw = encoded("BMP")
     content = [{"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(raw).decode()}]
-    messages = [HumanMessage(content=content, id="restored"), ToolMessage(content=content, tool_call_id="read-image", id="tool")]
+    messages = [TurnMessage(type="human", content=content, id="restored"), TurnMessage(type="tool", content=content, tool_call_id="read-image", id="tool")]
 
     captured = inputs.filter_messages_for_model_capabilities(messages, "test")
 

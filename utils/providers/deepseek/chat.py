@@ -1,7 +1,6 @@
 """DeepSeek adapter and first-party DeepSeek request semantics.
 
-The adapter composes ``langchain_deepseek.ChatDeepSeek`` so upstream fixes
-remain available. The vendor spans three protocols because DeepSeek serves
+The vendor spans three protocols because DeepSeek serves
 Chat Completions, OpenAI Responses and Anthropic Messages from one host.
 """
 
@@ -30,18 +29,6 @@ DEEPSEEK_WEB_TOOLS = ("deepseek_web_search", "deepseek_read_url")
 DEEPSEEK_CHATBOT_FIELDS = ("safety_check", "title")
 
 
-def bind_deepseek_web_tools(bind_tools, tools, **kwargs):
-    """Append DeepSeek's hosted specs after LangChain converts local functions."""
-    hosted, local = [], []
-    for tool in tools:
-        if isinstance(tool, dict) and tool.get("type") in DEEPSEEK_WEB_TOOLS:
-            hosted.append(tool)
-        else:
-            local.append(tool)
-    bound = bind_tools(local, **kwargs)
-    return bound.bind(tools=[*bound.kwargs.get("tools", []), *hosted]) if hosted else bound
-
-
 class DeepSeekAdapter(BaseChatAdapter):
     type = "deepseek"
     api_modes = frozenset({CHAT_COMPLETIONS})
@@ -63,16 +50,6 @@ class DeepSeekAdapter(BaseChatAdapter):
         },
     }
     model_prefixes = ("deepseek",)
-    valid_kwargs = frozenset(
-        {"streaming", "max_retries", "timeout", "temperature", "reasoning_effort", "model_kwargs", "extra_body", "profile"}
-    )
-    api_key_field = "api_key"
-    base_url_field = "api_base"
-
-    def model_class(self) -> Any:
-        from langchain_deepseek import ChatDeepSeek
-
-        return ChatDeepSeek
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
         """Thinking mode accepts only ``tool_choice: auto``, so keep the schema in the prompt."""
@@ -143,35 +120,9 @@ class DeepSeekVendor(BaseVendor):
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
         return "text_json"
 
-    def prepare_chat_model(self, route: Route, model_class: Any, params: dict[str, Any]) -> Any:
-        if route.api_mode == CHAT_COMPLETIONS:
-            from .chat_completions import DeepSeekChatCompletions
-
-            params["use_responses_api"] = False
-            return DeepSeekChatCompletions
-        if route.api_mode == MESSAGES:
-            from .messages import DeepSeekMessagesChat
-
-            # The standardized LangChain blocks omit some replay fields.
-            if route.model.lower() in _WEB_MODELS:
-                params["output_version"] = "v0"
-            return DeepSeekMessagesChat
-        if not self.native_web_search(route)[0]:
-            return model_class
-
-        from .responses import DeepSeekWebChatOpenAI
-
-        params["output_version"] = "responses/v1"
-        params["store"] = False
-        return DeepSeekWebChatOpenAI
-
     def web_search_middleware(self, *, user_text: str, user_id: str, bot_user_id: str | None):
-        from utils.tool_registry import native_runtime
+        from .agent_web import DeepSeekWebSearch as policy
 
-        if native_runtime():
-            from .agent_web import DeepSeekWebSearch as policy
-        else:
-            from ..legacy_web import DeepSeekWebSearchMiddleware as policy
         return policy.for_turn(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:

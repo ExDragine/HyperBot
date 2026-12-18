@@ -1,13 +1,21 @@
 # ruff: noqa: S101
-"""Run the default Harness without the optional graph packages or provider credentials."""
+"""Run the default Harness without graph packages or provider credentials."""
 
 import asyncio
 import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from unittest.mock import patch
+
+
+def test_dependency_lock_is_native_only():
+    root = Path(__file__).resolve().parents[2]
+    packages = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))["package"]
+    removed = ("deepagents", "langchain", "langgraph", "langsmith", "agentevals")
+    assert not [p["name"] for p in packages if p["name"].startswith(removed)]
 
 
 def test_native_only():
@@ -40,11 +48,9 @@ async def exercise():
     from utils.agents import cognitive
     from utils.agents.assistant import assistant_agent
     from utils.agents.transcript import TurnMessage
-    from utils.configs import EnvConfig
     from utils.signal_llm import DecisionLLM
     from utils.tool_registry import ToolContext, ToolSpec, tool
 
-    assert EnvConfig.AGENT_RUNTIME == "pydantic_ai"
     assert {"get_paint", "get_login_info", "get_china_earthquake"} <= agent_tools.tool_metadata.keys()
     assert all(isinstance(t, ToolSpec) for group in agent_tools.subagent_tools.values() for t in group)
 
@@ -66,7 +72,7 @@ async def exercise():
             return ModelResponse(parts=next(answers))
 
         model = FunctionModel(request)
-        with patch.object(cognitive, "create_llm", return_value=model), \
+        with patch.object(cognitive, "create_agent_model", return_value=model), \
              patch.object(cognitive, "detect_browser_capture_intent", return_value=set()), \
              patch.object(cognitive, "build_document_spec", return_value=None):
             result = await cognitive.FrontierCognitive().chat_agent(

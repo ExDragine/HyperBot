@@ -9,7 +9,7 @@ HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的
 ## 能力概览
 
 - **QQ 主链路**：群聊与私聊的文本、图片、语音、视频、文件、引用和合并转发；回复网关在媒体下载前完成黑白名单、@、唤醒词和 Decision LLM 判断。
-- **智能体运行时**默认使用 Pydantic AI Harness，可选安装 DeepAgents。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
+- **智能体运行时**使用 Pydantic AI Harness。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
 - **富文本回复**：Markdown 正文与轻量组件按需渲染成长图，支持卡片、分区、步骤、表格、图表、公式、Mermaid、地图与网页快照；本地资源不依赖 CDN。
 - **多模型路由**：OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek 统一由供应商 profile 管理，模型目录提供上下文窗口与能力元数据。
 - **工具与集成**：平台、技能和供应商模块共提供 129 个 `@tool` 入口，覆盖平台操作、媒体生成、搜索、天文/地球、占卜、提醒与自动任务。MCP 工具通过 `mcp.json` 接入。
@@ -47,7 +47,7 @@ ConversationOrchestrator（平台中性编排）
   ↓
 FrontierAgentCore → FrontierAgentRuntime.run → FrontierCognitive.chat_agent()
   ↓
-[agent].runtime → Pydantic AI Harness 或可选的 DeepAgents → 工具调用 / 文件系统后端 / memory
+Pydantic AI Agent.run → Harness 技能、工作区、记忆、规划与子代理 → 工具执行与结果提取
   ↓
 UniMessage 文本、图片、视频或文件回复
 ```
@@ -86,7 +86,7 @@ UniMessage 文本、图片、视频或文件回复
 | --- | --- |
 | 运行时 | Python 3.14+、uv |
 | Bot 框架 | NoneBot2、FastAPI driver、nonebot-adapter-milky、nonebot_plugin_alconna |
-| Agent | pydantic-ai-slim、pydantic-ai-harness。旧运行时依赖在 `legacy` 组中 |
+| Agent | pydantic-ai-slim、pydantic-ai-harness |
 | 模型 | OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek |
 | 存储 | SQLite、SQLModel、FTS5、WAL |
 | 渲染/浏览器 | Playwright、markdown-it-py、Mermaid、Apache ECharts、KaTeX、Prism |
@@ -109,7 +109,7 @@ uv sync --locked
 uv run --locked playwright install
 ```
 
-默认安装不包含 LangChain、LangGraph 和 DeepAgents。旧配置如果明确设置了 `[agent].runtime = "deepagents"`，请先切换到 `pydantic_ai` 或执行 `uv sync --locked --group legacy`。省略 `runtime` 时会启用 Pydantic AI。详见[运行时配置](docs/configuration.md#agent)。
+本分支仅支持 Pydantic AI。升级时请删除 `[agent]` 中的 `runtime` 字段，或将其设为 `"pydantic_ai"`。其他值会在加载配置时被拒绝。详见[运行时配置](docs/configuration.md#agent)。
 
 语音识别和语音合成的 Python 依赖已包含在默认 `uv sync` 安装中，无需安装 extras。
 启用 `[speech_recognition]` / `[speech_synthesis]` 后，网关会按需调用 DeepSeek 的 ASR/TTS API；

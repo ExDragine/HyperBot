@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Verify media authorization and injected identities with real LangChain tools."""
+"""Verify media authorization and injected identities with native tools."""
 
 import subprocess
 import sys
@@ -19,26 +19,22 @@ sys.path.insert(0, str(repo))
 import nonebot
 nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
-from langchain.agents import create_agent
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from test.integration.scripted_model import answer, scripted_model
+from utils.agents.pydantic_tools import native_tool
+from utils.agents.pydantic_runtime import run_pydantic
+from utils.agents.workspace import prepare_workspace
 from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED
 
-class Model(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
 async def main():
     for name in ("paint", "video"):
-        EnvConfig.AGENT_RUNTIME = "deepagents"
         spec = importlib.util.spec_from_file_location(f"media_contract_{name}", repo / f"tools/{name}.py")
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         tool = getattr(module, f"get_{name}")
-        properties = tool.tool_call_schema.model_json_schema()["properties"]
+        properties = native_tool(tool, None).tool_def.parameters_json_schema["properties"]
         expected = {"prompt", "mode", "options"} if name == "paint" else {"prompt", "input_type"}
         assert set(properties) == expected, properties
         service_calls, limit_calls = [], []
@@ -62,18 +58,19 @@ async def main():
         setattr(module, f"{name}_rate_limiter", SimpleNamespace(check=check))
 
         async def invoke(user_id, group_id, configured_identity):
-            model = Model(responses=[
-                AIMessage(content="", tool_calls=[{"name": tool.name, "args": {"prompt": "a cat"}, "id": "media"}]),
-                AIMessage(content="done"),
+            model = scripted_model(responses=[
+                answer(content="", tool_calls=[{"name": tool.name, "args": {"prompt": "a cat"}, "id": "media"}]),
+                answer(content="done"),
             ])
-            graph = create_agent(model, tools=[tool], context_schema=FrontierRuntimeContext)
-            result = await graph.ainvoke(
-                {"messages": [{"role": "user", "content": "generate media"}]},
-                config={"configurable": configured_identity},
-                context=FrontierRuntimeContext(user_id, group_id, None, "."),
+            workspace, memory = prepare_workspace("sandbox", "media")
+            result = await run_pydantic(
+                model=model, tools=[tool], skill_tools=[], middleware=[], system_prompt="Media",
+                state={"messages": [{"role": "user", "content": "generate media"}]},
+                config={"configurable": configured_identity}, document=None, memory_dir=memory, profile="qq",
+                context=FrontierRuntimeContext(user_id, group_id, None, workspace), allow_local_tools=True, reporter=None,
             )
-            assert result["messages"][-1].content == "done"
-            return next(m for m in result["messages"] if isinstance(m, ToolMessage))
+            assert result["messages"][-1].text == "done"
+            return next(m for m in result["messages"] if m.type == "tool")
 
         EnvConfig.reload({"config_version": 2, "paint_policy": {
             "whitelist_mode": True, "whitelist_group_list": [123], "blacklist_person_list": [456],

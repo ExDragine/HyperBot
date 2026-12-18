@@ -40,30 +40,18 @@ def test_other_model_families_never_reach_the_deepseek_vendor():
     assert not get_vendor("deepseek").serves(route)
 
 
-def test_adapter_filters_unsupported_parameters(monkeypatch):
-    captured = {}
+def test_adapter_filters_unsupported_parameters():
+    from utils.providers.pydantic_models import build_model
 
-    class FakeChatDeepSeek:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", FakeChatDeepSeek)
     route = _route("deepseek-chat", "deepseek", "chat_completions", api_key="sk-test", base_url="https://gw.example/v1")
-    model = get_adapter("deepseek").create_chat_model(
-        route,
-        {"temperature": 0.2, "reasoning_effort": "high", "unsupported": True, "tags": ["t"]},
-        catalog_profile={"tool_calling": True},
-    )
-
-    assert isinstance(model, FakeChatDeepSeek)
-    assert captured["model"] == "deepseek-chat"
-    assert captured["api_key"].get_secret_value() == "sk-test"
-    assert captured["api_base"] == "https://gw.example/v1"
-    assert captured["temperature"] == 0.2
-    assert captured["tags"] == ["t"]
-    assert captured["profile"] == {"tool_calling": True}
-    assert "unsupported" not in captured
-    assert captured["reasoning_effort"] == "high"
+    model = build_model(route, deepseek=False, web=False, options={
+        "temperature": 0.2, "reasoning_effort": "high", "unsupported": True, "tags": ["t"],
+    })
+    assert model.model_name == "deepseek-chat"
+    assert str(model.base_url).rstrip("/") == "https://gw.example/v1"
+    assert model.settings["temperature"] == 0.2
+    assert model.settings["openai_reasoning_effort"] == "high"
+    assert "unsupported" not in model.settings and "tags" not in model.settings
 
 
 @pytest.mark.parametrize(

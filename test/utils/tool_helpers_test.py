@@ -3,7 +3,8 @@
 import base64
 
 import pytest
-from langchain_core.messages import HumanMessage
+
+from utils.agents.transcript import TurnMessage
 
 
 def test_tool_state_view_extracts_user_and_decodes_media():
@@ -88,10 +89,10 @@ def test_tool_state_view_skips_pinned_skill_instructions(as_object):
         {"role": "user", "content": [{
             "type": "image", "base64": base64.b64encode(b"original").decode(), "mime_type": "image/png",
         }]},
-        {"role": "user", "content": "composition instructions", "additional_kwargs": {"lc_source": "pinned_skill"}},
+        {"role": "user", "content": "composition instructions", "additional_kwargs": {"context_source": "pinned_skill"}},
     ]
     if as_object:
-        messages = [HumanMessage(**{key: value for key, value in message.items() if key != "role"}) for message in messages]
+        messages = [TurnMessage(type="human", **{key: value for key, value in message.items() if key != "role"}) for message in messages]
     view = ToolStateView({"messages": messages})
 
     assert [item.data for item in view.iter_media("image_url", "image_url", "data:image/")] == [b"original"]
@@ -105,7 +106,7 @@ def test_tool_state_view_does_not_reuse_images_from_an_older_request():
             "type": "image", "base64": base64.b64encode(b"old").decode(), "mime_type": "image/png",
         }]},
         {"role": "user", "content": "a new text-only request"},
-        {"role": "user", "content": "instructions", "additional_kwargs": {"lc_source": "pinned_skill"}},
+        {"role": "user", "content": "instructions", "additional_kwargs": {"context_source": "pinned_skill"}},
     ]})
 
     assert view.latest_user_content == "a new text-only request"

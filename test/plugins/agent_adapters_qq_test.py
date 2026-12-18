@@ -158,7 +158,7 @@ def test_qq_message_adapter_maps_context_rows_and_keeps_history_order():
     assert all(message.conversation == _direct() for message in messages)
 
 
-def test_qq_message_adapter_normalizes_langchain_style_history_roles():
+def test_qq_message_adapter_normalizes_human_and_ai_history_roles():
     class HistoryRow:
         type = "ai"
         content = "assistant reply"

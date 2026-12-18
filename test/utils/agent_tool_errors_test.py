@@ -4,11 +4,25 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from nonebot.adapters.milky.exception import ActionFailed
 
 from utils.agents.execution import managed_agent_turn
-from utils.agents.tool_errors import ToolExecutionUncertainError, tool_error_middleware
+from utils.agents.pydantic_tools import native_tool
+from utils.agents.tool_errors import AgentBudgetExceeded, ToolExecutionUncertainError
+from utils.tool_registry import tool
+
+
+async def invoke(req, fn, *, read_only=False):
+    name = req.tool_call["name"]
+
+    async def action(text: str = ""):
+        return await fn(req)
+
+    action.__name__ = name
+    turn = SimpleNamespace(config={}, state={}, read_only_tools={name} if read_only else set())
+    ctx = SimpleNamespace(deps=None, tool_call_id=req.tool_call["id"])
+    result = await native_tool(tool(action), turn).function(ctx, **req.tool_call["args"])
+    return result.metadata.message
 
 
 def request(name):
@@ -23,7 +37,7 @@ async def test_query_error_is_sanitized_and_not_retried():
         calls.append(1)
         raise ValueError("secret-api-key /private/file")
 
-    message = await tool_error_middleware(read_only_tools=["lookup"]).awrap_tool_call(request("lookup"), fail)
+    message = await invoke(request("lookup"), fail, read_only=True)
     assert calls == [1]
     assert message.status == "error"
     assert message.tool_call_id == "call-1"
@@ -42,7 +56,7 @@ async def test_write_failure_halts_instead_of_inviting_repeat():
 
     @managed_agent_turn
     async def turn(messages, user_id, user_name, group_id=None):
-        await tool_error_middleware().awrap_tool_call(request("delete_group_file"), fail)
+        await invoke(request("delete_group_file"), fail)
         raise AssertionError("must not continue")
 
     result = await turn([], "1", "User")
@@ -55,7 +69,7 @@ async def test_write_failure_halts_instead_of_inviting_repeat():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [
     asyncio.CancelledError(),
-    ModelCallLimitExceededError(1, 1, None, 1),
+    AgentBudgetExceeded("limit"),
     ToolExecutionUncertainError("write"),
 ])
 async def test_control_flow_and_budget_errors_propagate(error):
@@ -63,7 +77,7 @@ async def test_control_flow_and_budget_errors_propagate(error):
         raise error
 
     with pytest.raises(type(error)):
-        await tool_error_middleware(all_read_only=True).awrap_tool_call(request("read_file"), fail)
+        await invoke(request("read_file"), fail, read_only=True)
 
 
 @pytest.mark.asyncio
@@ -79,7 +93,7 @@ async def test_milky_write_logs_redacted_response_without_retry_or_model_exposur
 
     with caplog.at_level("WARNING", logger="utils.agents.tool_errors"):
         with pytest.raises(ToolExecutionUncertainError) as raised:
-            await tool_error_middleware().awrap_tool_call(req, fail)
+            await invoke(req, fail)
 
     assert calls == [1]
     assert str(raised.value) == "send_plain_text"

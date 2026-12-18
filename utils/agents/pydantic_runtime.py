@@ -9,16 +9,15 @@ import re
 from dataclasses import dataclass, replace
 from itertools import takewhile
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import yaml
 from pydantic_ai import Agent, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors, ToolSearch
-from pydantic_ai.exceptions import ModelAPIError, RetryModelRequest, UsageLimitExceeded
-from pydantic_ai.models import Model, check_allow_model_requests
+from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, RetryOnModelErrors, ToolSearch
+from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded
+from pydantic_ai.models import check_allow_model_requests
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent, SubAgents
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
@@ -27,13 +26,7 @@ from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard
 from utils.progress_messages import subagent_message, tool_message
-from utils.providers.deepseek.agent_web import (
-    DeepSeekWebSearch,
-    _deepseek_web_request_failed,
-    _deepseek_web_result_unusable,
-)
-from utils.providers.openai.hosted_tools import OpenAIHostedTools
-from utils.providers.web_search import WebSearch
+from utils.providers.web_search import HostedTools
 
 from .harness_workspace import HarnessWorkspace
 from .progress import ProgressEvent, emit_progress
@@ -77,7 +70,7 @@ class _ModelInput:
     messages: list
     system_message: TurnMessage
     tools: list
-    runtime: Any
+    context: FrontierRuntimeContext
 
     def override(self, **changes):
         return replace(self, **changes)
@@ -89,21 +82,18 @@ class _Turn:
         context, config, reporter, read_only_tools=frozenset(),
     ):
         self.model = model
-        self.native = isinstance(model, Model)
         self.originals: dict[str, pai.ModelResponse] = {}
         self.component = "main"
         self.answer = None
-        self.reservation = None
         self.instructions = ""
         self.pending_input = True
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
-        self.runtime: Any = SimpleNamespace(context=context, stream_writer=lambda _: None)
+        self.context = context
         self.config = config
         self.reporter = reporter
         self.policies = middleware
-        self.web = next((item for item in middleware if isinstance(item, DeepSeekWebSearch)), None)
-        self.hosted = next((item for item in middleware if isinstance(item, OpenAIHostedTools)), None)
+        self.hosted = [item for item in middleware if isinstance(item, HostedTools)]
         self.tools = {t.name: t for t in tools}
         self.registry = {**{t.name: t for t in skill_tools}, **self.tools}
         self.visible = set()
@@ -119,7 +109,7 @@ class _Turn:
             if skill.name in self.pins:
                 self.state["messages"].append(TurnMessage(
                     type="human", content=f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
-                    additional_kwargs={"lc_source": "pinned_skill"},
+                    additional_kwargs={"context_source": "pinned_skill"},
                 ))
             if skill.model_invocable or skill.name in self.pins:
                 # Harness validates the catalog but ignores HyperBot's include_tools
@@ -167,21 +157,11 @@ class _Turn:
             self.pending_input = False
         request = _ModelInput(
             self.model, [_redact(item) for item in self.state["messages"]],
-            TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.runtime,
+            TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.context,
         )
         self.answer = None
-        self.reservation = None
         for policy in self.policies:
-            if isinstance(policy, DeepSeekWebSearch):
-                request = policy._with_lookup_context(request)
-                request = (policy._request_without_deepseek_web(request) if policy._hosted_disabled
-                           else policy._request_with_tools(request))
-            elif isinstance(policy, WebSearch):
-                request = policy._request_with_tools(request)
-            elif isinstance(policy, OpenAIHostedTools):
-                request, self.reservation = policy._prepare_call(request)
-            else:
-                request = policy._request(request)
+            request = policy.prepare_request(request)
         self.visible = {t.name for t in request.tools if not isinstance(t, dict)}
         return request
 
@@ -203,6 +183,10 @@ class _TurnPolicy(AbstractCapability):
         self.turn = turn
         self.read_skills = set()
 
+    def get_ordering(self) -> CapabilityOrdering:
+        # Drop a rejected search extension before retrying a transient model error.
+        return CapabilityOrdering(position="innermost", wrapped_by=(RetryOnModelErrors,))
+
     async def before_model_request(self, ctx, request_context):
         # The Harness still injects memory after this hook. Fold the final
         # input once at the model boundary, including on a transport retry.
@@ -210,23 +194,17 @@ class _TurnPolicy(AbstractCapability):
         return request_context
 
     async def on_model_request_error(self, ctx, *, request_context, error):
-        web = self.turn.web
-        if web and not web._hosted_disabled and isinstance(error, ModelAPIError):
-            if _deepseek_web_request_failed(error):
-                web.disable()
-                raise RetryModelRequest() from None
+        if isinstance(error, ModelAPIError):
+            for policy in self.turn.hosted:
+                policy.on_model_error(error)
         raise error
 
     async def after_model_request(self, ctx, *, request_context, response):
         answer = self.turn.answer
         if answer is None:
             return response
-        if self.turn.hosted:
-            self.turn.hosted._settle(self.turn.reservation, answer)
-        web = self.turn.web
-        if web and not web._hosted_disabled and _deepseek_web_result_unusable(answer):
-            web.disable()
-            raise RetryModelRequest()
+        for policy in self.turn.hosted:
+            policy.on_model_response(answer)
         await self.turn.record(answer)
         if not answer.text and not answer.tool_calls:
             raise EndTurn
@@ -284,9 +262,18 @@ class _NativeProvider(WrapperModel):
 
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
+        request = self.turn.prepare_attempt(messages, model_request_parameters.function_tools)
+        # SDKs prefer structured instructions over ModelRequest.instructions.
+        # Preserve Harness cache boundaries and add only the current attempt's policy.
+        parts = model_request_parameters.instruction_parts
+        if parts is not None:
+            hint = request.system_message.text.removeprefix(self.turn.instructions or self.turn.prompt).strip()
+            if hint:
+                model_request_parameters = replace(
+                    model_request_parameters, instruction_parts=[*parts, pai.InstructionPart(content=hint, dynamic=True)],
+                )
         answer = await request_model(
-            self.turn.prepare_attempt(messages, model_request_parameters.function_tools),
-            parameters=model_request_parameters, settings=model_settings,
+            request, parameters=model_request_parameters, settings=model_settings,
             originals=self.turn.originals, component=self.turn.component,
         )
         self.turn.answer = answer
@@ -295,11 +282,7 @@ class _NativeProvider(WrapperModel):
 
 def _provider(turn, *, child=False):
     turn.component = "document" if child else "main"
-    if turn.native:
-        return _NativeProvider(turn)
-    from .legacy_model import InjectedGraphModel
-
-    return InjectedGraphModel(turn)
+    return _NativeProvider(turn)
 
 
 def _documents(document, workspace, context, config, reporter):
@@ -335,7 +318,7 @@ async def run_pydantic(
     )
     turn.state["messages"] = [_redact(item) for item in turn.state["messages"]]
     turn.user_prompt = turn.state["messages"][-1].text
-    capabilities: list[Any] = [_TurnPolicy(turn), RetryOnModelErrors(max_attempts=3), repetition_guard()]
+    capabilities: list[Any] = [RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn), repetition_guard()]
     if allow_local_tools or turn.pins:
         skills = Skills("/skills", include=None if allow_local_tools else turn.pins)
         await turn.load_skills(skills, workspace)
@@ -345,7 +328,7 @@ async def run_pydantic(
                 capabilities.append(Memory(store=workspace.memory_store(), guidance=_MEMORY_GUIDANCE))
             if document:
                 capabilities.append(_documents(document, workspace, context, config, reporter))
-    if native_search and turn.native and (names := sorted(set(turn.tools) - {"skip_reply"})):
+    if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
         capabilities.append(ToolSearch(tools=names))
     toolsets = []
     if allow_local_tools and mcp_loader:

@@ -1,27 +1,6 @@
 """测试桩：用于替代重量级第三方库的假实现。"""
 
-import inspect
 import types
-from typing import get_args, get_origin
-
-
-class DummyFilesystemBackend:
-    def __init__(self, **kw):
-        self.kwargs = kw
-        self.root_dir = kw.get("root_dir")
-        self.virtual_mode = kw.get("virtual_mode")
-
-
-class DummyLocalShellBackend(DummyFilesystemBackend):
-    """LocalShellBackend 的测试桩，继承 FilesystemBackend 桩。"""
-
-
-class DummyCompositeBackend:
-    def __init__(self, default, routes, **kw):
-        self.default = default
-        self.routes = routes
-        self.kwargs = kw
-        self.artifacts_root = kw.get("artifacts_root", "/")
 
 
 class DummyScheduler:
@@ -42,25 +21,3 @@ class DummyScheduler:
 
     def get_job(self, *_args, **_kwargs):
         return types.SimpleNamespace(next_run_time=None)
-
-
-def is_injected_tool_arg(annotation) -> bool:
-    if get_origin(annotation) is not None:
-        return any(is_injected_tool_arg(item) for item in get_args(annotation))
-    return getattr(annotation, "__name__", "") in {"InjectedState", "ToolRuntime"} or annotation.__class__.__name__ == "InjectedState"
-
-
-def fake_tool(name_or_callable=None, *_args, **_kwargs):
-    def decorate(func):
-        signature = inspect.signature(func)
-        func.name = name_or_callable if isinstance(name_or_callable, str) else func.__name__
-        func.args = {
-            name: {"title": name.replace("_", " ").title().replace(" ", ""), "type": "string"}
-            for name, parameter in signature.parameters.items()
-            if not is_injected_tool_arg(parameter.annotation)
-        }
-        return func
-
-    if callable(name_or_callable):
-        return decorate(name_or_callable)
-    return decorate

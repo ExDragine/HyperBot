@@ -14,7 +14,7 @@
 `face.is_large` 的版本标注补全不改变消息结构，现有超级表情识别继续适用。
 消息归一化版本递增为 3，使引用中的旧原始消息可以按新规则重新归一化；该版本随后因消息处理增强提升到 4，当前值以 `plugins/agent/message_normalizer.py` 的 `NORMALIZED_VERSION` 为准。
 
-测试覆盖真实 Milky 事件解析和 LangChain 工具 schema，
+测试覆盖真实 Milky 事件解析和 Pydantic AI 工具参数 schema，
 以及 Markdown 门控、文件引用恢复和跨群权限拒绝；网络发送使用替身，正式 Milky 服务需支持对应 API。
 
 ## 兼容性边界

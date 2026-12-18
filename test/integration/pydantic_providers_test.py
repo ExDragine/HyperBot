@@ -22,7 +22,6 @@ sys.path.insert(0, sys.argv[1])
 
 import httpx2
 from utils.tool_registry import tool, ToolContext, ToolSpec, ToolConfig
-from langchain_core.tools import BaseTool
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.models import Model
 from tools import ModuleTools
@@ -35,9 +34,6 @@ from utils.providers.deepseek.agent_web import deepseek_web_calls
 calls, executions = [], []
 source = {"type":"url","url":"https://example.org/article", "snippet":"search evidence", "title":"article"}
 search = {"id":"search1","kind":"deep_search","status":"completed","action":{"type":"search","queries":["news"]}}
-
-def unexpected(*args, **kwargs):
-    raise AssertionError("legacy transport was called")
 
 @tool
 async def lookup(value: int, runtime: ToolContext, config: ToolConfig) -> str:
@@ -106,10 +102,8 @@ async def send(client, request, **kwargs):
     return httpx2.Response(200, json=response, request=request)
 
 async def main():
-    EnvConfig.AGENT_RUNTIME = "pydantic_ai"
     os.environ["OPENAI_API_KEY"] = "unrelated-sdk-key"
-    with patch("langchain_core.tools.tool", unexpected):
-        registered = ModuleTools()
+    registered = ModuleTools()
     assert {"set_group_name", "get_paint", "deepseek_ocr", "get_china_earthquake"} <= registered.tool_metadata.keys()
     for group in registered.subagent_tools.values():
         for item in group:
@@ -117,15 +111,8 @@ async def main():
             definition = native_tool(item, None).tool_def
             assert definition.name == item.name
             assert not {"runtime", "config", "state"} & definition.parameters_json_schema["properties"].keys(), item.name
-    EnvConfig.AGENT_RUNTIME = "deepagents"
-    legacy = ModuleTools()
-    assert legacy.tool_metadata.keys() == registered.tool_metadata.keys()
-    assert all(isinstance(t, BaseTool) for group in legacy.subagent_tools.values() for t in group)
-    EnvConfig.AGENT_RUNTIME = "pydantic_ai"
     EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
-    cognitive.PIIMiddleware = cognitive.ModelRetryMiddleware = unexpected
-    cognitive.MediaInputMiddleware = cognitive.SessionHistoryMiddleware = unexpected
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.FrontierCognitive)
@@ -215,8 +202,7 @@ async def main():
     assert not executions and len(calls) == 2
     assert "本轮未开放" in str(calls[1][2]["messages"]), calls[1][2]["messages"]
 
-with patch.object(httpx2.AsyncClient, "send", send), patch.object(BaseTool, "ainvoke", unexpected), \
-     patch("utils.llm_factory.create_llm", unexpected):
+with patch.object(httpx2.AsyncClient, "send", send):
     asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603

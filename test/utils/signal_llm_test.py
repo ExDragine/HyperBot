@@ -1,9 +1,7 @@
 # ruff: noqa: S101
 
-from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from utils import llm_factory, signal_llm
@@ -12,29 +10,20 @@ from utils import llm_factory, signal_llm
 class Gateway(BaseModel):
     is_safe: bool = Field(default=False)
 
+def capture_call(monkeypatch, *, safe=True):
+    captured = {}
+
+    async def run(params, instructions, prompt, **kwargs):
+        captured.update(kwargs, llm_kwargs=params, instructions=instructions, prompt=prompt)
+        return Gateway(is_safe=safe)
+
+    monkeypatch.setattr("utils.agents.pydantic_auxiliary.run_auxiliary", run)
+    return captured
+
 
 @pytest.mark.asyncio
 async def test_signal_explicit_function_calling_keeps_request_shape_for_deepseek(monkeypatch):
-    captured = {}
-
-    class DummyRunnable:
-        async def ainvoke(self, messages):
-            captured["messages"] = messages
-            return Gateway(is_safe=True)
-
-    class DummyModel:
-        profile = None
-
-        def with_structured_output(self, schema, *, method):
-            captured["schema"] = schema
-            captured["method"] = method
-            return DummyRunnable()
-
-    def fake_create_llm(**kwargs):
-        captured["llm_kwargs"] = kwargs
-        return DummyModel()
-
-    monkeypatch.setattr(signal_llm, "create_llm", fake_create_llm)
+    captured = capture_call(monkeypatch)
     monkeypatch.setattr(signal_llm.EnvConfig, "SIGNAL_MODEL", "deepseek-v4-flash")
     monkeypatch.setattr(signal_llm.EnvConfig, "SIGNAL_MODEL_PROVIDER", "deepseek")
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {
@@ -63,27 +52,25 @@ async def test_signal_explicit_function_calling_keeps_request_shape_for_deepseek
         "extra_body": {"thinking": {"type": "disabled"}},
         "tags": ["frontier:signal"],
     }
-    assert captured["messages"][0][0] == "system"
-    assert "Classify the gateway." in captured["messages"][0][1]
-    assert captured["messages"][1] == ("human", "Is this gateway safe?")
+    assert "Classify the gateway." in captured["instructions"]
+    assert captured["prompt"] == "Is this gateway safe?"
 
 
 @pytest.mark.parametrize("content", ['```json\n{"is_safe": true}\n```', '判断如下：{"is_safe": true}'])
 @pytest.mark.asyncio
 async def test_deepseek_route_without_model_card_keeps_schema_in_prompt(monkeypatch, content):
-    captured = {}
+    from pydantic_ai.models.function import FunctionModel
 
-    class DummyModel:
-        profile = None
+    from test.integration.scripted_model import answer
 
-        def with_structured_output(self, *args, **kwargs):
-            raise AssertionError("DeepSeek 路由不应强制 tool_choice")
+    calls = []
+    async def classify(messages, info):
+        calls.append(info.instructions)
+        assert messages[-1].parts[-1].content == "你好"
+        assert not info.output_tools
+        return answer(content)
 
-        async def ainvoke(self, messages):
-            captured["messages"] = messages
-            return AIMessage(content=content)
-
-    monkeypatch.setattr(signal_llm, "create_llm", lambda **kwargs: DummyModel())
+    monkeypatch.setattr("utils.agents.pydantic_auxiliary.create_agent_model", lambda **kw: FunctionModel(classify))
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {
         "deepseek": {"type": "deepseek", "api_mode": "chat_completions"},
     })
@@ -93,31 +80,13 @@ async def test_deepseek_route_without_model_card_keeps_schema_in_prompt(monkeypa
     )
 
     assert response.is_safe is True
-    assert "Return ONLY valid JSON" in captured["messages"][0][1]
-    assert '"is_safe"' in captured["messages"][0][1]
-    assert captured["messages"][1] == ("human", "你好")
+    assert len(calls) == 1
+    assert "Return only valid JSON" in calls[0] and '"is_safe"' in calls[0]
 
 
 @pytest.mark.asyncio
 async def test_signal_llm_class_allows_explicit_model_override(monkeypatch):
-    captured = {}
-
-    class DummyRunnable:
-        async def ainvoke(self, messages):
-            captured["messages"] = messages
-            return Gateway(is_safe=False)
-
-    class DummyModel:
-        def with_structured_output(self, schema, *, method):
-            captured["schema"] = schema
-            captured["method"] = method
-            return DummyRunnable()
-
-    def fake_create_llm(**kwargs):
-        captured["llm_kwargs"] = kwargs
-        return DummyModel()
-
-    monkeypatch.setattr(signal_llm, "create_llm", fake_create_llm)
+    captured = capture_call(monkeypatch, safe=False)
 
     llm = signal_llm.SignalLLM(model="custom-route", provider="deepseek")
     response = await llm.structured("", "使用json格式回答: Is this gateway safe?", Gateway, method="json_mode")
@@ -126,32 +95,11 @@ async def test_signal_llm_class_allows_explicit_model_override(monkeypatch):
     assert captured["llm_kwargs"]["model"] == "custom-route"
     assert captured["llm_kwargs"]["provider"] == "deepseek"
     assert captured["method"] == "json_mode"
-    assert captured["messages"][0][0] == "system"
-    assert "Return ONLY valid JSON" in captured["messages"][0][1]
-    assert '"is_safe"' in captured["messages"][0][1]
 
 
 @pytest.mark.asyncio
 async def test_decision_llm_uses_decision_model_and_tag(monkeypatch):
-    captured = {}
-
-    class DummyRunnable:
-        async def ainvoke(self, _messages):
-            return Gateway(is_safe=True)
-
-    class DummyModel:
-        profile = None
-
-        def with_structured_output(self, schema, *, method):
-            captured["schema"] = schema
-            captured["method"] = method
-            return DummyRunnable()
-
-    def fake_create_llm(**kwargs):
-        captured["llm_kwargs"] = kwargs
-        return DummyModel()
-
-    monkeypatch.setattr(signal_llm, "create_llm", fake_create_llm)
+    captured = capture_call(monkeypatch)
     monkeypatch.setattr(signal_llm.EnvConfig, "DECISION_MODEL", "decision-model")
     monkeypatch.setattr(signal_llm.EnvConfig, "DECISION_MODEL_PROVIDER", "decision-provider")
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {
@@ -168,20 +116,7 @@ async def test_decision_llm_uses_decision_model_and_tag(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_provider_signal_extra_body_merges_with_call_site_override(monkeypatch):
-    captured = {}
-
-    class DummyModel:
-        def with_structured_output(self, schema, *, method):
-            return self
-
-        async def ainvoke(self, messages):
-            return Gateway(is_safe=True)
-
-    def fake_create_llm(**kwargs):
-        captured["llm_kwargs"] = kwargs
-        return DummyModel()
-
-    monkeypatch.setattr(signal_llm, "create_llm", fake_create_llm)
+    captured = capture_call(monkeypatch)
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {
         "deepseek": {
             "type": "deepseek",
@@ -218,7 +153,8 @@ async def test_provider_signal_extra_body_merges_with_call_site_override(monkeyp
 ])
 def test_structured_strategy_respects_adapter_and_endpoint(monkeypatch, profile, capabilities, expected):
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {"configured": profile})
-    options = llm_factory.structured_output_options("model", "configured", SimpleNamespace(profile=capabilities))
+    monkeypatch.setattr(llm_factory, "catalog_model_profile", lambda *args: capabilities)
+    options = llm_factory.structured_output_options("model", "configured")
     assert options == expected
 
 
@@ -231,7 +167,7 @@ def test_official_deepseek_responses_route_uses_prompt_schema(monkeypatch):
         },
     })
     options = llm_factory.structured_output_options(
-        "deepseek-flash", "deepseek_responses", SimpleNamespace(profile=None)
+        "deepseek-flash", "deepseek_responses"
     )
     assert options == {"method": "text_json"}
 
@@ -241,34 +177,28 @@ def test_explicit_method_overrides_thinking_mode_default(monkeypatch):
         "configured": {"type": "deepseek", "api_mode": "chat_completions"},
     })
     options = llm_factory.structured_output_options(
-        "deepseek-v4-flash", "configured", SimpleNamespace(profile={"reasoning_output": True}), method="function_calling"
+        "deepseek-v4-flash", "configured", method="function_calling"
     )
     assert options == {"method": "function_calling"}
 
 
 @pytest.mark.asyncio
 async def test_json_schema_uses_strict_and_validates_result_without_second_request(monkeypatch):
+    from pydantic_ai import exceptions
+    from pydantic_ai.models.function import FunctionModel
+
+    from test.integration.scripted_model import answer
+
     calls = []
 
-    class Decision(BaseModel):
-        answer: bool
+    async def invalid(messages, info):
+        calls.append(info)
+        return answer('{"is_safe": "invalid"}')
 
-    class DummyModel:
-        profile = {"structured_output": True}
-
-        def with_structured_output(self, schema, **options):
-            assert options == {"method": "json_schema", "strict": True}
-            assert schema is Decision
-            return self
-
-        async def ainvoke(self, messages):
-            calls.append(messages)
-            return {"unexpected": "invalid output"}
-
-    monkeypatch.setattr(signal_llm, "create_llm", lambda **kwargs: DummyModel())
-    monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {
-        "official": {"type": "openai", "api_mode": "responses"},
-    })
-    with pytest.raises(ValueError):
-        await signal_llm.SignalLLM(model="model", provider="official").structured("判断", "你好", Decision)
+    monkeypatch.setattr("utils.agents.pydantic_auxiliary.create_agent_model", lambda **kwargs: FunctionModel(invalid))
+    with pytest.raises(exceptions.UnexpectedModelBehavior):
+        await signal_llm.DecisionLLM(model="gpt-5.4", provider="openai").structured(
+            "判断", "输入", Gateway, method="json_schema",
+        )
     assert len(calls) == 1
+    assert calls[0].model_request_parameters.output_object.strict is True

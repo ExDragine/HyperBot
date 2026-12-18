@@ -6,7 +6,6 @@ import json
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -113,8 +112,13 @@ async def test_deepseek_balance_tool_reports_http_error(monkeypatch):
     assert result == "获取 DeepSeek API 余额失败: network down"
 
 
+async def discover(mod):
+    entries = await mod._native_entries(set())
+    return [t.name for _, tools in entries for t in tools]
+
+
 @pytest.mark.asyncio
-async def test_mcp_get_tools_skips_failed_server(load_tool_module, monkeypatch, caplog):
+async def test_mcp_discovery_skips_failed_server(load_tool_module, monkeypatch, caplog):
     Path("mcp.json").write_text(
         json.dumps(
             {
@@ -135,17 +139,17 @@ async def test_mcp_get_tools_skips_failed_server(load_tool_module, monkeypatch, 
             calls.append(self.url)
             if "broken" in self.url:
                 raise RuntimeError("connection closed")
-            return ["a", "b"]
+            return [types.SimpleNamespace(name=name) for name in ("a", "b")]
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.__dict__["build_mcp_adapter"] = DummyClient
+    adapter_module.__dict__["build_mcp_toolset"] = DummyClient
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
-    tools = await mod.mcp_get_tools_async()
+    tools = await discover(mod)
 
     assert tools == ["a", "b"]
     assert calls == ["https://healthy.example/mcp", "https://broken.example/mcp"]
-    assert await mod.mcp_get_tools_async() == tools
+    assert await discover(mod) == tools
     assert len(calls) == 2
     assert "MCP 服务 'broken' 发现失败: RuntimeError" in caplog.text
 
@@ -163,55 +167,52 @@ def test_mcp_example_only_uses_http_endpoints():
 
 @pytest.mark.asyncio
 async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
-    class FakeBaseTool:
-        def __init__(self, name: str, response_format: str | None = None):
-            self.name = name
-            self.response_format = response_format
+    from utils.tool_registry import ToolSpec
 
-    langchain_core_tools = sys.modules.get("langchain_core.tools")
-    if langchain_core_tools is None:
-        langchain_core_tools = types.ModuleType("langchain_core.tools")
-        monkeypatch.setitem(sys.modules, "langchain_core.tools", langchain_core_tools)
-    monkeypatch.setattr(langchain_core_tools, "BaseTool", FakeBaseTool, raising=False)
+    def make_tool(name, response_format="content_and_artifact"):
+        def run():
+            pass
+        run.__name__ = name
+        return ToolSpec(run, response_format)
 
     package_name = "test_tools_grouping_pkg"
     tools_dir = Path(__file__).resolve().parents[2] / "tools"
     fake_modules = {
-        "adapter": types.SimpleNamespace(send_image=FakeBaseTool("send_image")),
-        "milky_file": types.SimpleNamespace(upload_group_file=FakeBaseTool("upload_group_file")),
-        "milky_friend": types.SimpleNamespace(send_friend_nudge=FakeBaseTool("send_friend_nudge")),
-        "milky_group": types.SimpleNamespace(set_group_name=FakeBaseTool("set_group_name")),
-        "milky_message": types.SimpleNamespace(get_message=FakeBaseTool("get_message", "content")),
-        "milky_system": types.SimpleNamespace(get_login_info=FakeBaseTool("get_login_info", "content")),
+        "adapter": types.SimpleNamespace(send_image=make_tool("send_image")),
+        "milky_file": types.SimpleNamespace(upload_group_file=make_tool("upload_group_file")),
+        "milky_friend": types.SimpleNamespace(send_friend_nudge=make_tool("send_friend_nudge")),
+        "milky_group": types.SimpleNamespace(set_group_name=make_tool("set_group_name")),
+        "milky_message": types.SimpleNamespace(get_message=make_tool("get_message", "content")),
+        "milky_system": types.SimpleNamespace(get_login_info=make_tool("get_login_info", "content")),
         "deepseek_search": types.SimpleNamespace(
-            search=FakeBaseTool("deepseek_web_search", "content"),
-            fetch=FakeBaseTool("deepseek_web_fetch", "content"),
+            search=make_tool("deepseek_web_search", "content"),
+            fetch=make_tool("deepseek_web_fetch", "content"),
         ),
-        "aurora": types.SimpleNamespace(aurora_live=FakeBaseTool("aurora_live")),
-        "ens_normal": types.SimpleNamespace(ens_normal=FakeBaseTool("ens_normal")),
-        "ens_professional": types.SimpleNamespace(ens_professional=FakeBaseTool("ens_professional")),
-        "NRCevent_calendar": types.SimpleNamespace(calendar=FakeBaseTool("get_nrc_event_calendar")),
-        "webpage_screenshot": types.SimpleNamespace(capture=FakeBaseTool("webpage_screenshot")),
+        "aurora": types.SimpleNamespace(aurora_live=make_tool("aurora_live")),
+        "ens_normal": types.SimpleNamespace(ens_normal=make_tool("ens_normal")),
+        "ens_professional": types.SimpleNamespace(ens_professional=make_tool("ens_professional")),
+        "NRCevent_calendar": types.SimpleNamespace(calendar=make_tool("get_nrc_event_calendar")),
+        "webpage_screenshot": types.SimpleNamespace(capture=make_tool("webpage_screenshot")),
         "satellite": types.SimpleNamespace(
-            get_fy4b_satellite_image=FakeBaseTool("get_fy4b_satellite_image"),
+            get_fy4b_satellite_image=make_tool("get_fy4b_satellite_image"),
         ),
         "earthquake": types.SimpleNamespace(
-            get_china_earthquake=FakeBaseTool("get_china_earthquake", "content"),
-            get_usgs_significant_earthquakes=FakeBaseTool("get_usgs_significant_earthquakes", "content"),
+            get_china_earthquake=make_tool("get_china_earthquake", "content"),
+            get_usgs_significant_earthquakes=make_tool("get_usgs_significant_earthquakes", "content"),
         ),
         "radar": types.SimpleNamespace(
-            get_available_china_radar_areas=FakeBaseTool("get_available_china_radar_areas", "content"),
-            get_static_china_radar=FakeBaseTool("get_static_china_radar", "content_and_artifact"),
+            get_available_china_radar_areas=make_tool("get_available_china_radar_areas", "content"),
+            get_static_china_radar=make_tool("get_static_china_radar", "content_and_artifact"),
         ),
-        "paint": types.SimpleNamespace(get_paint=FakeBaseTool("get_paint")),
-        "video": types.SimpleNamespace(get_video=FakeBaseTool("get_video")),
+        "paint": types.SimpleNamespace(get_paint=make_tool("get_paint")),
+        "video": types.SimpleNamespace(get_video=make_tool("get_video")),
         "memory": types.SimpleNamespace(
-            get_recent_conversation=FakeBaseTool("get_recent_conversation", "content"),
-            search_messages=FakeBaseTool("search_messages"),
-            get_history_messages=FakeBaseTool("get_history_messages"),
+            get_recent_conversation=make_tool("get_recent_conversation", "content"),
+            search_messages=make_tool("search_messages"),
+            get_history_messages=make_tool("get_history_messages"),
         ),
-        "iching": types.SimpleNamespace(iching_divination=FakeBaseTool("iching_divination", "content")),
-        "unknown_local": types.SimpleNamespace(mystery_tool=FakeBaseTool("mystery_tool", "content")),
+        "iching": types.SimpleNamespace(iching_divination=make_tool("iching_divination", "content")),
+        "unknown_local": types.SimpleNamespace(mystery_tool=make_tool("mystery_tool", "content")),
     }
 
     skill_modules = {
@@ -240,16 +241,6 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     monkeypatch.setattr("pkgutil.iter_modules", fake_iter_modules)
     monkeypatch.setattr(importlib, "import_module", fake_import_module)
 
-    mcp_module = types.ModuleType(f"{package_name}.mcp_client")
-    mcp_module.__dict__["mcp_get_tools_async"] = AsyncMock(return_value=[
-        FakeBaseTool("mcp_tool"),
-        FakeBaseTool("tavily_extract", "content"),
-        FakeBaseTool("tavily_search", "content"),
-        FakeBaseTool("web_search_exa", "content"),
-        FakeBaseTool("web_fetch_exa", "content"),
-    ])
-    monkeypatch.setitem(sys.modules, f"{package_name}.mcp_client", mcp_module)
-
     spec = importlib.util.spec_from_file_location(
         package_name,
         tools_dir / "__init__.py",
@@ -262,15 +253,11 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     spec.loader.exec_module(module)
 
     monkeypatch.setattr(module, "provider_tools", lambda: (
-        (FakeBaseTool("get_deepseek_api_balance", "content"), True),
-        (FakeBaseTool("deepseek_ocr", "content"), True),
+        (make_tool("get_deepseek_api_balance", "content"), True),
+        (make_tool("deepseek_ocr", "content"), True),
     ))
     monkeypatch.setattr(module, "deepseek_search_available", lambda: True)
-    assert module.agent_tools.mcp_tools == []
     assert module.agent_tools.direct_tools
-    mcp_module.mcp_get_tools_async.assert_not_awaited()
-    await module.agent_tools.initialize()
-    groups = module.agent_tools.subagent_tools
 
     direct_names = {tool.name for tool in module.agent_tools.direct_tools}
     assert direct_names == {
@@ -278,8 +265,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
         "get_message", "get_login_info", "deepseek_web_search", "deepseek_web_fetch",
         "get_deepseek_api_balance", "deepseek_ocr",
         "get_paint", "get_video", "get_recent_conversation", "search_messages",
-        "get_history_messages", "mcp_tool", "tavily_extract", "tavily_search",
-        "web_search_exa", "web_fetch_exa", "mystery_tool",
+        "get_history_messages", "mystery_tool",
     }
     skill_names = {
         "aurora_live", "get_fy4b_satellite_image",
@@ -294,14 +280,6 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     finally:
         _ens_prefix.reset(token)
     assert {tool.name for tool in module.agent_tools.restricted_tools} == {"webpage_screenshot"}
-    assert {tool.name for tool in groups["external"]} == {
-        "mcp_tool",
-        "tavily_extract",
-        "tavily_search",
-        "web_search_exa",
-        "web_fetch_exa",
-    }
-
     registry = module.agent_tools
     assert {tool.name for tool in registry.direct_tools if registry.is_read_only_tool(tool)} == {
         "get_message", "get_login_info", "deepseek_web_search", "deepseek_web_fetch",
@@ -311,17 +289,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
         "get_china_earthquake", "get_usgs_significant_earthquakes",
         "get_available_china_radar_areas", "iching_divination",
     }
-    assert not registry.is_read_only_tool(FakeBaseTool("get_china_earthquake", "content"))
-    previous = registry.direct_tools
-    recovered = FakeBaseTool("web_search_exa", "content")
-    monkeypatch.setattr(module, "mcp_get_tools_async", AsyncMock(return_value=[recovered]))
-    await registry.initialize()
-    await registry.initialize()
-    assert recovered in registry.direct_tools
-    assert sum(tool is recovered for tool in registry.direct_tools) == 1
-    assert "send_image" in {tool.name for tool in registry.direct_tools}
-    assert "mcp_tool" not in {tool.name for tool in registry.direct_tools}
-    assert "mcp_tool" in {tool.name for tool in previous}
+    assert not registry.is_read_only_tool(make_tool("get_china_earthquake", "content"))
 
     message_tools = {tool.name for tool in registry.direct_tools_for(frozenset({"qq:message"}))}
     assert "send_image" in message_tools
@@ -354,10 +322,10 @@ async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_modu
             calls.append(self.name)
             if self.name == "broken" and not recovered:
                 raise ConnectionError("temporary")
-            return [self.name]
+            return [types.SimpleNamespace(name=self.name)]
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = Adapter
+    adapter_module.build_mcp_toolset = Adapter
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {
@@ -365,27 +333,25 @@ async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_modu
     })
     clock = [100.0]
     monkeypatch.setattr(mod, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
-    first = await mod.mcp_get_tools_async()
+
+    first = await discover(mod)
     assert first == ["healthy"]
-    assert await mod.mcp_get_tools_async() == first
+    assert await discover(mod) == first
     assert calls == ["healthy", "broken"]
     clock[0] = 160.0
-    assert await mod.mcp_get_tools_async() == first
+    assert await discover(mod) == first
     assert calls == ["healthy", "broken", "broken"]
     recovered = True
     clock[0] = 219.0
-    assert await mod.mcp_get_tools_async() == first
+    assert await discover(mod) == first
     clock[0] = 220.0
-    tools = await mod.mcp_get_tools_async()
+    tools = await discover(mod)
     assert tools == ["healthy", "broken"]
-    assert await mod.mcp_get_tools_async() == tools
+    assert await discover(mod) == tools
     assert calls == ["healthy", "broken", "broken", "broken"]
 
 
 def test_mcp_config_accepts_string_auth_headers(load_tool_module, monkeypatch):
-    adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: None
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     mod._validate_mcp_config({"exa": {
         "transport": "http", "url": "https://example.com/mcp",
@@ -410,9 +376,6 @@ def test_mcp_config_accepts_string_auth_headers(load_tool_module, monkeypatch):
     ({"url": "https://example.com/mcp", "startup_timeout_seconds": 301}, False),
 ])
 def test_mcp_http_config_validation(load_tool_module, monkeypatch, entry, valid):
-    adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: None
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     if valid:
         mod._validate_mcp_config({"server": entry})
@@ -422,9 +385,6 @@ def test_mcp_http_config_validation(load_tool_module, monkeypatch, entry, valid)
 
 
 def test_mcp_config_errors_do_not_echo_credentials(load_tool_module, monkeypatch):
-    adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: None
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     Path("mcp.json").write_text(json.dumps({"server": {
         "url": "https://example.com/mcp?key=secret-query",
@@ -449,11 +409,11 @@ async def test_mcp_concurrent_discovery_caches_empty_servers(load_tool_module, m
             return []
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: Adapter()
+    adapter_module.build_mcp_toolset = lambda entry: Adapter()
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"empty": {"url": "https://example.com/mcp"}})
-    results = await asyncio.gather(*(mod.mcp_get_tools_async() for _ in range(3)))
+    results = await asyncio.gather(*(discover(mod) for _ in range(3)))
     assert results == [[], [], []]
     assert calls == [1]
 
@@ -471,26 +431,23 @@ async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_modu
             if len(calls) == 1:
                 started.set()
                 await asyncio.Event().wait()
-            return ["recovered"]
+            return [types.SimpleNamespace(name="recovered")]
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: Adapter()
+    adapter_module.build_mcp_toolset = lambda entry: Adapter()
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"server": {"url": "https://example.com/mcp"}})
-    task = asyncio.create_task(mod.mcp_get_tools_async())
+    task = asyncio.create_task(discover(mod))
     await asyncio.wait_for(started.wait(), timeout=1)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert await mod.mcp_get_tools_async() == ["recovered"]
+    assert await discover(mod) == ["recovered"]
     assert calls == [1, 1]
 
 
 def test_mcp_remote_errors_do_not_echo_credentials(load_tool_module, monkeypatch):
-    adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_adapter = lambda entry: None
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     error = RuntimeError("https://example.com/mcp?key=private-key")
     error.response = types.SimpleNamespace(status_code=401)

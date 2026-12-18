@@ -1,4 +1,4 @@
-# HyperBot Deep Agent 全局操作规范
+# HyperBot Agent 全局操作规范
 
 ## 当前请求
 

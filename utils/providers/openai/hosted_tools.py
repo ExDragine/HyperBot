@@ -25,7 +25,7 @@ _RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]+")
 def _current_outputs(messages):
     outputs = []
     for message in reversed(messages):
-        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("lc_source"):
+        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("context_source"):
             break
         if getattr(message, "type", None) == "ai" and getattr(message, "response_metadata", {}).get("model_provider") == "openai":
             outputs.append(message.content_blocks)
@@ -69,37 +69,30 @@ async def _download_file(client, container, file_id, name, limit):
 
 
 class OpenAIHostedTools(HostedTools):
-    def _prepare_call(self, request):
-        request = self._request_with_tools(request)
+    _reservation: tuple[str, float] | None = None
+
+    def prepare_request(self, request):
+        self._reservation = None
+        request = super().prepare_request(request)
         if not any(tool["type"] == "image_generation" for tool in self.tool_specs):
-            return request, None
-        context = request.runtime.context
+            return request
+        context = request.context
         if isinstance(context, FrontierRuntimeContext) and has_media_permission(context.user_id, context.group_id, policy=EnvConfig):
             stamp = time.time()
             if agent_paint_rate_limiter.check(
                 context.user_id, now=stamp, max_requests=EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS,
                 window_seconds=EnvConfig.PAINT_RATE_LIMIT_WINDOW_SECONDS,
             ).allowed:
-                return request, (context.user_id, stamp)
+                self._reservation = (context.user_id, stamp)
+                return request
         return request.override(tools=[
             tool for tool in request.tools if not isinstance(tool, dict) or tool.get("type") != "image_generation"
-        ]), None
+        ])
 
-    @staticmethod
-    def _settle(reservation, response):
+    def on_model_response(self, answer) -> None:
         # A timeout or cancellation can follow a billable server-side execution.
-        if reservation is None or response is None:
-            return
-        result = getattr(response, "model_response", response)
-        messages = getattr(result, "result", [result])
-        used = any(
-            block.get("type") in {"image_generation_call", "image"}
-            for msg in messages if getattr(msg, "type", None) == "ai"
-            for blocks in (msg.content, msg.additional_kwargs.get("tool_outputs", ()))
-            if isinstance(blocks, (list, tuple))
-            for block in blocks if isinstance(block, dict)
-        )
-        if not used:
+        reservation, self._reservation = self._reservation, None
+        if reservation and not any(block.get("type") == "image" for block in answer.content_blocks):
             agent_paint_rate_limiter.release_unused(*reservation)
 
     async def additional_artifacts(self, model, messages) -> list[AgentArtifact]:

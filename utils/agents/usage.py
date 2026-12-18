@@ -4,11 +4,9 @@ import copy
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
-
-from utils.configs import EnvConfig
 
 from .context_tokens import context_breakdown
 
@@ -24,7 +22,7 @@ def _count(value: Any) -> int:
 
 
 class RunUsage:
-    """Count model attempts from both runtimes without retaining the transcript."""
+    """Count model attempts in the active turn without retaining the transcript."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -137,18 +135,10 @@ def current_input_margin(model: str) -> float:
 
 @contextmanager
 def collect_run_usage():
-    if EnvConfig.AGENT_RUNTIME == "deepagents":
-        from .legacy_usage import RunUsageCallback
-
-        callback = RunUsageCallback()
-        active = callback.activate()
-    else:
-        callback = RunUsage()
-        active = nullcontext()
+    callback = RunUsage()
     token = _current_usage.set(callback)
     try:
-        with active:
-            yield callback
+        yield callback
     finally:
         _current_usage.reset(token)
 

@@ -1,4 +1,4 @@
-"""Protocol-neutral entry point for running HyperBot's built-in Deep Agent."""
+"""Protocol-neutral entry point for running HyperBot's Pydantic AI Harness."""
 
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def _content_text(content: object) -> str:
 
 
 def _message_text(value: object) -> str:
-    """Return only model-visible text from a LangChain/OpenAI message."""
+    """Return only model-visible text from a turn or provider message."""
 
     text = getattr(value, "text", _MISSING)
     if text is not _MISSING and text is not None:
@@ -226,7 +226,7 @@ def _runtime_artifacts(messages: object) -> tuple[AgentRuntimeMedia, ...]:
 
 
 def _qq_group_id(conversation: ConversationRef | None) -> int | None:
-    """Translate a QQ group identity for the legacy cognitive boundary."""
+    """Translate a QQ group identity for the turn context."""
 
     if conversation is None or conversation.platform != "qq" or conversation.kind != "group":
         return None
@@ -256,7 +256,7 @@ def _conversation_workspace_key(conversation: ConversationRef | None) -> str | N
     return normalize_workspace_key(f"conversation:{identity}")
 
 
-def _legacy_identity(request: AgentRuntimeRequest) -> tuple[str, str, int | None, str | None]:
+def _request_identity(request: AgentRuntimeRequest) -> tuple[str, str, int | None, str | None]:
     """Build the old cognitive identity without leaking it into new adapters."""
 
     principal = request.principal
@@ -301,32 +301,12 @@ class FrontierAgentRuntime:
             )
             for item in (*request.images, *request.audio)
         )
-        user_id, user_name, group_id, group_member_role = _legacy_identity(request)
+        user_id, user_name, group_id, group_member_role = _request_identity(request)
         workspace_key = (
             normalize_workspace_key(request.workspace_key)
             if request.workspace_key
             else _conversation_workspace_key(request.conversation)
         )
-        compatibility_kwargs: dict[str, Any] = {"job_prompt": request.job_prompt} if request.job_prompt is not None else {}
-        if request.conversation is not None:
-            compatibility_kwargs["conversation"] = request.conversation
-        if request.principal is not None:
-            compatibility_kwargs["principal"] = request.principal
-        if request.capabilities:
-            compatibility_kwargs["capabilities"] = request.capabilities
-        if request.tool_overrides:
-            compatibility_kwargs["tool_overrides"] = request.tool_overrides
-        if request.pinned_skills:
-            compatibility_kwargs["pinned_skills"] = request.pinned_skills
-        if request.include_messages:
-            compatibility_kwargs["include_messages"] = True
-        if not request.allow_local_tools:
-            compatibility_kwargs["allow_local_tools"] = False
-        if not request.allow_native_web_search:
-            compatibility_kwargs["allow_native_web_search"] = False
-        if workspace_key:
-            compatibility_kwargs["workspace_key_override"] = workspace_key
-
         return await self._get_cognitive().chat_agent(
             list(request.messages) or [{"role": "user", "content": content}],
             user_id=user_id,
@@ -341,7 +321,16 @@ class FrontierAgentRuntime:
             progress_reporter=progress_reporter,
             user_text=request.prompt,
             allow_silent_reply=request.allow_silent_reply,
-            **compatibility_kwargs,
+            job_prompt=request.job_prompt,
+            conversation=request.conversation,
+            principal=request.principal,
+            capabilities=request.capabilities,
+            tool_overrides=request.tool_overrides,
+            pinned_skills=request.pinned_skills,
+            include_messages=request.include_messages,
+            allow_local_tools=request.allow_local_tools,
+            allow_native_web_search=request.allow_native_web_search,
+            workspace_key_override=workspace_key,
         )
 
     async def prompt(
@@ -351,25 +340,27 @@ class FrontierAgentRuntime:
         progress_reporter: ProgressReporter | None = None,
     ) -> AgentRuntimeResult:
         result = await self.run(request, progress_reporter=progress_reporter)
-        response = result.get("response", {}) if isinstance(result, dict) else {}
-        response_messages = response.get("messages", []) if isinstance(response, dict) else []
-        final_message = response_messages[-1] if response_messages else ""
-        status = result.get("status", "failed" if result.get("error") else "success") if isinstance(result, dict) else "failed"
-        if isinstance(result, dict) and result.get("should_reply") is False and status == "success":
-            status = "silent"
         user_text = request.prompt if request.citation_request_text is None else request.citation_request_text
-        text, citations = await _message_output(final_message, user_text)
-        return AgentRuntimeResult(
-            text=text,
-            artifacts=_runtime_artifacts(result.get("artifacts", result.get("uni_messages", [])))
-            if isinstance(result, dict)
-            else (),
-            error=str(result["error"]) if isinstance(result, dict) and result.get("error") else None,
-            status=status,
-            run_id=result.get("run_id"),
-            usage=result.get("usage"),
-            citations=citations,
-        )
+        return await normalize_result(result, user_text)
+
+
+async def normalize_result(result: AgentResult, user_text: str) -> AgentRuntimeResult:
+    response = result.get("response", {})
+    response_messages = response.get("messages", []) if isinstance(response, dict) else []
+    final_message = response_messages[-1] if response_messages else ""
+    status = result.get("status", "failed" if result.get("error") else "success")
+    if result.get("should_reply") is False and status == "success":
+        status = "silent"
+    text, citations = await _message_output(final_message, user_text)
+    return AgentRuntimeResult(
+        text=text,
+        artifacts=_runtime_artifacts(result.get("artifacts", result.get("uni_messages", []))),
+        error=str(result["error"]) if result.get("error") else None,
+        status=status,
+        run_id=result.get("run_id"),
+        usage=result.get("usage"),
+        citations=citations,
+    )
 
 
 __all__ = [

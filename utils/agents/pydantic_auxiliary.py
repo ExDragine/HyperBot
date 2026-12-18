@@ -76,7 +76,7 @@ async def run_auxiliary(
     model = create_agent_model(**kwargs)
     output = str
     if schema is not None:
-        options = structured_output_options(kwargs["model"], kwargs.get("provider"), model, method=method)
+        options = structured_output_options(kwargs["model"], kwargs.get("provider"), method=method)
         output = _output(schema, options, allow_prose=allow_prose)
         if options["method"] == "text_json":
             instructions += "\nReturn only valid JSON matching this schema:\n" + json.dumps(
@@ -90,7 +90,7 @@ async def run_auxiliary(
     )
     state = SimpleNamespace(config=config, state={"messages": []}, read_only_tools=frozenset())
     functions = [
-        native_tool(item, state) if isinstance(item, ToolSpec) or hasattr(item, "coroutine") else item
+        native_tool(item, state) if isinstance(item, ToolSpec) else item
         for item in tools or ()
     ]
     controls = [_Usage(component), *(capabilities or ())]

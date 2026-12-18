@@ -1,12 +1,10 @@
-"""Conversation directories and the optional Deep Agents backend."""
+"""Conversation workspace and persistent memory directories."""
 
 import logging
 import os
 import time
 from pathlib import Path
 
-SKILLS_BACKEND_PATH = "/skills"
-MEMORY_BACKEND_PATH = "/memory"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 logger = logging.getLogger(__name__)
 
@@ -39,25 +37,3 @@ def prepare_workspace(working_dir: str, workspace_key: str) -> tuple[str, str]:
             pass
 
     return workspace_dir, memory_dir
-
-
-def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False):
-    from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend, StoreBackend
-    from langgraph.store.memory import InMemoryStore
-
-    workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
-    skills_dir = str(PROJECT_ROOT / "skills")
-    routes = {
-        f"{SKILLS_BACKEND_PATH}/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True),
-        f"{MEMORY_BACKEND_PATH}/{workspace_key}/": FilesystemBackend(root_dir=memory_dir, virtual_mode=True),
-    }
-    if qq_group:
-        routes["/.qq-turn/"] = StateBackend()
-        # StateBackend disables binary offloading. Keep blobs outside checkpoints
-        # and outside the shared group filesystem, with a fresh store per turn.
-        routes["/.qq-turn/blobs/"] = StoreBackend(store=InMemoryStore(), namespace=lambda _: ("blobs",))
-    return CompositeBackend(
-        default=FilesystemBackend(root_dir=workspace_dir, virtual_mode=True),
-        routes=routes,
-        **({"artifacts_root": "/.qq-turn"} if qq_group else {}),
-    )

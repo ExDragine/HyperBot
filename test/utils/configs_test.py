@@ -12,7 +12,8 @@ def test_agent_runtime_defaults_to_native_and_rejects_typos():
 
     assert parse_config({"config_version": 2}).agent.runtime == "pydantic_ai"
     assert parse_config({"config_version": 2, "agent": {"runtime": "pydantic_ai"}}).agent.runtime == "pydantic_ai"
-    assert parse_config({"config_version": 2, "agent": {"runtime": "deepagents"}}).agent.runtime == "deepagents"
+    with pytest.raises(ValidationError, match="runtime"):
+        parse_config({"config_version": 2, "agent": {"runtime": "deepagents"}})
     with pytest.raises(ValidationError, match="runtime"):
         parse_config({"config_version": 2, "agent": {"runtime": "pyndatic"}})
 

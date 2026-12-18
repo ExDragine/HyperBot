@@ -57,34 +57,6 @@ class OpenAIAdapter(BaseChatAdapter):
     api_modes = frozenset({CHAT_COMPLETIONS, RESPONSES})
     default_api_mode = CHAT_COMPLETIONS
     default_profiles = {"openai": {"type": "openai", "api_mode": RESPONSES}}
-    valid_kwargs = frozenset(
-        {
-            "streaming",
-            "max_retries",
-            "timeout",
-            "reasoning_effort",
-            "verbosity",
-            "temperature",
-            "model_kwargs",
-            "extra_body",
-            "profile",
-        }
-    )
-    kwarg_names = {"timeout": "request_timeout"}
-    api_key_field = "openai_api_key"
-    base_url_field = "openai_api_base"
-
-    def model_class(self) -> Any:
-        from langchain_openai import ChatOpenAI
-
-        return ChatOpenAI
-
-    def prepare(self, route: Route, params: dict[str, Any]) -> None:
-        params["use_responses_api"] = route.api_mode == RESPONSES
-        if route.api_mode == RESPONSES:
-            params["store"] = route.profile.get("responses_store", False)
-            if params["store"] is False and is_official_openai_base(route.base_url):
-                params["include"] = ["reasoning.encrypted_content"]
 
     def structured_output_options(self, method: str) -> dict[str, Any]:
         options = super().structured_output_options(method)
@@ -109,13 +81,6 @@ class OpenAIVendor(BaseVendor):
             return "low"
         return effort
 
-    def prepare_chat_model(self, route: Route, model_class: Any, params: dict[str, Any]) -> Any:
-        if route.model.lower().startswith("gpt-6.2-"):
-            params.pop("temperature", None)
-            if effort := params.get("reasoning_effort"):
-                params["reasoning_effort"] = self.normalize_reasoning_effort(route, effort)
-        return model_class
-
     def native_web_search(self, route: Route) -> tuple[bool, str] | None:
         if route.api_mode != RESPONSES:
             return None
@@ -136,15 +101,9 @@ class OpenAIVendor(BaseVendor):
                 tools.append({"type": "file_search", "vector_store_ids": list(stores)})
         if not tools:
             return None
-        from utils.tool_registry import native_runtime
+        from .hosted_tools import OpenAIHostedTools
 
-        if native_runtime():
-            from .hosted_tools import OpenAIHostedTools
-
-            return OpenAIHostedTools(tools)
-        from ..legacy_web import OpenAIHostedToolsMiddleware
-
-        return OpenAIHostedToolsMiddleware(tools)
+        return OpenAIHostedTools(tools)
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return "json_schema" if capabilities.get("structured_output") is True else None

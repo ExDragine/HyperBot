@@ -10,14 +10,6 @@ import pytest
 from utils.agents import cognitive as cognitive_mod
 
 
-class _FakeStream:
-    def __init__(self, result: dict):
-        self._result = result
-
-    async def output(self):
-        return self._result
-
-
 @pytest.mark.asyncio
 async def test_chat_agent_does_not_import_or_append_memory_v3_context(monkeypatch, tmp_path):
     captured = {}
@@ -29,18 +21,12 @@ async def test_chat_agent_does_not_import_or_append_memory_v3_context(monkeypatc
     fake_memory_v3 = types.SimpleNamespace(get_memory_manager=lambda: FakeMemoryManager())
     monkeypatch.setitem(sys.modules, "utils.memory_v3", fake_memory_v3)
 
-    class DummyAgent:
-        async def astream_events(self, payload, config=None, context=None, version=None):
-            return _FakeStream(
-                {"messages": [types.SimpleNamespace(type="ai", content="ok", text="ok", artifact=None)]},
-            )
-
-    def fake_create_deep_agent(**kwargs):
+    async def run(**kwargs):
         captured.update(kwargs)
-        return DummyAgent()
+        return {"messages": [types.SimpleNamespace(type="ai", content="ok", text="ok", artifact=None)]}
 
-    monkeypatch.setattr(cognitive_mod, "create_deep_agent", fake_create_deep_agent)
-    monkeypatch.setattr(cognitive_mod, "create_llm", lambda **_kwargs: object())
+    monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", run)
+    monkeypatch.setattr(cognitive_mod, "create_agent_model", lambda **_kwargs: object())
     monkeypatch.setattr(
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages
     )

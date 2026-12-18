@@ -13,19 +13,12 @@ async def test_assistant_agent_respects_explicit_route_and_preserves_tool_result
     result = {"messages": [types.SimpleNamespace(type="tool", content="evidence")]}
     invocation = {"configurable": {"workspace_dir": "/news"}}
 
-    class DummyAgent:
-        async def ainvoke(self, request, *, config):
-            assert request["messages"][0]["content"] == "research"
-            assert config == invocation
-            return result
+    async def run(params, instructions, content, *, config, return_result, **kwargs):
+        captured.update(params)
+        assert content == "research" and config == invocation and return_result
+        return result
 
-    def create_model(**kwargs):
-        captured.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(assistant_mod, "create_llm", create_model)
-    monkeypatch.setattr(assistant_mod, "create_agent", lambda **kwargs: DummyAgent())
-
+    monkeypatch.setattr("utils.agents.pydantic_auxiliary.run_auxiliary", run)
     returned = await assistant_mod.assistant_agent(
         user_prompt="research", use_model="news-model", model_role="daily_news",
         model_provider="news-provider", model_timeout=45,

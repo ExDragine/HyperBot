@@ -1,31 +1,29 @@
 # ruff: noqa: S101
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
 from utils.agents import execution
 from utils.agents.execution import managed_agent_turn
-from utils.agents.legacy_usage import RunUsageCallback
-from utils.agents.usage import UsageRegistry, _current_usage
+from utils.agents.usage import RunUsage, UsageRegistry, _current_usage
 
 
 def response(input_tokens=10, output_tokens=5):
-    return SimpleNamespace(generations=[[SimpleNamespace(message=SimpleNamespace(usage_metadata={
+    return {
         "input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens,
         "input_token_details": {"cache_read": 4}, "output_token_details": {"reasoning": 2},
-    }))]])
+    }
 
 
 def test_usage_counts_retries_and_missing_metadata_without_double_counting():
-    callback = RunUsageCallback()
+    callback = RunUsage()
     for run_id, component in [("one", "main"), ("two", "document"), ("three", "main")]:
-        callback.on_chat_model_start({}, [], run_id=run_id, tags=[f"frontier:{component}"], metadata={"ls_model_name": "test"})
-    callback.on_llm_end(response(), run_id="one")
-    callback.on_llm_end(response(), run_id="one")
-    callback.on_llm_end(response(7, 3), run_id="two")
-    callback.on_llm_error(RuntimeError("private-key"), run_id="three")
+        callback.start_model(run_id, component, "test", [], [])
+    callback.finish_model("one", response(), failed=False)
+    callback.finish_model("one", response(), failed=False)
+    callback.finish_model("two", response(7, 3), failed=False)
+    callback.finish_model("three", None, failed=True)
     usage = callback.snapshot()
     assert usage["model_calls"] == 3
     assert usage["model_errors"] == 1
@@ -46,9 +44,9 @@ async def test_concurrent_turns_keep_usage_separate_and_failures_keep_completed_
     @managed_agent_turn
     async def turn(messages, user_id, user_name, group_id=None):
         callback = _current_usage.get()
-        callback.on_chat_model_start({}, [], run_id=user_id)
+        callback.start_model(user_id, "main", "test", [], [])
         await asyncio.sleep(0)
-        callback.on_llm_end(response(int(user_id), 1), run_id=user_id)
+        callback.finish_model(user_id, response(int(user_id), 1), failed=False)
         if user_id == "20":
             raise TimeoutError
         return {"response": {"messages": []}, "uni_messages": [], "should_reply": True}
@@ -70,8 +68,8 @@ async def test_cancelled_turn_records_partial_usage_and_reraises(monkeypatch):
     @managed_agent_turn
     async def turn(messages, user_id, user_name, group_id=None):
         callback = _current_usage.get()
-        callback.on_chat_model_start({}, [], run_id="model")
-        callback.on_llm_end(response(), run_id="model")
+        callback.start_model("model", "main", "test", [], [])
+        callback.finish_model("model", response(), failed=False)
         raise asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
@@ -84,7 +82,7 @@ async def test_cancelled_turn_records_partial_usage_and_reraises(monkeypatch):
 
 def test_usage_registry_is_bounded_and_returns_detached_data():
     registry = UsageRegistry(recent_limit=2)
-    usage = RunUsageCallback().snapshot()
+    usage = RunUsage().snapshot()
     for index in range(3):
         registry.record(run_id=str(index), status="failed", error_code="budget_exceeded", duration=1, usage=usage)
     snapshot = registry.snapshot()

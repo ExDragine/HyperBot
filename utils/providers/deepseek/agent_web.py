@@ -3,8 +3,6 @@
 import json
 import logging
 
-from anthropic import APIStatusError as AnthropicStatusError
-from openai import UnprocessableEntityError
 from pydantic_ai import exceptions as pai_errors
 
 from utils.agents.message_envelope import AGENT_MESSAGE_SCHEMA, DIRECT_MENTION_CONTEXT_MARKER
@@ -27,7 +25,6 @@ _DEEPSEEK_WEB_FALLBACK_HINT = (
 )
 
 _LOOKUP_FOLLOWUPS = frozenset({"找一下", "查一下", "搜一下", "帮我找一下", "帮我查一下", "帮我确认", "再找一下", "再查一下"})
-
 
 
 def _lookup_text(text: str, bot_user_id: str | None) -> str:
@@ -63,28 +60,18 @@ def _lookup_topic(message_text: str, user_id: str, bot_user_id: str | None) -> s
     return topic[:240]
 
 
-def _deepseek_web_request_failed(exc: Exception) -> bool:
+def _deepseek_web_request_failed(exc: pai_errors.ModelAPIError) -> bool:
     if isinstance(exc, (pai_errors.ModelAuthenticationError, pai_errors.ModelNotFoundError,
                         pai_errors.ModelContextWindowExceededError, pai_errors.ModelRateLimitError,
                         pai_errors.ModelConnectionError, pai_errors.ModelQuotaExceededError)):
         return False
-    if isinstance(exc, (pai_errors.ModelRequestRejectedError, UnprocessableEntityError)):
+    if isinstance(exc, pai_errors.ModelRequestRejectedError):
         # DeepSeek also uses HTTP 400 for content review. Keep those refusals.
         return (
-            getattr(exc, "provider_error_code", None) not in {"content_filter", "content_policy_violation"}
-            and getattr(exc, "code", None) not in {"content_filter", "content_policy_violation"}
-            and getattr(exc, "error_code", None) not in {"content_filter", "content_policy_violation"}
+            exc.provider_error_code not in {"content_filter", "content_policy_violation"}
             and "content exists risk" not in str(exc).lower()
         )
-    if isinstance(exc, pai_errors.ModelAPIError):
-        return True
-    if isinstance(exc, AnthropicStatusError):
-        return exc.status_code == 422 or (exc.status_code == 200 and exc.type in {"api_error", "overloaded_error"})
-    # The SDK adapters raise ValueError for these failures inside HTTP 200.
-    detail = exc.args[0] if exc.args else None
-    if isinstance(detail, dict):
-        return detail.get("type") == "api_error" or detail.get("code") == "server_error"
-    return getattr(detail, "code", None) == "server_error"
+    return True
 
 
 def _messages_web_calls(blocks):
@@ -137,8 +124,7 @@ def deepseek_web_calls(message):
             yield {**call, "action": action}
 
 
-def _deepseek_web_result_unusable(response) -> bool:
-    message = response.result[-1] if hasattr(response, "result") else response
+def _deepseek_web_result_unusable(message) -> bool:
     metadata = message.response_metadata
     return (
         (metadata.get("status") == "completed" or metadata.get("finish_reason") in {"stop", "end_turn"})
@@ -176,7 +162,7 @@ class DeepSeekWebSearch(WebSearch):
             return request
         turns = [
             (index, message) for index, message in enumerate(request.messages)
-            if message.type == "human" and not message.additional_kwargs.get("lc_source")
+            if message.type == "human" and not message.additional_kwargs.get("context_source")
         ]
         if len(turns) < 2:
             return request
@@ -193,14 +179,14 @@ class DeepSeekWebSearch(WebSearch):
         content = [*content, {"type": "text", "text": note}] if isinstance(content, list) else content + note
         current = current.model_copy(update={"content": content})
         end = index + 1
-        while end < len(request.messages) and request.messages[end].additional_kwargs.get("lc_source") in {"pinned_skill", "skill", "harness"}:
+        while end < len(request.messages) and request.messages[end].additional_kwargs.get("context_source") in {"pinned_skill", "skill", "harness"}:
             end += 1
         return request.override(messages=[
             *request.messages[:index], *request.messages[index + 1:end], current, *request.messages[end:],
         ])
 
     def _local_tools(self, request):
-        # The standalone tools stay registered in the graph, but the hosted search
+        # The standalone tools stay registered with the agent, but the hosted search
         # and its standalone equivalent have the same name.
         return [tool for tool in request.tools if _tool_name(tool) not in TOOL_NAMES]
 
@@ -214,10 +200,21 @@ class DeepSeekWebSearch(WebSearch):
             hint += SEARCH_PROMPT_HINT
         return self._with_tools_and_hint(request, tools, hint)
 
-    def disable(self):
+    def prepare_request(self, request):
+        request = self._with_lookup_context(request)
+        if self._hosted_disabled:
+            return self._request_without_deepseek_web(request)
+        return super().prepare_request(request)
+
+    def _retry_without_hosted_tools(self):
         logger.warning("DeepSeek web tools failed. Continuing the current Agent turn without them.")
         self._hosted_disabled = True
+        raise pai_errors.RetryModelRequest() from None
 
-    def _fallback_request(self, request):
-        self.disable()
-        return self._request_without_deepseek_web(request)
+    def on_model_error(self, error: Exception) -> None:
+        if not self._hosted_disabled and isinstance(error, pai_errors.ModelAPIError) and _deepseek_web_request_failed(error):
+            self._retry_without_hosted_tools()
+
+    def on_model_response(self, answer) -> None:
+        if not self._hosted_disabled and _deepseek_web_result_unusable(answer):
+            self._retry_without_hosted_tools()

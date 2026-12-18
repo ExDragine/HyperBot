@@ -12,8 +12,6 @@ from .deepseek.constants import DEFAULT_BASE_URL
 
 def _settings(route: Route, options: dict) -> dict[str, Any]:
     settings = {k: options[k] for k in ("timeout", "max_retries", "temperature", "max_tokens") if k in options}
-    if route.model.lower().startswith("gpt-6.2-"):
-        settings.pop("temperature", None)
     extensions = dict(options.get("model_kwargs") or {})
     if route.api_mode not in (GENERATE_CONTENT, MESSAGES):
         for key in ("prompt_cache_key", "user"):

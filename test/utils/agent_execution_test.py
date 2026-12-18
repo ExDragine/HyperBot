@@ -4,7 +4,7 @@
 import asyncio
 
 import pytest
-from langchain_core.exceptions import ModelTimeoutError
+from pydantic_ai.exceptions import ModelTimeoutError
 
 from utils.agents import execution
 from utils.agents.execution import managed_agent_turn
@@ -94,7 +94,7 @@ async def test_initialization_failure_is_reported_without_provider_secrets(monke
     def fail(**kwargs):
         raise ValueError("secret provider configuration")
 
-    monkeypatch.setattr(cognitive, "build_document_subagent", fail)
+    monkeypatch.setattr(cognitive, "build_document_spec", fail)
     agent = cognitive.FrontierCognitive()
     result = await agent.chat_agent([], "1", "One")
     assert result["status"] == "failed"
@@ -113,7 +113,7 @@ async def test_configuration_revision_rebuilds_model_dependent_components(monkey
         builds.append(cognitive.EnvConfig.REVISION)
         return {"name": "document-agent"}
 
-    monkeypatch.setattr(cognitive, "build_document_subagent", document)
+    monkeypatch.setattr(cognitive, "build_document_spec", document)
     agent = cognitive.FrontierCognitive()
     await agent._prepare_components()
     await agent._prepare_components()
@@ -136,7 +136,7 @@ async def test_failure_returns_when_terminal_reporter_stalls(monkeypatch):
 
     @managed_agent_turn
     async def turn(messages, user_id, user_name, group_id=None, progress_reporter=None):
-        raise ModelTimeoutError("private provider response")
+        raise ModelTimeoutError("test-model", "private provider response")
 
     result = await asyncio.wait_for(turn([], "one", "One", progress_reporter=stalled_reporter), 1)
     assert result["status"] == "timeout"

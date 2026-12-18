@@ -34,7 +34,7 @@ def has_media_permission(
 
 
 def has_media_tool_permission(config=None, runtime=None, *, policy: type[EnvConfig]) -> bool:
-    """Use injected identity; mutable graph state and model arguments cannot grant access."""
+    """Use injected identity; mutable turn state and model arguments cannot grant access."""
     context = getattr(runtime, "context", None)
     if isinstance(context, FrontierRuntimeContext):
         user_id, group_id = context.user_id, context.group_id

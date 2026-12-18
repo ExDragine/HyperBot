@@ -1,4 +1,4 @@
-"""Provider-neutral helpers for message media and LangChain content blocks."""
+"""Provider-neutral helpers for message media and content blocks."""
 
 from __future__ import annotations
 
@@ -235,7 +235,7 @@ def normalize_image_for_model(data: bytes) -> ResolvedMedia | None:
 
 
 def standard_media_block(media: ResolvedMedia) -> dict[str, Any]:
-    """Build a LangChain standard content block from inline bytes."""
+    """Build a standard content block from inline bytes."""
     return {
         "type": media.kind,
         "base64": base64.b64encode(media.data).decode(),

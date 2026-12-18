@@ -34,7 +34,7 @@ QQ、用户定时任务和日报使用 `FrontierAgentRuntime.run(AgentRuntimeReq
 1. 入口构造请求、可信用户/群身份及投递目标。
 2. `plugins/agent/chat_context.py` 分配当前消息、引用和历史的媒体预算。
 3. `utils/agents/execution.py` 从构建模型开始管理整轮执行，应用总超时和 workspace 锁。
-4. `cognitive.py` 组合模型、工具、middleware 和 subagent，消费进度流并提取结果。
+4. `cognitive.py` 准备本轮模型、消息和权限。`pydantic_runtime.py` 通过 `Agent.run` 执行，按需启用技能、文件系统、记忆、规划、MCP 和只读文档子代理。
 5. 入口使用 `utils/delivery.py` 的投递结果决定是否记录已发送回复。
 
 同一个群共享工作区，因此不同成员的内置 Agent 执行也共享 `workspace:` 锁。
@@ -53,8 +53,7 @@ QQ 入口另有 `delivery:` 队列保证生成、发送和落库顺序；锁顺�
 - 外部取消传播 `CancelledError`，不转换成成功回复；任务执行器记录 `cancelled`。
 
 每轮 UUID 同时进入日志和模型运行 metadata。用户只收到分类后的提示，供应商原始异常留在日志。
-重试限于模型调用和显式只读工具；不能重跑整个 Agent 图，避免重复平台写操作。
-主模型 SDK 重试关闭，由 ModelRetryMiddleware 统一控制，防止叠加重试。
+主代理通过 `RetryOnModelErrors` 重试瞬时模型错误。DeepSeek 托管联网不可用时，先在当前请求中撤下该能力，再使用仍获授权的工具继续。已完成的工具调用保留在上下文中，避免整轮重跑导致重复写入。
 失败后的进度通知最多再等待 1 秒；外部取消直接传播，不等待进度发送。
 
 `agent_job_timeout_seconds` 约束整轮内置 Agent。用户自动任务执行器还覆盖结果投递阶段。
@@ -76,17 +75,16 @@ MCP 接入统一为 Streamable HTTP：每项必须提供 HTTP(S) `url`，`transp
 
 FrontierCognitive 构造函数不再构建模型或子代理。首次执行才初始化；EnvConfig 成功 reload 后
 递增 REVISION，使下次执行重建依赖模型配置的组件。
-异步捕获意图判断和工具发现发生在建图之前；此后模型、能力筛选和 middleware
-在同一事件循环中连续构建，避免 Dashboard 重载将一张图拼成两个配置版本。
+本轮先判断浏览器操作意图，再按权限选择工具和模型能力，构造独立的 Pydantic AI Agent。
 已构建的模型不会在运行中替换；工具在后续调用时读取的配置可以更新。
 现存 EnvConfig import 读取行为保留为旧模块的兼容桥；新组件应从运行入口初始化资源，
 不可添加模块级网络访问或客户端连接。
 
 ## 持久化
 
-QQ 的 `QqSessionStore` 按机器人、群号和用户号持久化每个用户的会话轮次。每一轮创建独立的执行图，近期轮次由历史 middleware 按预算裁剪。触发与确认送达的回复通过数据库主键关联。当前发言人、权限和动态工具每轮重新绑定，群工作区和投递队列继续由群号确定。配置和恢复规则见 [QQ 持久会话](agent-sessions.md)。
+QQ 的 `QqSessionStore` 按机器人、群号和用户号持久化每个用户的会话轮次。每一轮独立执行，近期历史按上下文预算裁剪。触发与确认送达的回复通过数据库主键关联。当前发言人、权限和动态工具每轮重新绑定，群工作区和投递队列继续由群号确定。配置和恢复规则见 [QQ 持久会话](agent-sessions.md)。
 
-v3 图流在退出时显式 abort。活动会话的 checkpoint 必须等执行结束后才能删除。
+进度由运行时钩子发出。取消时退出本轮执行并释放工作区锁，跨轮恢复使用 QQ 已结算的历史记录。
 
 消息身份、时间和平台去重键是不同概念。查询可以按时间排序，但附件、转发关联和 FTS
 必须使用独立消息 ID，不能再把毫秒时间戳当作唯一标识。
@@ -102,7 +100,7 @@ uv run --locked ruff check .
 uv run --locked pytest test/ -q
 ```
 
-CI 对运行边界执行 ty 检查。独立 Python 进程覆盖 Pydantic AI Harness、MCP HTTP 和可选的 DeepAgents 回退路径。
+CI 对运行边界执行 ty 检查。独立 Python 进程覆盖 Pydantic AI Harness、供应商协议与 MCP HTTP。
 `test/integration/native_only_test.py` 阻止旧框架导入，验证插件加载、工具调用、重复调用保护、Decision 和辅助模型。也可在仅安装生产依赖的环境中执行 `uv run --locked python test/integration/native_only_test.py`。
 一般单元测试在应用边界注入替身，动态导入和 monkeypatch 必须在测试结束后恢复。
 

@@ -129,13 +129,11 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 
 ### `[agent]`
 
-QQ 对话、定时任务、日报和辅助模型默认使用 `runtime = "pydantic_ai"`。旧配置省略此字段时，升级后也会使用新默认值。两个运行时沿用同一套会话、投递记录、工作区与 SOUL.md。单轮执行失败时不会切换引擎重跑，以免重复发送消息或创建任务。
+QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可以省略 `[agent].runtime`，唯一允许的显式值为 `"pydantic_ai"`。升级前请删除其他值，配置校验失败时不会切换到其他引擎。会话、投递记录、工作区与 `SOUL.md` 沿用原有存储位置。
 
-- 使用默认运行时，执行 `uv sync --locked` 即可。旧配置中如有 `runtime = "deepagents"`，请改为 `runtime = "pydantic_ai"`。
-- 如需保留旧运行时，请执行 `uv sync --locked --group legacy`，再在 `[agent]` 中设置 `runtime = "deepagents"`。未安装旧依赖时，显式选择它会在配置加载时给出安装提示。标准 Docker 镜像仅包含原生运行时。
-- 已安装两套依赖时，重新加载配置后下一轮使用对应的工具注册表。完整开发测试环境通过 `uv sync --locked --group dev` 安装，包含旧运行时的兼容性测试依赖。
+生产环境执行 `uv sync --locked`，开发测试环境执行 `uv sync --locked --group dev`。
 
-选择 `pydantic_ai` 时，Pydantic AI 的 `Agent.run` 驱动对话，原生 Harness 能力负责以下工作。
+主代理通过 `Agent.run` 执行，按任务权限启用以下能力。
 
 | 能力 | 行为与边界 |
 | --- | --- |
@@ -155,7 +153,7 @@ QQ 对话、定时任务、日报和辅助模型默认使用 `runtime = "pydanti
 - MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
 - Pydantic AI 的请求和工具钩子负责技能授权、历史裁剪、媒体预算、联网回退和用量统计。临时模型错误通过 `RetryOnModelErrors` 重试当前请求，不重新执行已完成的工具。
 - Decision、兼容的 Signal 接口、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。
-- 模型历史保留 Pydantic AI 的原始响应，QQ 消息和工具回执由 `TurnMessage` 承载。原生调用直接采集用量，无需 LangChain 回调。
+- 模型历史保留 Pydantic AI 的原始响应，QQ 消息和工具回执由 `TurnMessage` 承载。用量按本轮实际发出的请求和工具调用记录。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 

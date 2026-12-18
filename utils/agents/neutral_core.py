@@ -1,16 +1,9 @@
-"""Bridge the neutral Agent Core contract to HyperBot's legacy runtime.
-
-This module is the migration seam between ``utils.agent_protocol`` and the
-existing ``FrontierAgentRuntime``.  It owns compatibility conversion only:
-platform adapters still normalize native events before this boundary, and no
-NoneBot, Milky, or other platform SDK types are imported here.
-"""
+"""Translate platform-neutral requests and Pydantic AI turn results."""
 
 from __future__ import annotations
 
-import inspect
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from utils.agent_protocol import (
@@ -32,10 +25,7 @@ from utils.media import resolve_media, standard_media_block
 from .runtime_gateway import (
     AgentRuntimeMedia,
     AgentRuntimeRequest,
-    AgentRuntimeResult,
     FrontierAgentRuntime,
-    _message_output,
-    _runtime_artifacts,
 )
 from .session_context import QQ_TRIGGER_ID_PREFIX
 
@@ -44,7 +34,7 @@ if TYPE_CHECKING:
 
 
 def _part_text(part: MessagePart) -> str:
-    """Return a bounded plain-text representation for legacy prompts."""
+    """Return a bounded plain-text representation for text prompts."""
 
     if isinstance(part, TextPart):
         return part.text
@@ -63,11 +53,11 @@ def _part_text(part: MessagePart) -> str:
 
 
 def _prompt_part_text(part: MessagePart) -> str:
-    """Return only textual input for legacy intent/capture hooks.
+    """Return only textual input for intent and capture hooks.
 
     Media is already represented by the structured message blocks and the
     runtime media fields.  Keeping ``prompt`` textual avoids appending a
-    second ``[image]``/``[audio]``/``[video]`` marker when the compatibility
+    second ``[image]``/``[audio]``/``[video]`` marker when the runtime
     gateway forwards the neutral request.
     """
 
@@ -84,7 +74,7 @@ def _prompt_text(parts: Sequence[MessagePart]) -> str:
 
 
 def _part_block(part: MessagePart) -> object:
-    """Translate one neutral part to a legacy model content block."""
+    """Translate one neutral part to a model content block."""
 
     if isinstance(part, TextPart):
         return {"type": "text", "text": part.text}
@@ -214,59 +204,10 @@ def _current_media(request: AgentRequest) -> tuple[
     return tuple(images), tuple(audio), tuple(videos)
 
 
-async def _mapping_result(result: Mapping[str, Any], user_text: str) -> AgentRuntimeResult:
-    response = result.get("response")
-    messages = response.get("messages", []) if isinstance(response, Mapping) else []
-    text, citations = await _message_output(messages[-1], user_text) if messages else (str(result.get("text", "")), ())
-    raw_artifacts = result.get("artifacts", result.get("uni_messages", ()))
-    artifacts = list(_runtime_artifacts(raw_artifacts))
-    status = str(result.get("status", "failed" if result.get("error") else "success"))
-    if result.get("should_reply") is False and status == "success":
-        status = "silent"
-    return AgentRuntimeResult(
-        text=text.strip(),
-        artifacts=tuple(artifacts),
-        error=str(result["error"]) if result.get("error") else None,
-        status=status,
-        run_id=str(result["run_id"]) if result.get("run_id") is not None else None,
-        usage=result.get("usage"),
-        citations=citations,
-    )
-
-
-async def _invoke_runtime(
-    runtime: object,
-    request: AgentRuntimeRequest,
-    tools: Sequence[object],
-    progress_reporter: ProgressReporter | None = None,
-) -> AgentRuntimeResult | Mapping[str, Any]:
-    """Invoke either the normalized or legacy runtime shape.
-
-    ``FrontierAgentRuntime.prompt`` is preferred because it already converts
-    legacy graph output.  Small test doubles and older integrations may expose
-    only ``run``; both are supported during the migration.  Optional arguments
-    are passed only when the target accepts them.
-    """
-
-    method = getattr(runtime, "prompt", None) or getattr(runtime, "run", None)
-    if method is None:
-        raise TypeError("runtime must provide prompt() or run()")
-    try:
-        parameters = inspect.signature(method).parameters
-    except (TypeError, ValueError):
-        parameters = {}
-    kwargs: dict[str, object] = {}
-    if "tools" in parameters:
-        kwargs["tools"] = tools
-    if progress_reporter is not None and "progress_reporter" in parameters:
-        kwargs["progress_reporter"] = progress_reporter
-    return await method(request, **kwargs)
-
-
 class FrontierAgentCore:
-    """Implement the neutral ``AgentCore`` port using the existing runtime."""
+    """Implement the neutral ``AgentCore`` port using the Pydantic AI Harness."""
 
-    def __init__(self, runtime: object | None = None) -> None:
+    def __init__(self, runtime: FrontierAgentRuntime | None = None) -> None:
         self._runtime = runtime or FrontierAgentRuntime()
 
     async def run(
@@ -305,10 +246,7 @@ class FrontierAgentCore:
             workspace_key=request.workspace_key,
             tool_overrides=tuple(tools),
         )
-        raw_result = await _invoke_runtime(self._runtime, runtime_request, tools, progress_reporter)
-        result = await _mapping_result(raw_result, user_text) if isinstance(raw_result, Mapping) else raw_result
-        if not isinstance(result, AgentRuntimeResult):
-            raise TypeError("runtime must return AgentRuntimeResult or a legacy result mapping")
+        result = await self._runtime.prompt(runtime_request, progress_reporter=progress_reporter)
         artifacts = tuple(
             AgentArtifact(
                 kind=item.kind,

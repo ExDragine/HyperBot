@@ -35,14 +35,16 @@ async def test_qq_handler_passes_neutral_identity_and_capabilities(monkeypatch):
 
     captured = {}
 
+    from utils.agents.runtime_gateway import AgentRuntimeResult
+
     class Runtime:
         def __init__(self, cognitive):
             captured["cognitive"] = cognitive
 
-        async def run(self, request, *, progress_reporter=None):
+        async def prompt(self, request, *, progress_reporter=None):
             captured["request"] = request
             captured["progress_reporter"] = progress_reporter
-            return {"response": {"messages": []}, "uni_messages": [], "should_reply": False}
+            return AgentRuntimeResult(text="", status="silent")
 
     monkeypatch.setattr(agent, "FrontierAgentRuntime", Runtime)
     monkeypatch.setattr(agent.EnvConfig, "QQ_TEXT_CANARY_ENABLED", False)

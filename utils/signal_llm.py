@@ -1,51 +1,12 @@
-import json
 from typing import Any
 
 from pydantic import BaseModel
 
 from utils.configs import EnvConfig
 from utils.llm_factory import (
-    create_llm,
     provider_decision_extra_body,
     provider_signal_extra_body,
-    structured_output_options,
 )
-
-_JSON_MODE_INSTRUCTION = (
-    "Return ONLY valid JSON matching the requested schema. Do not wrap the JSON in markdown or include explanations."
-)
-
-_PROMPT_SCHEMA_METHODS = frozenset({"json_mode", "text_json"})
-
-
-def _message_text(message: Any) -> str:
-    """Normalize LangChain's text or structured content into plain text."""
-    content = getattr(message, "content", message)
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    for block in content if isinstance(content, list) else []:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and isinstance(block.get("text"), str):
-            parts.append(block["text"])
-    return "".join(parts)
-
-
-def _parse_text_json(schema: type[BaseModel], message: Any) -> Any:
-    """Parse JSON out of a plain text reply, tolerating fences and surrounding prose."""
-    from langchain_core.exceptions import OutputParserException
-    from langchain_core.output_parsers import PydanticOutputParser
-
-    parser = PydanticOutputParser(pydantic_object=schema)
-    text = _message_text(message)
-    try:
-        return parser.parse(text)
-    except OutputParserException:
-        start, end = text.find("{"), text.rfind("}")
-        if start < 0 or end <= start:
-            raise
-        return parser.parse(text[start : end + 1])
 
 
 class DecisionLLM:
@@ -95,14 +56,6 @@ class DecisionLLM:
             kwargs["extra_body"] = payload
         return kwargs
 
-    @staticmethod
-    def _system_prompt(system_prompt: str, schema: type[BaseModel], *, method: str) -> str:
-        system_prompt = system_prompt.strip()
-        if method not in _PROMPT_SCHEMA_METHODS:
-            return system_prompt or "按指定结构返回判断结果。"
-        instruction = _JSON_MODE_INSTRUCTION + "\nJSON Schema:\n" + json.dumps(schema.model_json_schema(), ensure_ascii=False)
-        return f"{system_prompt}\n\n{instruction}".strip()
-
     async def structured(
         self,
         system_prompt: str,
@@ -115,25 +68,11 @@ class DecisionLLM:
         extra_body: dict | None = None,
     ) -> Any:
         kwargs = self._llm_kwargs(temperature=temperature, model_kwargs=model_kwargs, extra_body=extra_body)
-        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-            from utils.agents.pydantic_auxiliary import run_auxiliary
-
-            return await run_auxiliary(
-                kwargs, system_prompt.strip() or "按指定结构返回判断结果。", user_prompt,
-                schema=schema, method=method, allow_prose=True, component=self._request_tag.removeprefix("frontier:"),
-            )
-        llm = create_llm(**kwargs)
-        options = structured_output_options(self.model, self.provider, llm, method=method)
-        messages = [
-            ("system", self._system_prompt(system_prompt, schema, method=options["method"])),
-            ("human", user_prompt),
-        ]
-        if options["method"] == "text_json":
-            result = _parse_text_json(schema, await llm.ainvoke(messages))
-        else:
-            structured_llm = llm.with_structured_output(schema, **options)
-            result = await structured_llm.ainvoke(messages)
-        return schema.model_validate(result)
+        from utils.agents.pydantic_auxiliary import run_auxiliary
+        return await run_auxiliary(
+            kwargs, system_prompt.strip() or "按指定结构返回判断结果。", user_prompt,
+            schema=schema, method=method, allow_prose=True, component=self._request_tag.removeprefix("frontier:"),
+        )
 
 
 class SignalLLM(DecisionLLM):

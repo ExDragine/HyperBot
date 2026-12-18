@@ -1,6 +1,5 @@
-"""Shared HyperBot turn preparation, runtime selection and result extraction."""
+"""Shared HyperBot turn preparation, Harness execution and result extraction."""
 
-import asyncio
 import hashlib
 import logging
 import os
@@ -17,6 +16,7 @@ from utils.ens_gate import _ens_prefix
 from utils.llm_factory import (
     catalog_model_profile,
     chat_reasoning_kwargs,
+    create_agent_model,
     native_web_search_middleware,
     native_web_search_support,
     provider_hosted_tools_middleware,
@@ -24,11 +24,10 @@ from utils.llm_factory import (
     provider_supports_tool_search,
     provider_uses_responses_api,
 )
-from utils.llm_factory import create_agent_model as create_llm
 from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
-from utils.tool_registry import ToolContext, for_runtime, tool
+from utils.tool_registry import ToolContext, tool
 
 from .capture import detect_browser_capture_intent
 from .execution import current_run_id, managed_agent_turn
@@ -37,9 +36,7 @@ from .media_inputs import MediaInputs
 from .progress import (
     ProgressEvent,
     ProgressReporter,
-    collect_progress,
     emit_progress,
-    finish_progress_collection,
 )
 from .prompts import JobPrompt, PromptProfile
 from .prompts import load_system_prompt as compose_system_prompt
@@ -51,17 +48,10 @@ from .session_context import (
     history_budget,
     recent_complete_turns,
 )
-from .subagents import build_document_subagent
-from .subagents.document import build_document_spec
+from .subagents import build_document_spec
 from .tool_errors import WEB_SEARCH_TOOL_NAMES
 from .transcript import reply
-from .workspace import build_agent_backend, prepare_workspace
-
-
-def create_deep_agent(**kwargs):
-    from deepagents import create_deep_agent as create
-
-    return create(**kwargs)
+from .workspace import prepare_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -247,21 +237,10 @@ def skip_reply(
     他人对话时使用。应在调用任何发送或写入工具之前选择；不要用它拒绝正常请求。
     私聊和明确点名场景不会提供此工具。
     """
-    # Native calls stop in the tool executor without creating graph state.
-    from langchain.messages import ToolMessage
-    from langgraph.types import Command
+    from .pydantic_tools import EndTurn
 
-    return Command(
-        update={
-            "suppress_reply": True,
-            "messages": [
-                ToolMessage(
-                    content=f"本轮不回复：{reason}",
-                    tool_call_id=getattr(runtime, "tool_call_id", None) or "skip_reply",
-                )
-            ],
-        }
-    )
+    runtime.state["suppress_reply"] = True
+    raise EndTurn
 
 
 _PROMPT_CACHE_NAMESPACE = "frontier-agent-v1"
@@ -347,7 +326,7 @@ class FrontierCognitive:
 
     def _build_components(self):
         self.tools = _stable_named_items(agent_tools.direct_tools)
-        self.document_subagent = build_document_spec() if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else build_document_subagent()
+        self.document_subagent = build_document_spec()
         self._component_revision = EnvConfig.REVISION
 
     def _tools_for_capabilities(self, capabilities: frozenset[str]) -> list:
@@ -357,20 +336,17 @@ class FrontierCognitive:
         Injected registries may expose only ``direct_tools``.
         """
 
-        legacy_tools = getattr(self, "tools", [])
+        default_tools = getattr(self, "tools", [])
         if not capabilities:
-            return legacy_tools
+            return default_tools
         direct_for = getattr(agent_tools, "direct_tools_for", None)
         if callable(direct_for):
             return _stable_named_items(direct_for(capabilities))
-        return legacy_tools
+        return default_tools
 
     async def _prepare_components(self):
         if "_component_revision" not in self.__dict__:
             return
-        initialize = getattr(agent_tools, "initialize", None)
-        if initialize is not None:
-            await initialize()
         if self._component_revision != EnvConfig.REVISION:
             self._build_components()
         else:
@@ -384,23 +360,18 @@ class FrontierCognitive:
     ) -> str:
         system_prompt = compose_system_prompt(group_id, profile=profile)
         if profile != "daily-news":
-            if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-                system_prompt += (
-                    "\n优先用 load_capability(id=技能名) 加载对应技能，下一步再调用其工具。"
-                    "查文件内容优先用 search_files。长文件用 read_file(path=虚拟路径, limit=120) 定位，再按需分页。"
-                )
-            else:
-                system_prompt += "\n查文件内容优先用 grep，大小写不确定时设置 ignore_case=true。长文件先用 read_file(limit=120) 定位，再按需分页。"
+            system_prompt += (
+                "\n优先用 load_capability(id=技能名) 加载对应技能，下一步再调用其工具。"
+                "查文件内容优先用 search_files。长文件用 read_file(path=虚拟路径, limit=120) 定位，再按需分页。"
+            )
         return system_prompt
 
     @staticmethod
     async def extract_artifacts(response) -> list[AgentArtifact]:
         """Extract neutral tool artifacts and native media blocks.
 
-        Tool implementations still return their historical segment containers
-        during the migration.  They are inspected structurally here and
-        converted into :class:`AgentArtifact`; no platform message object is
-        created or returned by Agent Core.
+        Convert local tool receipts to AgentArtifact without constructing
+        platform message objects in Agent Core.
         """
         if not response or not isinstance(response, dict):
             logger.warning("⚠️ extract_artifacts: response 为空或不是字典类型")
@@ -412,7 +383,7 @@ class FrontierCognitive:
         last_human = next((
             i for i in reversed(range(len(response_messages)))
             if getattr(response_messages[i], "type", None) == "human"
-            and not getattr(response_messages[i], "additional_kwargs", {}).get("lc_source")
+            and not getattr(response_messages[i], "additional_kwargs", {}).get("context_source")
         ), -1)
         for index, message in enumerate(response_messages):
             if index > last_human and getattr(message, "type", None) == "ai":
@@ -434,12 +405,6 @@ class FrontierCognitive:
 
         logger.info("📨 总共提取到 %s 个中性媒体工件", len(artifacts))
         return artifacts
-
-    @staticmethod
-    async def extract_uni_messages(response) -> list[AgentArtifact]:
-        """Compatibility spelling for the pre-separation extraction entry point."""
-
-        return await FrontierCognitive.extract_artifacts(response)
 
     @managed_agent_turn
     async def chat_agent(  # noqa: C901
@@ -468,14 +433,12 @@ class FrontierCognitive:
         allow_native_web_search: bool = True,
         job_prompt: JobPrompt | None = None,
     ):
-        use_pydantic = EnvConfig.AGENT_RUNTIME == "pydantic_ai"
         allowed_capture_tools = await detect_browser_capture_intent(user_text) if allow_local_tools else set()
         if allow_local_tools:
             await self._prepare_components()
         selected_tools = self._tools_for_capabilities(capabilities) if allow_local_tools else []
         if allow_local_tools and tool_overrides:
             selected_tools = _merge_named_items(selected_tools, tool_overrides)
-        selected_tools = [for_runtime(item) for item in selected_tools]
         workspace_key = normalize_workspace_key(
             workspace_key_override or conversation_workspace_key(user_id, group_id)
         )
@@ -507,20 +470,14 @@ class FrontierCognitive:
                 workspace_key=workspace_key,
             )
         )
-        if use_pydantic:
-            model_kwargs["hosted_web"] = allow_native_web_search
-        model = create_llm(**model_kwargs)
+        model_kwargs["hosted_web"] = allow_native_web_search
+        model = create_agent_model(**model_kwargs)
         working_dir = getattr(self, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox"))
         thread_id = thread_id_override or agent_thread_id(user_id, group_id)
         if not isinstance(thread_id, uuid.UUID):
             thread_id = uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=str(thread_id))
         qq_group = conversation is not None and conversation.platform == "qq" and group_id is not None
-        if use_pydantic:
-            workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
-        else:
-            backend = build_agent_backend(working_dir, workspace_key, qq_group=qq_group)
-            workspace_dir = os.path.join(working_dir, "workspaces", workspace_key)
-            memory_dir = os.path.join(working_dir, "memory", workspace_key)
+        workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
         profile: PromptProfile
         if job_prompt is not None:
             profile = job_prompt
@@ -538,7 +495,7 @@ class FrontierCognitive:
             if profile == "scheduled-task":
                 effective_tools = [tool for tool in effective_tools if tool.name != "send_plain_text"]
             if allow_silent_reply:
-                effective_tools = _stable_named_items([*effective_tools, for_runtime(skip_reply)])
+                effective_tools = _stable_named_items([*effective_tools, skip_reply])
             # Apply after merging adapter overrides so broad QQ capabilities cannot re-add deferred tools.
             split = getattr(agent_tools, "split_qq_tools", None)
             if profile == "qq" and not native_search and callable(split):
@@ -573,9 +530,8 @@ class FrontierCognitive:
                 logger.warning("主 Agent 使用 Responses API，但未挂载服务端原生联网工具: %s", search_reason)
             else:
                 logger.debug("当前请求未挂载服务端原生联网工具: %s", search_reason)
-        subagents = []
-        if allow_local_tools and (document_subagent := getattr(self, "document_subagent", None)):
-            subagents.append(document_subagent)
+        document_subagent = getattr(self, "document_subagent", None) if allow_local_tools else None
+        if document_subagent:
             system_prompt += (
                 "\n简单查找、短文阅读和结果核对由主代理直接完成。仅在大型文档需分段分析或多文档对比时"
                 "委派 document-agent，给出范围和目标，避免重复读取。"
@@ -591,10 +547,7 @@ class FrontierCognitive:
         history_ids = set()
         model_profile = None
         if has_qq_history:
-            if use_pydantic:
-                model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
-            else:
-                model_profile = model.profile
+            model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
             messages = [
                 *recent_complete_turns(
                     compact_history(messages[:-1], messages[-1]), history_budget(EnvConfig.SESSIONS, model_profile),
@@ -622,19 +575,8 @@ class FrontierCognitive:
             if callable(is_read_only_tool) and is_read_only_tool(tool)
         )
         middleware: list[Any] = []
-        if use_pydantic:
-            media_policy, history_policy = MediaInputs, SessionHistory
-        else:
-            from . import legacy_graph
-
-            media_policy, history_policy = legacy_graph.MediaInputMiddleware, legacy_graph.SessionHistoryMiddleware
-            middleware, filesystem_permissions, soul_path = legacy_graph.graph_policies(
-                read_only_tools=read_only_tools, backend=backend, qq_group=qq_group, recalled_paths=recalled_paths,
-                workspace_dir=workspace_dir, workspace_key=workspace_key, profile=profile,
-                allow_silent_reply=allow_silent_reply, native_search=native_search, effective_tools=effective_tools,
-            )
         if has_qq_history:
-            middleware.append(history_policy(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
+            middleware.append(SessionHistory(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
         hosted_middleware = provider_hosted_tools_middleware(
@@ -642,17 +584,12 @@ class FrontierCognitive:
         ) if allow_local_tools else None
         if hosted_middleware is not None:
             middleware.append(hosted_middleware)
-        middleware.append(media_policy(
+        middleware.append(MediaInputs(
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))
-        if not use_pydantic:
-            skill_sources = legacy_graph.bind_skills(
-                middleware, backend, skill_tools, profile, allow_local_tools, pinned_skills,
-            )
         start_time = time.time()
-        logger.info("Agent 启动 runtime=%s 思考等级: %s 用户: %s (ID: %s)",
-                    "pydantic_ai" if use_pydantic else "deepagents",
+        logger.info("Agent 启动 runtime=pydantic_ai 思考等级: %s 用户: %s (ID: %s)",
                     reasoning.get("reasoning_effort", "default"), user_name, user_id)
         config: dict[str, Any] = {
             "metadata": {"frontier_run_id": current_run_id.get()},
@@ -693,50 +630,16 @@ class FrontierCognitive:
             skill_names.append("ens-weather")
         if skill_names:
             input_data["pinned_skills"] = list(dict.fromkeys(skill_names))
-        if use_pydantic:
-            from .pydantic_runtime import run_pydantic
-
-            response = await run_pydantic(
-                model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
-                middleware=middleware, state=input_data, context=runtime_context, config=config,
-                document=subagents[0] if subagents else None, memory_dir=memory_dir, profile=profile,
-                read_only_tools=frozenset(read_only_tools),
-                mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
-                native_search=native_search,
-                allow_local_tools=allow_local_tools, reporter=progress_reporter,
-            )
-        else:
-            agent = create_deep_agent(
-                name=EnvConfig.BOT_NAME,
-                model=model,
-                system_prompt=system_prompt,
-                tools=effective_tools,
-                subagents=subagents,
-                middleware=middleware,
-                skills=skill_sources,
-                memory=[soul_path] if soul_path else None,
-                permissions=filesystem_permissions,
-                backend=backend,
-                state_schema=legacy_graph.GraphState,
-                context_schema=FrontierRuntimeContext,
-                debug=EnvConfig.AGENT_DEBUG_MODE,
-            )
-            stream = await agent.astream_events(
-                input_data,
-                config=config,
-                context=runtime_context,
-                version="v3",
-            )
-            progress_task = asyncio.create_task(collect_progress(stream, progress_reporter))
-            try:
-                response = await stream.output()
-            finally:
-                try:
-                    if callable(abort := getattr(stream, "abort", None)):
-                        await abort()
-                finally:
-                    await finish_progress_collection(progress_task)
-
+        from .pydantic_runtime import run_pydantic
+        response = await run_pydantic(
+            model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
+            middleware=middleware, state=input_data, context=runtime_context, config=config,
+            document=document_subagent, memory_dir=memory_dir, profile=profile,
+            read_only_tools=frozenset(read_only_tools),
+            mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
+            native_search=native_search,
+            allow_local_tools=allow_local_tools, reporter=progress_reporter,
+        )
         if response is None:
             response = {}
         if history_ids:
@@ -745,7 +648,7 @@ class FrontierCognitive:
             ]}
         should_reply = not bool(response.get("suppress_reply", False))
         artifacts = (
-            await FrontierCognitive.extract_uni_messages(response) if should_reply else []
+            await FrontierCognitive.extract_artifacts(response) if should_reply else []
         )
         if should_reply and hosted_middleware is not None:
             artifacts.extend(await hosted_middleware.additional_artifacts(model, response.get("messages", [])))

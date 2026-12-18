@@ -8,13 +8,11 @@ from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
-from utils.tool_registry import NamedTool, ToolSpec, for_runtime, native_runtime
-
-from .mcp_client import mcp_get_tools_async
+from utils.tool_registry import NamedTool, ToolSpec
 
 _EXCLUDED_MODULES = {"__init__", "mcp_client"}
 
-_ALL_TOOL_GROUPS = ("main", "skills", "external", "restricted")
+_ALL_TOOL_GROUPS = ("main", "skills", "restricted")
 
 _RESTRICTED_TOOL_MODULES = frozenset({"webpage_screenshot", "webpage_recording"})
 
@@ -55,19 +53,11 @@ _BROAD_QQ_CAPABILITIES = frozenset({"qq", "platform:qq", "qq:tools"})
 
 def _module_tools(name: str, package: str | None = None) -> Iterator[NamedTool]:
     module = importlib.import_module(name, package=package)
-    # A cached module may have been imported under the other runtime.
-    if native_runtime():
-        from pydantic_ai import Tool
+    from pydantic_ai import Tool
 
-        for item in vars(module).values():
-            if isinstance(spec := for_runtime(item), (ToolSpec, Tool)):
-                yield spec
-    else:
-        from langchain_core.tools import BaseTool
-
-        for item in vars(module).values():
-            if isinstance(item, (BaseTool, ToolSpec)):
-                yield for_runtime(item)
+    for item in vars(module).values():
+        if isinstance(item, (ToolSpec, Tool)):
+            yield item
 
 
 def _discover_skill_tools(skills_dir: Path) -> Iterator[tuple[str, str, NamedTool]]:
@@ -108,8 +98,7 @@ def _discover_tools() -> tuple[
         grouped_tools["skills"].append(tool)
         tool_metadata[tool.name] = {"group": "skills", "module": module, "skill": skill}
 
-    for item, read_only in provider_tools():
-        tool = for_runtime(item)
+    for tool, read_only in provider_tools():
         grouped_tools["main"].append(tool)
         tool_metadata[tool.name] = {"group": "main", "read_only": read_only}
 
@@ -126,15 +115,6 @@ class ModuleTools:
         self._registered_tool_ids = {
             id(tool) for group in ("main", "skills") for tool in self.subagent_tools[group]
         }
-
-    @property
-    def mcp_tools(self):
-        return self.subagent_tools["external"]
-
-    async def initialize(self):
-        from utils.configs import EnvConfig
-
-        self.subagent_tools["external"] = [] if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else await mcp_get_tools_async()
 
     async def native_toolsets(self, reserved: set[str]) -> list:
         from .mcp_client import native_mcp_toolsets
@@ -185,12 +165,12 @@ class ModuleTools:
     def direct_tools_for(self, capabilities: frozenset[str]) -> list[NamedTool]:
         """Return direct tools visible in an explicit capability context."""
 
-        return self._filtered_main_tools(capabilities) + self.mcp_tools
+        return self._filtered_main_tools(capabilities)
 
     @property
     def direct_tools(self):
         """Return regular Agent tools, including network search and page reading."""
-        return [*self._filtered_main_tools(frozenset()), *self.mcp_tools]
+        return self._filtered_main_tools(frozenset())
 
     def split_qq_tools(self, tools):
         """Partition an already capability-filtered snapshot, preserving injected tools."""
@@ -216,13 +196,13 @@ class ModuleTools:
         )
 
 
-_AGENT_TOOLS = {}
+_AGENT_TOOLS: ModuleTools | None = None
 
 
 def __getattr__(name):
     if name == "agent_tools":
-        runtime = native_runtime()
-        if runtime not in _AGENT_TOOLS:
-            _AGENT_TOOLS[runtime] = ModuleTools()
-        return _AGENT_TOOLS[runtime]
+        global _AGENT_TOOLS
+        if _AGENT_TOOLS is None:
+            _AGENT_TOOLS = ModuleTools()
+        return _AGENT_TOOLS
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

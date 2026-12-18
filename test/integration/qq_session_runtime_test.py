@@ -1,4 +1,4 @@
-"""Exercise the QQ history budget with both runtimes outside the test stubs."""
+"""Exercise the QQ history budget with the Harness outside the test stubs."""
 
 # ruff: noqa: S101
 
@@ -6,15 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
-
-@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
-def test_real_qq_graph_reads_bounded_history_from_each_request(tmp_path, runtime):
-    (tmp_path / "env.toml").write_text(f'''
+def test_real_qq_agent_reads_bounded_history_from_each_request(tmp_path):
+    (tmp_path / "env.toml").write_text('''
 config_version = 2
 [agent]
-runtime = "{runtime}"
+runtime = "pydantic_ai"
 [models]
 basic_model = "gpt-4o-mini"
 advanced_model = "gpt-4o"
@@ -28,23 +25,17 @@ import sys
 sys.path.insert(0, sys.argv[1])
 os.environ.setdefault('NICKNAME', '["Test"]')
 
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from test.integration.scripted_model import answer, scripted_model, pai
 from utils.agent_protocol import ConversationRef
 from utils.agents import cognitive
 from utils.agents.session_context import QQ_TRIGGER_ID_PREFIX
 from utils.database import MessageDatabase
 
 observed = []
-class Model(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
+def observe(names, parts):
+    observed.append([("human" if isinstance(p,pai.UserPromptPart) else "ai", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart))])
 
-    def _generate(self, messages, *args, **kwargs):
-        observed.append([(item.type, item.content) for item in messages])
-        return super()._generate(messages, *args, **kwargs)
-
-cognitive.create_llm = lambda **kw: Model(responses=[AIMessage(content='final')])
+cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, responses=[answer(content='final')])
 
 async def main():
     MessageDatabase()
@@ -58,7 +49,7 @@ async def main():
             allow_local_tools=False, allow_native_web_search=False, include_messages=True,
         )
         assert result['status'] == 'success', result
-        assert [m.content for m in result['response']['messages'] if m.type == 'ai'] == ['final'], result
+        assert [m.text for m in result['response']['messages'] if m.type == 'ai'] == ['final'], result
 
     await turn(10, [
         {'role': 'user', 'content': 'old question ' + 'x ' * 1000},

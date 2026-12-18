@@ -20,7 +20,7 @@
 | [运行与维护边界](architecture.md) | 当前运行边界：插件组件归属、请求生命周期、结果与错误、初始化、持久化和验证入口。 |
 | [Agent 与平台解耦设计](agent-platform-separation.md) | 目标架构、统一领域模型、应用层端口、Conversation Orchestrator、迁移阶段与飞书方案。 |
 | [消息、上下文与投递边界](message_flow.md) | 消息归一化、存储、门控与媒体下载顺序，当前请求/历史边界、两级队列锁和投递结果。 |
-| [Agent 执行控制](agent-execution-controls.md) | 主图模型/工具调用预算、用量统计口径、工具错误分类和 Decision 结构化输出策略。 |
+| [Agent 执行控制](agent-execution-controls.md) | 主代理模型与工具调用预算、用量统计口径、工具错误分类和 Decision 结构化输出策略。 |
 | [QQ 持久会话](agent-sessions.md) | 群内个人会话、轮次合并、投递结算、重启恢复和观测指标。 |
 | [DeepSeek 网页搜索](deepseek-web-search.md) | 主模型服务端搜索与网页读取的配置、证据字段和验收测试。 |
 | [Provider 协议](providers.md) | `ChatAdapter` / `Vendor` 两个角色、`Route`、协议方法和新增供应商的步骤。 |

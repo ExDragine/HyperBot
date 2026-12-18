@@ -65,8 +65,7 @@ class HarnessWorkspace:
 
     def memory_store(self):
         # Never let memory search enumerate attachments or recalled messages.
-        # Sibling of both workspaces/ and memory/, inaccessible even after
-        # switching to the legacy backend or choosing a reserved-looking key.
+        # Keep the notebook outside both virtual roots, even for reserved-looking keys.
         private = _safe_child(self.memory.parent.parent, ("harness", self.memory.name))
         _safe_child(private, ("main",)).mkdir(parents=True, exist_ok=True)
         return FileMemoryStore(".", workspace=HarnessWorkspace(private, self.memory, notebook=True))

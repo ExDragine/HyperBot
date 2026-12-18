@@ -1,4 +1,4 @@
-"""Contract tests for the neutral Agent Core compatibility bridge."""
+"""Contract tests for the neutral Agent Core runtime gateway."""
 
 # ruff: noqa: S101
 
@@ -23,7 +23,7 @@ from utils.agent_protocol import (
     VideoPart,
 )
 from utils.agents.neutral_core import FrontierAgentCore
-from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeResult
+from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeResult, FrontierAgentRuntime
 
 
 @pytest.fixture
@@ -61,11 +61,9 @@ def agent_request() -> AgentRequest:
 class FakeRuntime:
     def __init__(self) -> None:
         self.requests = []
-        self.tools = []
 
-    async def run(self, runtime_request, *, tools=()):
+    async def prompt(self, runtime_request, *, progress_reporter=None):
         self.requests.append(runtime_request)
-        self.tools.append(tuple(tools))
         return AgentRuntimeResult(
             text="reply",
             artifacts=(AgentRuntimeMedia("image", b"result", "image/png"),),
@@ -80,7 +78,6 @@ async def test_bridge_maps_neutral_request_and_result(agent_request):
     response = await FrontierAgentCore(runtime).run(agent_request, tools=("tool-1",))
 
     runtime_request = runtime.requests[0]
-    assert runtime.tools == [("tool-1",)]
     assert runtime_request.tool_overrides == ("tool-1",)
     assert runtime_request.prompt == "hello world"
     assert runtime_request.user_id == "user-1"
@@ -142,8 +139,8 @@ async def test_bridge_preserves_session_message_boundaries(agent_request):
     assert messages[-1]["id"] == "qq:session:trigger:9"
 
 
-class MappingRuntime:
-    async def run(self, runtime_agent_request):
+class MappingRuntime(FrontierAgentRuntime):
+    async def run(self, runtime_agent_request, *, progress_reporter=None):
         class Media:
             type = "image"
             raw = b"legacy-image"
@@ -158,7 +155,7 @@ class MappingRuntime:
 
 
 @pytest.mark.asyncio
-async def test_bridge_accepts_legacy_mapping_runtime_result(agent_request):
+async def test_gateway_normalizes_media_result(agent_request):
     response = await FrontierAgentCore(MappingRuntime()).run(agent_request)
 
     assert response.text == "mapping reply"
@@ -169,8 +166,8 @@ async def test_bridge_accepts_legacy_mapping_runtime_result(agent_request):
 
 @pytest.mark.asyncio
 async def test_bridge_drops_responses_reasoning_blocks(agent_request):
-    class MappingRuntime:
-        async def run(self, runtime_agent_request):
+    class MappingRuntime(FrontierAgentRuntime):
+        async def run(self, runtime_agent_request, *, progress_reporter=None):
             return {
                 "response": {
                     "messages": [
@@ -197,8 +194,8 @@ async def test_bridge_drops_responses_reasoning_blocks(agent_request):
 
 @pytest.mark.asyncio
 async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_request):
-    class MappingRuntime:
-        async def run(self, runtime_agent_request):
+    class MappingRuntime(FrontierAgentRuntime):
+        async def run(self, runtime_agent_request, *, progress_reporter=None):
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
                 "artifacts": [
@@ -229,8 +226,8 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["video", "file"])
 async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
-    class MappingRuntime:
-        async def run(self, runtime_agent_request):
+    class MappingRuntime(FrontierAgentRuntime):
+        async def run(self, runtime_agent_request, *, progress_reporter=None):
             class Media:
                 type = kind
                 raw = b"legacy-artifact"
@@ -250,7 +247,7 @@ async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
 
 
 class SilentRuntime:
-    async def prompt(self, runtime_agent_request):
+    async def prompt(self, runtime_agent_request, *, progress_reporter=None):
         return AgentRuntimeResult(text="", status="silent")
 
 
@@ -263,7 +260,7 @@ async def test_bridge_preserves_silent_runtime_status(agent_request):
 
 
 class FailedRuntime:
-    async def prompt(self, runtime_request):
+    async def prompt(self, runtime_request, *, progress_reporter=None):
         return AgentRuntimeResult(text="temporary failure", status="failed", error="RuntimeError")
 
 

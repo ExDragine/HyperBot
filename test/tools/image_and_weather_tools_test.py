@@ -106,7 +106,7 @@ async def test_get_paint_automatically_edits_attached_images(load_tool_module, m
         state["image_inputs"] = references
         state["messages"] = [{"role": "user", "content": "image stored as a blob"}]
     state["messages"].append({
-        "role": "user", "content": "composition instructions", "additional_kwargs": {"lc_source": "pinned_skill"},
+        "role": "user", "content": "composition instructions", "additional_kwargs": {"context_source": "pinned_skill"},
     })
     captured = []
 
@@ -225,7 +225,8 @@ async def test_get_paint_rate_limits_by_injected_user_id(load_tool_module, monke
 
 def test_get_paint_tool_schema_hides_injected_state(load_tool_module):
     mod = load_tool_module("paint")
-    args = getattr(mod.get_paint, "args", {})
+    from utils.agents.pydantic_tools import native_tool
+    args = native_tool(mod.get_paint, None).tool_def.parameters_json_schema["properties"]
 
     assert "prompt" in args
     assert "mode" in args

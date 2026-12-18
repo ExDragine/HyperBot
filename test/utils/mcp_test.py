@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Exercise the real HTTP MCP stack outside the suite's LangChain stubs."""
+"""Exercise the real HTTP MCP stack in an isolated process."""
 
 import json
 import subprocess
@@ -21,9 +21,8 @@ assert Path.cwd() != Path(sys.argv[1]), "MCP contract must use an isolated worki
 
 import uvicorn
 from fastmcp import FastMCP
-from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.dependencies import get_http_headers
-from utils.mcp import build_mcp_adapter, decline_elicitation
+from utils.mcp import build_mcp_toolset, decline_elicitation
 from tools import mcp_client
 
 mcp = FastMCP("http-contract-test")
@@ -47,20 +46,13 @@ try:
                  "headers": {"x-test-marker": "preserved"}}
         if name is not None:
             entry["transport"] = name
-        adapter = build_mcp_adapter(entry)
-        assert isinstance(adapter.client.transport, StreamableHttpTransport)
-        mcp_client._servers = None
+        mcp_client._native_servers = None
         mcp_client._load_and_validate = lambda: {"local": entry}
-        tools = asyncio.run(mcp_client.mcp_get_tools_async())
-        assert [tool.name for tool in tools] == ["echo"]
-        cached = asyncio.run(mcp_client.mcp_get_tools_async())
-        assert cached[0] is tools[0]
-        # Discovery closes its loop; each invocation must reconnect with headers.
+        tool = asyncio.run(mcp_client.native_mcp_function("echo"))
+        assert tool.name == "echo"
         for value in ["first", "second"]:
-            result = asyncio.run(tools[0].ainvoke({
-                "type": "tool_call", "id": "test", "name": "echo", "args": {"value": value},
-            }))
-            assert result.artifact["structured_content"] == {"value": value, "marker": "preserved"}
+            result = asyncio.run(tool.call({"value": value}))
+            assert value in str(result) and "preserved" in str(result), result
     from pydantic_ai import Agent
     from pydantic_ai import messages as pai
     from pydantic_ai.models.function import FunctionModel
@@ -91,7 +83,7 @@ try:
     assert asyncio.run(native_session()) is not first
     for name in ["stdio", "sse"]:
         try:
-            build_mcp_adapter({"transport": name, "url": "http://127.0.0.1/mcp"})
+            build_mcp_toolset({"transport": name, "url": "http://127.0.0.1/mcp"})
         except ValueError:
             pass
         else:

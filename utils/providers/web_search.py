@@ -8,7 +8,7 @@ WEB_SEARCH_PROMPT_HINT = (
 
 
 class HostedTools:
-    """Inject tool dictionaries after middleware that expects local tool objects."""
+    """A per-turn policy for adding hosted tools and handling attempt outcomes."""
 
     prompt_hint = ""
 
@@ -33,7 +33,13 @@ class HostedTools:
     def _local_tools(self, request):
         return request.tools
 
-    def _request_with_tools(self, request):
+    def on_model_error(self, error: Exception) -> None:
+        """A policy can request a same-step retry by raising RetryModelRequest."""
+
+    def on_model_response(self, answer: TurnMessage) -> None:
+        """Settle the current attempt before it becomes part of model history."""
+
+    def prepare_request(self, request):
         tools = self._local_tools(request)
         existing = {tool.get("type") for tool in tools if isinstance(tool, dict)}
         missing = [spec for spec in self.tool_specs if spec["type"] not in existing]

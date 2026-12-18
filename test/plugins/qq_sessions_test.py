@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langchain_core.messages import AIMessage
 from sqlalchemy import event
 from sqlmodel import Session, select
 
 from utils.agent_protocol import DeliveryReceipt, DeliveryStatus
+from utils.agents.transcript import TurnMessage
 from utils.database import Message, MessageDatabase, get_engine
 from utils.database.qq_sessions import QqSessionKey, QqSessionTurn
 from utils.delivery import DeliveryResult
@@ -72,7 +72,7 @@ async def test_personal_turns_bundle_the_interval_and_mark_replies_delivered_aft
     class Cognitive:
         async def chat_agent(self, messages, **kwargs):
             seen[kwargs["user_text"]] = messages
-            return {"response": {"messages": [AIMessage(content="答复 " + kwargs["user_text"])]}}
+            return {"response": {"messages": [TurnMessage(type="ai", content="答复 " + kwargs["user_text"])]}}
 
     async def send(*_args):
         return DeliveryResult(attempted=1, sent=1, message_ids=(5_000 + len(seen),))
@@ -122,7 +122,7 @@ async def test_group_history_reaches_qq_agent_by_default_and_keeps_the_requestin
 
     async def chat(messages, **kwargs):
         seen.append((messages, kwargs))
-        return {"response": {"messages": [AIMessage(content="确认安排")]}}
+        return {"response": {"messages": [TurnMessage(type="ai", content="确认安排")]}}
 
     alice, bob = QqSessionKey(99, 20, 10), QqSessionKey(99, 20, 11)
     monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
@@ -157,7 +157,7 @@ async def test_recall_of_shared_source_while_generating_stops_delivery(agent, da
         assert json.loads(messages[0]["content"])["reply"]["content"] == "周日"
         started.set()
         await release.wait()
-        return {"response": {"messages": [AIMessage(content="继续")]}}
+        return {"response": {"messages": [TurnMessage(type="ai", content="继续")]}}
 
     send = AsyncMock()
     monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
@@ -217,7 +217,7 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [AIMessage(content="reply")]}}
+            return {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
 
     monkeypatch.setattr(agent, "f_cognitive", Cognitive())
 
@@ -259,7 +259,7 @@ async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_r
         await asyncio.Future()
 
     mock_send = AsyncMock(side_effect=send)
-    response = {"response": {"messages": [AIMessage(content="reply")]}}
+    response = {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
     monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=AsyncMock(return_value=response)))
     monkeypatch.setattr(agent, "send_messages", mock_send)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 1)
@@ -308,7 +308,7 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
     class Cognitive:
         async def chat_agent(self, _messages, **kwargs):
             called.append(kwargs["user_text"])
-            return {"response": {"messages": [AIMessage(content="回复")]}}
+            return {"response": {"messages": [TurnMessage(type="ai", content="回复")]}}
 
     monkeypatch.setattr(agent, "f_cognitive", Cognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: SimpleNamespace(send_group_message_reaction=AsyncMock()))
@@ -489,7 +489,7 @@ async def test_membership_notice_suppresses_running_group_reply(agent, database,
     async def chat(*_args, **_kwargs):
         started.set()
         await release.wait()
-        return {"response": {"messages": [AIMessage(content="reply")]}}
+        return {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
 
     send = AsyncMock()
     monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
@@ -544,7 +544,7 @@ async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, dat
     bots = {key: SimpleNamespace(self_id=key, send_group_message_reaction=AsyncMock()) for key in ("88", "99")}
     monkeypatch.setattr(nonebot, "get_bots", lambda: bots)
     hydrate = AsyncMock(return_value=([b"photo"], [], 101))
-    chat = AsyncMock(return_value={"response": {"messages": [AIMessage(content="ok")]}})
+    chat = AsyncMock(return_value={"response": {"messages": [TurnMessage(type="ai", content="ok")]}})
     monkeypatch.setattr(agent, "hydrate_recent_media_context", hydrate)
     monkeypatch.setattr(agent, "f_cognitive", SimpleNamespace(chat_agent=chat))
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))

@@ -11,7 +11,7 @@ import logging
 import re
 
 from utils.configs import EnvConfig
-from utils.llm_factory import chat_reasoning_kwargs, create_llm
+from utils.llm_factory import chat_reasoning_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -33,19 +33,6 @@ def _trim_description(text: str) -> str:
     text = text.split("\n")[0]
     text = re.sub(r"^[\d\-*]+\.?\s*", "", text)
     return text[:25]
-
-
-def _response_text(content: str | list[str | dict]) -> str:
-    """Normalize LangChain's text or structured content into plain text."""
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    for block in content:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and isinstance(block.get("text"), str):
-            parts.append(block["text"])
-    return "".join(parts)
 
 
 async def reverse_geocode(lat: float, lng: float) -> str:
@@ -74,16 +61,8 @@ async def reverse_geocode(lat: float, lng: float) -> str:
             ),
         }
         prompt = f"经纬度 ({lat:.2f}, {lng:.2f}) GCJ-02 坐标位于哪里？"
-        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-            from utils.agents.pydantic_auxiliary import run_auxiliary
-
-            text = await run_auxiliary(kwargs, _SYSTEM_PROMPT, prompt)
-        else:
-            from langchain_core.messages import HumanMessage, SystemMessage
-
-            llm = create_llm(**kwargs)
-            response = await llm.ainvoke([SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=prompt)])
-            text = _response_text(response.content)
+        from utils.agents.pydantic_auxiliary import run_auxiliary
+        text = await run_auxiliary(kwargs, _SYSTEM_PROMPT, prompt)
         desc = _trim_description(text)
         logger.debug("逆地理编码: (%.2f, %.2f) → %s", lat, lng, desc)
         return desc

@@ -44,7 +44,7 @@ def resolve_local_path(source: str, root_dir: str | None = None) -> Path | None:
 def resolve_virtual_path(source: str, virtual_roots: dict[str, str], *, blocked_paths=()) -> Path | None:
     """Resolve an agent virtual path against its explicitly mounted roots.
 
-    Routes use the same virtual prefixes as ``CompositeBackend``. The longest
+    Routes use the same virtual prefixes as the Harness workspace. The longest
     matching route wins, and reserved mounts cannot fall through to the default
     workspace route.
     """
@@ -88,7 +88,7 @@ def validate_url(url: str) -> None:
 
 
 def configurable(config: Mapping[str, Any] | None) -> dict:
-    """取出 RunnableConfig 中的 ``configurable`` 段。
+    """取出 ToolConfig 中的 ``configurable`` 段。
 
     缺失或显式为 ``None`` 时返回空字典，调用方可以直接 ``.get(...)``。
     """

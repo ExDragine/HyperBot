@@ -22,7 +22,7 @@ class FrontierRuntimeContext:
 
 
 class FrontierAgentState(TypedDict):
-    """Turn fields shared by trusted tools and optional graph state."""
+    """Turn fields injected into trusted tools."""
 
     user_id: str
     group_id: int | None

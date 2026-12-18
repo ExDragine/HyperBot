@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Real LangChain/Deep Agents contracts, without model downloads or QQ writes."""
+"""Pydantic AI Harness contracts, without model downloads or QQ writes."""
 
 import os
 import subprocess
@@ -19,8 +19,7 @@ import nonebot
 nonebot.init(driver='~fastapi', log_level='ERROR')
 nonebot.require('nonebot_plugin_alconna')
 
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from test.integration.scripted_model import answer, scripted_model, pai
 from tools import speech as speech_tool
 from utils.agents import cognitive
 from utils.configs import EnvConfig, SpeechSynthesisConfig
@@ -32,10 +31,6 @@ async def synthetic_speech(text, *, settings):
     return SynthesizedSpeech(b'wav', b'\x02#!SILK_V3voice', 0.2, 0.3)
 speech_tool.synthesize_speech = synthetic_speech
 
-class Model(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
 async def main():
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.SPEECH_SYNTHESIS = SpeechSynthesisConfig(enabled=True, backend='openai')
@@ -45,13 +40,14 @@ async def main():
     EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
     EnvConfig.AGENT_MODEL_CALL_LIMIT = 3
     EnvConfig.AGENT_TOOL_CALL_LIMIT = 5
-    properties = speech_tool.get_speech.tool_call_schema.model_json_schema()['properties']
+    from utils.agents.pydantic_tools import native_tool
+    properties = native_tool(speech_tool.get_speech, None).tool_def.parameters_json_schema['properties']
     assert set(properties) == {'text'}, properties
-    model = Model(responses=[
-        AIMessage(content='', tool_calls=[{'name': 'get_speech', 'args': {'text': 'hello'}, 'id': 'voice-1'}]),
-        AIMessage(content='voice ready'),
+    model = scripted_model(responses=[
+        answer(content='', tool_calls=[{'name': 'get_speech', 'args': {'text': 'hello'}, 'id': 'voice-1'}]),
+        answer(content='voice ready'),
     ])
-    cognitive.create_llm = lambda **kwargs: model
+    cognitive.create_agent_model = lambda **kwargs: model
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.FrontierCognitive)
     agent.tools = [speech_tool.get_speech]

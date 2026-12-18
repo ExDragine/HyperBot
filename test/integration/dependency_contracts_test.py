@@ -21,8 +21,13 @@ import nonebot
 nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
 from PIL import Image
-from langchain_deepseek import ChatDeepSeek
-from langchain_openai import ChatOpenAI
+import json
+import httpx2
+from unittest.mock import patch
+from pydantic_ai.models import ModelRequestParameters
+from utils.agents.pydantic_messages import request_model
+from utils.agents.transcript import TurnMessage
+from utils.llm_factory import create_agent_model
 from plugins.agent import reply_context
 from plugins.agent.chat_context import build_chat_context
 from utils.agents.inputs import filter_messages_for_model_capabilities
@@ -33,11 +38,21 @@ from plugins.agent.message_normalizer import NORMALIZED_VERSION, segments_to_raw
 model_name = "deepseek-v4-flash-vision-exp"
 EnvConfig.ADVAN_MODEL = model_name
 EnvConfig.ADVAN_MODEL_CAPABILITIES = ["vision"]
-models = [
-    ChatDeepSeek(model=model_name, api_key="contract-key"),
-    ChatOpenAI(model=model_name, api_key="contract-key", base_url="https://api.deepseek.com",
-               use_responses_api=True),
-]
+models = [create_agent_model(model_name, provider) for provider in ("deepseek", "deepseek_responses")]
+requests = []
+
+async def capture(client, request, **kwargs):
+    requests.append(json.loads(request.content))
+    if request.url.path.endswith("/responses"):
+        response = {"id":"resp1","created_at":0,"object":"response","model":model_name,"status":"completed","output":[
+            {"type":"message","id":"msg1","role":"assistant","status":"completed",
+             "content":[{"type":"output_text","text":"ok","annotations":[]}]}]}
+    else:
+        response = {"id":"chat1","object":"chat.completion","created":5,"model":model_name,
+                    "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}
+    return httpx2.Response(200, json=response, request=request)
+
+
 database = MessageDatabase()
 event = SimpleNamespace(self_id="999", data=SimpleNamespace(message_scene="group", peer_id=123))
 
@@ -81,7 +96,12 @@ async def run():
             )
             filtered = filter_messages_for_model_capabilities(messages, model_name, role="advanced")
             for model in models:
-                request = model._get_request_payload(filtered)
+                view = SimpleNamespace(model=model, messages=[TurnMessage.from_input(m) for m in filtered],
+                    tools=[], system_message=TurnMessage(type="system",content="inspect"))
+                with patch.object(httpx2.AsyncClient, "send", capture):
+                    await request_model(view, parameters=ModelRequestParameters(), settings=model.settings,
+                                        originals={}, component="main")
+                request = requests.pop()
                 outgoing = request.get("messages", request.get("input"))[-1]
                 assert outgoing["role"] == "user"
                 parts = outgoing["content"]
@@ -113,118 +133,7 @@ asyncio.run(run())
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_chat_completions_reasoning_effort_and_deepseek_tool_continuation(tmp_path):
-    script = r'''
-import json
-import sys
-
-sys.path.insert(0, sys.argv[1])
-
-import httpx
-from langchain.agents.middleware import ModelRequest, ProviderToolSearchMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.tools import tool
-from langgraph.runtime import Runtime
-from openai import OpenAI
-from utils.configs import EnvConfig
-from utils.llm_factory import chat_reasoning_kwargs, create_llm, provider_supports_tool_search
-
-EnvConfig.reload({
-    "config_version": 2,
-    "providers": {
-        "openai": {"base_url": "https://api.openai.com", "api_key": "contract-key"},
-        "openai_chat": {"type": "openai", "api_mode": "chat_completions", "api_key": "contract-key"},
-        "deepseek": {"api_key": "contract-key"},
-    },
-})
-
-request = [HumanMessage(content="Use the lookup tool")]
-model = create_llm("gpt-5-mini", "openai_chat", **chat_reasoning_kwargs("gpt-5-mini", "openai_chat", "low"))
-payload = model._get_request_payload(request)
-assert payload["reasoning_effort"] == "low"
-assert "messages" in payload and "verbosity" not in payload
-without_effort = create_llm("gpt-5-mini", "openai_chat", **chat_reasoning_kwargs(
-    "gpt-5-mini", "openai_chat", "", responses_fallback="medium",
-))
-assert "reasoning_effort" not in without_effort._get_request_payload(request)
-
-@tool
-def lookup(term: str) -> str:
-    """Look up the requested term."""
-    return term
-
-for name, provider, should_defer in (
-    ("gpt-5-mini", "openai_chat", False),
-    ("gpt-5-mini", "openai", False),
-    ("gpt-5.4", "openai", True),
-):
-    model = create_llm(name, provider)
-    supports_defer = provider_supports_tool_search(name, provider)
-    assert supports_defer is should_defer
-    tools = [lookup]
-    if supports_defer:
-        model_request = ModelRequest(model=model, messages=request, tools=tools, runtime=Runtime())
-        tools = ProviderToolSearchMiddleware(searchable_tools=tools)._prepare_request(model_request).tools
-    body = model._get_request_payload(request, **model.bind_tools(tools).kwargs)
-    assert ("tool_search" in {item["type"] for item in body["tools"]}) is should_defer
-    if provider == "openai":
-        assert body["store"] is False and "reasoning.encrypted_content" in body["include"]
-    else:
-        assert "store" not in body and "include" not in body
-
-model = create_llm("gpt-5.4", "openai")
-stateless_message = AIMessage(content=[
-    {"type": "reasoning", "id": "rs_test", "encrypted_content": "fixture", "summary": []},
-    {"type": "text", "id": "msg_test", "text": "previous answer"},
-], response_metadata={"output_version": "responses/v1", "model_provider": "openai"})
-next_body = model._get_request_payload([*request, stateless_message, HumanMessage(content="continue")])
-assert any(item.get("encrypted_content") == "fixture" for item in next_body["input"])
-assert not any(item.get("id") == "msg_test" for item in next_body["input"])
-
-requests = []
-
-def handle(http_request):
-    assert http_request.url.path.endswith("/chat/completions")
-    requests.append(json.loads(http_request.content))
-    first = len(requests) == 1
-    message = {"role": "assistant", "content": None if first else "found", "reasoning_content": "test reasoning"}
-    if first:
-        message["tool_calls"] = [{
-            "id": "call_lookup", "type": "function", "function": {"name": "lookup", "arguments": "{}"},
-        }]
-    return httpx.Response(200, json={
-        "id": "chatcmpl-test", "object": "chat.completion", "created": 1, "model": "deepseek-flash",
-        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if first else "stop"}],
-    })
-
-deepseek = create_llm("deepseek-flash", "deepseek", **chat_reasoning_kwargs("deepseek-flash", "deepseek", "xhigh"))
-with OpenAI(api_key="contract-key", base_url="https://api.deepseek.com",
-            http_client=httpx.Client(transport=httpx.MockTransport(handle))) as client:
-    deepseek.client = client.chat.completions
-    bound = deepseek.bind_tools([{"type": "function", "function": {
-        "name": "lookup", "description": "Look up a value", "parameters": {"type": "object"},
-    }}])
-    history = [AIMessage(content="Earlier text-only reply"), *request]
-    tool_call = bound.invoke(history)
-    result = bound.invoke([*history, tool_call, ToolMessage(content="42", tool_call_id="call_lookup")])
-    assert result.content == "found"
-
-assert [request["reasoning_effort"] for request in requests] == ["max", "max"]
-assert requests[1]["messages"][0]["reasoning_content"] == ""
-assert requests[1]["messages"][-2]["reasoning_content"] == "test reasoning"
-assert requests[1]["messages"][-1]["tool_call_id"] == "call_lookup"
-'''
-    result = subprocess.run(  # noqa: S603 - fixed script and repository path
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_real_deep_agent_stream_and_media_artifact(tmp_path):
+def test_real_harness_skill_and_media_artifact(tmp_path):
     script = r'''
 import asyncio
 import sys
@@ -236,35 +145,25 @@ import nonebot
 nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
 
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.tools import tool
+from test.integration.scripted_model import answer, scripted_model, pai
+from utils.tool_registry import tool
 from nonebot_plugin_alconna import UniMessage
-from pydantic import Field
 from utils.agents import cognitive
 from utils.agents.runtime import conversation_workspace_key
 from utils.configs import EnvConfig
 
-class ContractModel(FakeMessagesListChatModel):
-    seen_messages: list[list[BaseMessage]] = Field(default_factory=list)
-
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-    def _generate(self, messages, *args, **kwargs):
-        self.seen_messages.append(list(messages))
-        return super()._generate(messages, *args, **kwargs)
+seen = []
 
 @tool(response_format="content_and_artifact")
 def illustration() -> tuple[str, UniMessage]:
     """Return a locally generated image for the dependency contract."""
     return "image ready", UniMessage.image(raw=b"contract-image")
 
-model = ContractModel(responses=[
-    AIMessage(content="", tool_calls=[{"name": "illustration", "args": {}, "id": "image-1"}]),
-    AIMessage(content="contract completed"),
+model = scripted_model(observe=lambda names, parts: seen.append(parts), responses=[
+    answer(content="", tool_calls=[{"name": "illustration", "args": {}, "id": "image-1"}]),
+    answer(content="contract completed"),
 ])
-cognitive.create_llm = lambda **kwargs: model
+cognitive.create_agent_model = lambda **kwargs: model
 cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
 EnvConfig.ADVAN_MODEL = "contract-model"
 EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 30
@@ -280,19 +179,17 @@ result = asyncio.run(agent.chat_agent(
 ))
 assert not result.get("error"), result
 assert result["status"] == "success", result
-assert result["response"]["messages"][-1].content == "contract completed", result
+assert result["response"]["messages"][-1].text == "contract completed", result
 assert result["artifacts"][0].kind == "image", result
 assert result["artifacts"][0].data == b"contract-image", result
-assert len(model.seen_messages) == 2, model.seen_messages
+assert len(seen) == 2, seen
 skill_body = (Path(sys.argv[1]) / "skills" / "rich-markdown" / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[2].strip()
-for messages in model.seen_messages:
-    pinned = [message for message in messages if message.additional_kwargs.get("lc_source") == "pinned_skill"]
+for messages in seen:
+    pinned = [m for m in messages if isinstance(m, pai.UserPromptPart) and 'name="rich-markdown"' in str(m.content)]
     assert len(pinned) == 1, messages
-    assert pinned[0].additional_kwargs["skill"]["name"] == "rich-markdown", pinned[0]
-    assert pinned[0].additional_kwargs["skill"]["path"] == "/skills/rich-markdown/SKILL.md", pinned[0]
-    assert skill_body in pinned[0].content.replace("\r\n", "\n"), pinned[0]
-assert not any(call["name"] == "read_file" for messages in model.seen_messages for message in messages
-               if isinstance(message, AIMessage) for call in message.tool_calls)
+    assert "/skills/rich-markdown/SKILL.md" in pinned[0].content
+    assert skill_body in pinned[0].content.replace("\r\n","\n"), pinned[0]
+    assert all(p.tool_name != "read_file" for p in messages if isinstance(p, pai.ToolCallPart))
 workspace_key = conversation_workspace_key("contract", None)
 assert (Path(agent.working_dir) / "memory" / workspace_key / "SOUL.md").is_file()
 '''
@@ -319,8 +216,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, sys.argv[1])
 import pytest
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from test.integration.scripted_model import scripted_model, pai
+from pydantic_ai.native_tools import WebSearchTool, WebFetchTool
 from plugins.news import editor
 from plugins.news.repository import NewsRepository
 from plugins.news.schemas import Article, Edition, NewsPayload
@@ -336,28 +233,31 @@ agent = object.__new__(cognitive.FrontierCognitive)
 agent.working_dir = str(Path.cwd() / "sandbox")
 editor.FrontierAgentRuntime = lambda: FrontierAgentRuntime(agent)
 
-class Model(FakeMessagesListChatModel):
-    research: bool
-
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-    def _generate(self, messages, *args, **kwargs):
-        system = messages[0].text
+def news_model(research, text):
+    def observe(names, messages):
+        system = messages[0].content
         assert "符合请求中 schema 的一个 JSON 对象" in system
         assert "完全缺少合格证据时返回 `{}`" in system
         assert system.count("不要在输出中使用 Markdown 链接。") == 1
         assert "QQ-only persona" not in system and "直接返回聊天正文" not in system
         assert "<workspace_soul>" not in system
-        assert ("本轮可用 DeepSeek 服务端联网" in system) is self.research
-        task, pinned = messages[1:]
-        data = json.loads(task.text)
-        assert data["mode"] == ("research" if self.research else "revision")
-        assert ("articles" in data) is not self.research
+        assert ("本轮可用 DeepSeek 服务端联网" in system) is research
+        task, pinned = [m for m in messages if isinstance(m, pai.UserPromptPart)]
+        data = json.loads(task.content)
+        assert data["mode"] == ("research" if research else "revision")
+        assert ("articles" in data) is not research
         assert data["schema"] == NewsPayload.model_json_schema()
-        assert pinned.additional_kwargs["skill"]["name"] == "daily-news"
-        assert "`mode=revision` 时，只使用给定的 `articles` 修订" in pinned.text
-        return super()._generate(messages, *args, **kwargs)
+        assert 'name="daily-news"' in pinned.content
+        assert "`mode=revision` 时，只使用给定的 `articles` 修订" in pinned.content
+    parts = []
+    if research:
+        for name, record in [(WebSearchTool.kind, search), (WebFetchTool.kind, read)]:
+            parts.extend([
+                pai.NativeToolCallPart(name, record["action"], tool_call_id=name),
+                pai.NativeToolReturnPart(name, {k:v for k,v in record.items() if k != "action"}, tool_call_id=name,
+                    provider_details={"deepseek_web_tool":{"kind":record["kind"]}}),
+            ])
+    return scripted_model([pai.ModelResponse(parts=[*parts, pai.TextPart(text)])], observe=observe)
 
 now = datetime(2026, 11, 20, 12, tzinfo=UTC)
 edition = Edition("test", now, namespace="test")
@@ -392,9 +292,8 @@ async def main():
         repo = NewsRepository(Path(f"{case}.db"))
         await repo.initialize()
         service = NewsService(repo, None, news, cfg)
-        answer = {"type": "text", "text": draft(source, evidence_quote).model_dump_json()}
-        model = Model(research=True, responses=[AIMessage(content=[search, read, answer])])
-        cognitive.create_llm = lambda **_: model
+        model = news_model(True, draft(source, evidence_quote).model_dump_json())
+        cognitive.create_agent_model = lambda **_: model
         if case != "accepted":
             with pytest.raises(ValueError, match="missing or fabricated evidence quote"):
                 await service.generate_report(edition)
@@ -408,7 +307,7 @@ async def main():
         expected = draft(article.article_id, quote)
         assert NewsPayload.model_validate(report["payload"]) == expected
 
-        model = Model(research=False, responses=[AIMessage(expected.model_dump_json())])
+        model = news_model(False, expected.model_dump_json())
         assert await news.edit(edition, [article]) == expected
 
 asyncio.run(main())
@@ -443,9 +342,13 @@ event = MessageEvent.model_validate({
 assert event.data.segments[0]["data"]["content"] == "# hello"
 assert event.message[0].type == "markdown"
 assert EVENT_CLASSES["group_disband"] is GroupDisbandEvent
-assert "runtime" not in milky_file.persist_group_file.tool_call_schema.model_json_schema()["properties"]
-assert "is_self_send" in milky_file.get_private_file_download_url.args
-schema = milky_message.send_plain_text.tool_call_schema.model_json_schema()
+from utils.agents.pydantic_tools import native_tool
+def parameters(tool):
+    return native_tool(tool, None).tool_def.parameters_json_schema
+
+assert "runtime" not in parameters(milky_file.persist_group_file)["properties"]
+assert "is_self_send" in parameters(milky_file.get_private_file_download_url)["properties"]
+schema = parameters(milky_message.send_plain_text)
 assert set(schema["properties"]) == {"text", "file_title"}
 assert schema["required"] == ["text"]
 assert not hasattr(milky_message, "send_forwarded_message")
@@ -471,7 +374,7 @@ async def run():
         ({"group_id": 789}, {"text": article, "file_title": "文章全文"}),
         ({"user_id": 456}, {"text": article}),
     ):
-        result = await milky_message.send_plain_text.ainvoke(args, config={"configurable": context})
+        result = await milky_message.send_plain_text(**args, config={"configurable": context})
         assert "file_id=txt-id" in result
     assert calls == [
         ("upload_group_file", 789, "文章全文.txt", article.encode("utf-8")),

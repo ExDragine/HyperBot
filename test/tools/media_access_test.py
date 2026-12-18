@@ -114,4 +114,6 @@ async def test_media_tool_prefers_frozen_identity_to_config(media_tool, monkeypa
 
 def test_media_tool_schema_hides_identity_and_runtime(media_tool):
     _module, invoke = media_tool
-    assert not {"state", "runtime", "user_id", "group_id"} & invoke.args.keys()
+    from utils.agents.pydantic_tools import native_tool
+    properties = native_tool(invoke, None).tool_def.parameters_json_schema["properties"]
+    assert not {"state", "runtime", "user_id", "group_id"} & properties.keys()

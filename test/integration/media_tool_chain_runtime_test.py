@@ -5,11 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
-
-@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
-def test_real_media_tools_preserve_artifacts_and_platform_write_boundaries(tmp_path, runtime):
+def test_real_media_tools_preserve_artifacts_and_platform_write_boundaries(tmp_path):
     script = r'''
 import asyncio
 import base64
@@ -24,9 +21,8 @@ import nonebot
 nonebot.init(driver='~fastapi', log_level='ERROR')
 nonebot.require('nonebot_plugin_alconna')
 
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.tools import tool
+from test.integration.scripted_model import answer, scripted_model, pai
+from utils.tool_registry import tool
 from nonebot.adapters.milky import Adapter, Bot
 from nonebot.adapters.milky.config import ClientInfo
 from PIL import Image
@@ -75,12 +71,8 @@ async def platform_write() -> str:
     calls.append('write')
     raise ValueError('private failure after a platform write')
 
-class Model(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
 def call(name, args, identifier):
-    return AIMessage(content='', tool_calls=[{'name': name, 'args': args, 'id': identifier}])
+    return answer(content='', tool_calls=[{'name': name, 'args': args, 'id': identifier}])
 
 async def run(extra=None, *, output_format=None):
     paint_args = {'prompt': 'synthetic'}
@@ -89,9 +81,9 @@ async def run(extra=None, *, output_format=None):
     responses = [call('get_paint', paint_args, 'paint-1')]
     if extra is not None:
         responses.append(call(extra[0], extra[1], 'extra-1'))
-    responses.append(AIMessage(content='image ready'))
-    model = Model(responses=responses)
-    cognitive.create_llm = lambda **kwargs: model
+    responses.append(answer(content='image ready'))
+    model = scripted_model(responses=responses)
+    cognitive.create_agent_model = lambda **kwargs: model
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.FrontierCognitive)
     agent.tools = [paint_tool.get_paint, platform_write, *[
@@ -104,7 +96,6 @@ async def run(extra=None, *, output_format=None):
                                   user_name='Contract')
 
 async def main():
-    EnvConfig.AGENT_RUNTIME = sys.argv[2]
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.PAINT_MODULE_ENABLED = True
     EnvConfig.PAINT_WHITELIST_MODE = False
@@ -171,7 +162,7 @@ async def main():
         assert not progress_warnings, progress_warnings
 
     # Existing files on both mounts remain real Path-backed artifacts all the way
-    # through the graph and neutral conversion, with no immediate platform sends.
+    # through the Harness and neutral conversion, with no immediate platform sends.
     workspace_key = cognitive.conversation_workspace_key('contract', None)
     for folder, source in (
         (f'workspaces/{workspace_key}', '/existing.png'),
@@ -221,10 +212,9 @@ async def main():
     assert result['error_code'] == 'tool_execution_uncertain', result
     assert result['usage']['model_calls'] == 2 and calls == ['paint', 'upload'], (result, calls)
     assert 'private failure' not in str(result), result
-    # Only the graph has a separate stream collector that observes the error.
-    assert len(progress_warnings) == (1 if EnvConfig.AGENT_RUNTIME == "deepagents" else 0), progress_warnings
+    assert not progress_warnings, progress_warnings
 
-    # Do not generalize recoverability to writes or restart the graph after them.
+    # Do not generalize recoverability to writes or restart the Harness after them.
     calls.clear()
     result = await run(('platform_write', {}))
     assert result['error_code'] == 'tool_execution_uncertain', result
@@ -235,7 +225,7 @@ async def main():
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), runtime],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
         cwd=tmp_path, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr

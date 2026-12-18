@@ -20,8 +20,6 @@ _collection_env = pytest.StashKey[tuple[pytest.MonkeyPatch, tempfile.TemporaryDi
 
 @pytest.fixture
 def offline_agent_eval(monkeypatch):
-    monkeypatch.setenv("LANGSMITH_TRACING", "false")
-    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
 
 
@@ -117,8 +115,6 @@ nasa_api_key = "nasa-test"
 github_pat = "ghp-test"
 
 [agent]
-# Graph stubs exercise the optional legacy runtime. Native contracts run in isolated processes.
-runtime = "deepagents"
 reasoning_effort = "none"
 
 [storage]

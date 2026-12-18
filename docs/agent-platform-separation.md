@@ -57,8 +57,6 @@ QQ 入口 [`plugins/agent/handlers.py`](../plugins/agent/handlers.py) 同时负�
 - [LangBot 平台适配器说明](https://github.com/langbot-app/LangBot/wiki/en-workshop-impl-platform-adapter)：通过事件转换器和消息转换器实现双向适配；
 - [Rasa Channel API](https://legacy-docs-oss.rasa.com/docs/rasa/reference/rasa/core/channels/channel/)：使用 `InputChannel`、`UserMessage`、`OutputChannel` 分离输入和输出；
 - [NoneBot 适配器规范](https://nonebot.dev/docs/developer/adapter-writing)：平台接入由 Adapter、Bot、Event、Message 组成；
-- [LangGraph Runtime Context](https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/graph-api.mdx)：把本次执行的身份、能力和依赖放入运行时 context；
-- [DeepAgents 架构](https://github.com/langchain-ai/deepagents/blob/main/libs/ARCHITECTURE.md)：区分 Agent 构建阶段和执行阶段。
 
 HyperBot 不直接复制这些项目的全部结构，而是采用其中共同的原则：**平台负责转换，应用层负责编排，Agent Core 负责推理，基础设施通过端口注入。**
 
@@ -247,7 +245,7 @@ class PlatformToolProvider(Protocol):
     def tools(
         self,
         capabilities: frozenset[str],
-    ) -> Sequence[BaseTool]: ...
+    ) -> Sequence[ToolSpec | Tool]: ...
 ```
 
 ### 5.1 `ReplyPolicy`
@@ -387,7 +385,7 @@ class AgentRuntimeContext:
     platform_services: object | None = None
 ```
 
-LangGraph 的 graph state 保存消息和执行状态；runtime context 保存本次请求的身份、权限、workspace 和能力。不要把平台客户端、token 或可变的请求对象写进长期 checkpoint。
+当轮消息和工具回执保存在执行状态中。`FrontierRuntimeContext` 通过 Pydantic AI 依赖注入传递请求身份、权限、工作区和能力。平台客户端、凭据和密钥不得进入模型上下文或持久化消息。
 
 Agent Core 禁止直接导入：
 

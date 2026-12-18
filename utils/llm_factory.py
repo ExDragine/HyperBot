@@ -6,9 +6,6 @@ from utils.providers import Route, adapter_protocol, get_adapter, infer_adapter,
 from utils.providers.openai import openai_tool_search_supported, resolve_openai_base_url
 
 if TYPE_CHECKING:
-    from langchain.agents.middleware import AgentMiddleware
-    from langchain_core.language_models import BaseChatModel
-
     from utils.decision.models import DecisionProvider
     from utils.providers.web_search import HostedTools, WebSearch
 
@@ -169,7 +166,7 @@ def provider_request_overrides(
     user_id: str,
     cache_key: str,
 ) -> dict[str, Any]:
-    """Return ``create_llm`` kwargs accepted only by the route's first-party API.
+    """Return ``create_agent_model`` kwargs accepted only by the route's first-party API.
 
     Compatible proxies get nothing: they share an adapter with a vendor, not
     its request extensions.
@@ -225,7 +222,7 @@ def native_web_search_tools(model: str, provider: str | None = None) -> tuple[st
 
 def native_web_search_middleware(
     model: str, provider: str | None, *, user_text: str, user_id: str, bot_user_id: str | None,
-) -> AgentMiddleware | WebSearch:
+) -> WebSearch:
     """Build the middleware for a route whose native search is enabled."""
     from utils.providers.web_search import WebSearch
 
@@ -235,11 +232,7 @@ def native_web_search_middleware(
         if middleware is not None:
             return middleware
     types = vendor.native_search_tools if vendor else ("web_search",)
-    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-        return WebSearch(types)
-    from utils.providers.legacy_web import NativeWebSearchMiddleware
-
-    return NativeWebSearchMiddleware(types)
+    return WebSearch(types)
 
 
 def provider_native_decisions(
@@ -332,7 +325,6 @@ def provider_signal_extra_body(model: str, provider: str | None = None) -> dict[
 def structured_output_options(
     model: str,
     provider: str | None,
-    llm: BaseChatModel,
     *,
     method: str | None = None,
 ) -> dict[str, Any]:
@@ -345,10 +337,7 @@ def structured_output_options(
     if selected not in {"auto", "json_schema", "function_calling", "json_mode", "text_json"}:
         raise ValueError("不支持的 structured_output_method")
     if selected == "auto":
-        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-            capabilities = catalog_model_profile(model, route.model_family) or {}
-        else:
-            capabilities = getattr(llm, "profile", None) or {}
+        capabilities = catalog_model_profile(model, route.model_family) or {}
         vendor = vendor_for(route)
         selected = (vendor.structured_output_method(route, capabilities) if vendor else None) or get_adapter(
             route.adapter
@@ -356,29 +345,17 @@ def structured_output_options(
     return get_adapter(route.adapter).structured_output_options(selected)
 
 
-def create_llm(model: str, provider: str | None = None, **kwargs) -> BaseChatModel:
-    """根据供应商 profile 路由模型，并过滤底层 SDK 不支持的参数。
-
-    ``provider`` 指向 ``[providers.<name>]``；未指定时按模型名称推断官方供应商。
-    profile 的 ``type`` 决定底层 LangChain 适配器，``api_mode`` 决定接口协议。
-    """
-    if "endpoint" in kwargs:
-        raise TypeError("create_llm() 不再接受 endpoint，请通过 provider 选择供应商 profile")
-    if "use_responses_api" in kwargs:
-        raise TypeError("create_llm() 不再接受 use_responses_api，请在供应商 profile 中配置 api_mode")
-    route = _route(model, provider)
-    catalog_profile = None if "profile" in kwargs else catalog_model_profile(model, route.model_family)
-    return get_adapter(route.adapter).create_chat_model(
-        route, kwargs, catalog_profile=catalog_profile, vendor=vendor_for(route),
-    )
-
-
 def create_agent_model(model: str, provider: str | None = None, *, hosted_web: bool = False, **kwargs) -> Any:
     """Select the transport once. Never switch SDKs on a failed request."""
-    if EnvConfig.AGENT_RUNTIME != "pydantic_ai":
-        return create_llm(model, provider, **kwargs)
+    if invalid := {"endpoint", "use_responses_api"} & kwargs.keys():
+        raise TypeError(f"不支持 {sorted(invalid)}，请通过 provider 和 api_mode 配置模型地址及协议")
     route = _route(model, provider)
-    deepseek = getattr(vendor_for(route), "name", None) == "deepseek"
+    vendor = vendor_for(route)
+    deepseek = vendor is not None and vendor.name == "deepseek"
+    if vendor and vendor.name == "openai" and model.lower().startswith("gpt-6.2-"):
+        kwargs.pop("temperature", None)
+        if effort := kwargs.get("reasoning_effort"):
+            kwargs["reasoning_effort"] = vendor.normalize_reasoning_effort(route, effort)
     web = hosted_web and native_web_search_support(model, provider)[0]
     from utils.providers.pydantic_models import build_model
 

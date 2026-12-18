@@ -64,10 +64,6 @@ def failure_code(exc: Exception) -> str | None:
     ):
         if isinstance(exc, kind):
             return code
-    if EnvConfig.AGENT_RUNTIME == "deepagents":
-        from .legacy_usage import legacy_error_code
-
-        return legacy_error_code(exc)
     return None
 
 
@@ -102,8 +98,8 @@ async def _emit_failure_progress(reporter, event: ProgressEvent) -> None:
 def managed_agent_turn(function):
     """Apply one lifetime boundary around construction, execution and extraction.
 
-    Cancellation propagates to the caller. Failures never rerun the entire graph:
-    doing so could repeat already-completed platform writes.
+    Cancellation propagates to the caller. Failures never rerun the entire turn.
+    Doing so could repeat already-completed platform writes.
     """
     signature = inspect.signature(function)
 

@@ -1,10 +1,5 @@
 # ruff: noqa: S101
 
-import os
-import subprocess
-import sys
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -23,48 +18,13 @@ def _deepseek_mode(model, provider):
     return route.api_mode if _first_party(model, provider) == "deepseek" else None
 
 
-def test_gemini_routes_to_google(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
+def test_catalog_profile_for_model_and_prefixed_id():
+    assert factory.catalog_model_profile("vendor-private-model", "openai") is None
+    for name in ["gemini-2.5-flash", "openrouter/google/gemini-2.5-flash"]:
+        profile = factory.catalog_model_profile(name, "google")
+        assert profile["max_input_tokens"] == 1_048_576
+        assert profile["image_inputs"] and profile["tool_calling"]
 
-    factory.create_llm(model="gemini-2.5-flash", max_retries=2, streaming=False)
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "gemini-2.5-flash"
-    assert "google_api_key" in kw
-    assert kw.get("max_retries") == 2
-    assert kw.get("streaming") is False
-    assert kw["profile"]["max_input_tokens"] == 1_048_576
-    assert kw["profile"]["image_inputs"] is True
-    assert kw["profile"]["tool_calling"] is True
-
-
-def test_unknown_model_does_not_receive_catalog_profile(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="vendor-private-model")
-
-    assert "profile" not in mock_cls.call_args.kwargs
-
-
-def test_explicit_model_profile_overrides_catalog(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
-    custom_profile = {"max_input_tokens": 1234, "text_inputs": True}
-
-    factory.create_llm(model="gemini-2.5-flash", profile=custom_profile)
-
-    assert mock_cls.call_args.kwargs["profile"] is custom_profile
-
-
-def test_catalog_profile_accepts_proxy_prefixed_model_id(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="openrouter/google/gemini-2.5-flash", provider="openai")
-
-    assert mock_cls.call_args.kwargs["profile"]["max_input_tokens"] == 1_048_576
 
 
 @pytest.mark.parametrize(
@@ -92,151 +52,33 @@ def test_new_model_profiles_preserve_modalities_limits_and_status(model_id, max_
     assert profile["status"] == status
 
 
-def test_gpt_routes_to_openai(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "openai": {
-                "type": "openai",
-                "api_mode": "responses",
-                "base_url": "https://example.com",
-                "api_key": "sk-test",
-            }
-        },
-    )
-
-    factory.create_llm(model="gpt-4o", timeout=300, streaming=False)
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "gpt-4o"
-    assert "openai_api_key" in kw
-    assert "openai_api_base" in kw
-    assert kw["use_responses_api"] is True
-    assert kw.get("request_timeout") == 300
-    assert "timeout" not in kw
+@pytest.mark.parametrize(("name", "provider", "model_type"), [
+    ("gpt-4o", "openai", "OpenAIChatModel"),
+    ("o3", None, "OpenAIChatModel"),
+    ("o1-mini", None, "OpenAIChatModel"),
+    ("o4-mini", None, "OpenAIChatModel"),
+    ("mistral-7b-instruct", None, "OpenAIChatModel"),
+    ("claude-3-5-sonnet-20241022", None, "AnthropicModel"),
+    ("deepseek-v4-flash", None, "DeepSeekChatModel"),
+    ("gemini-2.5-flash", None, "GoogleModel"),
+    ("custom-sonnet", "anthropic", "AnthropicModel"),
+    ("openai/gpt-5.4-nano", None, "OpenAIChatModel"),
+    ("google/gemini-2.5-flash", None, "GoogleModel"),
+    ("anthropic/claude-3-5-sonnet-20241022", None, "AnthropicModel"),
+    ("deepseek/deepseek-v4-flash", None, "DeepSeekChatModel"),
+])
+def test_routes_use_native_models_without_rewriting_id(monkeypatch, name, provider, model_type):
+    monkeypatch.setitem(factory.EnvConfig.LLM_PROVIDERS, "openai", {"type":"openai", "api_mode":"chat_completions"})
+    model = factory.create_agent_model(name, provider, timeout=30, max_retries=2)
+    assert type(model).__name__ == model_type
+    assert model.model_name == name
+    assert model.settings["timeout"] == 30 and model.settings["max_retries"] == 2
 
 
-def test_o3_routes_to_openai(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="o3", streaming=False)
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "o3"
-    assert "openai_api_key" in kw
-
-
-def test_o1_routes_to_openai(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="o1-mini")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "o1-mini"
-    assert "openai_api_key" in kw
-
-
-def test_o4_mini_routes_to_openai(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="o4-mini")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "o4-mini"
-    assert "openai_api_key" in kw
-
-
-def test_claude_routes_to_anthropic(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "anthropic": {
-                "type": "anthropic",
-                "api_mode": "messages",
-                "base_url": "https://anthropic.example.com",
-            }
-        },
-    )
-
-    factory.create_llm(model="claude-3-5-sonnet-20241022", timeout=60)
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "claude-3-5-sonnet-20241022"
-    assert "anthropic_api_key" in kw
-    assert kw["anthropic_api_url"] == "https://anthropic.example.com"
-    assert kw.get("default_request_timeout") == 60
-    assert "timeout" not in kw
-
-
-def test_deepseek_routes_to_deepseek(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.deepseek.chat_completions.DeepSeekChatCompletions", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {"deepseek": {"type": "deepseek", "api_mode": "chat_completions", "base_url": ""}},
-    )
-
-    factory.create_llm(model="deepseek-v4-flash", timeout=30, max_retries=2)
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "deepseek-v4-flash"
-    assert "api_key" in kw
-    assert "api_base" not in kw
-    assert kw["use_responses_api"] is False
-    assert kw["timeout"] == 30
-    assert kw["max_retries"] == 2
-    assert (
-        _deepseek_mode("deepseek-v4-flash", "deepseek")
-        == "chat_completions"
-    )
-
-
-def test_deepseek_responses_routes_through_chat_openai(monkeypatch):
-    openai_cls = MagicMock()
-    deepseek_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", openai_cls)
-    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", deepseek_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "deepseek_responses": {
-                "type": "openai",
-                "api_mode": "responses",
-                "base_url": "https://api.deepseek.com",
-                "api_key": "sk-deepseek-responses",
-            }
-        },
-    )
-
-    factory.create_llm(
-        model="deepseek-v4-pro",
-        provider="deepseek_responses",
-        timeout=30,
-        reasoning_effort="medium",
-        verbosity="low",
-    )
-
-    deepseek_cls.assert_not_called()
-    kw = openai_cls.call_args.kwargs
-    assert kw["model"] == "deepseek-v4-pro"
-    assert kw["openai_api_key"].get_secret_value() == "sk-deepseek-responses"
-    assert kw["openai_api_base"] == "https://api.deepseek.com"
-    assert kw["use_responses_api"] is True
-    assert kw["request_timeout"] == 30
-    assert kw["reasoning_effort"] == "medium"
-    assert kw["verbosity"] == "low"
-    assert kw["profile"]["max_input_tokens"] == 1_048_576
+def test_deepseek_responses_routes_through_its_native_provider():
+    model = factory.create_agent_model("deepseek-v4-pro", "deepseek_responses", verbosity="low")
+    assert type(model).__name__ == "DeepSeekResponsesModel"
+    assert model.settings["openai_text_verbosity"] == "low"
     assert factory.provider_uses_responses_api("deepseek-v4-pro", "deepseek_responses") is True
     assert factory.model_supports_native_web_search("deepseek-v4-pro", "deepseek_responses") is False
     assert _first_party("deepseek-v4-pro", "deepseek_responses") != "openai"
@@ -374,27 +216,21 @@ def test_openai_environment_endpoint_and_retention_are_used_by_the_same_route(mo
     monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
     monkeypatch.setenv("OPENAI_API_BASE", "https://gateway.example.com/v1")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://other.example.com/v1")
-    client = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", client)
-
-    factory.create_llm("gpt-5.4", "openai")
+    client = factory.create_agent_model("gpt-5.4", "openai")
     assert _first_party("gpt-5.4", "openai") != "openai"
     assert not factory.model_supports_native_web_search("gpt-5.4", "openai")
-    assert client.call_args.kwargs["openai_api_base"] == "https://gateway.example.com/v1"
-    assert client.call_args.kwargs["store"] is False
-    assert "include" not in client.call_args.kwargs
+    assert str(client.base_url).rstrip("/") == "https://gateway.example.com/v1"
+    assert client.settings["openai_store"] is False
 
     profile["base_url"] = "https://api.openai.com"
-    factory.create_llm("gpt-5.4", "openai")
+    client = factory.create_agent_model("gpt-5.4", "openai")
     assert _first_party("gpt-5.4", "openai") == "openai"
-    assert client.call_args.kwargs["openai_api_base"] == "https://api.openai.com/v1"
-    assert client.call_args.kwargs["store"] is False
-    assert client.call_args.kwargs["include"] == ["reasoning.encrypted_content"]
+    assert str(client.base_url).rstrip("/") == "https://api.openai.com/v1"
+    assert client.settings["openai_store"] is False
 
     profile["responses_store"] = True
-    factory.create_llm("gpt-5.4", "openai")
-    assert client.call_args.kwargs["store"] is True
-    assert "include" not in client.call_args.kwargs
+    client = factory.create_agent_model("gpt-5.4", "openai")
+    assert client.settings["openai_store"] is True
 
 
 def test_responses_proxy_can_explicitly_enable_native_web_search(monkeypatch):
@@ -605,8 +441,6 @@ def test_native_web_search_rejects_non_official_deepseek_routes(monkeypatch, mod
 
 
 def test_deepseek_anthropic_routes_through_chat_anthropic(monkeypatch):
-    anthropic_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.deepseek.messages.DeepSeekMessagesChat", anthropic_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -620,14 +454,8 @@ def test_deepseek_anthropic_routes_through_chat_anthropic(monkeypatch):
         },
     )
 
-    factory.create_llm(model="deepseek-v4-pro", provider="deepseek_anthropic", timeout=30)
-
-    kw = anthropic_cls.call_args.kwargs
-    assert kw["model"] == "deepseek-v4-pro"
-    assert kw["anthropic_api_key"].get_secret_value() == "sk-deepseek-anthropic"
-    assert kw["anthropic_api_url"] == "https://api.deepseek.com/anthropic"
-    assert kw["default_request_timeout"] == 30
-    assert "use_responses_api" not in kw
+    model = factory.create_agent_model("deepseek-v4-pro", "deepseek_anthropic")
+    assert type(model).__name__ == "AnthropicModel"
     assert factory.provider_uses_responses_api("deepseek-v4-pro", "deepseek_anthropic") is False
     assert factory.model_supports_native_web_search("deepseek-v4-pro", "deepseek_anthropic") is False
     assert _first_party("deepseek-v4-pro", "deepseek_anthropic") != "openai"
@@ -684,275 +512,46 @@ def test_official_anthropic_route_detection_rejects_other_endpoints(monkeypatch,
     assert _first_party("claude-sonnet-4", "candidate") != "anthropic"
 
 
-def test_deepseek_provider_profile_overrides_api_key_and_base_url(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "deepseek_signal": {
-                "type": "deepseek",
-                "api_mode": "chat_completions",
-                "base_url": "https://deepseek.example.com/v1",
-                "api_key": "sk-deepseek-profile",
-            }
-        },
-    )
-
-    factory.create_llm(model="custom-signal", provider="deepseek_signal")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["api_key"].get_secret_value() == "sk-deepseek-profile"
-    assert kw["api_base"] == "https://deepseek.example.com/v1"
-
-
-def test_openai_kwargs_filtered_for_google(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
-
-    factory.create_llm(
-        model="gemini-2.5-flash",
-        reasoning_effort="high",
-        verbosity="low",
-        max_retries=2,
-    )
-
-    kw = mock_cls.call_args.kwargs
-    assert "use_responses_api" not in kw
-    assert "reasoning_effort" not in kw
-    assert "verbosity" not in kw
-    assert kw.get("max_retries") == 2
-
-
-def test_openai_kwargs_filtered_for_anthropic(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
-
-    factory.create_llm(
-        model="claude-3-5-haiku-20241022",
-        reasoning_effort="medium",
-        max_retries=2,
-        model_kwargs={"cache_control": {"type": "ephemeral"}},
-    )
-
-    kw = mock_cls.call_args.kwargs
-    assert "use_responses_api" not in kw
-    assert "reasoning_effort" not in kw
-    assert kw.get("max_retries") == 2
-    assert kw["model_kwargs"] == {"cache_control": {"type": "ephemeral"}}
-
-
-def test_anthropic_provider_metadata_reaches_payload_without_tracing_collision():
-    project_root = Path(__file__).resolve().parents[2]
-    env = os.environ.copy()
-    env.update(
-        {
-            "FRONTIER_CONFIG": str(project_root / "env.toml.example"),
-            "NICKNAME": '["HyperBot"]',
-        }
-    )
-    script = """
-from langchain_core.messages import HumanMessage
-from utils.configs import EnvConfig
-from utils.llm_factory import create_llm
-
-pseudonym = "frontier-agent-v1_user_0123456789abcdef0123456789abcdef01234567"
-EnvConfig.LLM_PROVIDERS = {
-    "deepseek_anthropic": {
-        "type": "anthropic",
-        "api_mode": "messages",
-        "base_url": "https://api.deepseek.com/anthropic",
-        "api_key": "sk-test",
-    }
-}
-model = create_llm(
-    model="deepseek-v4-pro",
-    provider="deepseek_anthropic",
-    model_kwargs={"metadata": {"user_id": pseudonym}},
-)
-payload = model._get_request_payload([HumanMessage(content="hi")])
-assert payload["metadata"] == {"user_id": pseudonym}
-assert "user_id" not in (model.metadata or {})
-"""
-
-    subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script],
-        cwd=project_root,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_provider_signal_extra_body_stays_out_of_main_agent_requests(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.deepseek.chat_completions.DeepSeekChatCompletions", mock_cls)
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {
-        "configured": {
-            "type": "deepseek",
-            "api_mode": "chat_completions",
-            "signal_extra_body": {"thinking": {"type": "disabled"}},
-        },
-        "plain": {"type": "deepseek", "api_mode": "chat_completions"},
+@pytest.mark.parametrize(("adapter", "mode", "expected"), [
+    ("openai", "chat_completions", "OpenAIChatModel"),
+    ("openai", "responses", "OpenAIResponsesModel"),
+    ("anthropic", "messages", "AnthropicModel"),
+    ("deepseek", "chat_completions", "DeepSeekChatModel"),
+    ("google", "generate_content", "GoogleModel"),
+])
+def test_configured_provider_filters_protocol_specific_options(monkeypatch, adapter, mode, expected):
+    url = "https://proxy.example/v1"
+    monkeypatch.setitem(factory.EnvConfig.LLM_PROVIDERS, "custom", {
+        "type": adapter, "api_mode": mode, "base_url": url, "api_key": "fixture",
+        "signal_extra_body": {"private_decision_setting": True},
     })
-
-    assert factory.provider_signal_extra_body("deepseek-v4-flash", "configured") == {"thinking": {"type": "disabled"}}
-    assert factory.provider_signal_extra_body("deepseek-v4-flash", "plain") == {}
-    assert factory.provider_signal_extra_body("deepseek-v4-flash", "missing") == {}
-
-    factory.create_llm(model="deepseek-v4-flash", provider="configured", streaming=False)
-    assert "extra_body" not in mock_cls.call_args.kwargs
-
-
-def test_deepseek_routes_avoid_forced_tool_choice_in_signal_payload():
-    project_root = Path(__file__).resolve().parents[2]
-    env = os.environ.copy()
-    env.update(
-        {
-            "FRONTIER_CONFIG": str(project_root / "env.toml.example"),
-            "NICKNAME": '["HyperBot"]',
-        }
+    model = factory.create_agent_model(
+        "custom-model", "custom", timeout=45, extra_body={"top_k": 3}, reasoning_effort="medium",
+        verbosity="low", tags=["t"], streaming=False,
     )
-    script = """
-from langchain_core.messages import HumanMessage
-from utils.configs import EnvConfig
-from utils.llm_factory import create_llm, structured_output_options
-
-EnvConfig.LLM_PROVIDERS = {
-    "deepseek": {
-        "type": "deepseek",
-        "api_mode": "chat_completions",
-        "api_key": "sk-test",
-    }
-}
-catalog_model = create_llm(model="deepseek-flash", provider="deepseek", streaming=False)
-assert catalog_model.profile["image_inputs"] is True, catalog_model.profile
-assert catalog_model.profile["max_input_tokens"] == 1048576, catalog_model.profile
-assert catalog_model.profile["max_output_tokens"] == 393216, catalog_model.profile
-
-# 有名和无名的 DeepSeek 模型都按路由判断，不依赖能力卡片。
-for model_id in ("deepseek-flash", "deepseek-nonexistent-alias"):
-    model = create_llm(model=model_id, provider="deepseek", streaming=False)
-    options = structured_output_options(model_id, "deepseek", model)
-    assert options == {"method": "text_json"}, (model_id, options)
-    payload = model._get_request_payload([HumanMessage(content="判断")])
-    assert "tools" not in payload and "tool_choice" not in payload, (model_id, payload)
-    assert "response_format" not in payload, (model_id, payload)
-"""
-
-    subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script],
-        cwd=project_root,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_openai_extra_body_forwarded_as_explicit_kwarg(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="gpt-4o", extra_body={"thinking": {"type": "disabled"}})
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["extra_body"] == {"thinking": {"type": "disabled"}}
-    assert "model_kwargs" not in kw
-
-
-def test_deepseek_extra_body_forwarded_as_explicit_kwarg(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.deepseek.chat_completions.DeepSeekChatCompletions", mock_cls)
-
-    factory.create_llm(model="deepseek-v4-flash", extra_body={"thinking": {"type": "disabled"}})
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["extra_body"] == {"thinking": {"type": "disabled"}}
-    assert "model_kwargs" not in kw
-
-
-def test_unknown_prefix_routes_to_openai_compatible(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-
-    factory.create_llm(model="mistral-7b-instruct")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "mistral-7b-instruct"
-    assert "openai_api_key" in kw
-
-
-def test_explicit_provider_routes_without_model_prefix(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
-
-    factory.create_llm(model="custom-sonnet", provider="anthropic")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["model"] == "custom-sonnet"
-    assert "anthropic_api_key" in kw
-
-
-def test_provider_profile_can_set_type_base_url_and_api_key(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "anthropic_proxy": {
-                "type": "anthropic",
-                "api_mode": "messages",
-                "base_url": "https://anthropic-proxy.example.com",
-                "api_key": "ant-profile",
-            }
-        },
-    )
-
-    factory.create_llm(model="custom-sonnet", provider="anthropic_proxy")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["anthropic_api_key"].get_secret_value() == "ant-profile"
-    assert kw["anthropic_api_url"] == "https://anthropic-proxy.example.com"
-
-
-def test_provider_profile_controls_openai_base_url_and_responses_api(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "openrouter": {
-                "type": "openai",
-                "api_mode": "chat_completions",
-                "base_url": "https://openrouter.example.com/api/v1",
-                "api_key": "sk-openrouter",
-            }
-        },
-    )
-
-    factory.create_llm(model="any-model", provider="openrouter")
-
-    kw = mock_cls.call_args.kwargs
-    assert kw["openai_api_key"].get_secret_value() == "sk-openrouter"
-    assert kw["openai_api_base"] == "https://openrouter.example.com/api/v1"
-    assert kw["use_responses_api"] is False
-    assert factory.provider_uses_responses_api("any-model", "openrouter") is False
+    assert type(model).__name__ == expected
+    if adapter != "google":
+        assert str(model.base_url).rstrip("/") == url
+    settings = model.settings
+    assert settings["timeout"] == 45
+    assert "tags" not in settings and "streaming" not in settings
+    if adapter in ("openai", "deepseek"):
+        assert settings["extra_body"] == {"top_k": 3}
+        assert settings["openai_reasoning_effort"] == "medium"
+    else:
+        assert "extra_body" not in settings and not any(k.startswith("openai_") for k in settings)
+    assert ("openai_text_verbosity" in settings) == (mode == "responses")
 
 
 def test_unknown_provider_profile_raises():
     with pytest.raises(ValueError, match="未知 LLM provider profile"):
-        factory.create_llm(model="gpt-4o", provider="missing")
+        factory.create_agent_model(model="gpt-4o", provider="missing")
 
 
 @pytest.mark.parametrize("removed_kwarg", ["endpoint", "use_responses_api"])
 def test_removed_model_routing_kwargs_raise(removed_kwarg):
     with pytest.raises(TypeError, match=removed_kwarg):
-        factory.create_llm(model="gpt-4o", **{removed_kwarg: "value"})
+        factory.create_agent_model(model="gpt-4o", **{removed_kwarg: "value"})
 
 
 def test_model_capabilities_default_to_text(monkeypatch):
@@ -1041,73 +640,16 @@ def test_provider_capabilities_do_not_override_model_capabilities(monkeypatch):
     assert factory.model_supports("basic-model", "vision") is False
 
 
-def test_openai_base_url_included(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
-    monkeypatch.setattr(
-        factory.EnvConfig,
-        "LLM_PROVIDERS",
-        {
-            "openai": {
-                "type": "openai",
-                "api_mode": "responses",
-                "base_url": "https://example.com",
-                "api_key": "sk-test",
-            }
-        },
-    )
-
-    factory.create_llm(model="gpt-4o")
-
-    kw = mock_cls.call_args.kwargs
-    assert "openai_api_base" in kw
-    assert kw["openai_api_base"]
-
-
-def test_google_no_base_url_field(monkeypatch):
-    mock_cls = MagicMock()
-    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
-
-    factory.create_llm(model="gemini-2.0-flash")
-
-    kw = mock_cls.call_args.kwargs
-    assert "openai_api_base" not in kw
-    assert "base_url" not in kw
-
-
-@pytest.mark.parametrize(
-    ("model", "model_class_path"),
-    [
-        ("openai/gpt-5.4-nano", "langchain_openai.ChatOpenAI"),
-        ("google/gemini-2.5-flash", "langchain_google_genai.ChatGoogleGenerativeAI"),
-        ("anthropic/claude-3-5-sonnet-20241022", "langchain_anthropic.ChatAnthropic"),
-        ("deepseek/deepseek-v4-flash", "utils.providers.deepseek.chat_completions.DeepSeekChatCompletions"),
-    ],
-)
-def test_vendor_prefixed_model_id_is_passed_through_unchanged(monkeypatch, model, model_class_path):
-    """Proxy-style ``vendor/model`` ids stay verbatim for every adapter family."""
-
-    mock_cls = MagicMock()
-    monkeypatch.setattr(model_class_path, mock_cls)
-
-    factory.create_llm(model=model)
-
-    assert mock_cls.call_args.kwargs["model"] == model
-
-
 def test_openai_62_omits_temperature_and_maps_unsupported_effort(monkeypatch):
     profile = {"type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com"}
     monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
-    client = MagicMock()
-    monkeypatch.setattr("langchain_openai.ChatOpenAI", client)
-
-    factory.create_llm("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
-    assert "temperature" not in client.call_args.kwargs
-    assert client.call_args.kwargs["reasoning_effort"] == "low"
+    client = factory.create_agent_model("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
+    assert "temperature" not in client.settings
+    assert client.settings["openai_reasoning_effort"] == "low"
     assert "vision" in factory.get_model_capabilities("gpt-6.2-sol")
     assert factory.model_supports_native_web_search("gpt-6.2-sol", "openai")
 
     profile["base_url"] = "https://gateway.example.com/v1"
-    factory.create_llm("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
-    assert client.call_args.kwargs["temperature"] == 0
-    assert client.call_args.kwargs["reasoning_effort"] == "none"
+    client = factory.create_agent_model("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
+    assert client.settings["temperature"] == 0
+    assert client.settings["openai_reasoning_effort"] == "none"

@@ -1,4 +1,4 @@
-"""Bind Python tool functions to Pydantic AI without running a LangChain tool."""
+"""Bind Python tool functions to Pydantic AI."""
 
 import inspect
 import json
@@ -68,14 +68,8 @@ def native_tool(impl, turn) -> Tool:
     return _python_tool(impl, turn)
 
 
-def _python_tool(impl, turn) -> Tool:
-    """Bind a declaration. External adapters may still pass a wrapped function."""
-    if isinstance(impl, ToolSpec):
-        function = impl.function
-    else:
-        function = getattr(impl, "coroutine", None) or getattr(impl, "func", None)
-    if not callable(function):
-        raise TypeError(f"Missing Python implementation for {impl.name}")
+def _python_tool(impl: ToolSpec, turn) -> Tool:
+    function = impl.function
     schema, injected = _contract(function)
     name = impl.name
 
@@ -84,9 +78,6 @@ def _python_tool(impl, turn) -> Tool:
             parsed = schema.model_validate({k: v for k, v in kwargs.items() if k not in injected})
         except ValidationError:
             return local_result(ctx, name, "工具参数不合法，请按工具定义核对参数。", failed=True)
-        if name == "skip_reply":
-            turn.state["suppress_reply"] = True
-            raise EndTurn
         supplied = {
             "config": turn.config, "state": turn.state,
             "runtime": ToolContext(ctx.deps, turn.config, turn.state, ctx.tool_call_id or name),
@@ -101,7 +92,7 @@ def _python_tool(impl, turn) -> Tool:
                     raise ValueError("Missing tool artifact pair")
                 value, artifact = value
             return local_result(ctx, name, value, artifact=artifact)
-        except (*BUDGET_ERRORS, LoopDetectedError, ToolExecutionUncertainError):
+        except (EndTurn, *BUDGET_ERRORS, LoopDetectedError, ToolExecutionUncertainError):
             raise
         except Exception as exc:
             reason = tool_failure(exc, name, kwargs, read_only=name in turn.read_only_tools)

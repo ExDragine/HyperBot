@@ -1,4 +1,4 @@
-"""Apply media capabilities and budgets after filesystem blob rehydration."""
+"""Apply media capabilities and budgets before each model request."""
 
 from utils.media_budget import InlineMediaBudget
 
@@ -12,7 +12,7 @@ class MediaInputs:
         self.max_images = max(0, max_images)
         self.max_bytes = max(0, max_bytes)
 
-    def _request(self, request):
+    def prepare_request(self, request):
         messages = filter_messages_for_model_capabilities(request.messages, self.model, role=self.role)
         views = [{"content": message.content} for message in messages]
         budget = InlineMediaBudget(self.max_bytes, self.max_images)

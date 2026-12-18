@@ -19,7 +19,7 @@ def active_config(monkeypatch):
 
 @pytest.fixture
 def configured(monkeypatch):
-    web.EnvConfig.reload({"config_version": 2, "agent": {"runtime": "deepagents"}, "providers": {"deepseek_responses": {"api_key": "sk-search-test"}}})
+    web.EnvConfig.reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "sk-search-test"}}})
 
     async def no_wait(operation):
         pass

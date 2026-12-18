@@ -10,8 +10,7 @@ import pytest
 
 @pytest.mark.parametrize("supports_vision", [False, True])
 @pytest.mark.parametrize("mode", ["auto", "edit"])
-@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
-def test_real_agent_keeps_original_images_for_editing(tmp_path, supports_vision, mode, runtime):
+def test_real_agent_keeps_original_images_for_editing(tmp_path, supports_vision, mode):
     script = r'''
 import asyncio
 import io
@@ -24,8 +23,7 @@ import nonebot
 nonebot.init(driver='~fastapi', log_level='ERROR')
 nonebot.require('nonebot_plugin_alconna')
 
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from test.integration.scripted_model import answer, scripted_model, pai
 from PIL import Image
 from tools import paint as paint_tool
 from utils.agents import cognitive, inputs
@@ -50,15 +48,10 @@ async def no_capture(_text):
     return set()
 cognitive.detect_browser_capture_intent = no_capture
 
-class Model(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        seen.append(messages)
-        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+def observe(names, parts):
+    seen.append(parts)
 
 async def main():
-    EnvConfig.AGENT_RUNTIME = sys.argv[4]
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.PAINT_MODULE_ENABLED = True
     EnvConfig.PAINT_WHITELIST_MODE = False
@@ -71,11 +64,11 @@ async def main():
     args = {'prompt': 'change only the background'}
     if mode == 'edit':
         args['mode'] = 'edit'
-    model = Model(responses=[
-        AIMessage(content='', tool_calls=[{'name': 'get_paint', 'args': args, 'id': 'paint-1'}]),
-        AIMessage(content='image ready'),
+    model = scripted_model(observe=observe, responses=[
+        answer(content='', tool_calls=[{'name': 'get_paint', 'args': args, 'id': 'paint-1'}]),
+        answer(content='image ready'),
     ])
-    cognitive.create_llm = lambda **kwargs: model
+    cognitive.create_agent_model = lambda **kwargs: model
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.FrontierCognitive)
     agent.tools = [paint_tool.get_paint]
@@ -95,23 +88,18 @@ async def main():
     assert calls == [('change only the background', originals)], (mode, supports_vision, calls)
     assert result['status'] == 'success' and len(result['artifacts']) == 1, result
     assert result['artifacts'][0].data == originals[0], result
-    assert len(seen) == 2 and any(
-        message.additional_kwargs.get('lc_source') == 'pinned_skill' for message in seen[0]
-    ), seen
-    if supports_vision:
-        assert any(inline_media_bytes(block) for message in seen[0]
-                   if isinstance(message.content, list) for block in message.content)
-        assert any(Path(agent.working_dir).rglob('blobs/*')) == (sys.argv[4] == 'deepagents')
-    else:
-        assert not any(inline_media_bytes(block) for message in seen[0]
-                       if isinstance(message.content, list) for block in message.content)
-    tools = [message for message in seen[-1] if isinstance(message, ToolMessage)]
-    assert len(tools) == 1 and '成功编辑图片' in tools[0].content, tools
+    assert len(seen) == 2 and any('name="rich-markdown"' in str(part.content) for part in seen[0]), seen
+    images = [item for part in seen[0] if isinstance(part, pai.UserPromptPart)
+              for item in (part.content if isinstance(part.content, list) else []) if isinstance(item, pai.BinaryContent)]
+    assert bool(images) == supports_vision
+    assert not any(Path(agent.working_dir).rglob('blobs/*'))
+    tools = [part for part in seen[-1] if isinstance(part, pai.ToolReturnPart)]
+    assert len(tools) == 1 and '成功编辑图片' in str(tools[0].content), tools
 
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), str(supports_vision), mode, runtime],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), str(supports_vision), mode],
         cwd=tmp_path, capture_output=True, text=True, timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr

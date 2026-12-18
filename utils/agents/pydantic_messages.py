@@ -91,7 +91,7 @@ def _prompt_message(content, source):
             blocks.append(standard_media_block(media))
         elif isinstance(item, (str, pai.TextContent)):
             blocks.append(item if isinstance(item, str) else item.content)
-    return TurnMessage(type="human", content=blocks, additional_kwargs={"lc_source": source})
+    return TurnMessage(type="human", content=blocks, additional_kwargs={"context_source": source})
 
 
 def _feedback(part):

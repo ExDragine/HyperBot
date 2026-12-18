@@ -2,8 +2,7 @@
 
 Two roles are kept apart because they vary independently:
 
-* A :class:`ChatAdapter` owns one ``[providers.<name>].type``: the LangChain
-  class, the constructor parameters it accepts and the API modes it speaks.
+* A :class:`ChatAdapter` defines a profile type, its API modes and output strategies.
 * A :class:`Vendor` owns one first-party service: how to recognise its
   official endpoint and which request extensions are safe to send there.
 
@@ -22,14 +21,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr
-
 if TYPE_CHECKING:
-    from langchain.agents.middleware import AgentMiddleware
-    from langchain_core.language_models import BaseChatModel
-
     from utils.decision.models import DecisionProvider
-    from utils.providers.web_search import HostedTools
+    from utils.providers.web_search import HostedTools, WebSearch
 
 CHAT_COMPLETIONS = "chat_completions"
 RESPONSES = "responses"
@@ -103,7 +97,7 @@ def is_https_api_base(
 
 
 class ChatAdapter(Protocol):
-    """Builds the LangChain chat model for one provider ``type``."""
+    """Defines route policies for one provider ``type``."""
 
     type: ClassVar[str]
     api_modes: ClassVar[frozenset[str]]
@@ -111,17 +105,6 @@ class ChatAdapter(Protocol):
     tool_search_model_markers: ClassVar[tuple[str, ...]]
     model_prefixes: ClassVar[tuple[str, ...]]
     default_profiles: ClassVar[Mapping[str, Mapping[str, Any]]]
-
-    def create_chat_model(
-        self,
-        route: Route,
-        kwargs: Mapping[str, Any],
-        *,
-        catalog_profile: dict[str, Any] | None = None,
-        vendor: Vendor | None = None,
-    ) -> BaseChatModel:
-        """Construct the model, dropping parameters the SDK does not accept."""
-        ...
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
         """Return the schema strategy when no vendor has a stronger opinion."""
@@ -144,7 +127,7 @@ class Vendor(Protocol):
         ...
 
     def request_overrides(self, route: Route, *, user_id: str, cache_key: str) -> dict[str, Any]:
-        """Return ``create_llm`` kwargs that only this vendor's API accepts."""
+        """Return ``create_agent_model`` kwargs that only this vendor's API accepts."""
         ...
 
     def normalize_reasoning_effort(self, route: Route, effort: str) -> str:
@@ -163,13 +146,9 @@ class Vendor(Protocol):
         """Return a schema strategy, or ``None`` to defer to the adapter."""
         ...
 
-    def prepare_chat_model(self, route: Route, model_class: Any, params: dict[str, Any]) -> Any:
-        """Apply constructor extensions and return the SDK class to instantiate."""
-        ...
-
     def web_search_middleware(
         self, *, user_text: str, user_id: str, bot_user_id: str | None,
-    ) -> AgentMiddleware | None:
+    ) -> WebSearch | None:
         """Supply a vendor-specific middleware when generic hosted search is insufficient."""
         ...
 
@@ -190,48 +169,6 @@ class BaseChatAdapter:
     model_prefixes: ClassVar[tuple[str, ...]] = ()
     #: Built-in ``[providers.<name>]`` tables this provider ships with.
     default_profiles: ClassVar[Mapping[str, Mapping[str, Any]]] = {}
-    valid_kwargs: ClassVar[frozenset[str]]
-    kwarg_names: ClassVar[Mapping[str, str]] = {}
-    api_key_field: ClassVar[str]
-    base_url_field: ClassVar[str]
-
-    def model_class(self) -> Any:
-        """Return the SDK class, read at call time so tests can replace it."""
-        raise NotImplementedError
-
-    def prepare(self, route: Route, params: dict[str, Any]) -> Any:
-        """Adjust constructor parameters in place; the result goes to :meth:`finalize`."""
-        return None
-
-    def finalize(self, instance: BaseChatModel, state: Any) -> None:
-        """Apply settings that cannot go through the constructor."""
-
-    def create_chat_model(
-        self,
-        route: Route,
-        kwargs: Mapping[str, Any],
-        *,
-        catalog_profile: dict[str, Any] | None = None,
-        vendor: Vendor | None = None,
-    ) -> BaseChatModel:
-        params: dict[str, Any] = {
-            self.kwarg_names.get(key, key): value
-            for key, value in kwargs.items()
-            if key in self.valid_kwargs or key == "tags"
-        }
-        state = self.prepare(route, params)
-        if "profile" not in params and catalog_profile is not None:
-            params["profile"] = catalog_profile
-        if route.base_url:
-            params[self.base_url_field] = route.base_url
-
-        api_key = SecretStr(clean(route.profile.get("api_key")))
-        model_class = self.model_class()
-        if vendor is not None:
-            model_class = vendor.prepare_chat_model(route, model_class, params)
-        instance = model_class(**{self.api_key_field: api_key, "model": route.model, **params})
-        self.finalize(instance, state)
-        return instance
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
         return "function_calling" if capabilities.get("tool_calling") is True else "json_mode"
@@ -266,12 +203,9 @@ class BaseVendor:
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return None
 
-    def prepare_chat_model(self, route: Route, model_class: Any, params: dict[str, Any]) -> Any:
-        return model_class
-
     def web_search_middleware(
         self, *, user_text: str, user_id: str, bot_user_id: str | None,
-    ) -> AgentMiddleware | None:
+    ) -> WebSearch | None:
         return None
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:

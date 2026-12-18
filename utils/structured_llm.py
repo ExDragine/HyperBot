@@ -1,6 +1,5 @@
 """Provider-aware structured calls without Agent loops or decision-only settings."""
 
-import json
 import re
 
 from pydantic import BaseModel
@@ -26,8 +25,6 @@ async def structured_call(
     user_prompt: str, timeout: int, extra_body: dict | None = None,
     tag: str = "frontier:news",
 ):
-    from utils.configs import EnvConfig
-    from utils.llm_factory import create_llm, structured_output_options
 
     kwargs = {
         "model": model, "provider": provider, "streaming": False, "max_retries": 0,
@@ -35,18 +32,5 @@ async def structured_call(
     }
     if extra_body:
         kwargs["extra_body"] = extra_body
-    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-        from utils.agents.pydantic_auxiliary import run_auxiliary
-
-        return await run_auxiliary(kwargs, system_prompt, user_prompt, schema=schema, component=tag.removeprefix("frontier:"))
-    llm = create_llm(**kwargs)
-    options = structured_output_options(model, provider, llm)
-    method = options["method"]
-    if method in {"text_json", "json_mode"}:
-        schema_text = json.dumps(schema.model_json_schema(), ensure_ascii=False)
-        system_prompt += "\nReturn only valid JSON conforming to:\n" + schema_text
-    messages = [("system", system_prompt), ("human", user_prompt)]
-    if method == "text_json":
-        return parse_json_response(schema, await llm.ainvoke(messages))
-    result = await llm.with_structured_output(schema, **options).ainvoke(messages)
-    return schema.model_validate(result)
+    from utils.agents.pydantic_auxiliary import run_auxiliary
+    return await run_auxiliary(kwargs, system_prompt, user_prompt, schema=schema, component=tag.removeprefix("frontier:"))

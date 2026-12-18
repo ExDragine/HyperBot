@@ -43,7 +43,7 @@ def current_task_list(messages: Sequence[object], *, rich: bool) -> str:
     for message in reversed(messages):
         if isinstance(message, dict) and message.get("role") == "user":
             break
-        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("lc_source"):
+        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("context_source"):
             break
         if getattr(message, "type", None) == "tool" and message.name == "list_my_scheduled_tasks":
             if rich and message.status == "success" and isinstance(message.artifact, dict) and "tasks" in message.artifact:

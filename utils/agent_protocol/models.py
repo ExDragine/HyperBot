@@ -1,6 +1,6 @@
 """Platform-neutral values used at the Agent boundary.
 
-The types in this module intentionally contain no NoneBot, Milky, LangChain, or
+The types in this module intentionally contain no NoneBot, Milky, or
 platform SDK objects.  Platform adapters translate their native events into
 these values and translate :class:`AgentResponse` back into native messages.
 """

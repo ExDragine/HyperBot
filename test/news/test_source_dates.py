@@ -41,7 +41,7 @@ async def test_exa_mcp_is_used_when_rest_key_is_missing(monkeypatch, dictionary_
             }
         )
 
-        async def ainvoke(self, args):
+        async def call(self, args):
             calls.append(args)
             return SimpleNamespace(
                 artifact={
@@ -68,10 +68,10 @@ async def test_exa_mcp_is_used_when_rest_key_is_missing(monkeypatch, dictionary_
 
     mcp_client = types.ModuleType("tools.mcp_client")
 
-    async def fake_discovery():
-        return [FakeTool()]
+    async def fake_discovery(*names):
+        return FakeTool()
 
-    mcp_client.mcp_get_tools_async = fake_discovery
+    mcp_client.native_mcp_function = fake_discovery
     monkeypatch.setitem(sys.modules, "tools.mcp_client", mcp_client)
     edition = Edition("general", dt.datetime(2026, 9, 19, 1, tzinfo=dt.UTC))
     cfg = NewsConfig(min_stories=1, target_stories=1, queries=("news",))

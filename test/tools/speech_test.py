@@ -81,4 +81,6 @@ async def test_voice_has_its_own_user_rate_limit(speech_tool, monkeypatch):
 
 
 def test_model_cannot_set_identity_runtime_or_model_paths(speech_tool):
-    assert not {"runtime", "user_id", "group_id", "model_dir"} & set(speech_tool.get_speech.args)
+    from utils.agents.pydantic_tools import native_tool
+    properties = native_tool(speech_tool.get_speech, None).tool_def.parameters_json_schema["properties"]
+    assert not {"runtime", "user_id", "group_id", "model_dir"} & properties.keys()

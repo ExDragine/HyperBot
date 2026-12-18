@@ -7,10 +7,10 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, call
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from plugins.agent.attachments import StagedMessageFile
 from utils.agent_protocol import AgentArtifact
+from utils.agents.transcript import TurnMessage
 from utils.delivery import DeliveryResult
 
 
@@ -123,7 +123,7 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [AIMessage(content=[
+            return {"response": {"messages": [TurnMessage(type="ai", content=[
                 {"type": "reasoning", "text": "private"},
                 {"type": "text", "text": body, "annotations": [
                     {"type": "url_citation", "end_index": len(first_claim), "title": "出处", "url": source},

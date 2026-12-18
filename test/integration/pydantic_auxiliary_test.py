@@ -34,9 +34,6 @@ from utils.structured_llm import structured_call
 class Answer(BaseModel):
     value: int
 
-def unexpected(*args, **kwargs):
-    raise AssertionError("legacy model or agent used")
-
 calls = []
 replies = []
 async def send(client, request, **kwargs):
@@ -58,7 +55,6 @@ async def lookup(ctx: RunContext, value: int) -> str:
     return "trusted-result-" + str(value)
 
 async def main():
-    EnvConfig.AGENT_RUNTIME = "pydantic_ai"
     EnvConfig.DECISION_MODEL = EnvConfig.SIGNAL_MODEL = "deepseek-v4-flash"
     EnvConfig.DECISION_MODEL_PROVIDER = EnvConfig.SIGNAL_MODEL_PROVIDER = "gate"
     EnvConfig.BASIC_MODEL = "gpt-4o"
@@ -113,9 +109,7 @@ async def main():
         assert {"assistant","decision","signal"} <= {item["component"] for item in snapshot["models"]}
         assert "untrusted" not in str(snapshot)
 
-with patch.object(httpx2.AsyncClient,"send",send), patch("utils.llm_factory.create_llm", unexpected), \
-     patch("utils.signal_llm.create_llm", unexpected), patch("utils.agents.assistant.create_agent", unexpected), \
-     patch("utils.agents.assistant.create_llm", unexpected), patch("utils.reverse_geocode.create_llm", unexpected):
+with patch.object(httpx2.AsyncClient, "send", send):
     asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603

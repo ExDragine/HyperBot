@@ -1,24 +1,10 @@
 # ruff: noqa: S101
+from pydantic_ai_harness import DetectLoops
 
-import deepagents
-
-from utils import harness_profiles
+from utils.harness_profiles import repetition_guard
 
 
-def test_frontier_harness_profiles_disable_general_purpose(monkeypatch):
-    registrations = []
-    monkeypatch.setattr(
-        deepagents,
-        "register_harness_profile",
-        lambda provider, profile: registrations.append((provider, profile)),
-    )
-
-    harness_profiles.register_frontier_harness_profiles()
-
-    assert [provider for provider, _profile in registrations] == [
-        "openai",
-        "anthropic",
-        "google_genai",
-        "deepseek",
-    ]
-    assert all(profile.general_purpose_subagent.enabled is False for _provider, profile in registrations)
+def test_each_turn_gets_its_own_repetition_guard():
+    guard = repetition_guard()
+    assert isinstance(guard, DetectLoops)
+    assert guard is not repetition_guard()

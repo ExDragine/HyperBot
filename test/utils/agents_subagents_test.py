@@ -1,6 +1,5 @@
 # ruff: noqa: S101
 
-from typing import Any, cast
 
 from utils.agents.subagents import document
 from utils.agents.tool_errors import read_only_error_message
@@ -19,35 +18,22 @@ def test_search_quota_error_stops_switching_backends():
     assert "停止继续搜索" in message
 
 
-def test_build_document_subagent_is_read_only_and_bounded(monkeypatch):
+def test_build_document_spec_configures_media_policy(monkeypatch):
     captured = {}
 
-    def fake_create_llm(**kwargs):
+    def fake_create_agent_model(**kwargs):
         captured["model_kwargs"] = kwargs
         return "basic-llm"
 
-    monkeypatch.setattr(document, "create_llm", fake_create_llm)
+    monkeypatch.setattr(document, "create_agent_model", fake_create_agent_model)
 
-    subagent = document.build_document_subagent()
+    subagent = document.build_document_spec()
 
     assert captured["model_kwargs"]["model"] == document.EnvConfig.BASIC_MODEL
     assert subagent["name"] == "document-agent"
     assert subagent["model"] == "basic-llm"
-    assert subagent["tools"] == []
-    assert [type(item).__name__ for item in subagent["middleware"]] == [
-        "ToolErrorMiddleware",
-        "ToolCallLimitMiddleware",
-        "ModelCallLimitMiddleware",
-        "MediaInputMiddleware",
-    ]
-    middleware = cast(list[Any], subagent["middleware"])
-    assert middleware[1].run_limit == 8
-    assert middleware[2].run_limit == 6
-    assert middleware[3].model == document.EnvConfig.BASIC_MODEL
-    assert middleware[3].role == "basic"
-    assert middleware[3].max_images == document.EnvConfig.MAX_INLINE_IMAGES
-    assert middleware[3].max_bytes == document.EnvConfig.MAX_INLINE_MEDIA_BYTES
-    permission = subagent["permissions"][0]
-    assert permission.operations == ["write"]
-    assert permission.paths == ["/**"]
-    assert permission.mode == "deny"
+    [policy] = subagent["middleware"]
+    assert policy.model == document.EnvConfig.BASIC_MODEL
+    assert policy.role == "basic"
+    assert policy.max_images == document.EnvConfig.MAX_INLINE_IMAGES
+    assert policy.max_bytes == document.EnvConfig.MAX_INLINE_MEDIA_BYTES

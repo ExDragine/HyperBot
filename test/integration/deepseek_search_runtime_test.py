@@ -16,23 +16,23 @@ import asyncio
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-from httpx import AsyncClient, MockTransport, Response
-from langchain_core.tools import tool
-from openai import AsyncOpenAI
+from httpx2 import AsyncClient, Response
+from types import SimpleNamespace
+from unittest.mock import patch
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.tools import ToolDefinition
+from utils.agents.transcript import TurnMessage
+from utils.agents.pydantic_messages import request_model
 from utils.configs import EnvConfig
-from utils.llm_factory import create_llm, native_web_search_tools
+from utils.llm_factory import create_agent_model, native_web_search_tools
 
 EnvConfig.reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "test-key"}}})
-
-@tool
-def local_lookup(query: str) -> str:
-    'Look up a local record.'
-    return query
 
 def handle(request):
     assert request.url.path == "/responses"
     payload = json.loads(request.content)
-    local, search, read = payload["tools"]
+    local, = [t for t in payload["tools"] if t["type"] == "function"]
+    search, read = [t for t in payload["tools"] if t["type"] != "function"]
     assert local["type"] == "function" and local["name"] == "local_lookup"
     assert search == {"type": "deepseek_web_search"}
     assert read == {"type": "deepseek_read_url"}
@@ -56,12 +56,19 @@ def handle(request):
 async def main():
     provider = "deepseek_responses"
     name = "deepseek-flash"
-    model = create_llm(name, provider=provider, max_retries=0)
-    async with AsyncClient(transport=MockTransport(handle)) as client:
-        model.root_async_client = AsyncOpenAI(api_key="test-key", base_url="https://api.deepseek.com", http_client=client)
-        hosted = [{"type": kind} for kind in native_web_search_tools(name, provider)]
-        result = await model.bind_tools([local_lookup, *hosted]).ainvoke("Find and read the original source")
-    search, read, _text = result.content
+    from utils.providers.deepseek.agent_web import deepseek_web_calls
+    async def send(client, req, **kwargs):
+        response = handle(req)
+        response.request = req
+        return response
+    model = create_agent_model(name, provider, hosted_web=True, max_retries=0)
+    request = SimpleNamespace(model=model, messages=[TurnMessage(type="human", content="Find and read the original source")],
+        tools=[ToolDefinition(name="local_lookup"), *({"type": kind} for kind in native_web_search_tools(name, provider))],
+        system_message=TurnMessage(type="system", content="System"))
+    with patch.object(AsyncClient, "send", send):
+        result = await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
+                                     originals={}, component="main")
+    search, read = deepseek_web_calls(result)
     assert search["action"]["sources"][0]["snippet"] == "Verbatim search evidence"
     assert read["page"]["url"] == "https://example.com/article"
     assert result.text == "Read and verified"
@@ -86,13 +93,16 @@ import asyncio
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-from httpx import AsyncClient, MockTransport, Response
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_chunk_to_message
-from langchain_core.tools import tool
-from openai import AsyncOpenAI
+from httpx2 import AsyncClient, Response
+from types import SimpleNamespace
+from unittest.mock import patch
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.tools import ToolDefinition
+from utils.agents.transcript import TurnMessage
+from utils.agents.pydantic_messages import request_model
 from utils.agents.citations import cited_message
 from utils.configs import EnvConfig
-from utils.llm_factory import create_llm, native_web_search_tools
+from utils.llm_factory import create_agent_model, native_web_search_tools
 from utils.providers.deepseek.agent_web import deepseek_web_calls
 
 EnvConfig.reload({"config_version": 2, "providers": {"deepseek": {"api_key": "test-key"}}})
@@ -113,81 +123,64 @@ STEPS = [{"index": 0, "reasoning_content": "earlier thinking", "calls": [
 TOOL_CALL = {"id": "call_image", "type": "function", "function": {"name": "read_image", "arguments": "{}"}}
 TOOL_IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,aW1hZ2U="}}
 
-@tool
-def read_image() -> str:
-    'Read the requested image.'
-    return "image"
-
 def reply(body, finish="stop"):
     return Response(200, json={"id": "chatcmpl_test", "object": "chat.completion", "created": 1,
                                "model": NAME, "choices": [{"index": 0, "message": body, "finish_reason": finish}]})
 
-def chunks():
-    parts = [
-        ({"role": "assistant", "reasoning_content": "earlier thinking"}, None),
-        ({"reasoning_content": "final reasoning", "content": "已查"}, None),
-        ({"content": "证。", "tool_calls": [{"index": 0, **TOOL_CALL}]}, None),
-        ({"server_tool_calls": STEPS, "annotations": ANNOTATIONS}, "tool_calls"),
-    ]
-    events = [{"id": "chatcmpl_test", "object": "chat.completion.chunk", "created": 1, "model": NAME,
-               "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]} for delta, finish in parts]
-    return Response(200, headers={"content-type": "text/event-stream"},
-                    text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n")
-
-async def run(streaming):
+async def run():
     seen = []
 
     def handle(request):
         assert request.url.path == "/chat/completions"
         payload = json.loads(request.content)
         seen.append(payload)
-        function, search, read = payload["tools"]
+        function, = [t for t in payload["tools"] if t["type"] == "function"]
+        search, read = [t for t in payload["tools"] if t["type"] != "function"]
         assert function["type"] == "function" and function["function"]["name"] == "read_image"
         assert search == {"type": "deepseek_web_search"} and read == {"type": "deepseek_read_url"}
         assert "reasoning_effort" not in payload
-        assert payload["messages"][0]["reasoning_content"] == ""
         if len(seen) == 1:
-            assert payload["stream"] == streaming
-            if streaming:
-                return chunks()
+            assert not payload.get("stream")
             return reply({"role": "assistant", "content": "已查证。", "reasoning_content": "final reasoning",
                           "server_tool_calls": STEPS, "annotations": ANNOTATIONS, "tool_calls": [TOOL_CALL]}, "tool_calls")
-        assistant, tool_message = payload["messages"][-2:]
-        assert assistant["server_tool_calls"] == STEPS
+        assistant = next(m for m in payload["messages"] if m.get("tool_calls"))
+        tool_message = next(m for m in payload["messages"] if m["role"] == "tool")
+        assert assistant.get("server_tool_calls") == STEPS, assistant
         assert assistant["reasoning_content"] == "final reasoning" and assistant["content"] == "已查证。"
-        assert tool_message["content"] == [{"type": "text", "text": "screenshot"}, TOOL_IMAGE]
+        # Pydantic AI attaches the binary to a user message referencing the original tool result.
+        assert "screenshot" in tool_message["content"] and tool_message["tool_call_id"] == "call_image"
+        attachment = payload["messages"][-1]
+        assert attachment["role"] == "user" and TOOL_IMAGE in attachment["content"]
+        assert 'tool_call_id="call_image"' in str(attachment["content"])
         return reply({"role": "assistant", "content": "done"})
 
-    model = create_llm(NAME, "deepseek", max_retries=0)
-    async with AsyncClient(transport=MockTransport(handle)) as http:
-        client = AsyncOpenAI(api_key="test-key", base_url="https://api.deepseek.com", http_client=http)
-        model.async_client = client.chat.completions
-        bound = model.bind_tools([read_image, *({"type": kind} for kind in native_web_search_tools(NAME, "deepseek"))])
-        history = [AIMessage("Previous reply"), HumanMessage("Search and inspect the screenshot")]
-        if streaming:
-            received = None
-            async for part in bound.astream(history):
-                received = part if received is None else received + part
-            result = message_chunk_to_message(received)
-        else:
-            result = await bound.ainvoke(history)
+    model = create_agent_model(NAME, "deepseek", hosted_web=True, max_retries=0)
+    request = SimpleNamespace(model=model, messages=[TurnMessage(type="ai",content="Previous reply"),
+        TurnMessage(type="human", content="Search and inspect the screenshot")],
+        tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, "deepseek"))],
+        system_message=TurnMessage(type="system", content="System"))
+    originals = {}
+    async def send(client, req, **kwargs):
+        response = handle(req)
+        response.request = req
+        return response
+    async def predict():
+        return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
+                                   originals=originals, component="main")
+    with patch.object(AsyncClient, "send", send):
+        result = await predict()
         assert [(call["name"], call["id"]) for call in result.tool_calls] == [("read_image", "call_image")]
         text, sources = cited_message(result)
         assert text == "已查〔1〕证。" and [source.url for source in sources] == [URL]
         search, read = deepseek_web_calls(result)
         assert search["action"]["sources"][0]["published_at"] == DATE
-        assert read["signature"] == "encrypted-page"
-        result = await bound.ainvoke([*history, result, ToolMessage(
-            [{"type": "text", "text": "screenshot"},
-             {"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="call_image",
-        )])
-        assert result.text == "done"
+        assert read["page"]["url"] == URL
+        request.messages.extend([result, TurnMessage(type="tool", name="read_image", tool_call_id="call_image",
+            content=[{"type":"text", "text":"screenshot"}, {"type":"image", "base64":"aW1hZ2U=", "mime_type":"image/png"}])])
+        assert (await predict()).text == "done"
+        assert len(seen) == 2
 
-async def main():
-    await run(False)
-    await run(True)
-
-asyncio.run(main())
+asyncio.run(run())
 """
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
@@ -208,23 +201,22 @@ import json
 import sys
 from itertools import count
 sys.path.insert(0, sys.argv[1])
-from anthropic import AsyncAnthropic
-from httpx2 import AsyncClient, MockTransport, Response
-from langchain.agents import create_agent
-from langchain_core.exceptions import ModelInvalidRequestError
-from langchain_core.tools import tool
-from openai import AsyncOpenAI
+from httpx2 import AsyncClient, Response
+from unittest.mock import patch
+from pydantic_ai.exceptions import ModelRequestRejectedError
+from utils.agents.pydantic_runtime import run_pydantic
+from utils.agents.workspace import prepare_workspace
+from utils.tool_registry import tool
 from tools.deepseek_search import deepseek_web_fetch, deepseek_web_search
 from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
-from utils.llm_factory import create_llm, native_web_search_middleware, native_web_search_tools
-from utils.providers.deepseek import web
+from utils.llm_factory import create_agent_model, native_web_search_middleware, native_web_search_tools
 
 MODEL = "deepseek-flash"
 PROVIDER = sys.argv[2]
 CHAT = PROVIDER == "deepseek"
 MESSAGES = PROVIDER == "deepseek_anthropic"
-EnvConfig.reload({"config_version": 2, "agent": {"runtime": "deepagents"}, "providers": {name: {"api_key": "test-key"} for name in {
+EnvConfig.reload({"config_version": 2, "providers": {name: {"api_key": "test-key"} for name in {
     PROVIDER, "deepseek_responses",
 }}})
 HOSTED = native_web_search_tools(MODEL, PROVIDER)
@@ -308,15 +300,17 @@ async def check(case):
         input_key, output_key = ("messages", "content") if CHAT or MESSAGES else ("input", "output")
         assert [item["type"] for item in payload["tools"] if item.get("type") in HOSTED] == (
             list(HOSTED) if step <= 2 else []
-        )
+        ), (case, step, [t.get("type") for t in payload["tools"]])
         expected_functions = {"local_action"} if step <= 2 else {
             "local_action", "deepseek_web_search", "deepseek_web_fetch",
         }
-        assert {item.get("function", item)["name"] for item in payload["tools"]
-                if item.get("type", "function") not in HOSTED} == expected_functions
-        prompt = json.dumps(payload["system"] if MESSAGES else payload[input_key][0], ensure_ascii=False)
+        declared = {item.get("function", item)["name"] for item in payload["tools"]
+                    if item.get("type", "function") not in HOSTED}
+        assert declared.intersection({"local_action", "deepseek_web_search", "deepseek_web_fetch"}) == expected_functions
+        prompt = json.dumps([payload.get("system"), payload.get("instructions"),
+                            *[m for m in payload[input_key] if m.get("role") in {"system","developer"}]], ensure_ascii=False)
         assert prompt.count("Original system prompt") == 1
-        assert prompt.count("本轮可用 DeepSeek 服务端联网") == (1 if step <= 2 else 0)
+        assert prompt.count("本轮可用 DeepSeek 服务端联网") == (1 if step <= 2 else 0), (case, step, prompt[-340:])
         assert prompt.count("DeepSeek 服务端搜索和网页读取暂不可用") == (0 if step <= 2 else 1)
         assert ("deepseek_web_fetch" in prompt) == (step > 2)
         if step == 1:
@@ -332,12 +326,17 @@ async def check(case):
                 return response(FAILED_SEARCH, ANSWER)
             if case == "content_review":
                 return Response(400, json={"error": {"message": "Content Exists Risk"}})
+            if case in {"embedded_review", "embedded_auth"}:
+                error = ({"type": "invalid_request_error", "message": "Content Exists Risk"}
+                         if case == "embedded_review" else {"type": "authentication_error", "message": "Unauthorized"})
+                return Response(200, json={"type": "error", "error": error})
             if case == "content_filter":
                 return response(FAILED_SEARCH, status="incomplete")
             return response(FAILED_SEARCH)
         if step == 3:
-            system_length = 0 if MESSAGES else 1
-            assert payload[input_key][system_length:] == requests[1][input_key][system_length:]
+            def history(body):
+                return [item for item in body[input_key] if item.get("role") not in {"system", "developer"}]
+            assert history(payload) == history(requests[1])
             return local_call("deepseek_web_search", {"query": "verify"})
         if step == 4:
             assert any(source_url in str(item.get(output_key, "")) for item in payload[input_key])
@@ -358,34 +357,32 @@ async def check(case):
         assert json.loads(request.content) == {"url": source_url}
         return Response(200, json={"title": "Article", "content": "verified page body"})
 
-    model = create_llm(MODEL, provider=PROVIDER, max_retries=0, streaming=False)
-    async with (
-        AsyncClient(transport=MockTransport(handle)) as client,
-        AsyncClient(transport=MockTransport(handle_standalone)) as standalone,
-    ):
-        web.get_http_client = lambda *args, **kwargs: standalone
-        if MESSAGES:
-            model._async_client = AsyncAnthropic(api_key="test-key", base_url="https://api.deepseek.com/anthropic",
-                                                 http_client=client)
-        else:
-            model.root_async_client = AsyncOpenAI(api_key="test-key", base_url="https://api.deepseek.com", http_client=client)
-            if CHAT:
-                model.async_client = model.root_async_client.chat.completions
-        agent = create_agent(model, tools=[local_action, deepseek_web_search, deepseek_web_fetch],
-                             context_schema=FrontierRuntimeContext, system_prompt="Original system prompt",
-                             middleware=[native_web_search_middleware(
-                                 MODEL, PROVIDER, user_text="Complete the task", user_id="test-user", bot_user_id=None,
-                             )])
+    async def send(client, req, **kwargs):
+        response = handle_standalone(req) if req.url.path.startswith("/v1/tools/") else handle(req)
+        response.request = req
+        return response
+
+    workspace, memory = prepare_workspace("sandbox", "test-user")
+    model = create_agent_model(MODEL, provider=PROVIDER, max_retries=0, hosted_web=True)
+    with patch.object(AsyncClient, "send", send):
         try:
-            result = await agent.ainvoke({"messages": [{"role": "user", "content": "Complete the task"}]},
-                                         context=FrontierRuntimeContext("test-user", None, None, "."))
-        except ModelInvalidRequestError:
-            assert case == "content_review"
+            result = await run_pydantic(
+                model=model, tools=[local_action, deepseek_web_search, deepseek_web_fetch], skill_tools=[],
+                system_prompt="Original system prompt", middleware=[native_web_search_middleware(
+                    MODEL, PROVIDER, user_text="Complete the task", user_id="test-user", bot_user_id=None)],
+                state={"messages":[{"role":"user","content":"Complete the task"}]},
+                context=FrontierRuntimeContext("test-user", None, None, workspace), config={}, document=None,
+                memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,
+            )
+        except ModelRequestRejectedError as exc:
+            assert case in {"content_review", "embedded_review", "embedded_auth"}
+            if case == "embedded_auth":
+                assert type(exc).__name__ == "ModelAuthenticationError"
         else:
-            assert case != "content_review"
+            assert case not in {"content_review", "embedded_review", "embedded_auth"}
             expected = "" if case == "content_filter" else "Task continued"
             assert result["messages"][-1].text == expected, (case, executions, result["messages"])
-    if case in {"content_review", "content_filter", "failed_call_with_answer"}:
+    if case in {"content_review", "content_filter", "failed_call_with_answer", "embedded_review", "embedded_auth"}:
         assert len(requests) == 2 and not standalone_calls
     else:
         assert len(requests) == 5 and standalone_calls == ["/v1/tools/search", "/v1/tools/fetch"]
@@ -397,6 +394,9 @@ async def main():
         await check(case)
     if CHAT or MESSAGES:
         await check("content_filter")
+    if MESSAGES:
+        await check("embedded_review")
+        await check("embedded_auth")
 
 asyncio.run(main())
 """

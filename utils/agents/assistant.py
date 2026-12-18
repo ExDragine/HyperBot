@@ -7,17 +7,10 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from utils.configs import EnvConfig
-from utils.llm_factory import chat_reasoning_kwargs, create_llm, model_supports
+from utils.llm_factory import chat_reasoning_kwargs, model_supports
 from utils.message import extract_message_text
 
 from .inputs import build_user_content
-
-
-def create_agent(**kwargs):
-    from langchain.agents import create_agent as legacy_agent
-
-    return legacy_agent(**kwargs)
-
 
 type ModelRole = Literal["basic", "decision", "signal", "advanced", "daily_news"]
 
@@ -124,35 +117,8 @@ async def assistant_agent(  # noqa: C901
     if model_extra_body:
         llm_kwargs["extra_body"] = model_extra_body
     content = build_user_content(user_prompt, images, supports_vision=model_supports(use_model, "vision", role=model_role))
-    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-        from .pydantic_auxiliary import run_auxiliary
-
-        return await run_auxiliary(
-            llm_kwargs, system_prompt, content, schema=response_format, tools=tools, capabilities=middleware,
-            config=invoke_config, return_result=return_result,
-        )
-    model = create_llm(**llm_kwargs)
-    agent = create_agent(
-        model=model,
-        tools=tools,
-        system_prompt=system_prompt,
-        middleware=middleware or [],
-        response_format=response_format,
-        debug=EnvConfig.AGENT_DEBUG_MODE,
+    from .pydantic_auxiliary import run_auxiliary
+    return await run_auxiliary(
+        llm_kwargs, system_prompt, content, schema=response_format, tools=tools, capabilities=middleware,
+        config=invoke_config, return_result=return_result,
     )
-    request = {"messages": [{"role": "user", "content": content}]}
-    if invoke_config is None:
-        result = await agent.ainvoke(request)
-    else:
-        result = await agent.ainvoke(request, config=invoke_config)
-    if return_result:
-        return result
-    if response_format:
-        if "structured_response" in result:
-            return result["structured_response"]
-        return parse_structured_response_from_messages(result.get("messages", []), response_format)
-    content = ""
-    for message in result["messages"]:
-        if message.type == "ai" and message.text:
-            content += str(message.text)
-    return content
