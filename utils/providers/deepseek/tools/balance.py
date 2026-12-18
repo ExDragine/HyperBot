@@ -1,7 +1,7 @@
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.configs import get_provider_profile
+from utils.tool_registry import tool
 
 from ..balance import fetch_balance
 

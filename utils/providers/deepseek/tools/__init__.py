@@ -3,10 +3,10 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from langchain_core.tools import BaseTool
+    from utils.tool_registry import NamedTool
 
 
-def direct_tools() -> tuple[tuple[BaseTool, bool], ...]:
+def direct_tools() -> tuple[tuple[NamedTool, bool], ...]:
     """Return each tool with its read-only error policy."""
     from .balance import get_deepseek_api_balance
     from .ocr import deepseek_ocr

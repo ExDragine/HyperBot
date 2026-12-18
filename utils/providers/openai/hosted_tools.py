@@ -14,7 +14,7 @@ from utils.configs import EnvConfig
 from utils.media import detect_mime_type
 from utils.media_access import has_media_permission
 from utils.paint_service import agent_paint_rate_limiter
-from utils.providers.web_search import HostedToolsMiddleware
+from utils.providers.web_search import HostedTools, HostedToolsMiddleware
 
 logger = logging.getLogger(__name__)
 _MAX_FILE_BYTES = 20_000_000
@@ -68,7 +68,7 @@ async def _download_file(client, container, file_id, name, limit):
     return AgentArtifact(kind="file", data=raw, mime_type=mime, name=name)
 
 
-class OpenAIHostedToolsMiddleware(HostedToolsMiddleware):
+class OpenAIHostedTools(HostedTools):
     def _prepare_call(self, request):
         request = self._request_with_tools(request)
         if not any(tool["type"] == "image_generation" for tool in self.tool_specs):
@@ -102,18 +102,6 @@ class OpenAIHostedToolsMiddleware(HostedToolsMiddleware):
         if not used:
             agent_paint_rate_limiter.release_unused(*reservation)
 
-    def wrap_model_call(self, request, handler):
-        request, reservation = self._prepare_call(request)
-        response = handler(request)
-        self._settle(reservation, response)
-        return response
-
-    async def awrap_model_call(self, request, handler):
-        request, reservation = self._prepare_call(request)
-        response = await handler(request)
-        self._settle(reservation, response)
-        return response
-
     async def additional_artifacts(self, model, messages) -> list[AgentArtifact]:
         outputs = _current_outputs(messages)
         if not outputs:
@@ -130,3 +118,17 @@ class OpenAIHostedToolsMiddleware(HostedToolsMiddleware):
             artifacts.append(artifact)
             remaining -= len(artifact.data)
         return artifacts
+
+
+class OpenAIHostedToolsMiddleware(OpenAIHostedTools, HostedToolsMiddleware):
+    def wrap_model_call(self, request, handler):
+        request, reservation = self._prepare_call(request)
+        response = handler(request)
+        self._settle(reservation, response)
+        return response
+
+    async def awrap_model_call(self, request, handler):
+        request, reservation = self._prepare_call(request)
+        response = await handler(request)
+        self._settle(reservation, response)
+        return response

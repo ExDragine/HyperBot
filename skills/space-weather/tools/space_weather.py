@@ -2,11 +2,11 @@ import datetime
 from typing import Literal
 
 from bs4 import BeautifulSoup
-from langchain_core.tools import tool
 from playwright.async_api import async_playwright
 
 from utils.alconna import Image, UniMessage
 from utils.http_client import get_http_client
+from utils.tool_registry import tool
 
 httpx_client = get_http_client("space_weather")
 

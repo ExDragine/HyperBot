@@ -8,7 +8,7 @@ WEB_SEARCH_PROMPT_HINT = (
 )
 
 
-class HostedToolsMiddleware(AgentMiddleware):
+class HostedTools:
     """Inject tool dictionaries after middleware that expects local tool objects."""
 
     prompt_hint = ""
@@ -37,6 +37,8 @@ class HostedToolsMiddleware(AgentMiddleware):
         missing = [spec for spec in self.tool_specs if spec["type"] not in existing]
         return self._with_tools_and_hint(request, [*tools, *missing], self.prompt_hint)
 
+
+class HostedToolsMiddleware(HostedTools, AgentMiddleware):
     def wrap_model_call(self, request, handler):
         return handler(self._request_with_tools(request))
 
@@ -44,9 +46,13 @@ class HostedToolsMiddleware(AgentMiddleware):
         return await handler(self._request_with_tools(request))
 
 
-class NativeWebSearchMiddleware(HostedToolsMiddleware):
+class WebSearch(HostedTools):
     prompt_hint = WEB_SEARCH_PROMPT_HINT
 
     def __init__(self, tool_types: tuple[str, ...] = ("web_search",)):
         super().__init__([{"type": name} for name in tool_types])
         self.tool_types = tool_types
+
+
+class NativeWebSearchMiddleware(WebSearch, HostedToolsMiddleware):
+    """LangChain entry point for the shared web policy."""

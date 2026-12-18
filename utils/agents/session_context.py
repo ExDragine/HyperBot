@@ -75,7 +75,7 @@ def recent_complete_turns(messages, max_tokens: int, model: str = ""):
     return [message for turn in reversed(chosen) for message in turn]
 
 
-class SessionHistoryMiddleware(AgentMiddleware):
+class SessionHistory:
     def __init__(self, current_id, settings, profile, model=""):
         self.model = model
         self.current_id = current_id
@@ -106,6 +106,8 @@ class SessionHistoryMiddleware(AgentMiddleware):
             )
         return request.override(messages=[*history, *current])
 
+
+class SessionHistoryMiddleware(SessionHistory, AgentMiddleware):
     def wrap_model_call(self, request, handler):
         return handler(self._request(request))
 

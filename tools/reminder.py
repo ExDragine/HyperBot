@@ -4,15 +4,13 @@ import datetime
 import zoneinfo
 from typing import cast
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
-
 from tools.scheduled_task import create_scheduled_task_record
 from utils.milky_tools import configurable
+from utils.tool_registry import ToolConfig, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
 
 
 def _parse_time(raw: str) -> datetime.datetime | None:
@@ -29,7 +27,7 @@ async def create_reminder(
     reminder_text: str,
     remind_time: str,
     private: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """创建定时提醒。到达指定时间后自动发送提醒消息给用户。
 

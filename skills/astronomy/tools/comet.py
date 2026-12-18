@@ -1,7 +1,7 @@
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.http_client import get_http_client
+from utils.tool_registry import tool
 
 _COMET_BASE = "https://cobs.si/api"
 httpx_client = get_http_client("comet")

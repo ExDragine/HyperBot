@@ -9,6 +9,8 @@ from collections import Counter
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
+from utils.tool_registry import native_runtime
+
 from .schemas import Article, canonical_url, compact, eligible
 
 
@@ -212,6 +214,16 @@ class ExaMcpSource:
         self._tool = None
 
     async def _get_tool(self):
+        if native_runtime():
+            from tools.mcp_client import native_mcp_function
+
+            try:
+                tool = await native_mcp_function("web_search_advanced_exa", "web_search_exa")
+            except Exception as exc:
+                raise SourceError("mcp_unavailable", retryable=True) from exc
+            if tool is None:
+                raise SourceError("mcp_tool_missing")
+            return tool
         if self._tool is not None:
             return self._tool
         try:
@@ -240,7 +252,8 @@ class ExaMcpSource:
         args = _mcp_tool_arguments(tool, query, edition, self.cfg.source_results)
         try:
             async with asyncio.timeout(self.cfg.source_timeout):
-                result = await tool.ainvoke(args)
+                invoke = getattr(tool, "call", None) or tool.ainvoke
+                result = await invoke(args)
         except SourceError:
             raise
         except Exception as exc:

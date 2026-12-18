@@ -9,13 +9,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import TEMPLATES_DIR, _get_browser
 from utils.reverse_geocode import reverse_geocode
+from utils.tool_registry import tool
 from utils.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
 
 IMAGES_DIR = TEMPLATES_DIR / "images"

@@ -7,7 +7,6 @@
 import re
 import time as _time
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
@@ -22,6 +21,7 @@ from utils.ens_common import (
 from utils.ens_common import format_time_text as _format_time_text
 from utils.ens_gate import _ens_prefix
 from utils.tool_helpers import tool_timer
+from utils.tool_registry import tool
 
 _ens_cache: dict = {}
 _ENS_CACHE_TTL = 1800

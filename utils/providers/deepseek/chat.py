@@ -166,9 +166,12 @@ class DeepSeekVendor(BaseVendor):
         return DeepSeekWebChatOpenAI
 
     def web_search_middleware(self, *, user_text: str, user_id: str, bot_user_id: str | None):
-        from .agent_web import DeepSeekWebSearchMiddleware
+        from utils.tool_registry import native_runtime
 
-        return DeepSeekWebSearchMiddleware.for_turn(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
+        from .agent_web import DeepSeekWebSearch, DeepSeekWebSearchMiddleware
+
+        policy = DeepSeekWebSearch if native_runtime() else DeepSeekWebSearchMiddleware
+        return policy.for_turn(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:
         from .web import SEARCH_PROMPT_HINT, TOOL_NAMES

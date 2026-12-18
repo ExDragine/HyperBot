@@ -26,6 +26,7 @@ async def structured_call(
     user_prompt: str, timeout: int, extra_body: dict | None = None,
     tag: str = "frontier:news",
 ):
+    from utils.configs import EnvConfig
     from utils.llm_factory import create_llm, structured_output_options
 
     kwargs = {
@@ -34,6 +35,10 @@ async def structured_call(
     }
     if extra_body:
         kwargs["extra_body"] = extra_body
+    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+        from utils.agents.pydantic_auxiliary import run_auxiliary
+
+        return await run_auxiliary(kwargs, system_prompt, user_prompt, schema=schema, component=tag.removeprefix("frontier:"))
     llm = create_llm(**kwargs)
     options = structured_output_options(model, provider, llm)
     method = options["method"]

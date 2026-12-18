@@ -2,13 +2,13 @@ import importlib
 import pkgutil
 from collections.abc import Iterator
 from pathlib import Path
-
-from langchain_core.tools import BaseTool
+from typing import cast
 
 from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
+from utils.tool_registry import NamedTool, ToolSpec, for_runtime, native_runtime
 
 from .mcp_client import mcp_get_tools_async
 
@@ -53,12 +53,24 @@ _QQ_SKILLS = {
 _BROAD_QQ_CAPABILITIES = frozenset({"qq", "platform:qq", "qq:tools"})
 
 
-def _module_tools(name: str, package: str | None = None) -> Iterator[BaseTool]:
+def _module_tools(name: str, package: str | None = None) -> Iterator[NamedTool]:
     module = importlib.import_module(name, package=package)
-    return (item for item in vars(module).values() if isinstance(item, BaseTool))
+    # A cached module may have been imported under the other runtime.
+    if native_runtime():
+        from pydantic_ai import Tool
+
+        for item in vars(module).values():
+            if isinstance(spec := for_runtime(item), (ToolSpec, Tool)):
+                yield spec
+    else:
+        from langchain_core.tools import BaseTool
+
+        for item in vars(module).values():
+            if isinstance(item, (BaseTool, ToolSpec)):
+                yield for_runtime(item)
 
 
-def _discover_skill_tools(skills_dir: Path) -> Iterator[tuple[str, str, BaseTool]]:
+def _discover_skill_tools(skills_dir: Path) -> Iterator[tuple[str, str, NamedTool]]:
     for tools_dir in sorted(skills_dir.glob("*/tools")):
         if not tools_dir.with_name("SKILL.md").is_file():
             continue
@@ -71,12 +83,12 @@ def _discover_skill_tools(skills_dir: Path) -> Iterator[tuple[str, str, BaseTool
 
 
 def _discover_tools() -> tuple[
-    dict[str, list[BaseTool]],
+    dict[str, list[NamedTool]],
     dict[str, dict[str, object]],
 ]:
     """收集普通工具、领域技能工具和 Provider 工具。"""
     tools_dir = Path(__file__).parent
-    grouped_tools: dict[str, list[BaseTool]] = {group: [] for group in _ALL_TOOL_GROUPS}
+    grouped_tools: dict[str, list[NamedTool]] = {group: [] for group in _ALL_TOOL_GROUPS}
     tool_metadata: dict[str, dict[str, object]] = {}
 
     for mod_info in pkgutil.iter_modules([str(tools_dir)]):
@@ -96,7 +108,8 @@ def _discover_tools() -> tuple[
         grouped_tools["skills"].append(tool)
         tool_metadata[tool.name] = {"group": "skills", "module": module, "skill": skill}
 
-    for tool, read_only in provider_tools():
+    for item, read_only in provider_tools():
+        tool = for_runtime(item)
         grouped_tools["main"].append(tool)
         tool_metadata[tool.name] = {"group": "main", "read_only": read_only}
 
@@ -133,7 +146,7 @@ class ModuleTools:
         return self.subagent_tools.get("restricted", [])
 
     @property
-    def skill_tools(self) -> list[BaseTool]:
+    def skill_tools(self) -> list[NamedTool]:
         """Return domain tools eligible for disclosure in the current turn."""
         professional_ens = _ens_prefix.get() == "vep"
         return [
@@ -141,7 +154,7 @@ class ModuleTools:
             if tool.name != "ens_professional" or professional_ens
         ]
 
-    def _capability_allows(self, tool: BaseTool, capabilities: frozenset[str]) -> bool:
+    def _capability_allows(self, tool: NamedTool, capabilities: frozenset[str]) -> bool:
         """Return whether a tool is available to an explicit adapter context.
 
         Common tools have no required capabilities and remain available to all
@@ -154,14 +167,14 @@ class ModuleTools:
         if not capabilities:
             return True
         metadata = self.tool_metadata.get(getattr(tool, "name", ""), {})
-        required = metadata.get("required_capabilities") or frozenset()
+        required = cast("frozenset[str]", metadata.get("required_capabilities") or frozenset())
         if not required:
             return True
         if _BROAD_QQ_CAPABILITIES & capabilities and metadata.get("platform") == "qq":
             return True
         return bool(required & capabilities)
 
-    def _filtered_main_tools(self, capabilities: frozenset[str]) -> list[BaseTool]:
+    def _filtered_main_tools(self, capabilities: frozenset[str]) -> list[NamedTool]:
         search_available = deepseek_search_available()
         return [
             tool for tool in self.subagent_tools["main"]
@@ -169,7 +182,7 @@ class ModuleTools:
             and (tool.name not in DEEPSEEK_SEARCH_TOOLS or search_available)
         ]
 
-    def direct_tools_for(self, capabilities: frozenset[str]) -> list[BaseTool]:
+    def direct_tools_for(self, capabilities: frozenset[str]) -> list[NamedTool]:
         """Return direct tools visible in an explicit capability context."""
 
         return self._filtered_main_tools(capabilities) + self.mcp_tools
@@ -188,7 +201,7 @@ class ModuleTools:
             target.append(tool)
         return direct, deferred
 
-    def is_read_only_tool(self, tool: BaseTool) -> bool:
+    def is_read_only_tool(self, tool: NamedTool) -> bool:
         """Classify registered query objects without trusting name prefixes alone."""
         if id(tool) not in self._registered_tool_ids:
             return False
@@ -203,13 +216,13 @@ class ModuleTools:
         )
 
 
-_AGENT_TOOLS = None
+_AGENT_TOOLS = {}
 
 
 def __getattr__(name):
     if name == "agent_tools":
-        global _AGENT_TOOLS
-        if _AGENT_TOOLS is None:
-            _AGENT_TOOLS = ModuleTools()
-        return _AGENT_TOOLS
+        runtime = native_runtime()
+        if runtime not in _AGENT_TOOLS:
+            _AGENT_TOOLS[runtime] = ModuleTools()
+        return _AGENT_TOOLS[runtime]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

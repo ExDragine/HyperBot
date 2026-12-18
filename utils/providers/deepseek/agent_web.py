@@ -9,7 +9,7 @@ from openai import UnprocessableEntityError
 
 from utils.agents.message_envelope import AGENT_MESSAGE_SCHEMA, DIRECT_MENTION_CONTEXT_MARKER
 
-from ..web_search import NativeWebSearchMiddleware
+from ..web_search import NativeWebSearchMiddleware, WebSearch
 from .chat import DEEPSEEK_WEB_TOOLS
 from .web import SEARCH_PROMPT_HINT, TOOL_NAMES
 
@@ -133,7 +133,7 @@ def deepseek_web_calls(message):
 
 
 def _deepseek_web_result_unusable(response) -> bool:
-    message = response.result[-1]
+    message = response.result[-1] if hasattr(response, "result") else response
     metadata = message.response_metadata
     return (
         (metadata.get("status") == "completed" or metadata.get("finish_reason") in {"stop", "end_turn"})
@@ -151,7 +151,7 @@ def _tool_name(tool):
     return str(name).casefold()
 
 
-class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
+class DeepSeekWebSearch(WebSearch):
     prompt_hint = DEEPSEEK_WEB_SEARCH_PROMPT_HINT
 
     def __init__(self, *, lookup_user_id: str | None = None, bot_user_id: str | None = None):
@@ -209,11 +209,16 @@ class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
             hint += SEARCH_PROMPT_HINT
         return self._with_tools_and_hint(request, tools, hint)
 
-    def _fallback_request(self, request):
+    def disable(self):
         logger.warning("DeepSeek web tools failed. Continuing the current Agent turn without them.")
         self._hosted_disabled = True
+
+    def _fallback_request(self, request):
+        self.disable()
         return self._request_without_deepseek_web(request)
 
+
+class DeepSeekWebSearchMiddleware(DeepSeekWebSearch, NativeWebSearchMiddleware):
     def wrap_model_call(self, request, handler):
         request = self._with_lookup_context(request)
         if self._hosted_disabled:

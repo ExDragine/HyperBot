@@ -8,7 +8,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from langchain_core import exceptions as errors
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic_ai import exceptions as pai_errors
 from pydantic_ai import messages as pai
 from pydantic_ai.native_tools import (
@@ -21,6 +21,7 @@ from pydantic_ai.native_tools import (
 
 from utils.media import inline_media_bytes, resolve_media, standard_media_block
 
+from .pydantic_tools import LocalResult
 from .usage import native_model_call
 
 
@@ -83,6 +84,32 @@ def _parameters(parameters, tools):
     return replace(parameters, function_tools=functions, native_tools=hosted)
 
 
+def _prompt_message(content, source):
+    blocks = []
+    for item in [content] if isinstance(content, str) else content:
+        if isinstance(item, pai.BinaryContent):
+            kind = item.media_type.split("/")[0]
+            media = resolve_media(item.data, kind if kind in {"image", "audio", "video"} else "file", declared_mime=item.media_type)
+            blocks.append(standard_media_block(media))
+        elif isinstance(item, (str, pai.TextContent)):
+            blocks.append(item if isinstance(item, str) else item.content)
+    return HumanMessage(blocks, additional_kwargs={"lc_source": source})
+
+
+def _feedback(part):
+    if part.outcome == "success":
+        if isinstance(part.metadata, LocalResult):
+            return [part.metadata.message]
+        text, extra = part.model_response_str_and_user_content()
+        result = [ToolMessage(text, name=part.tool_name, tool_call_id=part.tool_call_id)]
+        if extra:
+            result.append(_prompt_message(extra, "harness"))
+        return result
+    # Validation retries may enumerate hidden tools or contain raw arguments.
+    return [ToolMessage("工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
+                        tool_call_id=part.tool_call_id, status="error")]
+
+
 def _project(response, system):
     blocks = []
     calls = []
@@ -123,12 +150,16 @@ def _project(response, system):
     return AIMessage(
         id=uuid4().hex, content=blocks, tool_calls=calls,
         response_metadata={"model_provider": system, "finish_reason": response.finish_reason},
-        usage_metadata={
-            "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-            "total_tokens": usage.total_tokens, "input_token_details": {"cache_read": usage.cache_read_tokens},
-            "output_token_details": {"reasoning": usage.details.get("reasoning_tokens", 0)},
-        },
+        usage_metadata=usage_metadata(usage),
     )
+
+
+def usage_metadata(usage):
+    return {
+        "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+        "total_tokens": usage.total_tokens, "input_token_details": {"cache_read": usage.cache_read_tokens},
+        "output_token_details": {"reasoning": usage.details.get("reasoning_tokens", 0)},
+    }
 
 
 def _provider_error(exc):
@@ -156,10 +187,7 @@ async def request_model(request, *, parameters, settings, originals, component):
     history = _messages(request, originals)
     params = _parameters(parameters, request.tools)
     with native_model_call(component, model.model_name, request) as finish:
-        try:
-            response = await model.request(history, settings, params)
-        except pai_errors.ModelAPIError as exc:
-            raise _provider_error(exc) from None
+        response = await model.request(history, settings, params)
         answer = _project(response, model.system)
         finish(answer.usage_metadata)
         originals[answer.id] = response

@@ -68,22 +68,23 @@ async def reverse_geocode(lat: float, lng: float) -> str:
         25 字以内的简短位置描述。LLM 调用失败时返回空字符串。
     """
     try:
-        llm = create_llm(
-            model=EnvConfig.BASIC_MODEL,
-            provider=EnvConfig.BASIC_MODEL_PROVIDER,
-            temperature=0.1,
-            streaming=False,
+        kwargs = {
+            "model": EnvConfig.BASIC_MODEL, "provider": EnvConfig.BASIC_MODEL_PROVIDER,
+            "temperature": 0.1, "streaming": False,
             **chat_reasoning_kwargs(
                 EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER, EnvConfig.BASIC_REASONING_EFFORT,
             ),
-        )
-        response = await llm.ainvoke(
-            [
-                SystemMessage(content=_SYSTEM_PROMPT),
-                HumanMessage(content=f"经纬度 ({lat:.2f}, {lng:.2f}) GCJ-02 坐标位于哪里？"),
-            ]
-        )
-        desc = _trim_description(_response_text(response.content))
+        }
+        prompt = f"经纬度 ({lat:.2f}, {lng:.2f}) GCJ-02 坐标位于哪里？"
+        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+            from utils.agents.pydantic_auxiliary import run_auxiliary
+
+            text = await run_auxiliary(kwargs, _SYSTEM_PROMPT, prompt)
+        else:
+            llm = create_llm(**kwargs)
+            response = await llm.ainvoke([SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=prompt)])
+            text = _response_text(response.content)
+        desc = _trim_description(text)
         logger.debug("逆地理编码: (%.2f, %.2f) → %s", lat, lng, desc)
         return desc
     except Exception as e:

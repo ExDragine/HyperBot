@@ -3,7 +3,6 @@
 使用 Playwright 对指定网页进行截图，通过 browser_capture 模块复用持久化浏览器实例。
 """
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
@@ -11,6 +10,7 @@ from utils.browser_capture import screenshot
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports
 from utils.media import resolve_media, standard_media_block
+from utils.tool_registry import tool
 
 
 @tool(response_format="content_and_artifact")

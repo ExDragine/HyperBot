@@ -26,7 +26,7 @@ def _count(value: Any) -> int:
 
 
 class RunUsageCallback(BaseCallbackHandler):
-    """Count actual LangChain model invocations, including retries and child graphs."""
+    """Count model attempts from both runtimes without retaining the transcript."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -46,8 +46,11 @@ class RunUsageCallback(BaseCallbackHandler):
             "other",
         )
         params = kwargs.get("invocation_params") or {}
+        self.start_model(run_id, component, model, messages[0] if messages else [], params.get("tools"))
+
+    def start_model(self, run_id, component, model, messages, tools):
         try:
-            estimate = context_breakdown(messages[0] if messages else [], params.get("tools"), model)
+            estimate = context_breakdown(messages, tools, model)
         except Exception:
             # Instrumentation must not interfere with provider-specific payloads or billing totals.
             estimate = None
@@ -157,14 +160,12 @@ def native_model_call(component, model_name, request):
         return
     identity = object()
     messages = ([request.system_message] if request.system_message else []) + list(request.messages)
-    collector.on_chat_model_start(
-        {"name": model_name}, [messages], run_id=identity, tags=[f"frontier:{component}"],
-        invocation_params={"tools": request.tools},
-    )
+    collector.start_model(identity, component, model_name, messages, request.tools)
     try:
         yield lambda usage: collector._finish_model(identity, None, failed=False, native_usage=usage)
-    finally:
+    except BaseException:
         collector._finish_model(identity, None, failed=True)
+        raise
 
 
 def record_harness_tool(success: bool) -> None:

@@ -1,10 +1,6 @@
 import time
-from typing import Annotated, Literal, cast
+from typing import Literal, cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
-from langgraph.prebuilt import InjectedState
 from nonebot import logger
 
 from utils.agent_context import FrontierRuntimeContext
@@ -16,19 +12,20 @@ from utils.paint_service import ImageOptionError, ImageOptions, paint
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.paint_service import agent_paint_rate_limiter as paint_rate_limiter
 from utils.tool_helpers import ToolStateView
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
 PaintMode = Literal["auto", "generate", "edit"]
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 
 
 @tool(response_format="content_and_artifact")
 async def get_paint(
     prompt: str,
     mode: PaintMode = "auto",
-    state: Annotated[dict | None, InjectedState] = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    state: dict | None = None,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
     options: ImageOptions | None = None,
 ) -> tuple[str, AgentArtifact | UniMessage | None]:
     """生成或编辑图片。

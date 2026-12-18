@@ -3,16 +3,14 @@
 import json
 from typing import Annotated, cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from pydantic import Field
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.providers.deepseek.web import fetch_web, search_web
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 
 
 def _workspace(config, runtime) -> str | None:
@@ -28,8 +26,8 @@ async def deepseek_web_search(
     count: Annotated[int, Field(ge=1, le=50, strict=True)] = 6,
     need_content: bool = False,
     ori_question: str | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """默认联网搜索工具，返回结构化来源和摘要，默认 6 条，保留官方排序。
 
@@ -57,8 +55,8 @@ async def deepseek_web_search(
 @tool(response_format="content")
 async def deepseek_web_fetch(
     url: Annotated[str, Field(min_length=1, max_length=8192)],
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """读取指定 HTTP(S) 网页，返回标题、Markdown 正文和原始来源 URL。
 

@@ -70,6 +70,10 @@ try:
         sets = await mcp_client.native_mcp_toolsets(set())
         assert len(sets) == 1 and isinstance(sets[0], MCPToolset)
         assert not await mcp_client.native_mcp_toolsets({"echo"})
+        direct = await mcp_client.native_mcp_function("unavailable", "echo")
+        assert direct.name == "echo" and "value" in direct.args_schema["properties"]
+        response = await direct.call({"value":"news"})
+        assert "news" in str(response) and "preserved" in str(response)
 
         async def reply(messages, info):
             assert [t.name for t in info.function_tools] == ["echo"]

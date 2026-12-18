@@ -11,7 +11,6 @@ import json
 import math
 from pathlib import Path
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
@@ -26,6 +25,7 @@ from utils.ens_common import (
 from utils.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
 from utils.ens_common import format_time_text as _format_time_text
 from utils.tool_helpers import tool_timer
+from utils.tool_registry import tool
 
 _BAA_LEVEL_MEANING: dict[str, str] = {
     "无压力": "海温正常，未超过珊瑚耐热阈值，珊瑚健康无白化风险",

@@ -1,9 +1,9 @@
 import time
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
+from utils.tool_registry import tool
 
 
 @tool(response_format="content_and_artifact")

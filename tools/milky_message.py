@@ -2,9 +2,6 @@ import json
 import re
 from typing import cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.agent_context import FrontierRuntimeContext
@@ -19,9 +16,10 @@ from utils.milky_tools import (
     require_peer,
     require_user_id,
 )
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 _MAX_INLINE_TEXT_CHARS = 1000
 _LONG_TEXT_FILE_NAME = "长文本.txt"
 _MAX_FILE_TITLE_CHARS = 60
@@ -59,7 +57,7 @@ async def _send_text(text: str, target: int, *, is_group: bool, file_title: str 
 @input_error_text
 async def send_plain_text(
     text: str,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
     *,
     file_title: str | None = None,
 ) -> str:
@@ -96,7 +94,7 @@ async def send_plain_text(
 async def send_private_message(
     message_text: str,
     user_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
     *,
     file_title: str | None = None,
 ) -> str:
@@ -115,7 +113,7 @@ async def send_private_message(
 async def send_group_message(
     message_text: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
     *,
     file_title: str | None = None,
 ) -> str:
@@ -137,8 +135,8 @@ async def get_message(
     peer_id: int | None = None,
     include_attachments: bool = False,
     attachment_index: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """获取单条消息，可按需恢复当前会话历史图片和文件，再用 read_file 读取返回的路径。
 
@@ -235,7 +233,7 @@ async def get_forwarded_messages(forward_id: str) -> str:
 async def recall_private_message(
     message_seq: int,
     user_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """撤回私聊消息。
     Args:
@@ -252,7 +250,7 @@ async def recall_private_message(
 async def recall_group_message(
     message_seq: int,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """撤回群消息。
     Args:
@@ -270,7 +268,7 @@ async def mark_message_as_read(
     message_scene: str,
     message_seq: int,
     peer_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """标记消息为已读。
     Args:

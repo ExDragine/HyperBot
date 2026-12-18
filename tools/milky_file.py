@@ -3,9 +3,6 @@ import logging
 from pathlib import Path
 from typing import cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.agent_context import FrontierRuntimeContext
@@ -18,13 +15,14 @@ from utils.milky_tools import (
     require_group_id,
     require_user_id,
 )
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 logger = logging.getLogger(__name__)
 
 
-def _prepare_upload(file_uri: str, file_name: str | None, config: RunnableConfig) -> tuple[dict[str, str], str | None]:
+def _prepare_upload(file_uri: str, file_name: str | None, config: ToolConfig) -> tuple[dict[str, str], str | None]:
     settings = configurable(config)
     workspace_dir = settings.get("workspace_dir")
     virtual_roots = settings.get("virtual_roots")
@@ -55,7 +53,7 @@ async def upload_private_file(
     file_uri: str,
     file_name: str | None = None,
     user_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """上传私聊文件。
     Args:
@@ -78,7 +76,7 @@ async def upload_group_file(
     file_name: str | None = None,
     parent_folder_id: str | None = None,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """上传群文件。
     Args:
@@ -106,7 +104,7 @@ async def get_private_file_download_url(
     file_id: str,
     file_hash: str,
     user_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
     is_self_send: bool = False,
 ) -> str:
     """获取私聊文件下载链接。
@@ -127,8 +125,8 @@ async def get_private_file_download_url(
 async def persist_group_file(
     file_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """将群临时文件转存为永久文件。仅允许目标群的群主或管理员操作，需要 Milky 1.3。
 
@@ -149,7 +147,7 @@ async def persist_group_file(
 async def get_group_file_download_url(
     file_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群文件下载链接。
     Args:
@@ -165,7 +163,7 @@ async def get_group_file_download_url(
 async def get_group_files(
     parent_folder_id: str | None = None,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群文件列表。
     Args:
@@ -184,7 +182,7 @@ async def move_group_file(
     parent_folder_id: str = "/",
     target_folder_id: str = "/",
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """移动群文件。
     Args:
@@ -210,7 +208,7 @@ async def rename_group_file(
     new_file_name: str,
     parent_folder_id: str = "/",
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """重命名群文件。
     Args:
@@ -234,7 +232,7 @@ async def rename_group_file(
 async def delete_group_file(
     file_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """删除群文件。
     Args:
@@ -251,7 +249,7 @@ async def delete_group_file(
 async def create_group_folder(
     folder_name: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """创建群文件夹。
     Args:
@@ -269,7 +267,7 @@ async def rename_group_folder(
     folder_id: str,
     new_folder_name: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """重命名群文件夹。
     Args:
@@ -291,7 +289,7 @@ async def rename_group_folder(
 async def delete_group_folder(
     folder_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """删除群文件夹。
     Args:

@@ -6,8 +6,9 @@
 3. 报数起卦法 - 通过数字起卦
 """
 
-from langchain_core.tools import tool
 from nonebot import logger
+
+from utils.tool_registry import tool
 
 from ._iching_reader import (
     IChingReader,

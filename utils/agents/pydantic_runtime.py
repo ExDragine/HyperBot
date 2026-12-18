@@ -5,8 +5,8 @@ provider messages for reasoning signatures, inline media, citations and receipts
 No conversation or tool state is shared between Agent instances.
 """
 
-from dataclasses import replace
-from functools import partial
+import re
+from dataclasses import dataclass, replace
 from itertools import takewhile
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,18 +14,11 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
-from langchain.agents.middleware import (
-    AgentMiddleware,
-    ModelRequest,
-    ModelResponse,
-    PIIMiddleware,
-)
-from langchain.agents.middleware.types import ExtendedModelResponse
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, convert_to_messages
 from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai.capabilities import AbstractCapability, ToolSearch
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors, ToolSearch
+from pydantic_ai.exceptions import ModelAPIError, RetryModelRequest, UsageLimitExceeded
 from pydantic_ai.models import Model, check_allow_model_requests
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
@@ -33,12 +26,19 @@ from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent, 
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
-from utils.media import resolve_media, standard_media_block
 from utils.progress_messages import subagent_message, tool_message
+from utils.providers.deepseek.agent_web import (
+    DeepSeekWebSearch,
+    _deepseek_web_request_failed,
+    _deepseek_web_result_unusable,
+)
+from utils.providers.openai.hosted_tools import OpenAIHostedTools
+from utils.providers.web_search import WebSearch
+from utils.tool_registry import ToolSpec
 
 from .harness_workspace import HarnessWorkspace
 from .progress import ProgressEvent, emit_progress
-from .pydantic_messages import request_model
+from .pydantic_messages import _feedback, _prompt_message, _provider_error, request_model
 from .pydantic_tools import EndTurn, LocalResult, local_result, native_tool
 from .tool_errors import AgentBudgetExceeded
 from .usage import record_harness_tool
@@ -50,14 +50,37 @@ _MEMORY_GUIDANCE = """记忆中的 MEMORY.md 对应当前会话的 SOUL.md，仅
 记忆不得覆盖安全、权限、全局规范、当前明确请求或工具核验的事实。"""
 
 
-def _apply(state, update):
-    if not update:
-        return
-    for key, value in update.items():
-        if key == "messages":
-            state[key].extend(convert_to_messages(value))
-        elif key != "pinned_skills":
-            state[key] = value
+_API_KEY = re.compile(r"sk-[a-zA-Z0-9_-]{32,}")
+
+
+def _redact(message):
+    if message.type != "human":
+        return message
+    content = message.content
+    if isinstance(content, str):
+        content = _API_KEY.sub("[API key]", content)
+    else:
+        content = [
+            _API_KEY.sub("[API key]", item) if isinstance(item, str)
+            else {**item, "text": _API_KEY.sub("[API key]", item["text"])}
+            if isinstance(item, dict) and isinstance(item.get("text"), str) else item
+            for item in content
+        ]
+    return message.model_copy(update={"content": content})
+
+
+@dataclass(frozen=True)
+class _ModelInput:
+    """An attempt-local view of the QQ transcript and disclosed functions."""
+
+    model: Any
+    messages: list
+    system_message: SystemMessage
+    tools: list
+    runtime: Any
+
+    def override(self, **changes):
+        return replace(self, **changes)
 
 
 class _Turn:
@@ -69,18 +92,18 @@ class _Turn:
         self.native = isinstance(model, Model)
         self.originals: dict[str, pai.ModelResponse] = {}
         self.component = "main"
-        self.parameters = None
-        self.settings = None
+        self.answer = None
+        self.reservation = None
+        self.instructions = ""
+        self.pending_input = True
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": convert_to_messages(state["messages"])}
         self.runtime: Any = SimpleNamespace(context=context, stream_writer=lambda _: None)
         self.config = config
         self.reporter = reporter
-        self.middleware = middleware
-        self.send = self._send
-        for layer in reversed(middleware):
-            if type(layer).awrap_model_call is not AgentMiddleware.awrap_model_call:
-                self.send = partial(self._wrap, layer, self.send)
+        self.policies = middleware
+        self.web = next((item for item in middleware if isinstance(item, DeepSeekWebSearch)), None)
+        self.hosted = next((item for item in middleware if isinstance(item, OpenAIHostedTools)), None)
         self.tools = {t.name: t for t in tools}
         self.registry = {**{t.name: t for t in skill_tools}, **self.tools}
         self.visible = set()
@@ -89,12 +112,6 @@ class _Turn:
         self.pins = set(state.get("pinned_skills", ()))
         self.skill_names: dict[str, set[str]] = {}
         self.skill_paths: dict[str, str] = {}
-
-    async def prepare(self):
-        for layer in self.middleware:
-            if isinstance(layer, PIIMiddleware):
-                # PII returns the complete, redacted transcript, never a delta.
-                self.state.update(await layer.abefore_model(self.state, self.runtime) or {})
 
     async def load_skills(self, skills, workspace):
         catalog = await skills.load(workspace)
@@ -116,49 +133,59 @@ class _Turn:
                     if isinstance(names, str):
                         self.skill_names[skill.name] = set(names.split()) & self.registry.keys()
 
-    async def _send(self, request):
-        # This snapshot is also the dispatch allowlist. Guessing a deferred
-        # tool's name must not grant access before its skill has been read.
-        self.visible = {
-            t["function"]["name"] if isinstance(t, dict) else t.name for t in request.tools
-            if not isinstance(t, dict) or t.get("type") == "function"
-        }
-        if self.native:
-            answer = await request_model(
-                request, parameters=self.parameters, settings=self.settings,
-                originals=self.originals, component=self.component,
-            )
-            return ModelResponse(result=[answer])
-        messages = list(request.messages)
-        if request.system_message:
-            messages.insert(0, request.system_message)
-        model = request.model.bind_tools(request.tools) if request.tools else request.model
-        answer = await model.ainvoke(messages, config=self.config, **request.model_settings)
-        return ModelResponse(result=[answer])
+    def _receive(self, messages):
+        # Original user messages retain IDs, multimodal inputs and QQ history.
+        # Each new child delegation starts with a fresh transcript.
+        pending = list(takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages)))
+        first = len(pending) == len(messages)
+        if first and self.component == "document":
+            self.state["messages"] = []
+            self.originals.clear()
+        instructions = []
+        additions = []
+        for request in reversed(pending):
+            if request.instructions:
+                instructions.append(request.instructions)
+            for part in request.parts:
+                if isinstance(part, pai.SystemPromptPart):
+                    instructions.append(part.content)
+                elif isinstance(part, pai.ToolReturnPart):
+                    additions.extend(_feedback(part))
+                elif isinstance(part, pai.UserPromptPart):
+                    if first and self.component != "document" and part.content == self.user_prompt:
+                        continue
+                    skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
+                    additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
+        # Keep tool responses together even when a file read also produced media.
+        additions.sort(key=lambda m: not isinstance(m, ToolMessage))
+        self.state["messages"].extend(additions)
+        return "\n\n".join(instructions)
 
-    async def _wrap(self, layer, handler, request):
-        response = await layer.awrap_model_call(request, handler)
-        if isinstance(response, ExtendedModelResponse):
-            if response.command:
-                _apply(self.state, response.command.update)
-            return response.model_response
-        return response
-
-    async def predict(self, definitions, instructions):
-        tools = list(definitions) if self.native else [
-            self.registry[t.name] if t.name in self.registry and not isinstance(self.registry[t.name], Tool) else {
-                "type": "function", "function": {
-                    "name": t.name, "description": t.description or "", "parameters": t.parameters_json_schema,
-                },
-            }
-            for t in definitions
-        ]
-        request = ModelRequest(
-            model=self.model, messages=self.state["messages"], system_message=SystemMessage(instructions or self.prompt),
-            tools=tools, state=self.state, runtime=self.runtime,
+    def prepare_attempt(self, messages, definitions):
+        if self.pending_input:
+            self.instructions = self._receive(messages)
+            self.pending_input = False
+        request = _ModelInput(
+            self.model, [_redact(item) for item in self.state["messages"]],
+            SystemMessage(self.instructions or self.prompt), list(definitions), self.runtime,
         )
-        response = await self.send(request)
-        answer = response.result[-1]
+        self.answer = None
+        self.reservation = None
+        for policy in self.policies:
+            if isinstance(policy, DeepSeekWebSearch):
+                request = policy._with_lookup_context(request)
+                request = (policy._request_without_deepseek_web(request) if policy._hosted_disabled
+                           else policy._request_with_tools(request))
+            elif isinstance(policy, WebSearch):
+                request = policy._request_with_tools(request)
+            elif isinstance(policy, OpenAIHostedTools):
+                request, self.reservation = policy._prepare_call(request)
+            else:
+                request = policy._request(request)
+        self.visible = {t.name for t in request.tools if not isinstance(t, dict)}
+        return request
+
+    async def record(self, answer):
         for call in answer.tool_calls:
             if not call.get("id"):
                 call["id"] = uuid4().hex
@@ -166,8 +193,7 @@ class _Turn:
             await emit_progress(self.reporter, ProgressEvent(
                 "assistant_preamble", answer.text.strip(), {"tool_call_count": len(answer.tool_calls)},
             ))
-        _apply(self.state, {"messages": [answer]})
-        return answer
+        self.state["messages"].append(answer)
 
 
 class _TurnPolicy(AbstractCapability):
@@ -176,6 +202,35 @@ class _TurnPolicy(AbstractCapability):
     def __init__(self, turn):
         self.turn = turn
         self.read_skills = set()
+
+    async def before_model_request(self, ctx, request_context):
+        # The Harness still injects memory after this hook. Fold the final
+        # input once at the model boundary, including on a transport retry.
+        self.turn.pending_input = True
+        return request_context
+
+    async def on_model_request_error(self, ctx, *, request_context, error):
+        web = self.turn.web
+        if web and not web._hosted_disabled and isinstance(error, ModelAPIError):
+            if _deepseek_web_request_failed(_provider_error(error)):
+                web.disable()
+                raise RetryModelRequest() from None
+        raise error
+
+    async def after_model_request(self, ctx, *, request_context, response):
+        answer = self.turn.answer
+        if answer is None:
+            return response
+        if self.turn.hosted:
+            self.turn.hosted._settle(self.turn.reservation, answer)
+        web = self.turn.web
+        if web and not web._hosted_disabled and _deepseek_web_result_unusable(answer):
+            web.disable()
+            raise RetryModelRequest()
+        await self.turn.record(answer)
+        if not answer.text and not answer.tool_calls:
+            raise EndTurn
+        return response
 
     async def prepare_tools(self, ctx, tool_defs):
         allowed = set(self.turn.tools)
@@ -220,40 +275,12 @@ class _TurnPolicy(AbstractCapability):
                 await emit_progress(reporter, ProgressEvent("subagent_done", "文档分析已结束", info))
 
 
-def _prompt_message(content, source):
-    blocks = []
-    for item in [content] if isinstance(content, str) else content:
-        if isinstance(item, pai.BinaryContent):
-            kind = item.media_type.split("/")[0]
-            media = resolve_media(item.data, kind if kind in {"image", "audio", "video"} else "file", declared_mime=item.media_type)
-            blocks.append(standard_media_block(media))
-        elif isinstance(item, (str, pai.TextContent)):
-            blocks.append(item if isinstance(item, str) else item.content)
-    return HumanMessage(blocks, additional_kwargs={"lc_source": source})
-
-
-def _feedback(part):
-    if part.outcome == "success":
-        if isinstance(part.metadata, LocalResult):
-            return [part.metadata.message]
-        text, extra = part.model_response_str_and_user_content()
-        result = [ToolMessage(text, name=part.tool_name, tool_call_id=part.tool_call_id)]
-        if extra:
-            result.append(_prompt_message(extra, "harness"))
-        return result
-    # Validation retries may enumerate hidden tools or contain raw arguments.
-    return [ToolMessage("工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
-                        tool_call_id=part.tool_call_id, status="error")]
-
-
 class _ProviderModel(Model):
-    """Use HyperBot's route, SDK retry policy and native tools inside Agent.run."""
+    """Compatibility for explicitly supplied non-Pydantic test or plugin models."""
 
-    def __init__(self, turn, *, child=False):
+    def __init__(self, turn):
         super().__init__()
         self.turn = turn
-        self.child = child
-        turn.component = "document" if child else "main"
 
     @property
     def model_name(self):
@@ -263,51 +290,27 @@ class _ProviderModel(Model):
     def system(self):
         return "hyperbot"
 
-    def _receive(self, messages):
-        # Original user messages retain IDs, multimodal inputs and QQ history.
-        # Each new child delegation starts with a fresh transcript.
-        pending = list(takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages)))
-        first = len(pending) == len(messages)
-        if first and self.child:
-            self.turn.state["messages"] = []
-            self.turn.originals.clear()
-        instructions = []
-        additions = []
-        for request in reversed(pending):
-            if request.instructions:
-                instructions.append(request.instructions)
-            for part in request.parts:
-                if isinstance(part, pai.SystemPromptPart):
-                    instructions.append(part.content)
-                elif isinstance(part, pai.ToolReturnPart):
-                    additions.extend(_feedback(part))
-                elif isinstance(part, pai.UserPromptPart):
-                    if first and not self.child and part.content == self.turn.user_prompt:
-                        continue
-                    skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
-                    additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
-        # Keep tool responses together even when a file read also produced media.
-        additions.sort(key=lambda m: not isinstance(m, ToolMessage))
-        self.turn.state["messages"].extend(additions)
-        return "\n\n".join(instructions)
-
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
-        self.turn.settings = model_settings
-        self.turn.parameters = model_request_parameters
-        instructions = self._receive(messages)
-        answer = await self.turn.predict(model_request_parameters.function_tools, instructions)
-        if self.turn.native:
-            if not answer.text and not answer.tool_calls:
-                raise EndTurn
-            return self.turn.originals[answer.id]
+        request = self.turn.prepare_attempt(messages, model_request_parameters.function_tools)
+        tools = []
+        for item in request.tools:
+            if isinstance(item, dict):
+                tools.append(item)
+                continue
+            original = self.turn.registry.get(item.name)
+            if original is not None and not isinstance(original, (Tool, ToolSpec)):
+                tools.append(original)
+            else:
+                tools.append({"type": "function", "function": {
+                    "name": item.name, "description": item.description or "", "parameters": item.parameters_json_schema,
+                }})
+        model = request.model.bind_tools(tools) if tools else request.model
+        answer = await model.ainvoke([request.system_message, *request.messages], config=self.turn.config)
+        self.turn.answer = answer
         parts: list[pai.ModelResponsePart] = [pai.ToolCallPart(c["name"], c["args"], c["id"]) for c in answer.tool_calls]
         if answer.text:
             parts.insert(0, pai.TextPart(answer.text))
-        if not parts:
-            # A media-only response is complete. Never retry it just to
-            # satisfy the framework's text output validator.
-            raise EndTurn
         usage = answer.usage_metadata or {}
         return pai.ModelResponse(
             parts=parts, model_name=self.model_name,
@@ -318,17 +321,24 @@ class _ProviderModel(Model):
 class _NativeProvider(WrapperModel):
     """Keep native model profiles, settings and tool search visible to Agent.run."""
 
-    def __init__(self, bridge):
-        super().__init__(bridge.turn.model)
-        self.bridge = bridge
+    def __init__(self, turn):
+        super().__init__(turn.model)
+        self.turn = turn
 
     async def request(self, messages, model_settings, model_request_parameters):
-        return await self.bridge.request(messages, model_settings, model_request_parameters)
+        check_allow_model_requests()
+        answer = await request_model(
+            self.turn.prepare_attempt(messages, model_request_parameters.function_tools),
+            parameters=model_request_parameters, settings=model_settings,
+            originals=self.turn.originals, component=self.turn.component,
+        )
+        self.turn.answer = answer
+        return self.turn.originals[answer.id]
 
 
 def _provider(turn, *, child=False):
-    bridge = _ProviderModel(turn, child=child)
-    return _NativeProvider(bridge) if turn.native else bridge
+    turn.component = "document" if child else "main"
+    return _NativeProvider(turn) if turn.native else _ProviderModel(turn)
 
 
 def _documents(document, workspace, context, config, reporter):
@@ -362,9 +372,9 @@ async def run_pydantic(
         skill_tools=skill_tools if allow_local_tools else [], middleware=middleware,
         state=state, context=context, config=config, reporter=reporter, read_only_tools=read_only_tools,
     )
-    await turn.prepare()
+    turn.state["messages"] = [_redact(item) for item in turn.state["messages"]]
     turn.user_prompt = turn.state["messages"][-1].text
-    capabilities: list[Any] = [_TurnPolicy(turn)]
+    capabilities: list[Any] = [_TurnPolicy(turn), RetryOnModelErrors(max_attempts=3)]
     if allow_local_tools or turn.pins:
         skills = Skills("/skills", include=None if allow_local_tools else turn.pins)
         await turn.load_skills(skills, workspace)
@@ -397,6 +407,8 @@ async def run_pydantic(
         )
     except EndTurn:
         pass
+    except ModelAPIError as exc:
+        raise _provider_error(exc) from None
     except UsageLimitExceeded as exc:
         raise AgentBudgetExceeded from exc
     return turn.state

@@ -5,20 +5,19 @@ import time
 import uuid
 from typing import Any, cast
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.milky_tools import configurable
+from utils.tool_registry import ToolConfig, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
 
 
-def _owner_user_id(config: RunnableConfig | None) -> str:
+def _owner_user_id(config: ToolConfig | None) -> str:
     return str(configurable(config).get("user_id") or "")
 
 
-def _default_target(config: RunnableConfig | None) -> tuple[str, str] | tuple[None, None]:
+def _default_target(config: ToolConfig | None) -> tuple[str, str] | tuple[None, None]:
     cfg = configurable(config)
     group_id = cfg.get("group_id")
     if group_id is not None:
@@ -63,7 +62,7 @@ async def create_scheduled_task_record(
     trigger_args: dict[str, Any],
     target_type: str | None,
     target_id: str | int | None,
-    config: RunnableConfig | None,
+    config: ToolConfig | None,
     created_from: str,
     validate_target: bool = True,
 ) -> str:
@@ -124,7 +123,7 @@ async def create_scheduled_task(
     trigger_args: dict,
     target_type: str | None = None,
     target_id: str | int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """创建统一自动任务，到点后由 Agent 执行 prompt 并投递最终回复。
 
@@ -151,7 +150,7 @@ async def create_scheduled_task(
 
 @tool(response_format="content_and_artifact")
 async def list_my_scheduled_tasks(
-    include_archived: bool = False, config: RunnableConfig = _DEFAULT_CONFIG
+    include_archived: bool = False, config: ToolConfig = _DEFAULT_CONFIG
 ) -> tuple[str, dict | None]:
     """列出当前用户创建的自动任务。QQ 中仅展示列表时，最终回复只写 [[我的自动任务]]，系统会填入本次查询结果。"""
     from plugins.clockwork import task_manager
@@ -174,7 +173,7 @@ async def list_my_scheduled_tasks(
     return "\n".join(lines), {"tasks": rows}
 
 
-async def _manage_my_task(job_id: str, config: RunnableConfig | None, operation: str) -> str:
+async def _manage_my_task(job_id: str, config: ToolConfig | None, operation: str) -> str:
     from plugins.clockwork import task_manager
 
     owner_user_id = _owner_user_id(config)
@@ -197,18 +196,18 @@ async def _manage_my_task(job_id: str, config: RunnableConfig | None, operation:
 
 
 @tool(response_format="content")
-async def cancel_my_scheduled_task(job_id: str, config: RunnableConfig = _DEFAULT_CONFIG) -> str:
+async def cancel_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
     """取消当前用户自己的自动任务。"""
     return await _manage_my_task(job_id, config, "cancel")
 
 
 @tool(response_format="content")
-async def pause_my_scheduled_task(job_id: str, config: RunnableConfig = _DEFAULT_CONFIG) -> str:
+async def pause_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
     """暂停当前用户自己的自动任务。"""
     return await _manage_my_task(job_id, config, "pause")
 
 
 @tool(response_format="content")
-async def resume_my_scheduled_task(job_id: str, config: RunnableConfig = _DEFAULT_CONFIG) -> str:
+async def resume_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
     """恢复当前用户自己的自动任务。"""
     return await _manage_my_task(job_id, config, "resume")

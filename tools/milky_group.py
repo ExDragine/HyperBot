@@ -1,8 +1,5 @@
 from typing import Any, Literal, cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.agent_context import FrontierRuntimeContext
@@ -16,13 +13,14 @@ from utils.milky_tools import (
     truncate_text,
 )
 from utils.platform_authorization import require_bot_owner
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
 _GROUP_REQUEST_TYPES = {"join_request", "invited_join_request"}
 _REACTION_TYPES = {"face", "emoji"}
 _GROUP_ADMIN_ROLES = {"admin", "owner"}
 _GROUP_ADMIN_REQUIRED_MESSAGE = "只有目标群的群主或管理员才能执行此群管理操作。"
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 
 
 def _role_from_value(value: Any) -> str | None:
@@ -35,15 +33,15 @@ def _role_from_value(value: Any) -> str | None:
 
 
 def _runtime_context(
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] | None,
+    runtime: ToolContext[FrontierRuntimeContext, dict] | None,
 ) -> FrontierRuntimeContext | None:
     context = getattr(runtime, "context", None)
     return context if isinstance(context, FrontierRuntimeContext) else None
 
 
 def _group_member_role(
-    config: RunnableConfig | None,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] | None = None,
+    config: ToolConfig | None,
+    runtime: ToolContext[FrontierRuntimeContext, dict] | None = None,
 ) -> str | None:
     context = _runtime_context(runtime)
     if context is not None:
@@ -53,8 +51,8 @@ def _group_member_role(
 
 
 def _config_group_id(
-    config: RunnableConfig | None,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] | None = None,
+    config: ToolConfig | None,
+    runtime: ToolContext[FrontierRuntimeContext, dict] | None = None,
 ) -> int | None:
     context = _runtime_context(runtime)
     if context is not None:
@@ -70,8 +68,8 @@ def _config_group_id(
 
 def _require_group_admin_or_owner(
     group_id: int,
-    config: RunnableConfig | None,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] | None = None,
+    config: ToolConfig | None,
+    runtime: ToolContext[FrontierRuntimeContext, dict] | None = None,
 ) -> str | None:
     if _config_group_id(config, runtime) != group_id:
         return _GROUP_ADMIN_REQUIRED_MESSAGE
@@ -82,8 +80,8 @@ def _require_group_admin_or_owner(
 
 async def require_admin_group(
     group_id: int | None,
-    config: RunnableConfig | None,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] | None = None,
+    config: ToolConfig | None,
+    runtime: ToolContext[FrontierRuntimeContext, dict] | None = None,
     *,
     bot=None,
 ) -> int:
@@ -105,7 +103,7 @@ async def require_admin_group(
     return resolved_group_id
 
 
-def _group_image_kwargs(image_uri: str | None, config: RunnableConfig | None):
+def _group_image_kwargs(image_uri: str | None, config: ToolConfig | None):
     settings = configurable(config)
     return binary_kwargs_from_uri(
         image_uri, virtual_roots=settings.get("virtual_roots"), blocked_paths=settings.get("blocked_virtual_paths", ()),
@@ -190,8 +188,8 @@ def _normalize_group_request_type(notification_type: str) -> str | None:
 async def set_group_name(
     new_group_name: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置群名称。
     Args:
@@ -208,8 +206,8 @@ async def set_group_name(
 async def set_group_avatar(
     image_uri: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置群头像，支持 file://、http(s)://、base64:// 或本地文件路径。
     Args:
@@ -227,8 +225,8 @@ async def set_group_member_card(
     user_id: int,
     card: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置群成员名片。
     Args:
@@ -247,8 +245,8 @@ async def set_group_member_special_title(
     user_id: int,
     special_title: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置群成员专属头衔。
     Args:
@@ -271,8 +269,8 @@ async def set_group_member_admin(
     user_id: int,
     is_set: bool = True,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置或取消群管理员。
     Args:
@@ -292,8 +290,8 @@ async def set_group_member_mute(
     user_id: int,
     duration: int = 0,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置群成员禁言，duration 为 0 时取消禁言。
     Args:
@@ -315,8 +313,8 @@ async def set_group_member_mute(
 async def set_group_whole_mute(
     is_mute: bool = True,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置或取消群全员禁言。
     Args:
@@ -335,8 +333,8 @@ async def kick_group_member(
     user_id: int,
     reject_add_request: bool = False,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """踢出群成员。
     Args:
@@ -358,7 +356,7 @@ async def kick_group_member(
 @input_error_text
 async def get_group_announcements(
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群公告列表。
     Args:
@@ -375,8 +373,8 @@ async def send_group_announcement(
     content: str,
     image_uri: str | None = None,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """发送群公告，可附带图片。
     Args:
@@ -398,8 +396,8 @@ async def send_group_announcement(
 async def delete_group_announcement(
     announcement_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """删除群公告。
     Args:
@@ -417,7 +415,7 @@ async def get_group_essence_messages(
     page_index: int = 0,
     page_size: int = 20,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群精华消息列表。
     Args:
@@ -443,8 +441,8 @@ async def set_group_essence_message(
     message_seq: int,
     is_set: bool = True,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """设置或取消群精华消息。
     Args:
@@ -462,8 +460,8 @@ async def set_group_essence_message(
 @input_error_text
 async def quit_group(
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """退出群聊。
     Args:
@@ -482,7 +480,7 @@ async def send_group_message_reaction(
     reaction_type: Literal["face", "emoji"] = "face",
     is_add: bool = True,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """发送或移除群消息表情回应。
     Args:
@@ -511,7 +509,7 @@ async def send_group_message_reaction(
 async def send_group_nudge(
     user_id: int,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """发送群戳一戳。
     Args:
@@ -551,8 +549,8 @@ async def accept_group_request(
     notification_type: str,
     group_id: int,
     is_filtered: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """同意入群或邀请他人入群请求。
     Args:
@@ -583,8 +581,8 @@ async def reject_group_request(
     group_id: int,
     is_filtered: bool = False,
     reason: str | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """拒绝入群或邀请他人入群请求。
     Args:
@@ -612,8 +610,8 @@ async def reject_group_request(
 @tool(response_format="content")
 @input_error_text
 async def accept_group_invitation(
-    group_id: int, invitation_seq: int, config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    group_id: int, invitation_seq: int, config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """同意他人邀请自身入群。
     Args:
@@ -628,8 +626,8 @@ async def accept_group_invitation(
 @tool(response_format="content")
 @input_error_text
 async def reject_group_invitation(
-    group_id: int, invitation_seq: int, config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    group_id: int, invitation_seq: int, config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """拒绝他人邀请自身入群。
     Args:

@@ -1,16 +1,14 @@
 from typing import cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.milky_tools import format_records, input_error_text, require_user_id
 from utils.platform_authorization import require_bot_owner
+from utils.tool_registry import ToolConfig, ToolContext, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 
 
 @tool(response_format="content")
@@ -18,7 +16,7 @@ _DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
 async def send_friend_nudge(
     user_id: int | None = None,
     is_self: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """发送好友戳一戳。
     Args:
@@ -45,8 +43,8 @@ async def send_profile_like(user_id: int, count: int = 1) -> str:
 @tool(response_format="content")
 @input_error_text
 async def delete_friend(
-    user_id: int, config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    user_id: int, config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """删除好友。
     Args:
@@ -76,8 +74,8 @@ async def get_friend_requests(limit: int = 20, is_filtered: bool = False) -> str
 @tool(response_format="content")
 @input_error_text
 async def accept_friend_request(
-    initiator_uid: str, is_filtered: bool = False, config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    initiator_uid: str, is_filtered: bool = False, config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """同意好友请求。
     Args:
@@ -95,8 +93,8 @@ async def reject_friend_request(
     initiator_uid: str,
     is_filtered: bool = False,
     reason: str | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """拒绝好友请求。
     Args:

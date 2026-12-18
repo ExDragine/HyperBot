@@ -1,10 +1,6 @@
 import time
-from typing import Annotated, Literal, cast
+from typing import Literal, cast
 
-from langchain.tools import ToolRuntime
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
-from langgraph.prebuilt import InjectedState
 from nonebot import logger
 
 from utils.agent_context import FrontierRuntimeContext
@@ -14,14 +10,15 @@ from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import PaintRateLimiter
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.tool_helpers import ToolStateView
+from utils.tool_registry import ToolConfig, ToolContext, tool
 from utils.video_service import MediaReference as MediaReference
 from utils.video_service import VideoGenerationResult as VideoGenerationResult
 from utils.video_service import generate_video
 
 video_rate_limiter = PaintRateLimiter()
 VideoInputType = Literal["text", "image", "video"]
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
-_DEFAULT_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, dict], None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
+_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
 
 
 def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | None:
@@ -38,9 +35,9 @@ def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | Non
 async def get_video(
     prompt: str,
     input_type: VideoInputType = "text",
-    state: Annotated[dict | None, InjectedState] = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
-    runtime: ToolRuntime[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    state: dict | None = None,
+    config: ToolConfig = _DEFAULT_CONFIG,
+    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
 ) -> tuple[str, UniMessage | None]:
     """生成视频。
 

@@ -1,11 +1,11 @@
 import time
 from typing import Literal
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
+from utils.tool_registry import tool
 
 httpx_client = get_http_client("satellite")
 

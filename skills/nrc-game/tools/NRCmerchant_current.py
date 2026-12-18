@@ -7,12 +7,12 @@ import datetime as dt
 import time
 import zoneinfo
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
+from utils.tool_registry import tool
 from utils.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
 from utils.tool_rendering import load_css, render_template
 

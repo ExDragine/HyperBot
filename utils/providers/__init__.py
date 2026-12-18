@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from .base import ChatAdapter, Route, Vendor
 
 if TYPE_CHECKING:
-    from langchain_core.tools import BaseTool
+    from utils.tool_registry import NamedTool
 
 # Order is the model-name inference order; ``openai`` is the fallback.
 _ADAPTERS: dict[str, tuple[str, str]] = {
@@ -73,7 +73,7 @@ def adapter_protocol(adapter_type: str) -> tuple[str, frozenset[str]]:
     return adapter.default_api_mode, adapter.api_modes
 
 
-def provider_tools() -> tuple[tuple[BaseTool, bool], ...]:
+def provider_tools() -> tuple[tuple[NamedTool, bool], ...]:
     """Collect direct tools and their read-only flags from provider packages."""
     return tuple(entry for package in _TOOL_PACKAGES for entry in import_module(package).direct_tools())
 

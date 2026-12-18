@@ -140,7 +140,7 @@ async def mcp_get_tools_async() -> list:
 _native_servers: dict[str, _Server] | None = None
 
 
-async def native_mcp_toolsets(reserved: set[str]) -> list:
+async def _native_entries(reserved: set[str]) -> list:
     """Cache successful discovery only. Open fresh MCP sessions for each run."""
     from utils.agents.runtime import run_serialized
     from utils.mcp import build_mcp_toolset
@@ -153,7 +153,7 @@ async def native_mcp_toolsets(reserved: set[str]) -> list:
             _discover(name, server, factory=build_mcp_toolset) for name, server in _native_servers.items()
         ))
         used = set(reserved)
-        toolsets = []
+        entries = []
         for server in _native_servers.values():
             tools = []
             for tool in server.tools or ():
@@ -161,7 +161,38 @@ async def native_mcp_toolsets(reserved: set[str]) -> list:
                     tools.append(tool)
                     used.add(tool.name)
             if tools:
-                toolsets.append(build_mcp_toolset(server.config, tools=tools))
-        return toolsets
+                entries.append((server.config, tools))
+        return entries
 
     return await run_serialized("native-mcp-discovery", load)
+
+
+async def native_mcp_toolsets(reserved: set[str]) -> list:
+    from utils.mcp import build_mcp_toolset
+
+    return [build_mcp_toolset(entry, tools=tools) for entry, tools in await _native_entries(reserved)]
+
+
+@dataclass(frozen=True)
+class DirectMcpTool:
+    """Keep only a descriptor across independent news collection runs."""
+
+    name: str
+    args_schema: dict
+    entry: dict
+
+    async def call(self, args: dict):
+        from utils.mcp import build_mcp_toolset
+
+        async with build_mcp_toolset(self.entry) as toolset:
+            return await toolset.direct_call_tool(self.name, args)
+
+
+async def native_mcp_function(*names: str) -> DirectMcpTool | None:
+    entries = await _native_entries(set())
+    for name in names:
+        for entry, tools in entries:
+            for item in tools:
+                if item.name == name:
+                    return DirectMcpTool(name, item.inputSchema, entry)
+    return None

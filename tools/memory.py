@@ -2,13 +2,12 @@ import datetime
 import zoneinfo
 from typing import Literal
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot, logger
 
 from utils.attachment_refs import format_attachment_refs, message_segments
 from utils.database import Message, MessageDatabase, resolve_message_sender_user_id
 from utils.milky_tools import configurable, format_messages
+from utils.tool_registry import ToolConfig, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -57,7 +56,7 @@ def _clean_optional_text(value: str | None) -> str | None:
     return cleaned or None
 
 
-def _current_scope(config: RunnableConfig | None) -> tuple[int | None, int | None, str | None]:
+def _current_scope(config: ToolConfig | None) -> tuple[int | None, int | None, str | None]:
     cfg = configurable(config)
     raw_user_id = cfg.get("user_id")
     raw_group_id = cfg.get("group_id")
@@ -71,7 +70,7 @@ def _current_scope(config: RunnableConfig | None) -> tuple[int | None, int | Non
     return user_id, group_id, None
 
 
-def _current_bot_id(config: RunnableConfig | None) -> tuple[int | None, str | None]:
+def _current_bot_id(config: ToolConfig | None) -> tuple[int | None, str | None]:
     """Read the account bound by the trusted runtime, never a tool argument."""
     raw = configurable(config).get("bot_user_id")
     if raw is None:
@@ -151,7 +150,7 @@ def _format_recent_conversation(
 
 @tool(response_format="content")
 async def get_recent_conversation(
-    config: RunnableConfig,
+    config: ToolConfig,
     limit: int = 10,
     content_max_chars: int = 400,
 ) -> str:
@@ -198,7 +197,7 @@ async def get_recent_conversation(
 
 @tool(response_format="content")
 async def search_messages(  # noqa: C901
-    config: RunnableConfig,
+    config: ToolConfig,
     query: str | None = None,
     target_user_id: int | None = None,
     target_user_name: str | None = None,
@@ -299,7 +298,7 @@ async def search_messages(  # noqa: C901
 
 @tool(response_format="content")
 async def get_history_messages(
-    config: RunnableConfig,
+    config: ToolConfig,
     start_message_seq: int | None = None,
     limit: int = 10,
 ) -> str:

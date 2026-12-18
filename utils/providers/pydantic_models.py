@@ -11,7 +11,9 @@ from .deepseek.constants import DEFAULT_BASE_URL
 
 
 def _settings(route: Route, options: dict) -> dict[str, Any]:
-    settings = {k: options[k] for k in ("timeout", "max_retries", "temperature") if k in options}
+    settings = {k: options[k] for k in ("timeout", "max_retries", "temperature", "max_tokens") if k in options}
+    if route.model.lower().startswith("gpt-6.2-"):
+        settings.pop("temperature", None)
     extensions = dict(options.get("model_kwargs") or {})
     if route.api_mode not in (GENERATE_CONTENT, MESSAGES):
         for key in ("prompt_cache_key", "user"):
@@ -24,8 +26,10 @@ def _settings(route: Route, options: dict) -> dict[str, Any]:
         settings["openai_store"] = route.profile.get("responses_store", False)
         if verbosity := options.get("verbosity"):
             settings["openai_text_verbosity"] = verbosity
-    if body := {**extensions, **options.get("extra_body", {})}:
-        settings["extra_body"] = body
+    if route.api_mode not in (GENERATE_CONTENT, MESSAGES):
+        extensions.update(options.get("extra_body", {}))
+    if extensions:
+        settings["extra_body"] = extensions
     return settings
 
 

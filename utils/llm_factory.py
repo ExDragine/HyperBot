@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
     from utils.decision.models import DecisionProvider
-    from utils.providers.web_search import HostedToolsMiddleware
+    from utils.providers.web_search import HostedTools, WebSearch
 
 
 def _clean_optional(value: object) -> str:
@@ -128,7 +128,7 @@ def provider_supports_tool_search(model: str, provider: str | None = None) -> bo
     return any(marker in model.lower() for marker in get_adapter(route.adapter).tool_search_model_markers)
 
 
-def provider_hosted_tools_middleware(model: str, provider: str | None, *, workspace_key: str) -> HostedToolsMiddleware | None:
+def provider_hosted_tools_middleware(model: str, provider: str | None, *, workspace_key: str) -> HostedTools | None:
     route = _route(model, provider)
     if vendor := vendor_for(route):
         return vendor.hosted_tools_middleware(route, workspace_key=workspace_key, image_generation=EnvConfig.PAINT_MODULE_ENABLED)
@@ -227,16 +227,17 @@ def native_web_search_tools(model: str, provider: str | None = None) -> tuple[st
 
 def native_web_search_middleware(
     model: str, provider: str | None, *, user_text: str, user_id: str, bot_user_id: str | None,
-) -> AgentMiddleware:
+) -> AgentMiddleware | WebSearch:
     """Build the middleware for a route whose native search is enabled."""
-    from utils.providers.web_search import NativeWebSearchMiddleware
+    from utils.providers.web_search import NativeWebSearchMiddleware, WebSearch
 
     vendor = vendor_for(_route(model, provider))
     if vendor is not None:
         middleware = vendor.web_search_middleware(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
         if middleware is not None:
             return middleware
-    return NativeWebSearchMiddleware(vendor.native_search_tools if vendor else ("web_search",))
+    policy = WebSearch if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else NativeWebSearchMiddleware
+    return policy(vendor.native_search_tools if vendor else ("web_search",))
 
 
 def provider_native_decisions(
@@ -342,7 +343,10 @@ def structured_output_options(
     if selected not in {"auto", "json_schema", "function_calling", "json_mode", "text_json"}:
         raise ValueError("不支持的 structured_output_method")
     if selected == "auto":
-        capabilities = getattr(llm, "profile", None) or {}
+        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+            capabilities = get_langchain_model_profile(model, route.model_family) or {}
+        else:
+            capabilities = getattr(llm, "profile", None) or {}
         vendor = vendor_for(route)
         selected = (vendor.structured_output_method(route, capabilities) if vendor else None) or get_adapter(
             route.adapter

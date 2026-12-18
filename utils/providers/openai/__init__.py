@@ -136,9 +136,11 @@ class OpenAIVendor(BaseVendor):
                 tools.append({"type": "file_search", "vector_store_ids": list(stores)})
         if not tools:
             return None
-        from .hosted_tools import OpenAIHostedToolsMiddleware
+        from utils.tool_registry import native_runtime
 
-        return OpenAIHostedToolsMiddleware(tools)
+        from .hosted_tools import OpenAIHostedTools, OpenAIHostedToolsMiddleware
+
+        return (OpenAIHostedTools if native_runtime() else OpenAIHostedToolsMiddleware)(tools)
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return "json_schema" if capabilities.get("structured_output") is True else None

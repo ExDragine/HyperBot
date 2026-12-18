@@ -27,9 +27,7 @@ from langchain.agents.middleware import (
     hook_config,
 )
 from langchain.messages import AIMessage, ToolMessage
-from langchain.tools import ToolRuntime
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from langgraph.types import Command
 from wcmatch import glob
 
@@ -53,11 +51,12 @@ from utils.llm_factory import create_agent_model as create_llm
 from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
+from utils.tool_registry import ToolContext, for_runtime, tool
 
 from .capture import detect_browser_capture_intent
 from .execution import current_run_id, managed_agent_turn
 from .inputs import filter_messages_for_model_capabilities
-from .media_inputs import MediaInputMiddleware
+from .media_inputs import MediaInputMiddleware, MediaInputs
 from .progress import (
     ProgressEvent,
     ProgressReporter,
@@ -70,6 +69,7 @@ from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import agent_thread_id, conversation_workspace_key, normalize_workspace_key
 from .session_context import (
     QQ_TRIGGER_ID_PREFIX,
+    SessionHistory,
     SessionHistoryMiddleware,
     compact_history,
     history_budget,
@@ -259,7 +259,7 @@ class FrontierAgentState(DeepAgentState):
     suppress_reply: NotRequired[bool]
 
 
-_DEFAULT_TOOL_RUNTIME = cast(ToolRuntime[FrontierRuntimeContext, FrontierAgentState], None)
+_DEFAULT_TOOL_RUNTIME = cast(ToolContext[FrontierRuntimeContext, FrontierAgentState], None)
 
 
 @tool
@@ -270,7 +270,7 @@ def skip_reply(
         "duplicate_or_stale",
         "would_interrupt",
     ],
-    runtime: ToolRuntime[FrontierRuntimeContext, FrontierAgentState] = _DEFAULT_TOOL_RUNTIME,
+    runtime: ToolContext[FrontierRuntimeContext, FrontierAgentState] = _DEFAULT_TOOL_RUNTIME,
 ) -> Command:
     """在无需打扰群聊时结束本轮且不发送任何回复。
 
@@ -575,7 +575,7 @@ class FrontierCognitive:
             if profile == "scheduled-task":
                 effective_tools = [tool for tool in effective_tools if tool.name != "send_plain_text"]
             if allow_silent_reply:
-                effective_tools = _stable_named_items([*effective_tools, skip_reply])
+                effective_tools = _stable_named_items([*effective_tools, for_runtime(skip_reply)])
             # Apply after merging adapter overrides so broad QQ capabilities cannot re-add deferred tools.
             split = getattr(agent_tools, "split_qq_tools", None)
             if profile == "qq" and not native_search and callable(split):
@@ -658,21 +658,15 @@ class FrontierCognitive:
             tool.name for tool in available_tools
             if callable(is_read_only_tool) and is_read_only_tool(tool)
         )
-        middleware: list[Any] = [
-            PIIMiddleware(
-                "api_key",
-                detector=r"sk-[a-zA-Z0-9]{32}",
-                strategy="mask",
-            ),
-        ]
+        middleware: list[Any] = []
         if not use_pydantic:
             middleware.extend([
+                PIIMiddleware("api_key", detector=r"sk-[a-zA-Z0-9]{32}", strategy="mask"),
                 tool_error_middleware(read_only_tools=[*read_only_tools, "ls", "glob", "grep", "read_file"]),
                 ModelCallLimitMiddleware(run_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, exit_behavior="error"),
                 ToolCallLimitMiddleware(run_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT, exit_behavior="error"),
             ])
-        middleware.append(ModelRetryMiddleware(on_failure="error"))
-        if not use_pydantic:
+            middleware.append(ModelRetryMiddleware(on_failure="error"))
             filesystem_permissions = [FilesystemPermission(
                 operations=["write"], paths=[SKILLS_BACKEND_PATH, f"{SKILLS_BACKEND_PATH}/**"], mode="deny",
             )]
@@ -698,11 +692,12 @@ class FrontierCognitive:
         if native_search and not use_pydantic:
             middleware.append(
                 ProviderToolSearchMiddleware(
-                    searchable_tools=[tool for tool in effective_tools if tool is not skip_reply]
+                    searchable_tools=[tool for tool in effective_tools if tool.name != "skip_reply"]
                 )
             )
         if has_qq_history:
-            middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
+            history_policy = SessionHistory if use_pydantic else SessionHistoryMiddleware
+            middleware.append(history_policy(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
         hosted_middleware = provider_hosted_tools_middleware(
@@ -710,7 +705,8 @@ class FrontierCognitive:
         ) if allow_local_tools else None
         if hosted_middleware is not None:
             middleware.append(hosted_middleware)
-        middleware.append(MediaInputMiddleware(
+        media_policy = MediaInputs if use_pydantic else MediaInputMiddleware
+        middleware.append(media_policy(
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))

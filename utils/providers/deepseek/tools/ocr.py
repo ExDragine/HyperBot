@@ -3,22 +3,21 @@
 import json
 from typing import Annotated, cast
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from pydantic import Field
 
 from utils.milky_tools import configurable, resolve_virtual_path
+from utils.tool_registry import ToolConfig, tool
 
 from ..media import DeepSeekMediaError, ocr_file
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
 
 
 @tool(response_format="content")
 async def deepseek_ocr(
     file_path: Annotated[str, Field(min_length=1, max_length=2048)],
     purpose: Annotated[str, Field(pattern="^(text_recognition|rich_layout_recognition)$")] = "text_recognition",
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """Use DeepSeek OCR on a workspace or /memory file and return page results.
 

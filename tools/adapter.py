@@ -2,8 +2,6 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import unquote, urlparse
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot, logger
 from nonebot.adapters.milky.message import MessageSegment
 
@@ -17,15 +15,16 @@ from utils.milky_tools import (
     resolve_virtual_path,
     validate_url,
 )
+from utils.tool_registry import ToolConfig, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
 _MEDIA_SOURCE_ERROR = (
     "媒体消息未加入回复：路径不存在、超出当前会话挂载范围，或不是有效的 HTTP(S) URL。"
     "请使用已确认存在的虚拟路径或 URL；若生成工具已返回工件，无需再次发送，直接完成最终回复。"
 )
 
 
-def _resolve_message_source(source: str, config: RunnableConfig) -> tuple[Path | None, str | None]:
+def _resolve_message_source(source: str, config: ToolConfig) -> tuple[Path | None, str | None]:
     """Validate a source before constructing an artifact; no platform write occurs here."""
     try:
         validate_url(source)
@@ -53,7 +52,7 @@ def _resolve_message_source(source: str, config: RunnableConfig) -> tuple[Path |
 
 
 @tool(response_format="content_and_artifact")
-async def send_image(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
+async def send_image(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
     """将已有图片加入本轮最终回复，由系统在本轮结束后自动发送。
 
     get_paint 已返回的图片工件会自动发送，无需再调用本工具，也不要编造图片路径。
@@ -68,7 +67,7 @@ async def send_image(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> t
 
 
 @tool(response_format="content_and_artifact")
-async def send_audio(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
+async def send_audio(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
     """将已有音频加入本轮最终回复（以文件形式呈现），由系统在本轮结束后自动发送。
 
     Args:
@@ -81,7 +80,7 @@ async def send_audio(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> t
 
 
 @tool(response_format="content_and_artifact")
-async def send_voice(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
+async def send_voice(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
     """将已有语音加入本轮最终回复（以语音条呈现），由系统在本轮结束后自动发送。
 
     Args:
@@ -94,7 +93,7 @@ async def send_voice(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> t
 
 
 @tool(response_format="content_and_artifact")
-async def send_video(source: str, config: RunnableConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
+async def send_video(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple[str, UniMessage | None]:
     """将已有视频加入本轮最终回复，由系统在本轮结束后自动发送。
 
     get_video 已返回的视频工件会自动发送，无需再调用本工具，也不要编造视频路径。
@@ -131,7 +130,7 @@ def _safe_file_name(name: str | None, path_or_url: str, local_path: Path | None)
 async def send_file(
     path_or_url: str,
     name: str | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """向当前 QQ 会话上传文件，并在平台确认成功后返回结果。
 
@@ -200,7 +199,7 @@ def _mention(user_id: str | int) -> MessageSegment:
 async def send_at(
     user_id: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """@ 某个用户
     Args:
@@ -219,7 +218,7 @@ async def send_at(
 @input_error_text
 async def send_at_all(
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """@ 全体成员
     Args:
@@ -239,7 +238,7 @@ async def send_text_with_at(
     user_id: str,
     text: str,
     group_id: int | None = None,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """@ 某个用户并附带文字内容，适合回复或提醒特定用户
     Args:

@@ -21,9 +21,8 @@ from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 
 import httpx2
-from langchain.tools import tool, ToolRuntime
+from utils.tool_registry import tool, ToolContext, ToolSpec, ToolConfig
 from langchain_core.tools import BaseTool
-from langchain_core.runnables import RunnableConfig
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.models import Model
 from tools import ModuleTools
@@ -41,7 +40,7 @@ def unexpected(*args, **kwargs):
     raise AssertionError("legacy transport was called")
 
 @tool
-async def lookup(value: int, runtime: ToolRuntime, config: RunnableConfig) -> str:
+async def lookup(value: int, runtime: ToolContext, config: ToolConfig) -> str:
     """Look up a value."""
     executions.append((value, runtime.context.user_id, config["configurable"]["user_id"]))
     return "verified-tool-result"
@@ -61,6 +60,8 @@ async def send(client, request, **kwargs):
     model = body.get("model", "")
     if model == "deepseek-v4-flash" and "messages" in body and "test refusal" in str(body["messages"][-1]):
         return httpx2.Response(400, json={"error":{"message":"rejected","code":"content_filter"}}, request=request)
+    if model == "local-model" and len(calls) == 2 and "test retry" in str(body["messages"]):
+        return httpx2.Response(503, json={"error":{"message":"temporarily unavailable"}}, request=request)
     if model == "deepseek-flash" and len(calls) == 1:
         return httpx2.Response(400, json={"error":{"message":"web tools unavailable","code":"invalid_request_error"}},
                                request=request)
@@ -107,13 +108,24 @@ async def send(client, request, **kwargs):
 async def main():
     EnvConfig.AGENT_RUNTIME = "pydantic_ai"
     os.environ["OPENAI_API_KEY"] = "unrelated-sdk-key"
-    for group in ModuleTools().subagent_tools.values():
+    with patch("langchain_core.tools.tool", unexpected):
+        registered = ModuleTools()
+    assert {"set_group_name", "get_paint", "deepseek_ocr", "get_china_earthquake"} <= registered.tool_metadata.keys()
+    for group in registered.subagent_tools.values():
         for item in group:
+            assert isinstance(item, ToolSpec), item.name
             definition = native_tool(item, None).tool_def
             assert definition.name == item.name
             assert not {"runtime", "config", "state"} & definition.parameters_json_schema["properties"].keys(), item.name
+    EnvConfig.AGENT_RUNTIME = "deepagents"
+    legacy = ModuleTools()
+    assert legacy.tool_metadata.keys() == registered.tool_metadata.keys()
+    assert all(isinstance(t, BaseTool) for group in legacy.subagent_tools.values() for t in group)
+    EnvConfig.AGENT_RUNTIME = "pydantic_ai"
     EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
+    cognitive.PIIMiddleware = cognitive.ModelRetryMiddleware = unexpected
+    cognitive.MediaInputMiddleware = cognitive.SessionHistoryMiddleware = unexpected
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.FrontierCognitive)
@@ -164,6 +176,12 @@ async def main():
             assert first["store"] is False and first["prompt_cache_key"].startswith("frontier-agent-v1:")
         if host == "proxy.example":
             assert not {"user", "user_id", "prompt_cache_key", "safety_check"} & first.keys()
+            calls.clear()
+            executions.clear()
+            result = await agent.chat_agent([{"role":"user", "content":"test retry"}], user_id="123", user_name="Test")
+            assert result["status"] == "success" and len(calls) == 3, result
+            assert len(executions) == 1 and calls[1][2]["messages"] == calls[2][2]["messages"]
+            assert result["usage"]["model_errors"] == 1, result["usage"]
         if host == "api.anthropic.com":
             assert first["cache_control"]["type"] == "ephemeral"
 

@@ -17,16 +17,16 @@
 
 `AgentResult.usage` 包含：
 
-- `model_calls`、`model_errors`：LangChain 模型调用及失败次数。
+- `model_calls`、`model_errors`：两个运行时的模型调用及失败次数。
 - `input_tokens`、`output_tokens`、`total_tokens`。
 - `cache_read_tokens`、`reasoning_tokens`：分别是输入和输出 token 的明细，不应再次加到总 token。
 - `usage_reported_calls`、`usage_missing_calls`：有/无供应商用量回报的调用数。
-- `tool_calls`、`tool_errors`：实际触发回调的工具调用，包含子代理调用；因此不等同于主图工具预算计数。
-- `models`：按模型及 `main / document / assistant / decision / other` 分项统计。
+- `tool_calls`、`tool_errors`：包含工具执行钩子或回调记录的子代理调用，与主代理工具预算分别计数。
+- `models`：按模型及组件（如 `main`、`document`、`assistant`、`decision`）分项统计。
 
-统计作用域是 `managed_agent_turn`，跨并发会话隔离，覆盖该轮内的 LangChain 子调用、模型中间件重试和摘要调用。成功、失败、超时均返回已有用量；取消继续传播 `CancelledError`，同时保留截至取消时的统计。
+统计作用域是 `managed_agent_turn`，跨并发会话隔离，覆盖该轮内的模型子调用、请求钩子或中间件触发的重试，以及摘要调用。成功、失败、超时均返回已有用量；取消继续传播 `CancelledError`，同时保留截至取消时的统计。
 
-统计范围排除进入该轮之前的独立网关判断和独立图片/视频 SDK 费用。SDK 内部 HTTP 重试不会单独触发 LangChain 模型开始事件。供应商未返回的 token 不估算为已知用量，也不据此估算账单金额。
+统计范围排除进入该轮之前的独立网关判断和独立图片/视频 SDK 费用。SDK 内部的 HTTP 重试不单独计为一次模型调用。供应商未返回的 token 不估算为已知用量，也不据此估算账单金额。
 
 Dashboard 总览显示累计数据，认证后的 `GET /api/dashboard/status/usage` 返回累计值和最近 100 轮明细。统计保存在当前进程内，重启清零；日志亦按 `run_id` 记录每轮用量。明细不存聊天正文、工具参数、QQ 身份或异常原始响应。
 
@@ -51,7 +51,7 @@ QQ 群聊每轮创建单独的内存存储。工具返回的内联媒体由 Deep
 - 已确认只读工具：异常转换为脱敏的错误结果，模型可依据已有证据继续；限流时明确停止重复查询和切换搜索后端。
 - 写操作或未分类工具：异常结束当前轮次，返回 `tool_execution_uncertain`，提示核实此前操作是否生效；不自动重试或邀请模型重复执行。
 - 取消、中断和预算异常保持控制流语义，不转换成普通查询失败。
-- 参数绑定错误继续由 LangChain 的工具校验处理；已有工具主动返回的业务提示保持原样。
+- Pydantic AI 通过 Pydantic 校验本地工具的业务参数，DeepAgents 沿用 LangChain 的工具校验。工具主动返回的业务提示保持原样。
 
 Milky API 返回 `ActionFailed` 时，工具失败和最终文本/图片/工件发送失败日志会附带
 `milky_status`、`milky_retcode` 和 `milky_message`。只提取这些已知字段，不记录原始响应、
@@ -78,4 +78,6 @@ Milky API 返回 `ActionFailed` 时，工具失败和最终文本/图片/工件�
 
 每个 `[providers.<name>]` 还可设置 `decision_extra_body`（默认空表）：其中的键合并进 decision 请求的 `extra_body`，用于传递供应商侧的推理开关等参数，例如 DeepSeek 的 `{"thinking": {"type": "disabled"}}`（思考模式默认开启，effort 默认 `high`）。它只作用于 decision 轻量调用，不进入主 Agent；调用点显式传入的 `extra_body` 覆盖同名键。该字段经 OpenAI-compatible 与 DeepSeek 适配器透传，Messages 路由不接收此参数；关闭思考后如需回到强制工具 schema，可再显式设置 `structured_output_method = "function_calling"`。旧配置中的 `signal_extra_body` 仍可被读取，但新配置应使用 `decision_extra_body`。
 
-无论采用哪种策略，Decision LLM 均校验最终 Pydantic 结果。解析失败或供应商拒绝后不会自行再发一次请求来切换协议。普通任务交给 `basic_model`；它的 `response_format` 继续使用 LangChain 原有的结构化策略。
+在 `pydantic_ai` 运行时，`json_schema`、`function_calling`、`json_mode` 和 `text_json` 分别对应 `NativeOutput`、`ToolOutput`、`PromptedOutput` 和带校验函数的 `TextOutput`。普通辅助任务的 `response_format` 也按供应商配置选择输出方式。显式启用的 OpenAI Decisions 专用接口保持独立。
+
+Decision 对最终结果执行 Pydantic 校验，并核对问题 ID 和答案范围。无工具的判断只允许一次模型请求，解析失败或遭到拒绝后不会换协议重发。

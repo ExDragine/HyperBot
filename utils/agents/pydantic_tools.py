@@ -12,6 +12,7 @@ from pydantic import ConfigDict, ValidationError, create_model
 from pydantic_ai import RunContext, Tool, ToolReturn
 
 from utils.agent_context import FrontierRuntimeContext
+from utils.tool_registry import ToolContext, ToolSpec
 
 from .tool_errors import BUDGET_ERRORS, ToolExecutionUncertainError, tool_failure
 
@@ -20,14 +21,6 @@ _INJECTED = frozenset({"config", "runtime", "state"})
 
 class EndTurn(Exception):
     """Stop immediately, including unexecuted siblings in a tool batch."""
-
-
-@dataclass(frozen=True, slots=True)
-class ToolContext:
-    context: FrontierRuntimeContext
-    config: dict
-    state: dict
-    tool_call_id: str
 
 
 @lru_cache(maxsize=512)
@@ -75,8 +68,11 @@ def native_tool(impl, turn) -> Tool:
 
 
 def _python_tool(impl, turn) -> Tool:
-    """Keep shared decorators as registration metadata, outside the execution path."""
-    function = getattr(impl, "coroutine", None) or getattr(impl, "func", None)
+    """Bind a declaration. External adapters may still pass a wrapped function."""
+    if isinstance(impl, ToolSpec):
+        function = impl.function
+    else:
+        function = getattr(impl, "coroutine", None) or getattr(impl, "func", None)
     if not callable(function):
         raise TypeError(f"Missing Python implementation for {impl.name}")
     schema, injected = _contract(function)

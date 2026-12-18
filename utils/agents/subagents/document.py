@@ -9,7 +9,7 @@ from utils.configs import EnvConfig
 from utils.llm_factory import chat_reasoning_kwargs
 from utils.llm_factory import create_agent_model as create_llm
 
-from ..media_inputs import MediaInputMiddleware
+from ..media_inputs import MediaInputMiddleware, MediaInputs
 from ..tool_errors import tool_error_middleware
 
 
@@ -26,6 +26,7 @@ def build_document_spec() -> dict[str, Any]:
             EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER, EnvConfig.BASIC_REASONING_EFFORT,
         ),
     )
+    media_policy = MediaInputs if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else MediaInputMiddleware
     return {
         "name": "document-agent",
         "description": (
@@ -44,7 +45,7 @@ def build_document_spec() -> dict[str, Any]:
 - 不修改或删除文件，不访问网络，不执行平台操作，也不生成媒体。
 """,
         "middleware": [
-            MediaInputMiddleware(
+            media_policy(
                 EnvConfig.BASIC_MODEL, role="basic",
                 max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
             ),

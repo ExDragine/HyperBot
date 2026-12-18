@@ -12,7 +12,7 @@ HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的
 - **智能体运行时**支持 DeepAgents 和 Pydantic AI Harness。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
 - **富文本回复**：Markdown 正文与轻量组件按需渲染成长图，支持卡片、分区、步骤、表格、图表、公式、Mermaid、地图与网页快照；本地资源不依赖 CDN。
 - **多模型路由**：OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek 统一由供应商 profile 管理，模型目录提供上下文窗口与能力元数据。
-- **工具与集成**：`tools/` 下约 128 个 `@tool` 入口，覆盖平台操作、媒体生成、搜索、天文/地球、占卜、提醒与自动任务。MCP 工具通过 `mcp.json` 接入。
+- **工具与集成**：平台、技能和供应商模块共提供 129 个 `@tool` 入口，覆盖平台操作、媒体生成、搜索、天文/地球、占卜、提醒与自动任务。MCP 工具通过 `mcp.json` 接入。
 - **运维能力**：FastAPI Dashboard、APScheduler 定时任务、独立新闻管线、Milky 申请事件处理、Wolfx 地震预警、QQ 持久会话与执行用量统计。
 
 ## 内置插件
@@ -63,7 +63,7 @@ UniMessage 文本、图片、视频或文件回复
 
 ## Agent 工具能力
 
-`tools/` 下的工具会被自动发现并按组注册。Pydantic AI Harness 直接调用已注册的 Python 函数，通过原生 `MCPToolset` 接入远端工具。两个运行时共用约 128 个 `@tool` 入口。
+平台、技能和供应商工具通过 `utils.tool_registry.tool` 声明。Pydantic AI Harness 按组发现工具，直接调用 Python 函数，通过原生 `MCPToolset` 接入远端工具。启用 `pydantic_ai` 后，Decision、新闻提取和翻译等辅助任务也使用 Pydantic AI。
 
 | 类别 | 代表能力 |
 | --- | --- |

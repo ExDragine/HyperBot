@@ -7,7 +7,7 @@ from utils.media_budget import InlineMediaBudget
 from .inputs import filter_messages_for_model_capabilities
 
 
-class MediaInputMiddleware(AgentMiddleware):
+class MediaInputs:
     def __init__(self, model: str, *, role=None, max_images: int, max_bytes: int):
         self.model = model
         self.role = role
@@ -24,6 +24,8 @@ class MediaInputMiddleware(AgentMiddleware):
             for message, view in zip(messages, bounded, strict=True)
         ])
 
+
+class MediaInputMiddleware(MediaInputs, AgentMiddleware):
     def wrap_model_call(self, request, handler):
         return handler(self._request(request))
 

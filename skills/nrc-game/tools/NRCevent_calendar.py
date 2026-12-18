@@ -4,12 +4,12 @@
 从页面 DOM 中提取活动日历图片链接，下载到内存后返回。
 """
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import _get_browser
+from utils.tool_registry import tool
 
 TARGET_URL = "https://rocom.qq.com/"
 CALENDAR_DATA_INDEX = "4"

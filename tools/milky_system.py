@@ -1,7 +1,5 @@
 from typing import cast
 
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 from nonebot import get_bot
 
 from utils.milky_tools import (
@@ -11,8 +9,9 @@ from utils.milky_tools import (
     input_error_text,
     require_group_id,
 )
+from utils.tool_registry import ToolConfig, tool
 
-_DEFAULT_CONFIG = cast(RunnableConfig, None)
+_DEFAULT_CONFIG = cast(ToolConfig, None)
 
 
 @tool(response_format="content")
@@ -78,7 +77,7 @@ async def get_group_list(no_cache: bool = False) -> str:
 async def get_group_info(
     group_id: int | None = None,
     no_cache: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群信息。
     Args:
@@ -95,7 +94,7 @@ async def get_group_info(
 async def get_group_member_list(
     group_id: int | None = None,
     no_cache: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群成员列表。
     Args:
@@ -113,7 +112,7 @@ async def get_group_member_info(
     user_id: int,
     group_id: int | None = None,
     no_cache: bool = False,
-    config: RunnableConfig = _DEFAULT_CONFIG,
+    config: ToolConfig = _DEFAULT_CONFIG,
 ) -> str:
     """获取群成员信息。
     Args:

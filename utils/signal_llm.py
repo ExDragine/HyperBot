@@ -1,8 +1,6 @@
 import json
 from typing import Any
 
-from langchain_core.exceptions import OutputParserException
-from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel
 
 from utils.configs import EnvConfig
@@ -36,6 +34,9 @@ def _message_text(message: Any) -> str:
 
 def _parse_text_json(schema: type[BaseModel], message: Any) -> Any:
     """Parse JSON out of a plain text reply, tolerating fences and surrounding prose."""
+    from langchain_core.exceptions import OutputParserException
+    from langchain_core.output_parsers import PydanticOutputParser
+
     parser = PydanticOutputParser(pydantic_object=schema)
     text = _message_text(message)
     try:
@@ -113,7 +114,15 @@ class DecisionLLM:
         model_kwargs: dict | None = None,
         extra_body: dict | None = None,
     ) -> Any:
-        llm = create_llm(**self._llm_kwargs(temperature=temperature, model_kwargs=model_kwargs, extra_body=extra_body))
+        kwargs = self._llm_kwargs(temperature=temperature, model_kwargs=model_kwargs, extra_body=extra_body)
+        if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+            from utils.agents.pydantic_auxiliary import run_auxiliary
+
+            return await run_auxiliary(
+                kwargs, system_prompt.strip() or "按指定结构返回判断结果。", user_prompt,
+                schema=schema, method=method, allow_prose=True, component=self._request_tag.removeprefix("frontier:"),
+            )
+        llm = create_llm(**kwargs)
         options = structured_output_options(self.model, self.provider, llm, method=method)
         messages = [
             ("system", self._system_prompt(system_prompt, schema, method=options["method"])),

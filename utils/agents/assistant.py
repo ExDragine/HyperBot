@@ -117,6 +117,14 @@ async def assistant_agent(  # noqa: C901
         llm_kwargs["model_kwargs"] = model_kwargs
     if model_extra_body:
         llm_kwargs["extra_body"] = model_extra_body
+    content = build_user_content(user_prompt, images, supports_vision=model_supports(use_model, "vision", role=model_role))
+    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+        from .pydantic_auxiliary import run_auxiliary
+
+        return await run_auxiliary(
+            llm_kwargs, system_prompt, content, schema=response_format, tools=tools, capabilities=middleware,
+            config=invoke_config, return_result=return_result,
+        )
     model = create_llm(**llm_kwargs)
     agent = create_agent(
         model=model,
@@ -126,18 +134,7 @@ async def assistant_agent(  # noqa: C901
         response_format=response_format,
         debug=EnvConfig.AGENT_DEBUG_MODE,
     )
-    request = {
-        "messages": [
-            {
-                "role": "user",
-                "content": build_user_content(
-                    user_prompt,
-                    images,
-                    supports_vision=model_supports(use_model, "vision", role=model_role),
-                ),
-            }
-        ]
-    }
+    request = {"messages": [{"role": "user", "content": content}]}
     if invoke_config is None:
         result = await agent.ainvoke(request)
     else:

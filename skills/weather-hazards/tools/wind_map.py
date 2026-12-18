@@ -1,6 +1,5 @@
-from langchain_core.tools import tool
-
 from utils.alconna import UniMessage
+from utils.tool_registry import tool
 
 
 @tool(response_format="content_and_artifact")

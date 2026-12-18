@@ -5,8 +5,9 @@ import random
 import secrets
 from pathlib import Path
 
-from langchain_core.tools import tool
 from nonebot import logger
+
+from utils.tool_registry import tool
 
 TAROT_DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "tarot_cards.json"
 

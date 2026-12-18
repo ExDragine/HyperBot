@@ -5,12 +5,12 @@ API 数据 → Jinja2 模板渲染 HTML → Playwright 截图 → QQ 发送。
 """
 
 
-from langchain_core.tools import tool
 from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
+from utils.tool_registry import tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
 
 from ._nrc_common import (

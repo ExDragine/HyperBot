@@ -3,11 +3,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from langchain_core.tools import tool
 from nonebot import logger
 from playwright.async_api import async_playwright
 
 from utils.alconna import UniMessage
+from utils.tool_registry import tool
 
 
 @tool(response_format="content")
