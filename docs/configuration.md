@@ -34,7 +34,7 @@ HyperBot 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml.ex
 | `[document_parsing]` | DeepSeek 文件 OCR 解析 | [DeepSeek 媒体能力](deepseek-media.md) |
 | `[key]` | NASA、GitHub 等非模型服务密钥 | 本页 |
 | `[features]` | 对话、绘画和视频功能开关 | 本页 |
-| `[agent]` | 长文转图阈值、Fake-IP 媒体回退 | [消息媒体网络](message-media-network.md) |
+| `[agent]` | 主运行时、长文转图阈值、Fake-IP 媒体回退 | [消息媒体网络](message-media-network.md) |
 | `[search]` | 独立网页搜索和读取工具 | [DeepSeek 联网](deepseek-web-search.md) |
 | `[speech_recognition]` | DeepSeek 或 OpenAI 云端语音识别 | [OpenAI 配置](openai-platform.md) · [DeepSeek 配置](deepseek-media.md) |
 | `[speech_synthesis]` | DeepSeek 或 OpenAI 云端语音合成 | [OpenAI 配置](openai-platform.md) · [DeepSeek 配置](deepseek-media.md) |
@@ -128,6 +128,12 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 这里保存 `nasa_api_key`（默认 `DEMO_KEY`）和 `github_pat`。模型密钥放在对应供应商 profile。
 
 ### `[agent]`
+
+`runtime` 选择 QQ 对话、定时任务和日报使用的主执行循环。默认是 `"deepagents"`。在已有的 `[agent]` 段中设置 `runtime = "pydantic_ai"` 并重新加载配置，即可从下一轮开始试用 Pydantic AI。改回 `"deepagents"` 即可回退。两者沿用同一套会话、投递记录、工作区与 SOUL.md。单轮只执行一次，失败时不会切换引擎重跑，以免重复发送消息或创建任务。
+
+实验运行时通过 `pydantic-ai-slim` 调度模型、工具和只读文档子代理。模型供应商、MCP、平台工具、文件权限和技能仍使用原有适配层，需保留 LangChain、LangGraph 和 DeepAgents 依赖。辅助模型和 Decision 判断路径保持原样。
+
+当前差异包括本地工具顺序执行、文件检索使用受权限约束的 `glob` 和 `grep`、进度按模型整次返回与工具事件上报。尚未接入逐段文本流与 DeepAgents 自动摘要。长任务请留意上下文窗口和整轮超时。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 

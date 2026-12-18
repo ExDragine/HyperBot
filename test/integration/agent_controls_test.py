@@ -5,8 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_real_agent_limits_errors_and_nested_usage(tmp_path):
+
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_real_agent_limits_errors_and_nested_usage(tmp_path, runtime):
     script = r'''
 import asyncio
 import sys
@@ -77,6 +80,7 @@ async def run(responses, tools):
     return await agent.chat_agent([{'role': 'user', 'content': 'help'}], user_id='contract', user_name='Contract')
 
 async def main():
+    EnvConfig.AGENT_RUNTIME = sys.argv[2]
     EnvConfig.AGENT_MODEL_CALL_LIMIT = 1
     result = await run([message(tools=[tool_call('lookup')]), message('unreachable')], [lookup])
     assert result['error_code'] == 'budget_exceeded', result
@@ -173,7 +177,7 @@ async def main():
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), runtime],
         cwd=tmp_path, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -10,7 +10,8 @@ import pytest
 
 @pytest.mark.parametrize("supports_vision", [False, True])
 @pytest.mark.parametrize("mode", ["auto", "edit"])
-def test_real_agent_keeps_original_images_for_editing(tmp_path, supports_vision, mode):
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_real_agent_keeps_original_images_for_editing(tmp_path, supports_vision, mode, runtime):
     script = r'''
 import asyncio
 import io
@@ -57,6 +58,7 @@ class Model(FakeMessagesListChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 async def main():
+    EnvConfig.AGENT_RUNTIME = sys.argv[4]
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.PAINT_MODULE_ENABLED = True
     EnvConfig.PAINT_WHITELIST_MODE = False
@@ -107,7 +109,7 @@ async def main():
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), str(supports_vision), mode],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), str(supports_vision), mode, runtime],
         cwd=tmp_path, capture_output=True, text=True, timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr

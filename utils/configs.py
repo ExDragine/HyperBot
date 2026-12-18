@@ -116,6 +116,7 @@ class FeatureConfig(_FrozenConfig):
 
 
 class AgentConfig(_FrozenConfig):
+    runtime: Literal["deepagents", "pydantic_ai"] = "deepagents"
     reasoning_effort: str = "medium"
     message_image_text_threshold: int = Field(default=500, ge=1)
     message_media_fake_ip_fallback: bool = True
@@ -604,6 +605,7 @@ class EnvConfig:
     PAINT_MODULE_ENABLED: ClassVar[bool]
     VIDEO_MODULE_ENABLED: ClassVar[bool]
     QQ_TEXT_CANARY_ENABLED: ClassVar[bool]
+    AGENT_RUNTIME: ClassVar[str]
     AGENT_CAPABILITY: ClassVar[str]
     MESSAGE_MEDIA_FAKE_IP_FALLBACK: ClassVar[bool]
     AGENT_WHITELIST_MODE: ClassVar[bool]
@@ -703,6 +705,7 @@ class EnvConfig:
             "PAINT_MODULE_ENABLED": settings.features.paint_enabled,
             "VIDEO_MODULE_ENABLED": settings.features.video_enabled,
             "QQ_TEXT_CANARY_ENABLED": settings.features.qq_text_canary_enabled,
+            "AGENT_RUNTIME": settings.agent.runtime,
             "AGENT_CAPABILITY": model.advanced.reasoning_effort.strip() or settings.agent.reasoning_effort,
             "MESSAGE_IMAGE_TEXT_THRESHOLD": settings.agent.message_image_text_threshold,
             "MESSAGE_MEDIA_FAKE_IP_FALLBACK": settings.agent.message_media_fake_ip_fallback,

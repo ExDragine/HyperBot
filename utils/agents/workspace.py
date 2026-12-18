@@ -19,7 +19,7 @@ def ensure_dir(path: str) -> str:
     return path
 
 
-def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False) -> CompositeBackend:
+def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False, standalone: bool = False) -> CompositeBackend:
     workspace_dir = ensure_dir(os.path.join(working_dir, "workspaces", workspace_key))
     skills_dir = str(PROJECT_ROOT / "skills")
     memory_dir = ensure_dir(os.path.join(working_dir, "memory", workspace_key))
@@ -41,7 +41,11 @@ def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool 
         f"{MEMORY_BACKEND_PATH}/{workspace_key}/": FilesystemBackend(root_dir=memory_dir, virtual_mode=True),
     }
     if qq_group:
-        routes["/.qq-turn/"] = StateBackend()
+        # Outside a LangGraph run there is no checkpoint state. Use a fresh
+        # per-turn store for text as well as blobs, never the group directory.
+        routes["/.qq-turn/"] = (
+            StoreBackend(store=InMemoryStore(), namespace=lambda _: ("turn",)) if standalone else StateBackend()
+        )
         # StateBackend disables binary offloading. Keep blobs outside checkpoints
         # and outside the shared group filesystem, with a fresh store per turn.
         routes["/.qq-turn/blobs/"] = StoreBackend(store=InMemoryStore(), namespace=lambda _: ("blobs",))

@@ -9,7 +9,13 @@ from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededErr
 from utils.milky_errors import milky_error_details
 
 logger = logging.getLogger(__name__)
-BUDGET_ERRORS = (ModelCallLimitExceededError, ToolCallLimitExceededError)
+
+
+class AgentBudgetExceeded(RuntimeError):
+    """The active runtime refused another model or tool call."""
+
+
+BUDGET_ERRORS = (ModelCallLimitExceededError, ToolCallLimitExceededError, AgentBudgetExceeded)
 WEB_SEARCH_TOOL_NAMES = frozenset({
     "deepseek_web_search", "deepseek_web_fetch",
     "web_search_exa", "web_fetch_exa", "tavily_search", "tavily_extract",

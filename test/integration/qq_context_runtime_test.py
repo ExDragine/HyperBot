@@ -5,8 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_qq_tools_are_disclosed_for_a_single_turn(tmp_path):
+
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_qq_tools_are_disclosed_for_a_single_turn(tmp_path, runtime):
     (tmp_path / "mcp.json").write_text("{}", encoding="utf-8")
     script = r'''
 import asyncio
@@ -38,6 +41,7 @@ async def no_capture(_):
     return set()
 
 async def main():
+    EnvConfig.AGENT_RUNTIME = sys.argv[2]
     MessageDatabase()
     EnvConfig.ADVAN_MODEL = "contract-model"
     cognitive.detect_browser_capture_intent = no_capture
@@ -80,7 +84,7 @@ async def main():
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), runtime],
         cwd=tmp_path, capture_output=True, text=True, timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr

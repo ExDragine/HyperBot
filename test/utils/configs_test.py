@@ -7,6 +7,15 @@ import pytest
 from pydantic import ValidationError
 
 
+def test_agent_runtime_is_opt_in_and_rejects_typos():
+    from utils.configs import parse_config
+
+    assert parse_config({"config_version": 2}).agent.runtime == "deepagents"
+    assert parse_config({"config_version": 2, "agent": {"runtime": "pydantic_ai"}}).agent.runtime == "pydantic_ai"
+    with pytest.raises(ValidationError, match="runtime"):
+        parse_config({"config_version": 2, "agent": {"runtime": "pyndatic"}})
+
+
 def test_retired_middleware_settings_are_ignored_without_mutating_input():
     from utils.configs import parse_config
 

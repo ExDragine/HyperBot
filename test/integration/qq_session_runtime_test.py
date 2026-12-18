@@ -1,4 +1,4 @@
-"""Exercise the QQ history budget with real Deep Agents outside the test stubs."""
+"""Exercise the QQ history budget with both runtimes outside the test stubs."""
 
 # ruff: noqa: S101
 
@@ -6,10 +6,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_real_qq_graph_reads_bounded_history_from_each_request(tmp_path):
-    (tmp_path / "env.toml").write_text('''
+
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_real_qq_graph_reads_bounded_history_from_each_request(tmp_path, runtime):
+    (tmp_path / "env.toml").write_text(f'''
 config_version = 2
+[agent]
+runtime = "{runtime}"
 [models]
 basic_model = "gpt-4o-mini"
 advanced_model = "gpt-4o"

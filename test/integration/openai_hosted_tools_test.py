@@ -9,7 +9,8 @@ import pytest
 
 
 @pytest.mark.usefixtures("offline_agent_eval")
-def test_official_gpt_hosted_tools_and_artifacts(tmp_path):
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_official_gpt_hosted_tools_and_artifacts(tmp_path, runtime):
     script = r'''
 import asyncio
 import json
@@ -84,16 +85,32 @@ def handle(request):
 async def main():
     middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
     model = create_llm(name, provider, max_retries=0)
-    graph = create_agent(model, tools=[lookup], context_schema=FrontierRuntimeContext, middleware=[
+    layers = [
         ProviderToolSearchMiddleware(searchable_tools=[lookup]),
         native_web_search_middleware(name, provider, user_text="", user_id="u1", bot_user_id=None),
         middleware,
-    ])
+    ]
+    if sys.argv[2] == "pydantic_ai":
+        from deepagents import FilesystemMiddleware
+        from utils.agents.pydantic_runtime import run_pydantic
+        from utils.agents.tool_errors import tool_error_middleware
+        from utils.agents.workspace import build_agent_backend
+
+        async def invoke(request, context):
+            backend = build_agent_backend("sandbox", "group-123", qq_group=True, standalone=True)
+            return await run_pydantic(
+                model=model, system_prompt="Test", tools=[lookup], skill_tools=[],
+                middleware=[tool_error_middleware(), FilesystemMiddleware(backend=backend), *layers],
+                state=request, context=context, config={}, document=None, backend=backend, permissions=[],
+                allow_local_tools=True, reporter=None,
+            )
+    else:
+        invoke = create_agent(model, tools=[lookup], context_schema=FrontierRuntimeContext, middleware=layers).ainvoke
     async with AsyncOpenAI(api_key="test-key", base_url="https://api.openai.com/v1",
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle))) as client:
         model.root_async_client = client
         request = {"messages": [HumanMessage("Make a chart and report")]}
-        result = await graph.ainvoke(request, context=FrontierRuntimeContext("u1", 123, None, "workspace"))
+        result = await invoke(request, context=FrontierRuntimeContext("u1", 123, None, "workspace"))
         assert len(calls) == 2
         assert not agent_paint_rate_limiter.check("u1", now=time.time(), max_requests=1, window_seconds=600).allowed
         files = await FrontierCognitive.extract_artifacts(result)
@@ -102,16 +119,16 @@ async def main():
         picture, document = qq_artifact_messages(files)
         assert picture[0].raw == b"image" and document[0].name == "report.txt"
         assert len(downloads) == 1
-        blocked = await graph.ainvoke(request, context=FrontierRuntimeContext("denied", 123, None, "workspace"))
+        blocked = await invoke(request, context=FrontierRuntimeContext("denied", 123, None, "workspace"))
         assert not await middleware.additional_artifacts(model, [*result["messages"], *blocked["messages"]])
         assert len(downloads) == 1
         for _ in range(2):
-            await graph.ainvoke(request, context=FrontierRuntimeContext("text-only", 123, None, "workspace"))
+            await invoke(request, context=FrontierRuntimeContext("text-only", 123, None, "workspace"))
 
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), runtime],
         cwd=tmp_path, capture_output=True, text=True, timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr

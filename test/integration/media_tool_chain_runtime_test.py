@@ -5,8 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_real_media_tools_preserve_artifacts_and_platform_write_boundaries(tmp_path):
+
+@pytest.mark.parametrize("runtime", ["deepagents", "pydantic_ai"])
+def test_real_media_tools_preserve_artifacts_and_platform_write_boundaries(tmp_path, runtime):
     script = r'''
 import asyncio
 import base64
@@ -101,6 +104,7 @@ async def run(extra=None, *, output_format=None):
                                   user_name='Contract')
 
 async def main():
+    EnvConfig.AGENT_RUNTIME = sys.argv[2]
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.PAINT_MODULE_ENABLED = True
     EnvConfig.PAINT_WHITELIST_MODE = False
@@ -217,7 +221,8 @@ async def main():
     assert result['error_code'] == 'tool_execution_uncertain', result
     assert result['usage']['model_calls'] == 2 and calls == ['paint', 'upload'], (result, calls)
     assert 'private failure' not in str(result), result
-    assert len(progress_warnings) == 1, progress_warnings
+    # Only the graph has a separate stream collector that observes the error.
+    assert len(progress_warnings) == (1 if EnvConfig.AGENT_RUNTIME == "deepagents" else 0), progress_warnings
 
     # Do not generalize recoverability to writes or restart the graph after them.
     calls.clear()
@@ -230,7 +235,7 @@ async def main():
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), runtime],
         cwd=tmp_path, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr

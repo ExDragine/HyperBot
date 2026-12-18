@@ -1,6 +1,6 @@
 # HyperBot
 
-HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，交给 LangGraph/deepagents 驱动的 Deep Agent 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
+HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认交给 DeepAgents 执行，也可[试用 Pydantic AI](docs/configuration.md#agent)，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
 
 > 项目当前名称为 HyperBot。为兼容已有部署，代码保留了 `Frontier*`、`FRONTIER_CONFIG`、`frontier.db` 和 `frontier_cache` 等历史标识。
 
@@ -47,7 +47,7 @@ ConversationOrchestrator（平台中性编排）
   ↓
 FrontierAgentCore → FrontierAgentRuntime.run → FrontierCognitive.chat_agent()
   ↓
-deepagents.create_deep_agent() → 工具调用 / 文件系统后端 / memory
+[agent].runtime → DeepAgents 或 Pydantic AI → 工具调用 / 文件系统后端 / memory
   ↓
 UniMessage 文本、图片、视频或文件回复
 ```
@@ -86,7 +86,7 @@ UniMessage 文本、图片、视频或文件回复
 | --- | --- |
 | 运行时 | Python 3.14+、uv |
 | Bot 框架 | NoneBot2、FastAPI driver、nonebot-adapter-milky、nonebot_plugin_alconna |
-| Agent | LangChain、LangGraph、deepagents |
+| Agent | LangChain、LangGraph、deepagents、pydantic-ai-slim |
 | 模型 | OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek |
 | 存储 | SQLite、SQLModel、FTS5、WAL |
 | 渲染/浏览器 | Playwright、markdown-it-py、Mermaid、Apache ECharts、KaTeX、Prism |

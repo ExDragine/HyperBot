@@ -1,4 +1,4 @@
-"""Main HyperBot Deep Agent composition and execution."""
+"""Shared HyperBot turn preparation, runtime selection and result extraction."""
 
 import asyncio
 import hashlib
@@ -49,7 +49,7 @@ from utils.llm_factory import (
     provider_supports_tool_search,
     provider_uses_responses_api,
 )
-from utils.media import detect_mime_type, inline_media_bytes, media_block_kind
+from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
 
@@ -86,11 +86,11 @@ logger = logging.getLogger(__name__)
 
 _ARTIFACT_KINDS = frozenset({"image", "audio", "video", "file"})
 
-def _normalized_artifact_kind(value: object) -> str | None:
+def _normalized_artifact_kind(value: object) -> MediaKind | None:
     kind = str(value or "").lower()
     if kind == "voice":
         kind = "audio"
-    return kind if kind in _ARTIFACT_KINDS else None
+    return cast(MediaKind, kind) if kind in _ARTIFACT_KINDS else None
 
 
 def _mapping_source(block: Mapping[str, object]) -> tuple[str | None, str | None]:
@@ -356,7 +356,7 @@ class SilentReplyMiddleware(AgentMiddleware):
     """End the graph immediately after ``skip_reply`` updates agent state."""
 
     @hook_config(can_jump_to=["end"])
-    def before_model(self, state: FrontierAgentState, runtime) -> dict[str, Any] | None:
+    def before_model(self, state: Mapping[str, object], runtime) -> dict[str, Any] | None:
         del runtime
         if state.get("suppress_reply"):
             return {"jump_to": "end"}
@@ -498,6 +498,7 @@ class FrontierCognitive:
         allow_native_web_search: bool = True,
         job_prompt: JobPrompt | None = None,
     ):
+        use_pydantic = EnvConfig.AGENT_RUNTIME == "pydantic_ai"
         allowed_capture_tools = await detect_browser_capture_intent(user_text) if allow_local_tools else set()
         if allow_local_tools:
             await self._prepare_components()
@@ -541,7 +542,7 @@ class FrontierCognitive:
         if not isinstance(thread_id, uuid.UUID):
             thread_id = uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=str(thread_id))
         qq_group = conversation is not None and conversation.platform == "qq" and group_id is not None
-        backend = build_agent_backend(working_dir, workspace_key, **({"qq_group": True} if qq_group else {}))
+        backend = build_agent_backend(working_dir, workspace_key, qq_group=qq_group, standalone=use_pydantic)
         workspace_dir = os.path.join(working_dir, "workspaces", workspace_key)
         memory_dir = os.path.join(working_dir, "memory", workspace_key)
         soul_path = f"/memory/{workspace_key}/SOUL.md"
@@ -659,16 +660,22 @@ class FrontierCognitive:
                 *WEB_SEARCH_TOOL_NAMES, "ls", "glob", "grep", "read_file",
                 "get_recent_conversation", "search_messages", "get_history_messages",
             ]),
-            ModelCallLimitMiddleware(run_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, exit_behavior="error"),
-            ToolCallLimitMiddleware(run_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT, exit_behavior="error"),
+        ]
+        if not use_pydantic:
+            middleware.extend([
+                ModelCallLimitMiddleware(run_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, exit_behavior="error"),
+                ToolCallLimitMiddleware(run_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT, exit_behavior="error"),
+            ])
+        middleware.extend([
             ModelRetryMiddleware(on_failure="error"),
             FilesystemMiddleware(
                 backend=backend,
                 offload_binary_content=True,
-                _permissions=filesystem_permissions,
+                permissions=filesystem_permissions,
             ),
-            FilesystemFileSearchMiddleware(root_path=workspace_dir),
-        ]
+        ])
+        if not use_pydantic:
+            middleware.append(FilesystemFileSearchMiddleware(root_path=workspace_dir))
         if profile != "daily-news":
             middleware.append(MemoryMiddleware(
                 backend=backend,
@@ -676,7 +683,7 @@ class FrontierCognitive:
                 add_cache_control=True,
                 system_prompt=build_workspace_soul_prompt(soul_path),
             ))
-        if allow_silent_reply:
+        if allow_silent_reply and not use_pydantic:
             middleware.append(SilentReplyMiddleware())
         if native_search:
             middleware.append(
@@ -702,25 +709,11 @@ class FrontierCognitive:
         skill_sources = [f"{SKILLS_BACKEND_PATH}/daily-news" if isolated_news else SKILLS_BACKEND_PATH]
         if skill_tools:
             middleware.append(TurnSkillsMiddleware(backend=backend, sources=skill_sources, tools=skill_tools))
-        elif not isolated_news:
+        elif not isolated_news or use_pydantic:
             middleware.append(CompactSkillsMiddleware(backend=backend, sources=skill_sources))
-        agent = create_deep_agent(
-            name=EnvConfig.BOT_NAME,
-            model=model,
-            system_prompt=system_prompt,
-            tools=effective_tools,
-            subagents=subagents,
-            middleware=middleware,
-            skills=skill_sources,
-            memory=None if profile == "daily-news" else [soul_path],
-            permissions=filesystem_permissions,
-            backend=backend,
-            state_schema=FrontierAgentState,
-            context_schema=FrontierRuntimeContext,
-            debug=EnvConfig.AGENT_DEBUG_MODE,
-        )
         start_time = time.time()
-        logger.info("Agent烧烤中~🍖 思考等级: %s 用户: %s (ID: %s)",
+        logger.info("Agent 启动 runtime=%s 思考等级: %s 用户: %s (ID: %s)",
+                    "pydantic_ai" if use_pydantic else "deepagents",
                     reasoning.get("reasoning_effort", "default"), user_name, user_id)
         config: RunnableConfig = {
             "metadata": {"frontier_run_id": current_run_id.get()},
@@ -761,21 +754,46 @@ class FrontierCognitive:
             skill_names.append("ens-weather")
         if skill_names:
             input_data["pinned_skills"] = list(dict.fromkeys(skill_names))
-        stream = await agent.astream_events(
-            input_data,
-            config=config,
-            context=runtime_context,
-            version="v3",
-        )
-        progress_task = asyncio.create_task(collect_progress(stream, progress_reporter))
-        try:
-            response = await stream.output()
-        finally:
+        if use_pydantic:
+            from .pydantic_runtime import run_pydantic
+
+            response = await run_pydantic(
+                model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
+                middleware=middleware, state=input_data, context=runtime_context, config=config,
+                document=subagents[0] if subagents else None, backend=backend, permissions=filesystem_permissions,
+                allow_local_tools=allow_local_tools, reporter=progress_reporter,
+            )
+        else:
+            agent = create_deep_agent(
+                name=EnvConfig.BOT_NAME,
+                model=model,
+                system_prompt=system_prompt,
+                tools=effective_tools,
+                subagents=subagents,
+                middleware=middleware,
+                skills=skill_sources,
+                memory=None if profile == "daily-news" else [soul_path],
+                permissions=filesystem_permissions,
+                backend=backend,
+                state_schema=FrontierAgentState,
+                context_schema=FrontierRuntimeContext,
+                debug=EnvConfig.AGENT_DEBUG_MODE,
+            )
+            stream = await agent.astream_events(
+                input_data,
+                config=config,
+                context=runtime_context,
+                version="v3",
+            )
+            progress_task = asyncio.create_task(collect_progress(stream, progress_reporter))
             try:
-                if callable(abort := getattr(stream, "abort", None)):
-                    await abort()
+                response = await stream.output()
             finally:
-                await finish_progress_collection(progress_task)
+                try:
+                    if callable(abort := getattr(stream, "abort", None)):
+                        await abort()
+                finally:
+                    await finish_progress_collection(progress_task)
 
         if response is None:
             response = {}
