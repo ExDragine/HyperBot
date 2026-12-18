@@ -41,7 +41,7 @@ from utils.ens_gate import _ens_prefix
 from utils.harness_profiles import register_frontier_harness_profiles
 from utils.llm_factory import (
     chat_reasoning_kwargs,
-    create_llm,
+    get_langchain_model_profile,
     native_web_search_middleware,
     native_web_search_support,
     provider_hosted_tools_middleware,
@@ -49,6 +49,7 @@ from utils.llm_factory import (
     provider_supports_tool_search,
     provider_uses_responses_api,
 )
+from utils.llm_factory import create_agent_model as create_llm
 from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
@@ -543,6 +544,8 @@ class FrontierCognitive:
                 workspace_key=workspace_key,
             )
         )
+        if use_pydantic:
+            model_kwargs["hosted_web"] = allow_native_web_search
         model = create_llm(**model_kwargs)
         working_dir = getattr(self, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox"))
         thread_id = thread_id_override or agent_thread_id(user_id, group_id)
@@ -623,10 +626,15 @@ class FrontierCognitive:
         current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
         has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
         history_ids = set()
+        model_profile = None
         if has_qq_history:
+            if use_pydantic:
+                model_profile = get_langchain_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
+            else:
+                model_profile = model.profile
             messages = [
                 *recent_complete_turns(
-                    compact_history(messages[:-1], messages[-1]), history_budget(EnvConfig.SESSIONS, model.profile),
+                    compact_history(messages[:-1], messages[-1]), history_budget(EnvConfig.SESSIONS, model_profile),
                     EnvConfig.ADVAN_MODEL,
                 ),
                 messages[-1],
@@ -687,14 +695,14 @@ class FrontierCognitive:
                 ))
         if allow_silent_reply and not use_pydantic:
             middleware.append(SilentReplyMiddleware())
-        if native_search:
+        if native_search and not use_pydantic:
             middleware.append(
                 ProviderToolSearchMiddleware(
                     searchable_tools=[tool for tool in effective_tools if tool is not skip_reply]
                 )
             )
         if has_qq_history:
-            middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model.profile, EnvConfig.ADVAN_MODEL))
+            middleware.append(SessionHistoryMiddleware(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
         hosted_middleware = provider_hosted_tools_middleware(
@@ -765,6 +773,8 @@ class FrontierCognitive:
                 middleware=middleware, state=input_data, context=runtime_context, config=config,
                 document=subagents[0] if subagents else None, memory_dir=memory_dir, profile=profile,
                 read_only_tools=frozenset(read_only_tools),
+                mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
+                native_search=native_search,
                 allow_local_tools=allow_local_tools, reporter=progress_reporter,
             )
         else:

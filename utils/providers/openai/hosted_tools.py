@@ -122,7 +122,8 @@ class OpenAIHostedToolsMiddleware(HostedToolsMiddleware):
         remaining = _MAX_FILE_BYTES
         for (container, file_id), name in list(_container_files(outputs).items())[:_MAX_FILES]:
             try:
-                artifact = await _download_file(model.root_async_client, container, file_id, name, remaining)
+                client = getattr(model, "root_async_client", None) or model.client
+                artifact = await _download_file(client, container, file_id, name, remaining)
             except (APIError, httpx2.HTTPError, ValueError) as exc:
                 logger.warning("下载 OpenAI 容器文件失败：%s", type(exc).__name__)
                 continue

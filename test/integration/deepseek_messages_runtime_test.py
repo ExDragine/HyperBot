@@ -85,7 +85,7 @@ def stream():
     event("message_stop")
     return Response(200, headers={"content-type": "text/event-stream"}, text="".join(events))
 
-async def run(streaming):
+async def run(streaming, native=False):
     seen = []
 
     def handle(request):
@@ -120,6 +120,40 @@ async def run(streaming):
         }
         return Response(200, json=body([{"type": "text", "text": "done"}], "end_turn"))
 
+    if native:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pydantic_ai.models import Model, ModelRequestParameters
+        from pydantic_ai.tools import ToolDefinition
+        from utils.agents.pydantic_messages import request_model
+        from utils.llm_factory import create_agent_model
+
+        EnvConfig.AGENT_RUNTIME = "pydantic_ai"
+        model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
+            NAME, PROVIDER, user_id="workspace-id", cache_key="test",
+        ))
+        assert isinstance(model, Model)
+        request = SimpleNamespace(model=model, messages=[HumanMessage("Search and read the source")],
+            tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
+            system_message=HumanMessage("System"))
+        originals = {}
+        async def send(client, req, **kwargs):
+            response = handle(req)
+            response.request = req
+            return response
+        async def predict():
+            return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
+                                       originals=originals, component="main")
+        with patch.object(AsyncClient, "send", send):
+            answer = await predict()
+            check_evidence(answer)
+            request.messages.extend([answer, ToolMessage(
+                [{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
+                name="read_image")])
+            assert (await predict()).text == "done"
+        assert len(seen) == 2
+        return
+
     model = create_llm(NAME, PROVIDER, max_retries=0, **provider_request_overrides(
         NAME, PROVIDER, user_id="workspace-id", cache_key="test",
     ))
@@ -135,17 +169,20 @@ async def run(streaming):
             result = message_chunk_to_message(received)
         else:
             result = await bound.ainvoke(history)
-        assert [(call["name"], call["id"]) for call in result.tool_calls] == [("read_image", "toolu_test")]
-        text, sources = cited_message(result)
-        assert text == "已查〔1〕证。" and [source.url for source in sources] == [URL], (text, sources)
-        read, search = deepseek_web_calls(result)
-        assert read["page"] == {"url": URL, "title": "Source", "published_at": DATE}
-        assert search["action"]["sources"][0]["published_at"] == DATE
-        assert search["action"]["sources"][0]["snippet"] == "Verbatim evidence"
+        check_evidence(result)
         result = await bound.ainvoke([*history, result, ToolMessage(
             [{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
         )])
         assert result.text == "done"
+
+def check_evidence(result):
+    assert [(call["name"], call["id"]) for call in result.tool_calls] == [("read_image", "toolu_test")]
+    text, sources = cited_message(result)
+    assert text == "已查〔1〕证。" and [source.url for source in sources] == [URL], (text, sources)
+    read, search = deepseek_web_calls(result)
+    assert read["page"] == {"url": URL, "title": "Source", "published_at": DATE}
+    assert search["action"]["sources"][0]["published_at"] == DATE
+    assert search["action"]["sources"][0]["snippet"] == "Verbatim evidence"
 
 async def check_stream_error():
     def handle(request):
@@ -169,6 +206,7 @@ async def main():
     await run(False)
     await run(True)
     await check_stream_error()
+    await run(False, native=True)
 
 asyncio.run(main())
 """

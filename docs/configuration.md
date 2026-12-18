@@ -74,7 +74,7 @@ HyperBot 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml.ex
 
 ### 供应商 profile
 
-每个 `*_model_provider` 填写 `[providers.<name>]` 的名称。profile 的 `type` 决定底层 LangChain 适配器，`api_mode` 决定接口协议：
+每个 `*_model_provider` 填写 `[providers.<name>]` 的名称。每个配置的 `type` 指定供应商类型，`api_mode` 指定接口协议。
 
 | `type` | 可用 `api_mode` | 说明 |
 | --- | --- | --- |
@@ -143,7 +143,12 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
 
-启用 Harness 后无须迁移会话数据库。供应商模型、平台工具及 MCP 仍经 LangChain 适配，辅助模型和 Decision 判断路径保持原样。当前安装同时支持两个运行时，仍需保留 LangChain、LangGraph 和 DeepAgents 依赖。
+升级后先运行 `uv sync --locked`。启用 Harness 无须迁移会话数据库或修改供应商配置。
+
+- 主代理和文档子代理使用 Pydantic AI 模型，支持 OpenAI、DeepSeek 的 Chat Completions 和 Responses、Anthropic Messages 及 Google Gemini。DeepSeek 的 Messages 路由启用服务端联网时使用带协议扩展的原生 Anthropic 模型，按原顺序回传签名和引用。此路由沿用 4,096 个输出 token 的默认上限，避免 SDK 自动切换到流式传输时丢失签名。请求失败不会切换 SDK 重放。
+- 平台工具复用已有的注册信息。Pydantic 校验业务参数后直接调用 Python 函数，身份、群角色、运行配置和状态由服务端注入。工具还可以直接注册为 Pydantic AI 的 `Tool`。兼容的 OpenAI Responses 模型使用原生 `ToolSearch` 按需搜索工具。
+- MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
+- 两个运行时仍共用消息处理、预算和投递逻辑。Decision 判断和其他辅助模型保持原有调用路径。当前安装需保留 LangChain、LangGraph 和 DeepAgents 依赖。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 

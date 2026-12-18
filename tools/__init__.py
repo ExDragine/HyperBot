@@ -119,7 +119,14 @@ class ModuleTools:
         return self.subagent_tools["external"]
 
     async def initialize(self):
-        self.subagent_tools["external"] = await mcp_get_tools_async()
+        from utils.configs import EnvConfig
+
+        self.subagent_tools["external"] = [] if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else await mcp_get_tools_async()
+
+    async def native_toolsets(self, reserved: set[str]) -> list:
+        from .mcp_client import native_mcp_toolsets
+
+        return await native_mcp_toolsets(reserved.union(self.tool_metadata))
 
     @property
     def restricted_tools(self):

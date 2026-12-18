@@ -61,6 +61,30 @@ try:
                 "type": "tool_call", "id": "test", "name": "echo", "args": {"value": value},
             }))
             assert result.artifact["structured_content"] == {"value": value, "marker": "preserved"}
+    from pydantic_ai import Agent
+    from pydantic_ai import messages as pai
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.mcp import MCPToolset
+
+    async def native_session():
+        sets = await mcp_client.native_mcp_toolsets(set())
+        assert len(sets) == 1 and isinstance(sets[0], MCPToolset)
+        assert not await mcp_client.native_mcp_toolsets({"echo"})
+
+        async def reply(messages, info):
+            assert [t.name for t in info.function_tools] == ["echo"]
+            if len(messages) == 1:
+                return pai.ModelResponse(parts=[pai.ToolCallPart("echo", {"value":"native"}, "echo-one")])
+            result = messages[-1].parts[0]
+            assert result.tool_call_id == "echo-one"
+            assert "preserved" in str(result.content) and "native" in str(result.content)
+            return pai.ModelResponse(parts=[pai.TextPart("ok")])
+        result = await Agent(FunctionModel(reply), toolsets=sets).run("call echo")
+        assert result.output == "ok"
+        return sets[0]
+
+    first = asyncio.run(native_session())
+    assert asyncio.run(native_session()) is not first
     for name in ["stdio", "sse"]:
         try:
             build_mcp_adapter({"transport": name, "url": "http://127.0.0.1/mcp"})

@@ -111,12 +111,12 @@ def _error_summary(exc: BaseException) -> str:
     return f"{type(exc).__name__} (HTTP {status})" if status is not None else type(exc).__name__
 
 
-async def _discover(name: str, server: _Server) -> None:
+async def _discover(name: str, server: _Server, *, factory=None) -> None:
     if server.tools is not None or time.monotonic() < server.retry_at:
         return
     try:
         async with asyncio.timeout(server.config.get("startup_timeout_seconds", _MCP_STARTUP_TIMEOUT_SECONDS)):
-            server.tools = await build_mcp_adapter(server.config).list_tools()
+            server.tools = await (factory or build_mcp_adapter)(server.config).list_tools()
         logger.info("MCP 服务 '%s' 已加载 %d 个工具", name, len(server.tools))
     except Exception as exc:
         server.retry_at = time.monotonic() + _RETRY_SECONDS
@@ -124,7 +124,7 @@ async def _discover(name: str, server: _Server) -> None:
 
 
 async def mcp_get_tools_async() -> list:
-    """The only discovery entry point; successful servers are cached until restart."""
+    """Cache discovered LangChain tools until restart."""
     from utils.agents.runtime import run_serialized
 
     async def load():
@@ -135,3 +135,33 @@ async def mcp_get_tools_async() -> list:
         return [tool for server in _servers.values() for tool in server.tools or []]
 
     return await run_serialized("mcp-discovery", load)
+
+
+_native_servers: dict[str, _Server] | None = None
+
+
+async def native_mcp_toolsets(reserved: set[str]) -> list:
+    """Cache successful discovery only. Open fresh MCP sessions for each run."""
+    from utils.agents.runtime import run_serialized
+    from utils.mcp import build_mcp_toolset
+
+    async def load():
+        global _native_servers
+        if _native_servers is None:
+            _native_servers = {name: _Server(entry) for name, entry in _load_and_validate().items()}
+        await asyncio.gather(*(
+            _discover(name, server, factory=build_mcp_toolset) for name, server in _native_servers.items()
+        ))
+        used = set(reserved)
+        toolsets = []
+        for server in _native_servers.values():
+            tools = []
+            for tool in server.tools or ():
+                if tool.name not in used:
+                    tools.append(tool)
+                    used.add(tool.name)
+            if tools:
+                toolsets.append(build_mcp_toolset(server.config, tools=tools))
+        return toolsets
+
+    return await run_serialized("native-mcp-discovery", load)

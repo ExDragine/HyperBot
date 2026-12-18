@@ -6,7 +6,8 @@ from deepagents import FilesystemPermission, SubAgent
 from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
 
 from utils.configs import EnvConfig
-from utils.llm_factory import chat_reasoning_kwargs, create_llm
+from utils.llm_factory import chat_reasoning_kwargs
+from utils.llm_factory import create_agent_model as create_llm
 
 from ..media_inputs import MediaInputMiddleware
 from ..tool_errors import tool_error_middleware

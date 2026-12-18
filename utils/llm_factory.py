@@ -365,3 +365,15 @@ def create_llm(model: str, provider: str | None = None, **kwargs) -> BaseChatMod
     return get_adapter(route.adapter).create_chat_model(
         route, kwargs, catalog_profile=catalog_profile, vendor=vendor_for(route),
     )
+
+
+def create_agent_model(model: str, provider: str | None = None, *, hosted_web: bool = False, **kwargs) -> Any:
+    """Select the transport once. Never switch SDKs on a failed request."""
+    if EnvConfig.AGENT_RUNTIME != "pydantic_ai":
+        return create_llm(model, provider, **kwargs)
+    route = _route(model, provider)
+    deepseek = getattr(vendor_for(route), "name", None) == "deepseek"
+    web = hosted_web and native_web_search_support(model, provider)[0]
+    from utils.providers.pydantic_models import build_model
+
+    return build_model(route, deepseek=deepseek, web=web, options=kwargs)

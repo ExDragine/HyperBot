@@ -63,7 +63,7 @@ UniMessage 文本、图片、视频或文件回复
 
 ## Agent 工具能力
 
-`tools/` 下的 LangChain 工具会被自动发现并按组注册，当前源码约有 128 个 `@tool` 入口：
+`tools/` 下的工具会被自动发现并按组注册。Pydantic AI Harness 直接调用已注册的 Python 函数，通过原生 `MCPToolset` 接入远端工具。两个运行时共用约 128 个 `@tool` 入口。
 
 | 类别 | 代表能力 |
 | --- | --- |
@@ -158,7 +158,7 @@ docker compose up -d
 `env.toml` 的要点：
 
 - `[bot]`、`[models]`、`[providers.*]`、`[document_parsing]`、`[key]`、`[features]`、`[agent]`、`[limits]`、`[storage]`、`[dashboard]` 等配置段覆盖人设、模型角色、供应商协议、文件解析、开关与限额。
-- `*_model_provider` 填写 `[providers.<name>]` 的名称而不是 URL；`type` 选择 LangChain 适配器，`api_mode` 选择接口协议，密钥和 base URL 保存在 profile。
+- `*_model_provider` 填写 `[providers.<name>]` 的名称而不是 URL；`type` 选择供应商类型，`api_mode` 选择接口协议，密钥和 base URL 保存在 profile。
 - 绘画和视频 provider 的 `type` 必须为 `openai`；绘画协议跟随 `api_mode`，视频使用 Videos API。
 - `[agent_policy]` / `[auto_reply_policy]` / `[paint_policy]` 控制响应名单、主动回复和媒体生成权限。
 - Dashboard 保存会原子重载配置，同时返回 `changed_fields`、`config_revision`、`activation` 和 `restart_required`；`.env` 和 `mcp.json` 修改仍需重启。
@@ -196,7 +196,7 @@ HyperBot/
 │   ├── playground/     # /paint 和 /video
 │   ├── toolbox/        # 管理命令
 │   └── wolfx/          # CENC 地震预警 WebSocket 监听与推送
-├── tools/              # LangChain Agent 工具
+├── tools/              # Agent 工具与 MCP 接入
 ├── utils/              # agents/ 包、agent_protocol/、消息、DB、LLM、渲染、HTTP、Milky helper
 ├── models/             # 供应商模型目录与 OpenRouter / LobeHub 名称表
 ├── skills/             # 只读内置 Skill，运行时挂载到 /skills

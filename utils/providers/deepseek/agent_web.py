@@ -171,7 +171,7 @@ class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
             return request
         turns = [
             (index, message) for index, message in enumerate(request.messages)
-            if message.type == "human" and message.additional_kwargs.get("lc_source") != "pinned_skill"
+            if message.type == "human" and not message.additional_kwargs.get("lc_source")
         ]
         if len(turns) < 2:
             return request
@@ -188,7 +188,7 @@ class DeepSeekWebSearchMiddleware(NativeWebSearchMiddleware):
         content = [*content, {"type": "text", "text": note}] if isinstance(content, list) else content + note
         current = current.model_copy(update={"content": content})
         end = index + 1
-        while end < len(request.messages) and request.messages[end].additional_kwargs.get("lc_source") == "pinned_skill":
+        while end < len(request.messages) and request.messages[end].additional_kwargs.get("lc_source") in {"pinned_skill", "skill", "harness"}:
             end += 1
         return request.override(messages=[
             *request.messages[:index], *request.messages[index + 1:end], current, *request.messages[end:],

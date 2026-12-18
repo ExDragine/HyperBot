@@ -77,6 +77,8 @@ def tool_tokens(tools, model: str = "") -> int:
     for tool in tools or ():
         if isinstance(tool, dict):
             schema = tool
+        elif hasattr(tool, "parameters_json_schema"):
+            schema = {"name": tool.name, "description": tool.description, "parameters": tool.parameters_json_schema}
         else:
             try:
                 schema = convert_to_openai_tool(tool)

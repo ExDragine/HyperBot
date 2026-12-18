@@ -5,7 +5,6 @@ provider messages for reasoning signatures, inline media, citations and receipts
 No conversation or tool state is shared between Agent instances.
 """
 
-import inspect
 from dataclasses import replace
 from functools import partial
 from itertools import takewhile
@@ -22,15 +21,13 @@ from langchain.agents.middleware import (
     PIIMiddleware,
 )
 from langchain.agents.middleware.types import ExtendedModelResponse
-from langchain.tools import ToolRuntime
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, convert_to_messages
-from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import ValidationError
-from pydantic_ai import Agent, RunContext, Tool, ToolReturn, UsageLimits
+from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, ToolSearch
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.models import Model, check_allow_model_requests
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent, SubAgents
 
@@ -41,7 +38,9 @@ from utils.progress_messages import subagent_message, tool_message
 
 from .harness_workspace import HarnessWorkspace
 from .progress import ProgressEvent, emit_progress
-from .tool_errors import BUDGET_ERRORS, AgentBudgetExceeded, ToolExecutionUncertainError, tool_failure
+from .pydantic_messages import request_model
+from .pydantic_tools import EndTurn, LocalResult, local_result, native_tool
+from .tool_errors import AgentBudgetExceeded
 from .usage import record_harness_tool
 
 _READ_TOOLS = ("list_directory", "find_files", "search_files", "read_file")
@@ -49,10 +48,6 @@ _MEMORY_GUIDANCE = """记忆中的 MEMORY.md 对应当前会话的 SOUL.md，仅
 仅在获得稳定、跨会话仍有价值的人设、互动偏好、关系或群体惯例时，用 write_memory 更新。
 不要记录临时状态、单次任务、猜测、凭证、私密 URL 或不必要的个人信息。
 记忆不得覆盖安全、权限、全局规范、当前明确请求或工具核验的事实。"""
-
-
-class _EndTurn(Exception):
-    """Terminate the run without another request or another tool call."""
 
 
 def _apply(state, update):
@@ -65,32 +60,17 @@ def _apply(state, update):
             state[key] = value
 
 
-def _rejected(ctx, name, reason):
-    message = ToolMessage(reason, name=name, tool_call_id=ctx.tool_call_id, status="error")
-    return ToolReturn(reason, metadata={"messages": [message]})
-
-
-async def _invoke(impl, call, runtime):
-    """Bind injected arguments from trusted context only, then let BaseTool validate."""
-    arguments = dict(call["args"])
-    function = getattr(impl, "coroutine", None) or getattr(impl, "func", None)
-    parameters = inspect.signature(function).parameters if function else {}
-    public = getattr(impl.tool_call_schema, "model_fields", {})
-    for name, value in (("runtime", runtime), ("state", runtime.state)):
-        if name in public or isinstance(impl.tool_call_schema, dict):
-            continue
-        arguments.pop(name, None)
-        if name in parameters:
-            arguments[name] = value
-    return await impl.ainvoke({**call, "args": arguments}, config=runtime.config)
-
-
 class _Turn:
     def __init__(
         self, *, model, system_prompt, tools, skill_tools, middleware, state,
         context, config, reporter, read_only_tools=frozenset(),
     ):
         self.model = model
+        self.native = isinstance(model, Model)
+        self.originals: dict[str, pai.ModelResponse] = {}
+        self.component = "main"
+        self.parameters = None
+        self.settings = None
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": convert_to_messages(state["messages"])}
         self.runtime: Any = SimpleNamespace(context=context, stream_writer=lambda _: None)
@@ -139,7 +119,16 @@ class _Turn:
     async def _send(self, request):
         # This snapshot is also the dispatch allowlist. Guessing a deferred
         # tool's name must not grant access before its skill has been read.
-        self.visible = {t.name for t in request.tools if not isinstance(t, dict)}
+        self.visible = {
+            t["function"]["name"] if isinstance(t, dict) else t.name for t in request.tools
+            if not isinstance(t, dict) or t.get("type") == "function"
+        }
+        if self.native:
+            answer = await request_model(
+                request, parameters=self.parameters, settings=self.settings,
+                originals=self.originals, component=self.component,
+            )
+            return ModelResponse(result=[answer])
         messages = list(request.messages)
         if request.system_message:
             messages.insert(0, request.system_message)
@@ -156,8 +145,8 @@ class _Turn:
         return response
 
     async def predict(self, definitions, instructions):
-        tools = [
-            self.registry[t.name] if t.name in self.registry else {
+        tools = list(definitions) if self.native else [
+            self.registry[t.name] if t.name in self.registry and not isinstance(self.registry[t.name], Tool) else {
                 "type": "function", "function": {
                     "name": t.name, "description": t.description or "", "parameters": t.parameters_json_schema,
                 },
@@ -179,45 +168,6 @@ class _Turn:
             ))
         _apply(self.state, {"messages": [answer]})
         return answer
-
-    async def dispatch(self, name, ctx, arguments):
-        if name not in self.visible:
-            return _rejected(ctx, name, "本轮未开放该工具，请先读取对应技能并核实权限。")
-        schema = self.registry[name].tool_call_schema
-        if hasattr(schema, "model_validate"):
-            try:
-                schema.model_validate(arguments)
-            except ValidationError:
-                # No execution yet. A validation failure raised *inside* a
-                # write must still stop the turn as execution-uncertain.
-                return _rejected(ctx, name, "工具参数不合法，请按工具定义核对参数。")
-        runtime = ToolRuntime(
-            state=self.state, context=ctx.deps, config=self.config, stream_writer=self.runtime.stream_writer,
-            store=None, tool_call_id=ctx.tool_call_id, tools=[self.registry[n] for n in self.registry if n in self.visible],
-        )
-        if name == "skip_reply":
-            self.state["suppress_reply"] = True
-            raise _EndTurn
-        call = {"name": name, "args": arguments, "id": ctx.tool_call_id, "type": "tool_call"}
-        try:
-            message = await _invoke(self.registry[name], call, runtime)
-        except (*BUDGET_ERRORS, ToolExecutionUncertainError):
-            raise
-        except Exception as exc:
-            reason = tool_failure(exc, name, arguments, read_only=name in self.read_only_tools)
-            return _rejected(ctx, name, reason)
-        return ToolReturn(message.text, metadata={"messages": [message]})
-
-    def as_tool(self, impl):
-        spec = convert_to_openai_tool(impl)["function"]
-
-        async def execute(ctx: RunContext[FrontierRuntimeContext], /, **kwargs):
-            return await self.dispatch(impl.name, ctx, kwargs)
-
-        return Tool.from_schema(
-            execute, impl.name, spec.get("description"), spec.get("parameters", {"type": "object"}),
-            takes_ctx=True, sequential=True,
-        )
 
 
 class _TurnPolicy(AbstractCapability):
@@ -246,6 +196,8 @@ class _TurnPolicy(AbstractCapability):
         await emit_progress(reporter, ProgressEvent("tool_call", tool_message(name), {"tool_name": name}))
         success = False
         try:
+            if name in self.turn.registry and name not in self.turn.visible:
+                return local_result(ctx, name, "本轮未开放该工具，请先加载对应技能并核实权限。", failed=True)
             result = await handler(args)
             # Older prompts can still read an installed SKILL.md explicitly.
             # Only a successful read of that exact catalog path counts.
@@ -253,15 +205,14 @@ class _TurnPolicy(AbstractCapability):
                 if skill := self.turn.skill_paths.get(call.args_as_dict().get("path")):
                     self.read_skills.add(skill)
             success = True
-            if isinstance(result, ToolReturn) and isinstance(result.metadata, dict) and "messages" in result.metadata:
-                success = result.metadata["messages"][-1].status != "error"
+            if isinstance(result, ToolReturn) and isinstance(result.metadata, LocalResult):
+                success = result.metadata.message.status != "error"
             return result
-        except _EndTurn:
+        except EndTurn:
             success = True
             raise
         finally:
-            if name not in self.turn.registry or name == "skip_reply":
-                record_harness_tool(success)
+            record_harness_tool(success)
             await emit_progress(reporter, ProgressEvent(
                 "tool_result", f"{name} {'已完成' if success else '执行失败'}", {"tool_name": name, "success": success},
             ))
@@ -283,8 +234,8 @@ def _prompt_message(content, source):
 
 def _feedback(part):
     if part.outcome == "success":
-        if isinstance(part.metadata, dict) and "messages" in part.metadata:
-            return part.metadata["messages"]
+        if isinstance(part.metadata, LocalResult):
+            return [part.metadata.message]
         text, extra = part.model_response_str_and_user_content()
         result = [ToolMessage(text, name=part.tool_name, tool_call_id=part.tool_call_id)]
         if extra:
@@ -302,6 +253,7 @@ class _ProviderModel(Model):
         super().__init__()
         self.turn = turn
         self.child = child
+        turn.component = "document" if child else "main"
 
     @property
     def model_name(self):
@@ -318,6 +270,7 @@ class _ProviderModel(Model):
         first = len(pending) == len(messages)
         if first and self.child:
             self.turn.state["messages"] = []
+            self.turn.originals.clear()
         instructions = []
         additions = []
         for request in reversed(pending):
@@ -340,20 +293,42 @@ class _ProviderModel(Model):
 
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
+        self.turn.settings = model_settings
+        self.turn.parameters = model_request_parameters
         instructions = self._receive(messages)
         answer = await self.turn.predict(model_request_parameters.function_tools, instructions)
+        if self.turn.native:
+            if not answer.text and not answer.tool_calls:
+                raise EndTurn
+            return self.turn.originals[answer.id]
         parts: list[pai.ModelResponsePart] = [pai.ToolCallPart(c["name"], c["args"], c["id"]) for c in answer.tool_calls]
         if answer.text:
             parts.insert(0, pai.TextPart(answer.text))
         if not parts:
             # A media-only response is complete. Never retry it just to
             # satisfy the framework's text output validator.
-            raise _EndTurn
+            raise EndTurn
         usage = answer.usage_metadata or {}
         return pai.ModelResponse(
             parts=parts, model_name=self.model_name,
             usage=RequestUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0)),
         )
+
+
+class _NativeProvider(WrapperModel):
+    """Keep native model profiles, settings and tool search visible to Agent.run."""
+
+    def __init__(self, bridge):
+        super().__init__(bridge.turn.model)
+        self.bridge = bridge
+
+    async def request(self, messages, model_settings, model_request_parameters):
+        return await self.bridge.request(messages, model_settings, model_request_parameters)
+
+
+def _provider(turn, *, child=False):
+    bridge = _ProviderModel(turn, child=child)
+    return _NativeProvider(bridge) if turn.native else bridge
 
 
 def _documents(document, workspace, context, config, reporter):
@@ -362,7 +337,7 @@ def _documents(document, workspace, context, config, reporter):
         middleware=document["middleware"], state={"messages": []}, context=context, config=config, reporter=reporter,
     )
     agent = Agent(
-        _ProviderModel(child, child=True), deps_type=FrontierRuntimeContext,
+        _provider(child, child=True), deps_type=FrontierRuntimeContext,
         instructions=child.prompt,
         capabilities=[FileSystem(read_only=True, tools=_READ_TOOLS), _TurnPolicy(child)],
     )
@@ -377,7 +352,7 @@ def _documents(document, workspace, context, config, reporter):
 
 async def run_pydantic(
     *, model, system_prompt, tools, skill_tools, middleware, state, context, config, document,
-    memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(),
+    memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
 ):
     workspace = HarnessWorkspace(
         Path(context.workspace_dir), Path(memory_dir), config.get("configurable", {}).get("blocked_virtual_paths", ()),
@@ -399,9 +374,19 @@ async def run_pydantic(
                 capabilities.append(Memory(store=workspace.memory_store(), guidance=_MEMORY_GUIDANCE))
             if document:
                 capabilities.append(_documents(document, workspace, context, config, reporter))
+    if native_search and turn.native and (names := sorted(set(turn.tools) - {"skip_reply"})):
+        capabilities.append(ToolSearch(tools=names))
+    toolsets = []
+    if allow_local_tools and mcp_loader:
+        toolsets = await mcp_loader({
+            *turn.registry, *_READ_TOOLS, "write_file", "edit_file", "file_info", "create_directory",
+            "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
+            "read_memory", "write_memory", "delete_memory", "search_memory", "write_plan", "read_plan",
+            "add_task", "remove_task", "update_task_status", "update_task_statuses",
+        })
     agent = Agent(
-        _ProviderModel(turn), instructions=system_prompt, deps_type=FrontierRuntimeContext,
-        tools=[turn.as_tool(t) for t in turn.registry.values()], capabilities=capabilities,
+        _provider(turn), instructions=system_prompt, deps_type=FrontierRuntimeContext,
+        tools=[native_tool(t, turn) for t in turn.registry.values()], toolsets=toolsets, capabilities=capabilities,
     )
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
     try:
@@ -410,7 +395,7 @@ async def run_pydantic(
                 request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
             ),
         )
-    except _EndTurn:
+    except EndTurn:
         pass
     except UsageLimitExceeded as exc:
         raise AgentBudgetExceeded from exc

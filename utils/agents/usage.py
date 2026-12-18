@@ -1,4 +1,4 @@
-"""Per-turn LangChain usage, without storing prompts, tool arguments or user IDs."""
+"""Per-turn model and tool usage, without storing prompts, tool arguments or user IDs."""
 
 import copy
 import threading
@@ -61,7 +61,7 @@ class RunUsageCallback(BaseCallbackHandler):
             self._pending[run_id] = (key, call)
             self._models.setdefault(key, _counts())["model_calls"] += 1
 
-    def _finish_model(self, run_id, response, *, failed: bool) -> None:
+    def _finish_model(self, run_id, response, *, failed: bool, native_usage=None) -> None:
         with self._lock:
             pending = self._pending.pop(run_id, None)
             if pending is None:
@@ -71,7 +71,7 @@ class RunUsageCallback(BaseCallbackHandler):
             counts["model_errors"] += int(failed)
             generations = getattr(response, "generations", None)
             message = getattr(generations[0][0], "message", None) if generations and generations[0] else None
-            usage = getattr(message, "usage_metadata", None)
+            usage = native_usage if native_usage is not None else getattr(message, "usage_metadata", None)
             if not isinstance(usage, dict):
                 return
             counts["usage_reported_calls"] += 1
@@ -146,6 +146,25 @@ class RunUsageCallback(BaseCallbackHandler):
 
 _current_usage: ContextVar[RunUsageCallback | None] = ContextVar("frontier_run_usage", default=None)
 register_configure_hook(_current_usage, inheritable=True)
+
+
+@contextmanager
+def native_model_call(component, model_name, request):
+    """Include real SDK attempts, even when a provider falls back without web tools."""
+    collector = _current_usage.get()
+    if collector is None:
+        yield lambda _: None
+        return
+    identity = object()
+    messages = ([request.system_message] if request.system_message else []) + list(request.messages)
+    collector.on_chat_model_start(
+        {"name": model_name}, [messages], run_id=identity, tags=[f"frontier:{component}"],
+        invocation_params={"tools": request.tools},
+    )
+    try:
+        yield lambda usage: collector._finish_model(identity, None, failed=False, native_usage=usage)
+    finally:
+        collector._finish_model(identity, None, failed=True)
 
 
 def record_harness_tool(success: bool) -> None:

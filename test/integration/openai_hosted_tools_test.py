@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Exercise hosted tools through the real LangChain graph and OpenAI SDK."""
+"""Exercise hosted tools through both runtimes and the OpenAI SDK."""
 
 import subprocess
 import sys
@@ -65,12 +65,22 @@ def handle(request):
     assert {"web_search", "tool_search", "function"} <= specs.keys()
     assert body["store"] is False
     if len(calls) == 1:
-        assert specs["image_generation"] == {"type": "image_generation"}
+        assert "image_generation" in specs
+        if sys.argv[2] != "pydantic_ai":
+            assert specs["image_generation"] == {"type":"image_generation"}
         output = [
             {"type": "image_generation_call", "id": "ig_1", "status": "completed", "result": "aW1hZ2U=", "output_format": "png"},
             {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cn_current", "code": "print(42)", "status": "completed", "outputs": []},
             {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
         ]
+        if sys.argv[2] == "pydantic_ai":
+            output[2:2] = [
+                {"type": "tool_search_call", "id": "ts1", "execution": "server", "call_id": "find1",
+                 "arguments": {"queries":["lookup"]}, "status":"completed"},
+                {"type": "tool_search_output", "id": "out1", "execution": "server", "call_id": "find1",
+                 "tools": [{"type":"function","name":"lookup","parameters":{"type":"object","properties":{}}}],
+                 "status":"completed"},
+            ]
     else:
         assert ("image_generation" in specs) is (len(calls) >= 4)
         annotation = {"type": "container_file_citation", "container_id": "cn_current", "file_id": "cfile_report",
@@ -84,7 +94,7 @@ def handle(request):
 
 async def main():
     middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
-    model = create_llm(name, provider, max_retries=0)
+    EnvConfig.AGENT_RUNTIME = sys.argv[2]
     layers = [
         ProviderToolSearchMiddleware(searchable_tools=[lookup]),
         native_web_search_middleware(name, provider, user_text="", user_id="u1", bot_user_id=None),
@@ -98,18 +108,26 @@ async def main():
             _, memory_dir = prepare_workspace("sandbox", "group-123")
             return await run_pydantic(
                 model=model, system_prompt="Test", tools=[lookup], skill_tools=[],
-                middleware=layers,
+                middleware=layers[1:], native_search=True,
                 state=request, context=context, config={}, document=None, memory_dir=memory_dir, profile="qq",
                 allow_local_tools=True, reporter=None,
             )
     else:
+        model = create_llm(name, provider, max_retries=0)
         invoke = create_agent(model, tools=[lookup], context_schema=FrontierRuntimeContext, middleware=layers).ainvoke
     async with AsyncOpenAI(api_key="test-key", base_url="https://api.openai.com/v1",
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle))) as client:
-        model.root_async_client = client
+        if sys.argv[2] == "pydantic_ai":
+            from pydantic_ai.models.openai import OpenAIResponsesModel
+            from pydantic_ai.providers.openai import OpenAIProvider
+            model = OpenAIResponsesModel(name, provider=OpenAIProvider(openai_client=client),
+                                         settings={"openai_store":False, "openai_include_raw_annotations":True})
+        else:
+            model.root_async_client = client
         request = {"messages": [HumanMessage("Make a chart and report")]}
         result = await invoke(request, context=FrontierRuntimeContext("u1", 123, None, "workspace"))
         assert len(calls) == 2
+        assert any(i.get("type") == "function_call_output" and i.get("output") == "42" for i in calls[1]["input"])
         assert not agent_paint_rate_limiter.check("u1", now=time.time(), max_requests=1, window_seconds=600).allowed
         files = await FrontierCognitive.extract_artifacts(result)
         files.extend(await middleware.additional_artifacts(model, result["messages"]))
