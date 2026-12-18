@@ -837,8 +837,10 @@ dependencies = [
     { name = "pillow" },
     { name = "playwright" },
     { name = "psutil" },
+    { name = "pydantic-ai-harness", extra = ["skills"] },
     { name = "pydantic-ai-slim" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "silk-python" },
     { name = "sqlmodel" },
     { name = "tiktoken" },
@@ -890,8 +892,10 @@ requires-dist = [
     { name = "pillow" },
     { name = "playwright" },
     { name = "psutil", specifier = ">=7.2.2" },
+    { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.82,<0.83" },
     { name = "pydantic-ai-slim", specifier = ">=2.82,<3" },
     { name = "python-dotenv" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "silk-python", specifier = "==0.2.8" },
     { name = "sqlmodel" },
     { name = "tiktoken", specifier = ">=0.14.0" },
@@ -2530,6 +2534,25 @@ wheels = [
 [package.optional-dependencies]
 email = [
     { name = "email-validator" },
+]
+
+[[package]]
+name = "pydantic-ai-harness"
+version = "0.82.0"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+dependencies = [
+    { name = "genai-prices" },
+    { name = "httpx2" },
+    { name = "pydantic-ai-slim" },
+]
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/c3/7c/86551bb5601aa29ed7cabe2fd4f955967cb30d952b80c956c6b6f64fc0af/pydantic_ai_harness-0.82.0.tar.gz", hash = "sha256:e13acbb58d58815fcc78e3745f8864f703780e20a6428ef02026451ab4577944" }
+wheels = [
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/ca/66/28660a33e61c041d5b97c8474ce9fad6bcf2767449882412056cd747b2f6/pydantic_ai_harness-0.82.0-py3-none-any.whl", hash = "sha256:5f6d157b5fa68e22214e40f77965c217d235efd05209ecd174a74cd51c0f08da" },
+]
+
+[package.optional-dependencies]
+skills = [
+    { name = "pyyaml" },
 ]
 
 [[package]]

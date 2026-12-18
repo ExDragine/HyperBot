@@ -99,7 +99,9 @@ async def main():
         message.additional_kwargs.get('lc_source') == 'pinned_skill' for message in seen[0]
     ), seen
     if supports_vision:
-        assert any(Path(agent.working_dir).rglob('blobs/*')), 'binary offload must be exercised'
+        assert any(inline_media_bytes(block) for message in seen[0]
+                   if isinstance(message.content, list) for block in message.content)
+        assert any(Path(agent.working_dir).rglob('blobs/*')) == (sys.argv[4] == 'deepagents')
     else:
         assert not any(inline_media_bytes(block) for message in seen[0]
                        if isinstance(message.content, list) for block in message.content)

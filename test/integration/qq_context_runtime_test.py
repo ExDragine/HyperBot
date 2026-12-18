@@ -1,4 +1,4 @@
-"""QQ skill exposure, authorization and context accounting in the actual Deep Agents graph."""
+"""QQ skill exposure, authorization and context accounting in both agent runtimes."""
 
 # ruff: noqa: S101
 import subprocess
@@ -45,9 +45,12 @@ async def main():
     MessageDatabase()
     EnvConfig.ADVAN_MODEL = "contract-model"
     cognitive.detect_browser_capture_intent = no_capture
-    cognitive.build_document_subagent = lambda: None
+    cognitive.build_document_subagent = cognitive.build_document_spec = lambda: None
+    load = ({"name": "load_capability", "args": {"id": "qq-group"}, "id": "read"}
+            if sys.argv[2] == "pydantic_ai" else
+            {"name": "read_file", "args": {"file_path": "/skills/qq-group/SKILL.md"}, "id": "read"})
     model = Recorder(responses=[
-        AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"file_path": "/skills/qq-group/SKILL.md"}, "id": "read"}]),
+        AIMessage(content="", tool_calls=[load]),
         AIMessage(content="", tool_calls=[{"name": "set_group_name", "args": {"new_group_name":"example"}, "id":"change"}]),
         AIMessage("权限不足"),
         AIMessage("你好"),

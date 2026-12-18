@@ -38,6 +38,17 @@ def read_only_error_message(exc: Exception) -> str:
     return "查询工具暂时不可用。请基于已有证据继续，并说明未能完成的查询。"
 
 
+def tool_failure(exc: Exception, name: str, arguments, *, read_only: bool) -> str:
+    """Only a known read-only operation can safely return failure to the model."""
+    logger.warning(
+        "Tool failed name=%s error_type=%s%s", name, type(exc).__name__,
+        milky_error_details(exc, sensitive=arguments),
+    )
+    if read_only:
+        return read_only_error_message(exc)
+    raise ToolExecutionUncertainError(name) from None
+
+
 def tool_error_middleware(*, read_only_tools=(), all_read_only: bool = False) -> ToolErrorMiddleware:
     names = {tool if isinstance(tool, str) else tool.name for tool in read_only_tools}
 
@@ -45,12 +56,6 @@ def tool_error_middleware(*, read_only_tools=(), all_read_only: bool = False) ->
         if isinstance(exc, (*BUDGET_ERRORS, ToolExecutionUncertainError)):
             return None
         name = request.tool_call["name"]
-        logger.warning(
-            "Tool failed name=%s error_type=%s%s", name, type(exc).__name__,
-            milky_error_details(exc, sensitive=request.tool_call.get("args")),
-        )
-        if all_read_only or name in names:
-            return read_only_error_message(exc)
-        raise ToolExecutionUncertainError(name) from None
+        return tool_failure(exc, name, request.tool_call.get("args"), read_only=all_read_only or name in names)
 
     return ToolErrorMiddleware(on_error=on_error)

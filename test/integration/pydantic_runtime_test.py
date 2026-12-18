@@ -22,13 +22,14 @@ from types import SimpleNamespace
 
 sys.path.insert(0, sys.argv[1])
 
+from pydantic_ai.workspaces import WorkspaceReadOnlyError
 from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from utils.agents import cognitive
 from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
 from utils.agents.subagents import document
-from utils.agents.workspace import build_agent_backend
+from utils.agents.harness_workspace import HarnessWorkspace
 from utils.configs import EnvConfig
 from utils.providers.web_search import NativeWebSearchMiddleware
 
@@ -36,7 +37,7 @@ calls, events, writes = [], [], []
 
 class Model(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
-        return self.bind(visible=[t["type"] if isinstance(t, dict) else t.name for t in tools])
+        return self.bind(visible=[t.get("function", {}).get("name", t["type"]) if isinstance(t, dict) else t.name for t in tools])
 
     def _generate(self, messages, *args, **kwargs):
         calls.append((set(kwargs.pop("visible", [])), messages))
@@ -83,12 +84,16 @@ def no_graph(*args, **kwargs):
 async def main():
     assert EnvConfig.AGENT_RUNTIME == "pydantic_ai"
     cognitive.create_deep_agent = no_graph
+    cognitive.build_agent_backend = cognitive.tool_error_middleware = no_graph
+    cognitive.build_document_subagent = no_graph
+    cognitive.FilesystemMiddleware = cognitive.MemoryMiddleware = no_graph
+    cognitive.CompactSkillsMiddleware = cognitive.TurnSkillsMiddleware = no_graph
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.native_web_search_support = lambda *_: (True, "offline")
     cognitive.native_web_search_middleware = lambda *a, **kw: NativeWebSearchMiddleware()
     cognitive.agent_tools = SimpleNamespace(direct_tools=[guarded_write], skill_tools=[set_group_name], restricted_tools=[])
     child = Model(responses=[
-        AIMessage("", tool_calls=[call("read_file", "read", file_path="/note.txt")]), AIMessage("document result"),
+        AIMessage("", tool_calls=[call("read_file", "read", path="/note.txt")]), AIMessage("document result"),
     ], tags=["frontier:document"])
     document.create_llm = lambda **kw: child
     runtime = FrontierAgentRuntime()
@@ -98,13 +103,13 @@ async def main():
     soul = Path("cache/sandbox/memory/dm-123/SOUL.md")
     soul.parent.mkdir(parents=True, exist_ok=True)
     soul.write_text("remember-this")
-    async def run(*answers, **options):
+    async def run(*answers, prompt="question", **options):
         calls.clear()
         events.clear()
         model = Model(responses=list(answers), tags=["frontier:main"])
         cognitive.create_llm = lambda **kw: model
         result = await runtime.run(AgentRuntimeRequest(
-            prompt="question", user_id="123", group_member_role="member", **options,
+            prompt=prompt, user_id="123", group_member_role="member", **options,
         ), progress_reporter=report)
         assert result["status"] in ("success", "silent"), result
         return result
@@ -121,22 +126,69 @@ async def main():
         AIMessage("ok"),
     )
     assert "set_group_name" not in calls[0][0] and "skip_reply" not in calls[0][0]
-    assert "web_search" in calls[0][0] and "remember-this" in calls[0][1][0].text
+    assert "web_search" in calls[0][0] and any("remember-this" in m.text for m in calls[0][1])
     assert writes == [("123", "member", "allowed")], writes
     assert "assistant_preamble" in events and "tool_result" in events
 
+    await run(AIMessage("", tool_calls=[
+        call("load_capability", "load", id="qq-group"),
+        call("set_group_name", "premature", new_group_name="too early"),
+    ]), AIMessage("check permissions"))
+    assert writes == [("123", "member", "allowed")], writes
+    assert "set_group_name" in calls[-1][0]
+
+    await run(AIMessage("", tool_calls=[call("read_file", "read-skill", path="/skills/qq-group/SKILL.md")]),
+              AIMessage("loaded"))
+    assert "set_group_name" not in calls[0][0] and "set_group_name" in calls[1][0]
+    await run(AIMessage("pinned"), pinned_skills=("qq-group",))
+    assert "set_group_name" in calls[0][0]
+
     result = await run(AIMessage("", tool_calls=[
-        call("task", "delegate", description="read note", subagent_type="document-agent"),
+        call("delegate_task", "delegate", task="read note", agent_name="document-agent"),
     ]), AIMessage("finished"))
     assert len(calls) == 4, calls
-    assert calls[1][0] == {"read_file", "ls", "grep", "glob"}, calls[1][0]
+    assert calls[1][0] == {"read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
     assert "sample-note" in calls[2][1][-1].text and "document result" in calls[3][1][-1].text
     assert "subagent_start" in events and "subagent_done" in events
     assert result["usage"]["model_calls"] == 4, result["usage"]
+    assert result["usage"]["tool_calls"] == 2, result["usage"]
+
+    result = await run(
+        AIMessage("", tool_calls=[call("write_memory", "save", content="stable-preference")]),
+        AIMessage("", tool_calls=[call("add_task", "plan", content="turn-only-task")]),
+        AIMessage("", tool_calls=[call("read_plan", "review")]),
+        AIMessage("finished"),
+    )
+    assert {"write_file", "write_memory", "read_plan", "load_capability", "delegate_task"} <= calls[0][0]
+    assert not ({"execute", "task", "write_todos", "ls", "grep", "glob"} & calls[0][0])
+    assert "stable-preference" in soul.read_text() and "remember-this" in soul.read_text()
+    assert any("turn-only-task" in msg.text for msg in calls[-1][1] if msg.type == "tool")
+    assert result["usage"]["tool_calls"] == 3, result["usage"]
+    assert Path("cache/sandbox/harness/dm-123/main").is_dir()
+    (soul.parent / "revoked.md").write_text("matching-key secret-attachment")
+    await run(AIMessage("", tool_calls=[call("search_memory", "search", query="matching-key")]), AIMessage("checked"))
+    assert all("secret-attachment" not in msg.text for msg in calls[-1][1])
+
+    secret = "sk-" + "Z" * 32
+    await run(AIMessage("next"), prompt="sensitive " + secret)
+    assert any("stable-preference" in msg.text for msg in calls[0][1])
+    assert all(secret not in msg.text and "turn-only-task" not in msg.text for msg in calls[0][1])
+    assert sum("sensitive" in msg.text for msg in calls[0][1] if msg.type == "human") == 1
+
+    await run(AIMessage("", tool_calls=[call("write_file", "save", path="/local.txt", content="workspace-data")]),
+              AIMessage("", tool_calls=[call("read_file", "fetch", path="/local.txt")]), AIMessage("read"))
+    assert (directory / "local.txt").read_text() == "workspace-data"
+    assert "workspace-data" in calls[-1][1][-1].text
+
+    await run(AIMessage("", tool_calls=[call("write_file", "deny", path="/memory/dm-123/SOUL.md", content="bad")]),
+              AIMessage("denied"))
+    assert "stable-preference" in soul.read_text()
+    assert str(directory.resolve()) not in calls[-1][1][-1].text
+
 
     await run(AIMessage("{}"), job_prompt="daily-news", pinned_skills=("daily-news",),
               allow_local_tools=False, allow_native_web_search=False)
-    assert not calls[0][0] and "remember-this" not in calls[0][1][0].text
+    assert not calls[0][0] and not any("remember-this" in msg.text for msg in calls[0][1])
     assert any('name="daily-news"' in msg.text for msg in calls[0][1]), calls[0][1]
 
     media = await run(AIMessage(content=[{"type":"image","mime_type":"image/png","base64":"aW1hZ2U="}]))
@@ -166,14 +218,30 @@ async def main():
         raise AssertionError("turn swallowed cancellation")
     await asyncio.wait_for(run(AIMessage("lock released")), timeout=5)
 
-    # Text artifacts for an isolated group cannot survive into another run.
-    def workspace():
-        return build_agent_backend("sandbox", "group-456", qq_group=True, standalone=True)
-    path = "/.qq-turn/large-result"
-    one = workspace()
-    assert one.write(path, "transient").error is None
-    assert one.read(path).error is None
-    assert workspace().read(path).error is not None
+    workspace = HarnessWorkspace(directory, soul.parent, ["/.qq-turn", "/conversation_history", "/revoked"])
+    if sys.platform != "win32":
+        (directory / "link").symlink_to(soul.resolve())
+        try:
+            await workspace.read_bytes("/link")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("symlink escape")
+    for path in ["/memory/dm-123/.harness/main", "/.qq-turn/temp", "/conversation_history/note", "/revoked", "/memory/other/SOUL.md", "/../escape"]:
+        try:
+            await workspace.read_bytes(path)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError(path)
+    workspace.skills = Path("fixture-skills").resolve()
+    for path in ["/skills/qq-group/SKILL.md", "/memory/dm-123/SOUL.md"]:
+        try:
+            await workspace.write_bytes(path, b"bad")
+        except WorkspaceReadOnlyError:
+            pass
+        else:
+            raise AssertionError(path)
 
 asyncio.run(main())
 '''

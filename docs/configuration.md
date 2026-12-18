@@ -131,9 +131,19 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 
 `runtime` 选择 QQ 对话、定时任务和日报使用的主执行循环。默认是 `"deepagents"`。在已有的 `[agent]` 段中设置 `runtime = "pydantic_ai"` 并重新加载配置，即可从下一轮开始试用 Pydantic AI。改回 `"deepagents"` 即可回退。两者沿用同一套会话、投递记录、工作区与 SOUL.md。单轮只执行一次，失败时不会切换引擎重跑，以免重复发送消息或创建任务。
 
-实验运行时通过 `pydantic-ai-slim` 调度模型、工具和只读文档子代理。模型供应商、MCP、平台工具、文件权限和技能仍使用原有适配层，需保留 LangChain、LangGraph 和 DeepAgents 依赖。辅助模型和 Decision 判断路径保持原样。
+选择 `pydantic_ai` 时，Pydantic AI 的 `Agent.run` 驱动对话，原生 Harness 能力负责以下工作。
 
-当前差异包括本地工具顺序执行、文件检索使用受权限约束的 `glob` 和 `grep`、进度按模型整次返回与工具事件上报。尚未接入逐段文本流与 DeepAgents 自动摘要。长任务请留意上下文窗口和整轮超时。
+| 能力 | 行为与边界 |
+| --- | --- |
+| `Skills` | 用 `load_capability(id="qq-group")` 加载技能，也支持用 `read_file` 读取相应的 `SKILL.md`。工具从当前会话允许的集合中按轮开放。群管理仍校验发送者权限。 |
+| `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
+| `Memory` | 主笔记 `MEMORY.md` 映射到原有的 `/memory/{workspace_key}/SOUL.md`，用 `write_memory` 更新。独立笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，不对文件工具开放。日报归档不注入会话记忆。 |
+| `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
+| `SubAgents` | `delegate_task` 可委派给 `document-agent`。子代理只读，最多请求模型 6 次、调用文件工具 8 次，不能再次委派。 |
+
+本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
+
+启用 Harness 后无须迁移会话数据库。供应商模型、平台工具及 MCP 仍经 LangChain 适配，辅助模型和 Decision 判断路径保持原样。当前安装同时支持两个运行时，仍需保留 LangChain、LangGraph 和 DeepAgents 依赖。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 

@@ -120,13 +120,15 @@ def context_breakdown(messages, tools, model: str) -> dict[str, int]:
         mid = field(message, "id") or ""
         for call in field(message, "tool_calls", []) or []:
             args = field(call, "args") or {}
-            if field(call, "name") == "read_file" and str(field(args, "file_path")).startswith("/skills/"):
+            if field(call, "name") == "load_capability" or (
+                field(call, "name") == "read_file" and str(field(args, "path") or field(args, "file_path")).startswith("/skills/")
+            ):
                 skill_calls.add(field(call, "id"))
         if role == "system":
             key = "system"
         elif mid.startswith(("qq:session:turn:", "qq:session:reply:", "qq:group:turn:")):
             key = "history"
-        elif (field(message, "additional_kwargs") or {}).get("lc_source") == "pinned_skill":
+        elif (field(message, "additional_kwargs") or {}).get("lc_source") in {"pinned_skill", "skill"}:
             key = "skills"
         elif role == "tool":
             key = "skills" if field(message, "tool_call_id") in skill_calls else "tool_results"

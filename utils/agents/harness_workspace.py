@@ -1,0 +1,171 @@
+"""Filesystem-only Pydantic AI workspace. Host paths never enter the model's namespace."""
+
+import os
+import posixpath
+import tempfile
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import anyio
+from pydantic_ai.workspaces import FileEntry, WorkspaceReadOnlyError
+from pydantic_ai_harness.memory import FileMemoryStore
+
+from .workspace import PROJECT_ROOT
+
+
+def _virtual(path: str) -> str:
+    parts = PurePosixPath(path).parts
+    if "\\" in path or PureWindowsPath(path).drive or ".." in parts or "\0" in path:
+        raise PermissionError("Invalid workspace path")
+    if os.name == "nt" and any(os.path.isreserved(part) for part in parts if part != "/"):
+        raise PermissionError("Invalid workspace path")
+    return posixpath.normpath("/" + path.lstrip("/"))
+
+
+def _safe_child(root: Path, parts: tuple[str, ...]) -> Path:
+    if root.is_symlink() or root.is_junction():
+        raise PermissionError("Workspace links are not accessible")
+    target = root
+    for part in parts:
+        target /= part
+        if target.is_symlink() or target.is_junction():
+            raise PermissionError("Workspace links are not accessible")
+    if not target.resolve().is_relative_to(root):
+        raise PermissionError("Outside workspace")
+    return target
+
+
+async def _io(operation, *args):
+    """Keep host paths out of errors that Harness may send back to the model."""
+    try:
+        return await anyio.to_thread.run_sync(operation, *args)
+    except OSError as exc:
+        if exc.filename is None:
+            raise
+        raise type(exc)(exc.errno, exc.strerror) from None
+
+
+class HarnessWorkspace:
+    """Expose exactly one conversation, its memory, and the read-only skill library.
+
+    A separate memory-store view maps the Harness notebook to SOUL.md. Its
+    mutation receipts are private and are never exposed by file tools.
+    """
+
+    ref = None
+
+    def __init__(self, root: Path, memory: Path, blocked=(), *, notebook: bool = False):
+        for mount in (root, memory, PROJECT_ROOT / "skills"):
+            if mount.is_symlink() or mount.is_junction():
+                raise PermissionError("Invalid workspace mount")
+        self.root = root.resolve()
+        self.memory = memory.resolve()
+        self.skills = (PROJECT_ROOT / "skills").resolve()
+        self.blocked = tuple(_virtual(p).casefold() for p in blocked)
+        self.notebook = notebook
+
+    def memory_store(self):
+        # Never let memory search enumerate attachments or recalled messages.
+        # Sibling of both workspaces/ and memory/, inaccessible even after
+        # switching to the legacy backend or choosing a reserved-looking key.
+        private = _safe_child(self.memory.parent.parent, ("harness", self.memory.name))
+        _safe_child(private, ("main",)).mkdir(parents=True, exist_ok=True)
+        return FileMemoryStore(".", workspace=HarnessWorkspace(private, self.memory, notebook=True))
+
+    async def working_dir(self) -> str:
+        return "/"
+
+    def _path(self, path: str, *, write: bool = False) -> Path:
+        path = _virtual(path)
+        parts = PurePosixPath(path).parts[1:]
+        if any(p.casefold() == ".harness" for p in parts):
+            raise PermissionError("Private workspace metadata")
+        if any(path.casefold() == p or path.casefold().startswith(p + "/") for p in self.blocked):
+            raise PermissionError("Unavailable workspace path")
+        if write and not parts:
+            raise WorkspaceReadOnlyError("Cannot change workspace root")
+        if self.notebook:
+            if parts == ("main", "MEMORY.md"):
+                return _safe_child(self.memory, ("SOUL.md",))
+            return _safe_child(self.root, parts)
+        return self._mounted_path(parts, write)
+
+    def _mounted_path(self, parts: tuple[str, ...], write: bool) -> Path:
+        if parts[:1] == ("skills",):
+            if write:
+                raise WorkspaceReadOnlyError("Skills are read-only")
+            return _safe_child(self.skills, parts[1:])
+        if parts[:1] == ("memory",):
+            if len(parts) == 1 and not write:
+                return self.memory
+            if parts[1:2] != (self.memory.name,):
+                raise PermissionError("Other memory namespaces are unavailable")
+            if write:
+                raise WorkspaceReadOnlyError("Use write_memory to change persistent memory")
+            return _safe_child(self.memory, parts[2:])
+        return _safe_child(self.root, parts)
+
+    async def realpath(self, path: str) -> str:
+        await _io(self._path, path)
+        return _virtual(path)
+
+    async def exists(self, path: str) -> bool:
+        return await _io(lambda: self._path(path).exists())
+
+    def _entry(self, path: str) -> FileEntry:
+        target = self._path(path)
+        stat = target.stat()
+        directory = target.is_dir()
+        return FileEntry(name=posixpath.basename(path), path=path, is_dir=directory, size=None if directory else stat.st_size)
+
+    async def stat(self, path: str) -> FileEntry:
+        return await _io(self._entry, _virtual(path))
+
+    def _list(self, path: str) -> list[FileEntry]:
+        if path == "/memory" and not self.notebook:
+            return [self._entry(f"/memory/{self.memory.name}")]
+        names = {p.name for p in self._path(path).iterdir()}
+        if path == "/":
+            names.update({"main"} if self.notebook else {"skills", "memory"})
+        if self.notebook and path == "/main":
+            names.add("MEMORY.md")
+        entries = []
+        for name in sorted(names):
+            try:
+                entries.append(self._entry(posixpath.join(path, name)))
+            except (PermissionError, FileNotFoundError):
+                continue
+        return entries
+
+    async def list_dir(self, path: str) -> list[FileEntry]:
+        return await _io(self._list, _virtual(path))
+
+    async def read_bytes(self, path: str) -> bytes:
+        def read():
+            target = self._path(path)
+            if target.exists() and not target.is_file():
+                raise IsADirectoryError(path)
+            return target.read_bytes()
+
+        return await _io(read)
+
+    async def write_bytes(self, path: str, data: bytes) -> None:
+        def write():
+            target = self._path(path, write=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as staged:
+                try:
+                    staged.write(data)
+                    staged.close()
+                    os.replace(staged.name, target)
+                finally:
+                    Path(staged.name).unlink(missing_ok=True)
+
+        await _io(write)
+
+    async def make_dir(self, path: str) -> None:
+        if _virtual(path) == "/":
+            return
+        await _io(lambda: self._path(path, write=True).mkdir(parents=True, exist_ok=True))
+
+    async def remove(self, path: str) -> None:
+        await _io(lambda: self._path(path, write=True).unlink())

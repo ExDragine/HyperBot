@@ -91,17 +91,15 @@ async def main():
         middleware,
     ]
     if sys.argv[2] == "pydantic_ai":
-        from deepagents import FilesystemMiddleware
         from utils.agents.pydantic_runtime import run_pydantic
-        from utils.agents.tool_errors import tool_error_middleware
-        from utils.agents.workspace import build_agent_backend
+        from utils.agents.workspace import prepare_workspace
 
         async def invoke(request, context):
-            backend = build_agent_backend("sandbox", "group-123", qq_group=True, standalone=True)
+            _, memory_dir = prepare_workspace("sandbox", "group-123")
             return await run_pydantic(
                 model=model, system_prompt="Test", tools=[lookup], skill_tools=[],
-                middleware=[tool_error_middleware(), FilesystemMiddleware(backend=backend), *layers],
-                state=request, context=context, config={}, document=None, backend=backend, permissions=[],
+                middleware=layers,
+                state=request, context=context, config={}, document=None, memory_dir=memory_dir, profile="qq",
                 allow_local_tools=True, reporter=None,
             )
     else:

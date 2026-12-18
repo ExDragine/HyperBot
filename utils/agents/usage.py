@@ -110,6 +110,11 @@ class RunUsageCallback(BaseCallbackHandler):
                 self._tools.remove(run_id)
                 self._tool_errors += 1
 
+    def record_harness_tool(self, success: bool) -> None:
+        with self._lock:
+            self._tool_calls += 1
+            self._tool_errors += int(not success)
+
     def input_margin(self, model: str) -> float:
         """Use observed undercounts only for subsequent calls of this turn and model."""
         with self._lock:
@@ -141,6 +146,11 @@ class RunUsageCallback(BaseCallbackHandler):
 
 _current_usage: ContextVar[RunUsageCallback | None] = ContextVar("frontier_run_usage", default=None)
 register_configure_hook(_current_usage, inheritable=True)
+
+
+def record_harness_tool(success: bool) -> None:
+    if collector := _current_usage.get():
+        collector.record_harness_tool(success)
 
 
 def current_input_margin(model: str) -> float:

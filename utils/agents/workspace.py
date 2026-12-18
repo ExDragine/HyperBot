@@ -1,4 +1,4 @@
-"""Deep Agent workspace and filesystem backend construction."""
+"""Conversation directories and the optional Deep Agents backend."""
 
 import logging
 import os
@@ -19,11 +19,16 @@ def ensure_dir(path: str) -> str:
     return path
 
 
-def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False, standalone: bool = False) -> CompositeBackend:
+def prepare_workspace(working_dir: str, workspace_key: str) -> tuple[str, str]:
+    for path in (Path(working_dir, "workspaces"), Path(working_dir, "memory")):
+        for item in (path, path / workspace_key):
+            if item.is_symlink() or item.is_junction():
+                raise PermissionError("Invalid workspace directory")
     workspace_dir = ensure_dir(os.path.join(working_dir, "workspaces", workspace_key))
-    skills_dir = str(PROJECT_ROOT / "skills")
     memory_dir = ensure_dir(os.path.join(working_dir, "memory", workspace_key))
     soul_md = os.path.join(memory_dir, "SOUL.md")
+    if os.path.islink(soul_md):
+        raise PermissionError("Invalid memory file")
     if os.path.exists(soul_md):
         try:
             with open(soul_md, encoding="utf-8") as existing_memory:
@@ -36,16 +41,18 @@ def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool 
         with open(soul_md, "w", encoding="utf-8"):
             pass
 
+    return workspace_dir, memory_dir
+
+
+def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False) -> CompositeBackend:
+    workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
+    skills_dir = str(PROJECT_ROOT / "skills")
     routes = {
         f"{SKILLS_BACKEND_PATH}/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True),
         f"{MEMORY_BACKEND_PATH}/{workspace_key}/": FilesystemBackend(root_dir=memory_dir, virtual_mode=True),
     }
     if qq_group:
-        # Outside a LangGraph run there is no checkpoint state. Use a fresh
-        # per-turn store for text as well as blobs, never the group directory.
-        routes["/.qq-turn/"] = (
-            StoreBackend(store=InMemoryStore(), namespace=lambda _: ("turn",)) if standalone else StateBackend()
-        )
+        routes["/.qq-turn/"] = StateBackend()
         # StateBackend disables binary offloading. Keep blobs outside checkpoints
         # and outside the shared group filesystem, with a fresh store per turn.
         routes["/.qq-turn/blobs/"] = StoreBackend(store=InMemoryStore(), namespace=lambda _: ("blobs",))

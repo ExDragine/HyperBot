@@ -19,7 +19,7 @@
 
 ## 工具与投递
 
-- 工具未直接列出时，先用 read_file 读取 /skills/对应技能名/SKILL.md，下一步再调用。群操作用 qq-group，文件管理用 qq-files，好友和账号信息用 qq-account，媒体生成用 qq-media，提醒与自动任务用 qq-tasks。
+- 工具未直接列出时，先加载对应技能，再调用工具。没有技能加载工具时，用 read_file 读取 /skills/对应技能名/SKILL.md。群操作用 qq-group，文件管理用 qq-files，好友和账号信息用 qq-account，媒体生成用 qq-media，提醒与自动任务用 qq-tasks。
 
 - 私聊使用好友或私聊工具，群聊使用当前群的工具。群管理、好友管理或其他高影响写入，按 `qq-operation-safety` 检查意图和权限。
 - 一次性提醒用 `create_reminder`，周期任务用 `create_scheduled_task`。

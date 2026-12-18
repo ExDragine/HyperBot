@@ -76,8 +76,9 @@ from .session_context import (
 )
 from .skill_tools import CompactSkillsMiddleware, TurnSkillsMiddleware
 from .subagents import build_document_subagent
+from .subagents.document import build_document_spec
 from .tool_errors import WEB_SEARCH_TOOL_NAMES, tool_error_middleware
-from .workspace import SKILLS_BACKEND_PATH, build_agent_backend
+from .workspace import SKILLS_BACKEND_PATH, build_agent_backend, prepare_workspace
 
 register_frontier_harness_profiles()
 
@@ -383,7 +384,7 @@ class FrontierCognitive:
 
     def _build_components(self):
         self.tools = _stable_named_items(agent_tools.direct_tools)
-        self.document_subagent = build_document_subagent()
+        self.document_subagent = build_document_spec() if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else build_document_subagent()
         self._component_revision = EnvConfig.REVISION
 
     def _tools_for_capabilities(self, capabilities: frozenset[str]) -> list:
@@ -420,7 +421,13 @@ class FrontierCognitive:
     ) -> str:
         system_prompt = compose_system_prompt(group_id, profile=profile)
         if profile != "daily-news":
-            system_prompt += "\n查文件内容优先用 grep，大小写不确定时设置 ignore_case=true。长文件先用 read_file(limit=120) 定位，再按需分页。"
+            if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+                system_prompt += (
+                    "\n优先用 load_capability(id=技能名) 加载对应技能，下一步再调用其工具。"
+                    "查文件内容优先用 search_files。长文件用 read_file(path=虚拟路径, limit=120) 定位，再按需分页。"
+                )
+            else:
+                system_prompt += "\n查文件内容优先用 grep，大小写不确定时设置 ignore_case=true。长文件先用 read_file(limit=120) 定位，再按需分页。"
         return system_prompt
 
     @staticmethod
@@ -542,10 +549,12 @@ class FrontierCognitive:
         if not isinstance(thread_id, uuid.UUID):
             thread_id = uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=str(thread_id))
         qq_group = conversation is not None and conversation.platform == "qq" and group_id is not None
-        backend = build_agent_backend(working_dir, workspace_key, qq_group=qq_group, standalone=use_pydantic)
-        workspace_dir = os.path.join(working_dir, "workspaces", workspace_key)
-        memory_dir = os.path.join(working_dir, "memory", workspace_key)
-        soul_path = f"/memory/{workspace_key}/SOUL.md"
+        if use_pydantic:
+            workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
+        else:
+            backend = build_agent_backend(working_dir, workspace_key, qq_group=qq_group)
+            workspace_dir = os.path.join(working_dir, "workspaces", workspace_key)
+            memory_dir = os.path.join(working_dir, "memory", workspace_key)
         profile: PromptProfile
         if job_prompt is not None:
             profile = job_prompt
@@ -624,13 +633,6 @@ class FrontierCognitive:
             ]
             history_ids = {message["id"] for message in messages[:-1] if isinstance(message, dict) and "id" in message}
         blocked_virtual_paths: list[str] = []
-        filesystem_permissions = [
-            FilesystemPermission(
-                operations=["write"],
-                paths=[SKILLS_BACKEND_PATH, f"{SKILLS_BACKEND_PATH}/**"],
-                mode="deny",
-            )
-        ]
         if qq_group:
             from utils.database import get_engine
             from utils.database.qq_lifecycle import QqLifecycleStore
@@ -639,50 +641,50 @@ class FrontierCognitive:
             if has_qq_history:
                 recalled_paths = await QqLifecycleStore(get_engine()).recalled_attachment_paths(int(conversation.account_id), group_id)
             blocked_virtual_paths = ["/conversation_history/", "/.qq-turn/", *recalled_paths]
-            filesystem_permissions.append(FilesystemPermission(
-                operations=["read", "write"], mode="deny",
-                paths=["/conversation_history", "/conversation_history/**", *(glob.escape(path) for path in recalled_paths)],
-            ))
         available_tools = [*effective_tools, *skill_tools]
         is_read_only_tool = getattr(agent_tools, "is_read_only_tool", None) if available_tools else None
         read_only_tools = [
-            tool for tool in available_tools
-            if callable(is_read_only_tool) and is_read_only_tool(tool)
+            *WEB_SEARCH_TOOL_NAMES, "get_recent_conversation", "search_messages", "get_history_messages",
         ]
+        read_only_tools.extend(
+            tool.name for tool in available_tools
+            if callable(is_read_only_tool) and is_read_only_tool(tool)
+        )
         middleware: list[Any] = [
             PIIMiddleware(
                 "api_key",
                 detector=r"sk-[a-zA-Z0-9]{32}",
                 strategy="mask",
             ),
-            tool_error_middleware(read_only_tools=[
-                *read_only_tools,
-                *WEB_SEARCH_TOOL_NAMES, "ls", "glob", "grep", "read_file",
-                "get_recent_conversation", "search_messages", "get_history_messages",
-            ]),
         ]
         if not use_pydantic:
             middleware.extend([
+                tool_error_middleware(read_only_tools=[*read_only_tools, "ls", "glob", "grep", "read_file"]),
                 ModelCallLimitMiddleware(run_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, exit_behavior="error"),
                 ToolCallLimitMiddleware(run_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT, exit_behavior="error"),
             ])
-        middleware.extend([
-            ModelRetryMiddleware(on_failure="error"),
-            FilesystemMiddleware(
-                backend=backend,
-                offload_binary_content=True,
-                permissions=filesystem_permissions,
-            ),
-        ])
+        middleware.append(ModelRetryMiddleware(on_failure="error"))
         if not use_pydantic:
-            middleware.append(FilesystemFileSearchMiddleware(root_path=workspace_dir))
-        if profile != "daily-news":
-            middleware.append(MemoryMiddleware(
-                backend=backend,
-                sources=[soul_path],
-                add_cache_control=True,
-                system_prompt=build_workspace_soul_prompt(soul_path),
-            ))
+            filesystem_permissions = [FilesystemPermission(
+                operations=["write"], paths=[SKILLS_BACKEND_PATH, f"{SKILLS_BACKEND_PATH}/**"], mode="deny",
+            )]
+            if qq_group:
+                filesystem_permissions.append(FilesystemPermission(
+                    operations=["read", "write"], mode="deny",
+                    paths=["/conversation_history", "/conversation_history/**", *(glob.escape(path) for path in recalled_paths)],
+                ))
+            middleware.extend([
+                FilesystemMiddleware(backend=backend, offload_binary_content=True, permissions=filesystem_permissions),
+                FilesystemFileSearchMiddleware(root_path=workspace_dir),
+            ])
+            if profile != "daily-news":
+                soul_path = f"/memory/{workspace_key}/SOUL.md"
+                middleware.append(MemoryMiddleware(
+                    backend=backend,
+                    sources=[soul_path],
+                    add_cache_control=True,
+                    system_prompt=build_workspace_soul_prompt(soul_path),
+                ))
         if allow_silent_reply and not use_pydantic:
             middleware.append(SilentReplyMiddleware())
         if native_search:
@@ -704,13 +706,14 @@ class FrontierCognitive:
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))
-        # Only the isolated editor has a closed skill set. A pin in chat is additive.
-        isolated_news = profile == "daily-news" and not allow_local_tools and pinned_skills == ("daily-news",)
-        skill_sources = [f"{SKILLS_BACKEND_PATH}/daily-news" if isolated_news else SKILLS_BACKEND_PATH]
-        if skill_tools:
-            middleware.append(TurnSkillsMiddleware(backend=backend, sources=skill_sources, tools=skill_tools))
-        elif not isolated_news or use_pydantic:
-            middleware.append(CompactSkillsMiddleware(backend=backend, sources=skill_sources))
+        if not use_pydantic:
+            # Only the isolated editor has a closed skill set. A pin in chat is additive.
+            isolated_news = profile == "daily-news" and not allow_local_tools and pinned_skills == ("daily-news",)
+            skill_sources = [f"{SKILLS_BACKEND_PATH}/daily-news" if isolated_news else SKILLS_BACKEND_PATH]
+            if skill_tools:
+                middleware.append(TurnSkillsMiddleware(backend=backend, sources=skill_sources, tools=skill_tools))
+            elif not isolated_news:
+                middleware.append(CompactSkillsMiddleware(backend=backend, sources=skill_sources))
         start_time = time.time()
         logger.info("Agent 启动 runtime=%s 思考等级: %s 用户: %s (ID: %s)",
                     "pydantic_ai" if use_pydantic else "deepagents",
@@ -760,7 +763,8 @@ class FrontierCognitive:
             response = await run_pydantic(
                 model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
                 middleware=middleware, state=input_data, context=runtime_context, config=config,
-                document=subagents[0] if subagents else None, backend=backend, permissions=filesystem_permissions,
+                document=subagents[0] if subagents else None, memory_dir=memory_dir, profile=profile,
+                read_only_tools=frozenset(read_only_tools),
                 allow_local_tools=allow_local_tools, reporter=progress_reporter,
             )
         else:
