@@ -6,6 +6,7 @@ import secrets
 import sys
 import tomllib
 from collections.abc import Mapping, MutableMapping
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -116,7 +117,7 @@ class FeatureConfig(_FrozenConfig):
 
 
 class AgentConfig(_FrozenConfig):
-    runtime: Literal["deepagents", "pydantic_ai"] = "deepagents"
+    runtime: Literal["deepagents", "pydantic_ai"] = "pydantic_ai"
     reasoning_effort: str = "medium"
     message_image_text_threshold: int = Field(default=500, ge=1)
     message_media_fake_ip_fallback: bool = True
@@ -662,6 +663,11 @@ class EnvConfig:
     @classmethod
     def reload(cls, config: Mapping[str, Any], *, warn: bool = False) -> None:
         settings = parse_config(config)
+        if settings.agent.runtime == "deepagents" and "deepagents" not in sys.modules and find_spec("deepagents") is None:
+            raise ValueError(
+                '当前配置选择了 DeepAgents，请执行 uv sync --locked --group legacy，'
+                '或在 [agent] 中设置 runtime = "pydantic_ai"。'
+            )
         nicknames = load_nicknames()
         model = settings.models
         keys = settings.keys

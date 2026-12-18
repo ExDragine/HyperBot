@@ -7,39 +7,16 @@ import os
 import time
 import uuid
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal, NotRequired, cast
-
-from deepagents import (
-    FilesystemMiddleware,
-    FilesystemPermission,
-    MemoryMiddleware,
-    create_deep_agent,
-)
-from deepagents.graph import DeepAgentState
-from langchain.agents.middleware import (
-    AgentMiddleware,
-    FilesystemFileSearchMiddleware,
-    ModelCallLimitMiddleware,
-    ModelRetryMiddleware,
-    PIIMiddleware,
-    ProviderToolSearchMiddleware,
-    ToolCallLimitMiddleware,
-    hook_config,
-)
-from langchain.messages import AIMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
-from langgraph.types import Command
-from wcmatch import glob
+from typing import Any, Literal, cast
 
 import tools as _tool_registry
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import FrontierAgentState, FrontierRuntimeContext
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant
 from utils.configs import EnvConfig
 from utils.ens_gate import _ens_prefix
-from utils.harness_profiles import register_frontier_harness_profiles
 from utils.llm_factory import (
+    catalog_model_profile,
     chat_reasoning_kwargs,
-    get_langchain_model_profile,
     native_web_search_middleware,
     native_web_search_support,
     provider_hosted_tools_middleware,
@@ -56,7 +33,7 @@ from utils.tool_registry import ToolContext, for_runtime, tool
 from .capture import detect_browser_capture_intent
 from .execution import current_run_id, managed_agent_turn
 from .inputs import filter_messages_for_model_capabilities
-from .media_inputs import MediaInputMiddleware, MediaInputs
+from .media_inputs import MediaInputs
 from .progress import (
     ProgressEvent,
     ProgressReporter,
@@ -64,24 +41,27 @@ from .progress import (
     emit_progress,
     finish_progress_collection,
 )
-from .prompts import JobPrompt, PromptProfile, build_workspace_soul_prompt
+from .prompts import JobPrompt, PromptProfile
 from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import agent_thread_id, conversation_workspace_key, normalize_workspace_key
 from .session_context import (
     QQ_TRIGGER_ID_PREFIX,
     SessionHistory,
-    SessionHistoryMiddleware,
     compact_history,
     history_budget,
     recent_complete_turns,
 )
-from .skill_tools import CompactSkillsMiddleware, TurnSkillsMiddleware
 from .subagents import build_document_subagent
 from .subagents.document import build_document_spec
-from .tool_errors import WEB_SEARCH_TOOL_NAMES, tool_error_middleware
-from .workspace import SKILLS_BACKEND_PATH, build_agent_backend, prepare_workspace
+from .tool_errors import WEB_SEARCH_TOOL_NAMES
+from .transcript import reply
+from .workspace import build_agent_backend, prepare_workspace
 
-register_frontier_harness_profiles()
+
+def create_deep_agent(**kwargs):
+    from deepagents import create_deep_agent as create
+
+    return create(**kwargs)
 
 logger = logging.getLogger(__name__)
 
@@ -248,17 +228,6 @@ def _iter_tool_artifact_segments(value: object):
     yield value
 
 
-class FrontierAgentState(DeepAgentState):
-    """Mutable graph state; identity fields remain as a compatibility bridge for tools."""
-
-    user_id: str
-    group_id: int | None
-    image_inputs: list[bytes]
-    audio_inputs: list[bytes]
-    video_inputs: list[bytes]
-    suppress_reply: NotRequired[bool]
-
-
 _DEFAULT_TOOL_RUNTIME = cast(ToolContext[FrontierRuntimeContext, FrontierAgentState], None)
 
 
@@ -271,13 +240,17 @@ def skip_reply(
         "would_interrupt",
     ],
     runtime: ToolContext[FrontierRuntimeContext, FrontierAgentState] = _DEFAULT_TOOL_RUNTIME,
-) -> Command:
+) -> Any:
     """在无需打扰群聊时结束本轮且不发送任何回复。
 
     仅当消息没有明确询问或点名你、话题已经自然结束、内容重复/过时，或回复会打断
     他人对话时使用。应在调用任何发送或写入工具之前选择；不要用它拒绝正常请求。
     私聊和明确点名场景不会提供此工具。
     """
+    # Native calls stop in the tool executor without creating graph state.
+    from langchain.messages import ToolMessage
+    from langgraph.types import Command
+
     return Command(
         update={
             "suppress_reply": True,
@@ -352,17 +325,6 @@ def _provider_request_overrides(
         user_id=_provider_user_id(workspace_key=workspace_key),
         cache_key=_prompt_cache_key(model=model, workspace_key=workspace_key),
     )
-
-
-class SilentReplyMiddleware(AgentMiddleware):
-    """End the graph immediately after ``skip_reply`` updates agent state."""
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: Mapping[str, object], runtime) -> dict[str, Any] | None:
-        del runtime
-        if state.get("suppress_reply"):
-            return {"jump_to": "end"}
-        return None
 
 
 class _LazyToolRegistry:
@@ -513,6 +475,7 @@ class FrontierCognitive:
         selected_tools = self._tools_for_capabilities(capabilities) if allow_local_tools else []
         if allow_local_tools and tool_overrides:
             selected_tools = _merge_named_items(selected_tools, tool_overrides)
+        selected_tools = [for_runtime(item) for item in selected_tools]
         workspace_key = normalize_workspace_key(
             workspace_key_override or conversation_workspace_key(user_id, group_id)
         )
@@ -629,7 +592,7 @@ class FrontierCognitive:
         model_profile = None
         if has_qq_history:
             if use_pydantic:
-                model_profile = get_langchain_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
+                model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
             else:
                 model_profile = model.profile
             messages = [
@@ -640,12 +603,12 @@ class FrontierCognitive:
                 messages[-1],
             ]
             history_ids = {message["id"] for message in messages[:-1] if isinstance(message, dict) and "id" in message}
+        recalled_paths: list[str] = []
         blocked_virtual_paths: list[str] = []
         if qq_group:
             from utils.database import get_engine
             from utils.database.qq_lifecycle import QqLifecycleStore
 
-            recalled_paths = []
             if has_qq_history:
                 recalled_paths = await QqLifecycleStore(get_engine()).recalled_attachment_paths(int(conversation.account_id), group_id)
             blocked_virtual_paths = ["/conversation_history/", "/.qq-turn/", *recalled_paths]
@@ -659,44 +622,18 @@ class FrontierCognitive:
             if callable(is_read_only_tool) and is_read_only_tool(tool)
         )
         middleware: list[Any] = []
-        if not use_pydantic:
-            middleware.extend([
-                PIIMiddleware("api_key", detector=r"sk-[a-zA-Z0-9]{32}", strategy="mask"),
-                tool_error_middleware(read_only_tools=[*read_only_tools, "ls", "glob", "grep", "read_file"]),
-                ModelCallLimitMiddleware(run_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, exit_behavior="error"),
-                ToolCallLimitMiddleware(run_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT, exit_behavior="error"),
-            ])
-            middleware.append(ModelRetryMiddleware(on_failure="error"))
-            filesystem_permissions = [FilesystemPermission(
-                operations=["write"], paths=[SKILLS_BACKEND_PATH, f"{SKILLS_BACKEND_PATH}/**"], mode="deny",
-            )]
-            if qq_group:
-                filesystem_permissions.append(FilesystemPermission(
-                    operations=["read", "write"], mode="deny",
-                    paths=["/conversation_history", "/conversation_history/**", *(glob.escape(path) for path in recalled_paths)],
-                ))
-            middleware.extend([
-                FilesystemMiddleware(backend=backend, offload_binary_content=True, permissions=filesystem_permissions),
-                FilesystemFileSearchMiddleware(root_path=workspace_dir),
-            ])
-            if profile != "daily-news":
-                soul_path = f"/memory/{workspace_key}/SOUL.md"
-                middleware.append(MemoryMiddleware(
-                    backend=backend,
-                    sources=[soul_path],
-                    add_cache_control=True,
-                    system_prompt=build_workspace_soul_prompt(soul_path),
-                ))
-        if allow_silent_reply and not use_pydantic:
-            middleware.append(SilentReplyMiddleware())
-        if native_search and not use_pydantic:
-            middleware.append(
-                ProviderToolSearchMiddleware(
-                    searchable_tools=[tool for tool in effective_tools if tool.name != "skip_reply"]
-                )
+        if use_pydantic:
+            media_policy, history_policy = MediaInputs, SessionHistory
+        else:
+            from . import legacy_graph
+
+            media_policy, history_policy = legacy_graph.MediaInputMiddleware, legacy_graph.SessionHistoryMiddleware
+            middleware, filesystem_permissions, soul_path = legacy_graph.graph_policies(
+                read_only_tools=read_only_tools, backend=backend, qq_group=qq_group, recalled_paths=recalled_paths,
+                workspace_dir=workspace_dir, workspace_key=workspace_key, profile=profile,
+                allow_silent_reply=allow_silent_reply, native_search=native_search, effective_tools=effective_tools,
             )
         if has_qq_history:
-            history_policy = SessionHistory if use_pydantic else SessionHistoryMiddleware
             middleware.append(history_policy(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
@@ -705,24 +642,19 @@ class FrontierCognitive:
         ) if allow_local_tools else None
         if hosted_middleware is not None:
             middleware.append(hosted_middleware)
-        media_policy = MediaInputs if use_pydantic else MediaInputMiddleware
         middleware.append(media_policy(
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))
         if not use_pydantic:
-            # Only the isolated editor has a closed skill set. A pin in chat is additive.
-            isolated_news = profile == "daily-news" and not allow_local_tools and pinned_skills == ("daily-news",)
-            skill_sources = [f"{SKILLS_BACKEND_PATH}/daily-news" if isolated_news else SKILLS_BACKEND_PATH]
-            if skill_tools:
-                middleware.append(TurnSkillsMiddleware(backend=backend, sources=skill_sources, tools=skill_tools))
-            elif not isolated_news:
-                middleware.append(CompactSkillsMiddleware(backend=backend, sources=skill_sources))
+            skill_sources = legacy_graph.bind_skills(
+                middleware, backend, skill_tools, profile, allow_local_tools, pinned_skills,
+            )
         start_time = time.time()
         logger.info("Agent 启动 runtime=%s 思考等级: %s 用户: %s (ID: %s)",
                     "pydantic_ai" if use_pydantic else "deepagents",
                     reasoning.get("reasoning_effort", "default"), user_name, user_id)
-        config: RunnableConfig = {
+        config: dict[str, Any] = {
             "metadata": {"frontier_run_id": current_run_id.get()},
             "configurable": {
                 "thread_id": thread_id,
@@ -782,10 +714,10 @@ class FrontierCognitive:
                 subagents=subagents,
                 middleware=middleware,
                 skills=skill_sources,
-                memory=None if profile == "daily-news" else [soul_path],
+                memory=[soul_path] if soul_path else None,
                 permissions=filesystem_permissions,
                 backend=backend,
-                state_schema=FrontierAgentState,
+                state_schema=legacy_graph.GraphState,
                 context_schema=FrontierRuntimeContext,
                 debug=EnvConfig.AGENT_DEBUG_MODE,
             )
@@ -822,10 +754,10 @@ class FrontierCognitive:
             final_response = (
                 ai_messages[-1]
                 if ai_messages
-                else AIMessage("智能代理处理完成，但没有生成响应。")
+                else reply("智能代理处理完成，但没有生成响应。")
             )
         else:
-            final_response = AIMessage("")
+            final_response = reply("")
 
         processing_time = time.time() - start_time
         logger.info(f"Agent烤熟了~🥓 (耗时: {processing_time:.2f}s)")

@@ -7,9 +7,6 @@ projection is used for delivery, quotas, citations and progress only.
 from dataclasses import replace
 from uuid import uuid4
 
-from langchain_core import exceptions as errors
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from pydantic_ai import exceptions as pai_errors
 from pydantic_ai import messages as pai
 from pydantic_ai.native_tools import (
     CodeExecutionTool,
@@ -22,6 +19,7 @@ from pydantic_ai.native_tools import (
 from utils.media import inline_media_bytes, resolve_media, standard_media_block
 
 from .pydantic_tools import LocalResult
+from .transcript import TurnMessage
 from .usage import native_model_call
 
 
@@ -93,7 +91,7 @@ def _prompt_message(content, source):
             blocks.append(standard_media_block(media))
         elif isinstance(item, (str, pai.TextContent)):
             blocks.append(item if isinstance(item, str) else item.content)
-    return HumanMessage(blocks, additional_kwargs={"lc_source": source})
+    return TurnMessage(type="human", content=blocks, additional_kwargs={"lc_source": source})
 
 
 def _feedback(part):
@@ -101,12 +99,12 @@ def _feedback(part):
         if isinstance(part.metadata, LocalResult):
             return [part.metadata.message]
         text, extra = part.model_response_str_and_user_content()
-        result = [ToolMessage(text, name=part.tool_name, tool_call_id=part.tool_call_id)]
+        result = [TurnMessage(type="tool", content=text, name=part.tool_name, tool_call_id=part.tool_call_id)]
         if extra:
             result.append(_prompt_message(extra, "harness"))
         return result
     # Validation retries may enumerate hidden tools or contain raw arguments.
-    return [ToolMessage("工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
+    return [TurnMessage(type="tool", content="工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
                         tool_call_id=part.tool_call_id, status="error")]
 
 
@@ -147,8 +145,8 @@ def _project(response, system):
             "text", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
         }]
     usage = response.usage
-    return AIMessage(
-        id=uuid4().hex, content=blocks, tool_calls=calls,
+    return TurnMessage(
+        type="ai", id=uuid4().hex, content=blocks, tool_calls=calls,
         response_metadata={"model_provider": system, "finish_reason": response.finish_reason},
         usage_metadata=usage_metadata(usage),
     )
@@ -160,26 +158,6 @@ def usage_metadata(usage):
         "total_tokens": usage.total_tokens, "input_token_details": {"cache_read": usage.cache_read_tokens},
         "output_token_details": {"reasoning": usage.details.get("reasoning_tokens", 0)},
     }
-
-
-def _provider_error(exc):
-    # Translate only at the shared retry / user-facing error boundary. Never
-    # copy prompts, provider payloads or credentials into the public error.
-    for source, target in (
-        (pai_errors.ModelContextWindowExceededError, errors.ContextOverflowError),
-        (pai_errors.ModelAuthenticationError, errors.ModelAuthenticationError),
-        (pai_errors.ModelRateLimitError, errors.ModelRateLimitError),
-        (pai_errors.ModelTimeoutError, errors.ModelTimeoutError),
-        (pai_errors.ModelConnectionError, errors.ModelConnectionError),
-        (pai_errors.ModelNotFoundError, errors.ModelNotFoundError),
-    ):
-        if isinstance(exc, source):
-            return target(type(exc).__name__)
-    if isinstance(exc, pai_errors.ModelRequestRejectedError):
-        if exc.provider_error_code in {"content_filter", "content_policy_violation"} or "content exists risk" in str(exc).lower():
-            return errors.ModelInvalidRequestError("Content exists risk")
-        return errors.ModelInvalidRequestError("Provider rejected request")
-    return errors.ModelAPIError(type(exc).__name__)
 
 
 async def request_model(request, *, parameters, settings, originals, component):

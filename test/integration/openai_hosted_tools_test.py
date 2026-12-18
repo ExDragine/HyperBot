@@ -93,8 +93,8 @@ def handle(request):
         "status": "completed", "created_at": 0, "model": name, "output": output})
 
 async def main():
-    middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
     EnvConfig.AGENT_RUNTIME = sys.argv[2]
+    middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
     layers = [
         ProviderToolSearchMiddleware(searchable_tools=[lookup]),
         native_web_search_middleware(name, provider, user_text="", user_id="u1", bot_user_id=None),

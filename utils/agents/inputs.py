@@ -3,8 +3,6 @@
 import logging
 from typing import Literal
 
-from langchain_core.messages import BaseMessage
-
 from utils.llm_factory import model_supports
 from utils.media import (
     inline_media_bytes,
@@ -132,7 +130,7 @@ def filter_messages_for_model_capabilities(
 ) -> list:
     filtered_messages = []
     for message in messages:
-        if isinstance(message, BaseMessage):
+        if hasattr(message, "content") and hasattr(message, "model_copy"):
             content = message.content
             if isinstance(content, list):
                 content = _collapse_plain_text_parts(filter_content_parts_for_model(content, model, role=role))

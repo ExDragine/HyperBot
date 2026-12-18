@@ -8,8 +8,6 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
-from langchain_core.utils.function_calling import convert_to_openai_tool
-
 logger = logging.getLogger(__name__)
 _HASHES = {
     "o200k_base": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
@@ -81,6 +79,8 @@ def tool_tokens(tools, model: str = "") -> int:
             schema = {"name": tool.name, "description": tool.description, "parameters": tool.parameters_json_schema}
         else:
             try:
+                from langchain_core.utils.function_calling import convert_to_openai_tool
+
                 schema = convert_to_openai_tool(tool)
             except Exception:
                 schema = {key: getattr(tool, key, None) for key in ("name", "description", "args")}

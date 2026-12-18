@@ -31,7 +31,7 @@ from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRunti
 from utils.agents.subagents import document
 from utils.agents.harness_workspace import HarnessWorkspace
 from utils.configs import EnvConfig
-from utils.providers.web_search import NativeWebSearchMiddleware
+from utils.providers.web_search import WebSearch
 
 calls, events, writes = [], [], []
 
@@ -90,7 +90,7 @@ async def main():
     cognitive.CompactSkillsMiddleware = cognitive.TurnSkillsMiddleware = no_graph
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.native_web_search_support = lambda *_: (True, "offline")
-    cognitive.native_web_search_middleware = lambda *a, **kw: NativeWebSearchMiddleware()
+    cognitive.native_web_search_middleware = lambda *a, **kw: WebSearch()
     cognitive.agent_tools = SimpleNamespace(direct_tools=[guarded_write], skill_tools=[set_group_name], restricted_tools=[])
     child = Model(responses=[
         AIMessage("", tool_calls=[call("read_file", "read", path="/note.txt")]), AIMessage("document result"),

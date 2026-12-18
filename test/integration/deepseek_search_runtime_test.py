@@ -224,7 +224,7 @@ MODEL = "deepseek-flash"
 PROVIDER = sys.argv[2]
 CHAT = PROVIDER == "deepseek"
 MESSAGES = PROVIDER == "deepseek_anthropic"
-EnvConfig.reload({"config_version": 2, "providers": {name: {"api_key": "test-key"} for name in {
+EnvConfig.reload({"config_version": 2, "agent": {"runtime": "deepagents"}, "providers": {name: {"api_key": "test-key"} for name in {
     PROVIDER, "deepseek_responses",
 }}})
 HOSTED = native_web_search_tools(MODEL, PROVIDER)

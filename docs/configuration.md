@@ -129,12 +129,17 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 
 ### `[agent]`
 
-`runtime` 选择 QQ 对话、定时任务和日报使用的主执行循环。默认是 `"deepagents"`。在已有的 `[agent]` 段中设置 `runtime = "pydantic_ai"` 并重新加载配置，即可从下一轮开始试用 Pydantic AI。改回 `"deepagents"` 即可回退。两者沿用同一套会话、投递记录、工作区与 SOUL.md。单轮只执行一次，失败时不会切换引擎重跑，以免重复发送消息或创建任务。
+QQ 对话、定时任务、日报和辅助模型默认使用 `runtime = "pydantic_ai"`。旧配置省略此字段时，升级后也会使用新默认值。两个运行时沿用同一套会话、投递记录、工作区与 SOUL.md。单轮执行失败时不会切换引擎重跑，以免重复发送消息或创建任务。
+
+- 使用默认运行时，执行 `uv sync --locked` 即可。旧配置中如有 `runtime = "deepagents"`，请改为 `runtime = "pydantic_ai"`。
+- 如需保留旧运行时，请执行 `uv sync --locked --group legacy`，再在 `[agent]` 中设置 `runtime = "deepagents"`。未安装旧依赖时，显式选择它会在配置加载时给出安装提示。标准 Docker 镜像仅包含原生运行时。
+- 已安装两套依赖时，重新加载配置后下一轮使用对应的工具注册表。完整开发测试环境通过 `uv sync --locked --group dev` 安装，包含旧运行时的兼容性测试依赖。
 
 选择 `pydantic_ai` 时，Pydantic AI 的 `Agent.run` 驱动对话，原生 Harness 能力负责以下工作。
 
 | 能力 | 行为与边界 |
 | --- | --- |
+| `DetectLoops` | 最近 10 次工具调用内，同一工具和参数出现 5 次时终止后续请求。同一批出现 5 次相同调用时在执行前拦截。详见[执行控制](agent-execution-controls.md)。 |
 | `Skills` | 用 `load_capability(id="qq-group")` 加载技能，也支持用 `read_file` 读取相应的 `SKILL.md`。工具从当前会话允许的集合中按轮开放。群管理仍校验发送者权限。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到原有的 `/memory/{workspace_key}/SOUL.md`，用 `write_memory` 更新。独立笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，不对文件工具开放。日报归档不注入会话记忆。 |
@@ -143,14 +148,14 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
 
-升级后先运行 `uv sync --locked`。启用 Harness 无须迁移会话数据库或修改供应商配置。
+启用 Harness 无须迁移会话数据库或修改供应商配置。
 
 - 主代理和文档子代理使用 Pydantic AI 模型，支持 OpenAI、DeepSeek 的 Chat Completions 和 Responses、Anthropic Messages 及 Google Gemini。DeepSeek 的 Messages 路由启用服务端联网时使用带协议扩展的原生 Anthropic 模型，按原顺序回传签名和引用。此路由沿用 4,096 个输出 token 的默认上限，避免 SDK 自动切换到流式传输时丢失签名。请求失败不会切换 SDK 重放。
 - 平台、技能和供应商工具用 `utils.tool_registry.tool` 声明。Harness 用 `Tool.from_schema` 注册 Python 函数，Pydantic 只校验业务参数。身份、群角色、配置和状态由服务端注入，`runtime`、`config` 和 `state` 不出现在模型可见的参数中。工具模块也可直接提供 Pydantic AI 的 `Tool`。兼容的 OpenAI Responses 模型使用原生 `ToolSearch` 按需搜索工具。
 - MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
 - Pydantic AI 的请求和工具钩子负责技能授权、历史裁剪、媒体预算、联网回退和用量统计。临时模型错误通过 `RetryOnModelErrors` 重试当前请求，不重新执行已完成的工具。
 - Decision、兼容的 Signal 接口、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。
-- 切换运行时时会选用对应的工具注册表。默认仍为 `deepagents`，两个运行时共用 QQ 消息、预算与投递逻辑。安装时仍需保留 LangChain、LangGraph 和 DeepAgents 依赖。
+- 模型历史保留 Pydantic AI 的原始响应，QQ 消息和工具回执由 `TurnMessage` 承载。原生调用直接采集用量，无需 LangChain 回调。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 

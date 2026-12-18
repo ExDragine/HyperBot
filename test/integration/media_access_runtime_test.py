@@ -32,6 +32,7 @@ class Model(FakeMessagesListChatModel):
 
 async def main():
     for name in ("paint", "video"):
+        EnvConfig.AGENT_RUNTIME = "deepagents"
         spec = importlib.util.spec_from_file_location(f"media_contract_{name}", repo / f"tools/{name}.py")
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module

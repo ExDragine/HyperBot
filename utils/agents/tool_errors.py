@@ -2,10 +2,6 @@
 
 import logging
 
-from langchain.agents.middleware import ToolErrorMiddleware
-from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
-from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
-
 from utils.milky_errors import milky_error_details
 
 logger = logging.getLogger(__name__)
@@ -15,7 +11,7 @@ class AgentBudgetExceeded(RuntimeError):
     """The active runtime refused another model or tool call."""
 
 
-BUDGET_ERRORS = (ModelCallLimitExceededError, ToolCallLimitExceededError, AgentBudgetExceeded)
+BUDGET_ERRORS = (AgentBudgetExceeded,)
 WEB_SEARCH_TOOL_NAMES = frozenset({
     "deepseek_web_search", "deepseek_web_fetch",
     "web_search_exa", "web_fetch_exa", "tavily_search", "tavily_extract",
@@ -49,11 +45,15 @@ def tool_failure(exc: Exception, name: str, arguments, *, read_only: bool) -> st
     raise ToolExecutionUncertainError(name) from None
 
 
-def tool_error_middleware(*, read_only_tools=(), all_read_only: bool = False) -> ToolErrorMiddleware:
+def tool_error_middleware(*, read_only_tools=(), all_read_only: bool = False):
+    from langchain.agents.middleware import ToolErrorMiddleware
+    from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
+    from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
+
     names = {tool if isinstance(tool, str) else tool.name for tool in read_only_tools}
 
     def on_error(exc, request):
-        if isinstance(exc, (*BUDGET_ERRORS, ToolExecutionUncertainError)):
+        if isinstance(exc, (*BUDGET_ERRORS, ToolExecutionUncertainError, ModelCallLimitExceededError, ToolCallLimitExceededError)):
             return None
         name = request.tool_call["name"]
         return tool_failure(exc, name, request.tool_call.get("args"), read_only=all_read_only or name in names)

@@ -47,7 +47,7 @@ def test_adapter_filters_unsupported_parameters(monkeypatch):
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    monkeypatch.setattr("utils.providers.deepseek.chat.ChatDeepSeek", FakeChatDeepSeek)
+    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", FakeChatDeepSeek)
     route = _route("deepseek-chat", "deepseek", "chat_completions", api_key="sk-test", base_url="https://gw.example/v1")
     model = get_adapter("deepseek").create_chat_model(
         route,

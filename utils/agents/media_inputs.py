@@ -1,7 +1,5 @@
 """Apply media capabilities and budgets after filesystem blob rehydration."""
 
-from langchain.agents.middleware import AgentMiddleware
-
 from utils.media_budget import InlineMediaBudget
 
 from .inputs import filter_messages_for_model_capabilities
@@ -23,11 +21,3 @@ class MediaInputs:
             message.model_copy(update={"content": view["content"]})
             for message, view in zip(messages, bounded, strict=True)
         ])
-
-
-class MediaInputMiddleware(MediaInputs, AgentMiddleware):
-    def wrap_model_call(self, request, handler):
-        return handler(self._request(request))
-
-    async def awrap_model_call(self, request, handler):
-        return await handler(self._request(request))

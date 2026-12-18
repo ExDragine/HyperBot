@@ -1,12 +1,14 @@
 # ruff: noqa: S101
 
+import deepagents
+
 from utils import harness_profiles
 
 
 def test_frontier_harness_profiles_disable_general_purpose(monkeypatch):
     registrations = []
     monkeypatch.setattr(
-        harness_profiles,
+        deepagents,
         "register_harness_profile",
         lambda provider, profile: registrations.append((provider, profile)),
     )

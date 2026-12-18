@@ -24,7 +24,7 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from utils.agents import inputs
-from utils.agents.media_inputs import MediaInputMiddleware
+from utils.agents.legacy_graph import MediaInputMiddleware
 from utils.media import inline_media_bytes
 
 inputs.model_supports = lambda *args, **kwargs: True
@@ -100,7 +100,7 @@ from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from utils.agents import inputs
-from utils.agents.media_inputs import MediaInputMiddleware
+from utils.agents.legacy_graph import MediaInputMiddleware
 from utils.media import inline_media_bytes, media_block_kind
 
 case = sys.argv[2]
@@ -185,7 +185,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from utils.agent_context import FrontierRuntimeContext
 from utils.agent_protocol import ConversationRef
 from utils.agents import inputs
-from utils.agents.media_inputs import MediaInputMiddleware
+from utils.agents.legacy_graph import MediaInputMiddleware
 from utils.database import MessageDatabase
 from utils.media import inline_media_bytes, media_block_kind
 from plugins.agent import reply_context

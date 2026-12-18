@@ -10,8 +10,6 @@ API 返回的台风坐标为 GCJ-02 坐标系，此模块通过 basic LLM 调用
 import logging
 import re
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from utils.configs import EnvConfig
 from utils.llm_factory import chat_reasoning_kwargs, create_llm
 
@@ -81,6 +79,8 @@ async def reverse_geocode(lat: float, lng: float) -> str:
 
             text = await run_auxiliary(kwargs, _SYSTEM_PROMPT, prompt)
         else:
+            from langchain_core.messages import HumanMessage, SystemMessage
+
             llm = create_llm(**kwargs)
             response = await llm.ainvoke([SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=prompt)])
             text = _response_text(response.content)

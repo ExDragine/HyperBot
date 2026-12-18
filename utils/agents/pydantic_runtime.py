@@ -14,18 +14,18 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, convert_to_messages
-from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
+from pydantic_ai import Agent, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors, ToolSearch
 from pydantic_ai.exceptions import ModelAPIError, RetryModelRequest, UsageLimitExceeded
 from pydantic_ai.models import Model, check_allow_model_requests
 from pydantic_ai.models.wrapper import WrapperModel
-from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent, SubAgents
+from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
+from utils.harness_profiles import repetition_guard
 from utils.progress_messages import subagent_message, tool_message
 from utils.providers.deepseek.agent_web import (
     DeepSeekWebSearch,
@@ -34,16 +34,16 @@ from utils.providers.deepseek.agent_web import (
 )
 from utils.providers.openai.hosted_tools import OpenAIHostedTools
 from utils.providers.web_search import WebSearch
-from utils.tool_registry import ToolSpec
 
 from .harness_workspace import HarnessWorkspace
 from .progress import ProgressEvent, emit_progress
-from .pydantic_messages import _feedback, _prompt_message, _provider_error, request_model
+from .pydantic_messages import _feedback, _prompt_message, request_model
 from .pydantic_tools import EndTurn, LocalResult, local_result, native_tool
 from .tool_errors import AgentBudgetExceeded
+from .transcript import TurnMessage
 from .usage import record_harness_tool
 
-_READ_TOOLS = ("list_directory", "find_files", "search_files", "read_file")
+_READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
 _MEMORY_GUIDANCE = """记忆中的 MEMORY.md 对应当前会话的 SOUL.md，仅作可能过时的参考。
 仅在获得稳定、跨会话仍有价值的人设、互动偏好、关系或群体惯例时，用 write_memory 更新。
 不要记录临时状态、单次任务、猜测、凭证、私密 URL 或不必要的个人信息。
@@ -75,7 +75,7 @@ class _ModelInput:
 
     model: Any
     messages: list
-    system_message: SystemMessage
+    system_message: TurnMessage
     tools: list
     runtime: Any
 
@@ -97,7 +97,7 @@ class _Turn:
         self.instructions = ""
         self.pending_input = True
         self.prompt = system_prompt
-        self.state: Any = {**state, "messages": convert_to_messages(state["messages"])}
+        self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
         self.runtime: Any = SimpleNamespace(context=context, stream_writer=lambda _: None)
         self.config = config
         self.reporter = reporter
@@ -117,8 +117,8 @@ class _Turn:
         catalog = await skills.load(workspace)
         for skill in catalog.skills:
             if skill.name in self.pins:
-                self.state["messages"].append(HumanMessage(
-                    f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
+                self.state["messages"].append(TurnMessage(
+                    type="human", content=f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
                     additional_kwargs={"lc_source": "pinned_skill"},
                 ))
             if skill.model_invocable or skill.name in self.pins:
@@ -157,7 +157,7 @@ class _Turn:
                     skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
                     additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
         # Keep tool responses together even when a file read also produced media.
-        additions.sort(key=lambda m: not isinstance(m, ToolMessage))
+        additions.sort(key=lambda m: m.type != "tool")
         self.state["messages"].extend(additions)
         return "\n\n".join(instructions)
 
@@ -167,7 +167,7 @@ class _Turn:
             self.pending_input = False
         request = _ModelInput(
             self.model, [_redact(item) for item in self.state["messages"]],
-            SystemMessage(self.instructions or self.prompt), list(definitions), self.runtime,
+            TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.runtime,
         )
         self.answer = None
         self.reservation = None
@@ -212,7 +212,7 @@ class _TurnPolicy(AbstractCapability):
     async def on_model_request_error(self, ctx, *, request_context, error):
         web = self.turn.web
         if web and not web._hosted_disabled and isinstance(error, ModelAPIError):
-            if _deepseek_web_request_failed(_provider_error(error)):
+            if _deepseek_web_request_failed(error):
                 web.disable()
                 raise RetryModelRequest() from None
         raise error
@@ -275,49 +275,6 @@ class _TurnPolicy(AbstractCapability):
                 await emit_progress(reporter, ProgressEvent("subagent_done", "文档分析已结束", info))
 
 
-class _ProviderModel(Model):
-    """Compatibility for explicitly supplied non-Pydantic test or plugin models."""
-
-    def __init__(self, turn):
-        super().__init__()
-        self.turn = turn
-
-    @property
-    def model_name(self):
-        return getattr(self.turn.model, "model_name", None) or "hyperbot"
-
-    @property
-    def system(self):
-        return "hyperbot"
-
-    async def request(self, messages, model_settings, model_request_parameters):
-        check_allow_model_requests()
-        request = self.turn.prepare_attempt(messages, model_request_parameters.function_tools)
-        tools = []
-        for item in request.tools:
-            if isinstance(item, dict):
-                tools.append(item)
-                continue
-            original = self.turn.registry.get(item.name)
-            if original is not None and not isinstance(original, (Tool, ToolSpec)):
-                tools.append(original)
-            else:
-                tools.append({"type": "function", "function": {
-                    "name": item.name, "description": item.description or "", "parameters": item.parameters_json_schema,
-                }})
-        model = request.model.bind_tools(tools) if tools else request.model
-        answer = await model.ainvoke([request.system_message, *request.messages], config=self.turn.config)
-        self.turn.answer = answer
-        parts: list[pai.ModelResponsePart] = [pai.ToolCallPart(c["name"], c["args"], c["id"]) for c in answer.tool_calls]
-        if answer.text:
-            parts.insert(0, pai.TextPart(answer.text))
-        usage = answer.usage_metadata or {}
-        return pai.ModelResponse(
-            parts=parts, model_name=self.model_name,
-            usage=RequestUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0)),
-        )
-
-
 class _NativeProvider(WrapperModel):
     """Keep native model profiles, settings and tool search visible to Agent.run."""
 
@@ -338,7 +295,11 @@ class _NativeProvider(WrapperModel):
 
 def _provider(turn, *, child=False):
     turn.component = "document" if child else "main"
-    return _NativeProvider(turn) if turn.native else _ProviderModel(turn)
+    if turn.native:
+        return _NativeProvider(turn)
+    from .legacy_model import InjectedGraphModel
+
+    return InjectedGraphModel(turn)
 
 
 def _documents(document, workspace, context, config, reporter):
@@ -349,7 +310,7 @@ def _documents(document, workspace, context, config, reporter):
     agent = Agent(
         _provider(child, child=True), deps_type=FrontierRuntimeContext,
         instructions=child.prompt,
-        capabilities=[FileSystem(read_only=True, tools=_READ_TOOLS), _TurnPolicy(child)],
+        capabilities=[FileSystem(read_only=True, tools=_READ_TOOLS), _TurnPolicy(child), repetition_guard()],
     )
     return SubAgents(
         agents=[SubAgent(
@@ -374,7 +335,7 @@ async def run_pydantic(
     )
     turn.state["messages"] = [_redact(item) for item in turn.state["messages"]]
     turn.user_prompt = turn.state["messages"][-1].text
-    capabilities: list[Any] = [_TurnPolicy(turn), RetryOnModelErrors(max_attempts=3)]
+    capabilities: list[Any] = [_TurnPolicy(turn), RetryOnModelErrors(max_attempts=3), repetition_guard()]
     if allow_local_tools or turn.pins:
         skills = Skills("/skills", include=None if allow_local_tools else turn.pins)
         await turn.load_skills(skills, workspace)
@@ -389,7 +350,7 @@ async def run_pydantic(
     toolsets = []
     if allow_local_tools and mcp_loader:
         toolsets = await mcp_loader({
-            *turn.registry, *_READ_TOOLS, "write_file", "edit_file", "file_info", "create_directory",
+            *turn.registry, *DEFAULT_TOOL_NAMES,
             "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
             "read_memory", "write_memory", "delete_memory", "search_memory", "write_plan", "read_plan",
             "add_task", "remove_task", "update_task_status", "update_task_statuses",
@@ -407,8 +368,6 @@ async def run_pydantic(
         )
     except EndTurn:
         pass
-    except ModelAPIError as exc:
-        raise _provider_error(exc) from None
     except UsageLimitExceeded as exc:
         raise AgentBudgetExceeded from exc
     return turn.state

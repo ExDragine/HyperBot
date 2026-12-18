@@ -1,6 +1,6 @@
 # HyperBot
 
-HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认交给 DeepAgents 执行，也可[启用 Pydantic AI Harness](docs/configuration.md#agent)，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
+HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认由 [Pydantic AI Harness](docs/configuration.md#agent) 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
 
 > 项目当前名称为 HyperBot。为兼容已有部署，代码保留了 `Frontier*`、`FRONTIER_CONFIG`、`frontier.db` 和 `frontier_cache` 等历史标识。
 
@@ -9,7 +9,7 @@ HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的
 ## 能力概览
 
 - **QQ 主链路**：群聊与私聊的文本、图片、语音、视频、文件、引用和合并转发；回复网关在媒体下载前完成黑白名单、@、唤醒词和 Decision LLM 判断。
-- **智能体运行时**支持 DeepAgents 和 Pydantic AI Harness。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
+- **智能体运行时**默认使用 Pydantic AI Harness，可选安装 DeepAgents。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
 - **富文本回复**：Markdown 正文与轻量组件按需渲染成长图，支持卡片、分区、步骤、表格、图表、公式、Mermaid、地图与网页快照；本地资源不依赖 CDN。
 - **多模型路由**：OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek 统一由供应商 profile 管理，模型目录提供上下文窗口与能力元数据。
 - **工具与集成**：平台、技能和供应商模块共提供 129 个 `@tool` 入口，覆盖平台操作、媒体生成、搜索、天文/地球、占卜、提醒与自动任务。MCP 工具通过 `mcp.json` 接入。
@@ -47,7 +47,7 @@ ConversationOrchestrator（平台中性编排）
   ↓
 FrontierAgentCore → FrontierAgentRuntime.run → FrontierCognitive.chat_agent()
   ↓
-[agent].runtime → DeepAgents 或 Pydantic AI Harness → 工具调用 / 文件系统后端 / memory
+[agent].runtime → Pydantic AI Harness 或可选的 DeepAgents → 工具调用 / 文件系统后端 / memory
   ↓
 UniMessage 文本、图片、视频或文件回复
 ```
@@ -63,7 +63,7 @@ UniMessage 文本、图片、视频或文件回复
 
 ## Agent 工具能力
 
-平台、技能和供应商工具通过 `utils.tool_registry.tool` 声明。Pydantic AI Harness 按组发现工具，直接调用 Python 函数，通过原生 `MCPToolset` 接入远端工具。启用 `pydantic_ai` 后，Decision、新闻提取和翻译等辅助任务也使用 Pydantic AI。
+平台、技能和供应商工具通过 `utils.tool_registry.tool` 声明。Pydantic AI Harness 按组发现工具，直接调用 Python 函数，通过原生 `MCPToolset` 接入远端工具。Decision、新闻提取和翻译等辅助任务沿用所选运行时。
 
 | 类别 | 代表能力 |
 | --- | --- |
@@ -86,7 +86,7 @@ UniMessage 文本、图片、视频或文件回复
 | --- | --- |
 | 运行时 | Python 3.14+、uv |
 | Bot 框架 | NoneBot2、FastAPI driver、nonebot-adapter-milky、nonebot_plugin_alconna |
-| Agent | LangChain、LangGraph、deepagents、pydantic-ai-slim、pydantic-ai-harness |
+| Agent | pydantic-ai-slim、pydantic-ai-harness。旧运行时依赖在 `legacy` 组中 |
 | 模型 | OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek |
 | 存储 | SQLite、SQLModel、FTS5、WAL |
 | 渲染/浏览器 | Playwright、markdown-it-py、Mermaid、Apache ECharts、KaTeX、Prism |
@@ -105,9 +105,11 @@ UniMessage 文本、图片、视频或文件回复
 ### 安装
 
 ```bash
-uv sync
-uv run playwright install
+uv sync --locked
+uv run --locked playwright install
 ```
+
+默认安装不包含 LangChain、LangGraph 和 DeepAgents。旧配置如果明确设置了 `[agent].runtime = "deepagents"`，请先切换到 `pydantic_ai` 或执行 `uv sync --locked --group legacy`。省略 `runtime` 时会启用 Pydantic AI。详见[运行时配置](docs/configuration.md#agent)。
 
 语音识别和语音合成的 Python 依赖已包含在默认 `uv sync` 安装中，无需安装 extras。
 启用 `[speech_recognition]` / `[speech_synthesis]` 后，网关会按需调用 DeepSeek 的 ASR/TTS API；
@@ -137,7 +139,7 @@ cp mcp.json.example mcp.json
 bash run.sh
 ```
 
-Windows 使用 `.\run.ps1`。两个脚本都会循环执行 `uv run --locked nb run`，进程退出 5 秒后自动重启。
+Windows 使用 `.\run.ps1`。两个脚本都会循环执行 `uv run --locked --no-dev nb run`，进程退出 5 秒后自动重启。
 
 ### Docker
 

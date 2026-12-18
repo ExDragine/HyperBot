@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING, Any
 
-from langchain_core.language_models import ModelProfile
-
 from models import ApiMode, ModelFeature, ModelInput, ModelOutput, get_model, load_catalog
 from utils.configs import EnvConfig
 from utils.providers import Route, adapter_protocol, get_adapter, infer_adapter, vendor_for
@@ -76,7 +74,7 @@ def get_model_capabilities(model: str, *, role: str | None = None) -> set[str]:
     if capabilities:
         return capabilities
 
-    profile = get_langchain_model_profile(model, _infer_provider(model))
+    profile = catalog_model_profile(model, _infer_provider(model))
     if profile is None:
         return {"text"}
     resolved = {"text"} if profile.get("text_inputs") else set()
@@ -229,15 +227,19 @@ def native_web_search_middleware(
     model: str, provider: str | None, *, user_text: str, user_id: str, bot_user_id: str | None,
 ) -> AgentMiddleware | WebSearch:
     """Build the middleware for a route whose native search is enabled."""
-    from utils.providers.web_search import NativeWebSearchMiddleware, WebSearch
+    from utils.providers.web_search import WebSearch
 
     vendor = vendor_for(_route(model, provider))
     if vendor is not None:
         middleware = vendor.web_search_middleware(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
         if middleware is not None:
             return middleware
-    policy = WebSearch if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else NativeWebSearchMiddleware
-    return policy(vendor.native_search_tools if vendor else ("web_search",))
+    types = vendor.native_search_tools if vendor else ("web_search",)
+    if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
+        return WebSearch(types)
+    from utils.providers.legacy_web import NativeWebSearchMiddleware
+
+    return NativeWebSearchMiddleware(types)
 
 
 def provider_native_decisions(
@@ -257,8 +259,8 @@ def provider_native_decisions(
     return backend
 
 
-def get_langchain_model_profile(model: str, provider_type: str) -> ModelProfile | None:
-    """Translate a catalog model card into LangChain's runtime model profile."""
+def catalog_model_profile(model: str, provider_type: str) -> dict[str, Any] | None:
+    """Describe inputs, outputs and limits using the local model catalog."""
     parts = model.split("/")
     candidates = ["/".join(parts[index:]) for index in range(len(parts))]
     card = next((match for candidate in candidates if (match := get_model(provider_type, candidate))), None)
@@ -275,7 +277,7 @@ def get_langchain_model_profile(model: str, provider_type: str) -> ModelProfile 
     inputs = set(card.capabilities.input)
     outputs = set(card.capabilities.output)
     features = set(card.capabilities.features)
-    profile: ModelProfile = {
+    profile: dict[str, Any] = {
         "name": card.display_name,
         "status": card.status.value,
         "text_inputs": ModelInput.TEXT in inputs,
@@ -344,7 +346,7 @@ def structured_output_options(
         raise ValueError("不支持的 structured_output_method")
     if selected == "auto":
         if EnvConfig.AGENT_RUNTIME == "pydantic_ai":
-            capabilities = get_langchain_model_profile(model, route.model_family) or {}
+            capabilities = catalog_model_profile(model, route.model_family) or {}
         else:
             capabilities = getattr(llm, "profile", None) or {}
         vendor = vendor_for(route)
@@ -365,7 +367,7 @@ def create_llm(model: str, provider: str | None = None, **kwargs) -> BaseChatMod
     if "use_responses_api" in kwargs:
         raise TypeError("create_llm() 不再接受 use_responses_api，请在供应商 profile 中配置 api_mode")
     route = _route(model, provider)
-    catalog_profile = None if "profile" in kwargs else get_langchain_model_profile(model, route.model_family)
+    catalog_profile = None if "profile" in kwargs else catalog_model_profile(model, route.model_family)
     return get_adapter(route.adapter).create_chat_model(
         route, kwargs, catalog_profile=catalog_profile, vendor=vendor_for(route),
     )

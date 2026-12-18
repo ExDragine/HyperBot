@@ -117,6 +117,8 @@ nasa_api_key = "nasa-test"
 github_pat = "ghp-test"
 
 [agent]
+# Graph stubs exercise the optional legacy runtime. Native contracts run in isolated processes.
+runtime = "deepagents"
 reasoning_effort = "none"
 
 [storage]

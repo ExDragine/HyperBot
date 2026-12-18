@@ -25,7 +25,7 @@ def _deepseek_mode(model, provider):
 
 def test_gemini_routes_to_google(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.google.ChatGoogleGenerativeAI", mock_cls)
+    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
 
     factory.create_llm(model="gemini-2.5-flash", max_retries=2, streaming=False)
 
@@ -41,7 +41,7 @@ def test_gemini_routes_to_google(monkeypatch):
 
 def test_unknown_model_does_not_receive_catalog_profile(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="vendor-private-model")
 
@@ -50,7 +50,7 @@ def test_unknown_model_does_not_receive_catalog_profile(monkeypatch):
 
 def test_explicit_model_profile_overrides_catalog(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.google.ChatGoogleGenerativeAI", mock_cls)
+    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
     custom_profile = {"max_input_tokens": 1234, "text_inputs": True}
 
     factory.create_llm(model="gemini-2.5-flash", profile=custom_profile)
@@ -60,7 +60,7 @@ def test_explicit_model_profile_overrides_catalog(monkeypatch):
 
 def test_catalog_profile_accepts_proxy_prefixed_model_id(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="openrouter/google/gemini-2.5-flash", provider="openai")
 
@@ -80,7 +80,7 @@ def test_catalog_profile_accepts_proxy_prefixed_model_id(monkeypatch):
     ],
 )
 def test_new_model_profiles_preserve_modalities_limits_and_status(model_id, max_input, output, audio, video, status):
-    profile = factory.get_langchain_model_profile(f"gateway/{model_id}", "openai")
+    profile = factory.catalog_model_profile(f"gateway/{model_id}", "openai")
 
     assert profile is not None
     assert profile["max_input_tokens"] == max_input
@@ -94,7 +94,7 @@ def test_new_model_profiles_preserve_modalities_limits_and_status(model_id, max_
 
 def test_gpt_routes_to_openai(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -121,7 +121,7 @@ def test_gpt_routes_to_openai(monkeypatch):
 
 def test_o3_routes_to_openai(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="o3", streaming=False)
 
@@ -132,7 +132,7 @@ def test_o3_routes_to_openai(monkeypatch):
 
 def test_o1_routes_to_openai(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="o1-mini")
 
@@ -143,7 +143,7 @@ def test_o1_routes_to_openai(monkeypatch):
 
 def test_o4_mini_routes_to_openai(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="o4-mini")
 
@@ -154,7 +154,7 @@ def test_o4_mini_routes_to_openai(monkeypatch):
 
 def test_claude_routes_to_anthropic(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.anthropic.ChatAnthropic", mock_cls)
+    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -204,8 +204,8 @@ def test_deepseek_routes_to_deepseek(monkeypatch):
 def test_deepseek_responses_routes_through_chat_openai(monkeypatch):
     openai_cls = MagicMock()
     deepseek_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", openai_cls)
-    monkeypatch.setattr("utils.providers.deepseek.chat.ChatDeepSeek", deepseek_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", openai_cls)
+    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", deepseek_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -375,7 +375,7 @@ def test_openai_environment_endpoint_and_retention_are_used_by_the_same_route(mo
     monkeypatch.setenv("OPENAI_API_BASE", "https://gateway.example.com/v1")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://other.example.com/v1")
     client = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", client)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", client)
 
     factory.create_llm("gpt-5.4", "openai")
     assert _first_party("gpt-5.4", "openai") != "openai"
@@ -686,7 +686,7 @@ def test_official_anthropic_route_detection_rejects_other_endpoints(monkeypatch,
 
 def test_deepseek_provider_profile_overrides_api_key_and_base_url(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.deepseek.chat.ChatDeepSeek", mock_cls)
+    monkeypatch.setattr("langchain_deepseek.ChatDeepSeek", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -709,7 +709,7 @@ def test_deepseek_provider_profile_overrides_api_key_and_base_url(monkeypatch):
 
 def test_openai_kwargs_filtered_for_google(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.google.ChatGoogleGenerativeAI", mock_cls)
+    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
 
     factory.create_llm(
         model="gemini-2.5-flash",
@@ -727,7 +727,7 @@ def test_openai_kwargs_filtered_for_google(monkeypatch):
 
 def test_openai_kwargs_filtered_for_anthropic(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.anthropic.ChatAnthropic", mock_cls)
+    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
 
     factory.create_llm(
         model="claude-3-5-haiku-20241022",
@@ -854,7 +854,7 @@ for model_id in ("deepseek-flash", "deepseek-nonexistent-alias"):
 
 def test_openai_extra_body_forwarded_as_explicit_kwarg(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="gpt-4o", extra_body={"thinking": {"type": "disabled"}})
 
@@ -876,7 +876,7 @@ def test_deepseek_extra_body_forwarded_as_explicit_kwarg(monkeypatch):
 
 def test_unknown_prefix_routes_to_openai_compatible(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
 
     factory.create_llm(model="mistral-7b-instruct")
 
@@ -887,7 +887,7 @@ def test_unknown_prefix_routes_to_openai_compatible(monkeypatch):
 
 def test_explicit_provider_routes_without_model_prefix(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.anthropic.ChatAnthropic", mock_cls)
+    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
 
     factory.create_llm(model="custom-sonnet", provider="anthropic")
 
@@ -898,7 +898,7 @@ def test_explicit_provider_routes_without_model_prefix(monkeypatch):
 
 def test_provider_profile_can_set_type_base_url_and_api_key(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.anthropic.ChatAnthropic", mock_cls)
+    monkeypatch.setattr("langchain_anthropic.ChatAnthropic", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -921,7 +921,7 @@ def test_provider_profile_can_set_type_base_url_and_api_key(monkeypatch):
 
 def test_provider_profile_controls_openai_base_url_and_responses_api(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -983,7 +983,7 @@ def test_model_capabilities_fall_back_to_catalog_for_unconfigured_role(monkeypat
     monkeypatch.setattr(factory.EnvConfig, "ADVAN_MODEL_CAPABILITIES", [])
     monkeypatch.setattr(
         factory,
-        "get_langchain_model_profile",
+        "catalog_model_profile",
         lambda *_args: {
             "text_inputs": True,
             "image_inputs": True,
@@ -1043,7 +1043,7 @@ def test_provider_capabilities_do_not_override_model_capabilities(monkeypatch):
 
 def test_openai_base_url_included(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", mock_cls)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", mock_cls)
     monkeypatch.setattr(
         factory.EnvConfig,
         "LLM_PROVIDERS",
@@ -1066,7 +1066,7 @@ def test_openai_base_url_included(monkeypatch):
 
 def test_google_no_base_url_field(monkeypatch):
     mock_cls = MagicMock()
-    monkeypatch.setattr("utils.providers.google.ChatGoogleGenerativeAI", mock_cls)
+    monkeypatch.setattr("langchain_google_genai.ChatGoogleGenerativeAI", mock_cls)
 
     factory.create_llm(model="gemini-2.0-flash")
 
@@ -1078,9 +1078,9 @@ def test_google_no_base_url_field(monkeypatch):
 @pytest.mark.parametrize(
     ("model", "model_class_path"),
     [
-        ("openai/gpt-5.4-nano", "utils.providers.openai.ChatOpenAI"),
-        ("google/gemini-2.5-flash", "utils.providers.google.ChatGoogleGenerativeAI"),
-        ("anthropic/claude-3-5-sonnet-20241022", "utils.providers.anthropic.ChatAnthropic"),
+        ("openai/gpt-5.4-nano", "langchain_openai.ChatOpenAI"),
+        ("google/gemini-2.5-flash", "langchain_google_genai.ChatGoogleGenerativeAI"),
+        ("anthropic/claude-3-5-sonnet-20241022", "langchain_anthropic.ChatAnthropic"),
         ("deepseek/deepseek-v4-flash", "utils.providers.deepseek.chat_completions.DeepSeekChatCompletions"),
     ],
 )
@@ -1099,7 +1099,7 @@ def test_openai_62_omits_temperature_and_maps_unsupported_effort(monkeypatch):
     profile = {"type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com"}
     monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
     client = MagicMock()
-    monkeypatch.setattr("utils.providers.openai.ChatOpenAI", client)
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", client)
 
     factory.create_llm("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
     assert "temperature" not in client.call_args.kwargs

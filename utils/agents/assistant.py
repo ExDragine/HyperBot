@@ -4,7 +4,6 @@ import json
 import re
 from typing import Any, Literal
 
-from langchain.agents import create_agent
 from pydantic import ValidationError
 
 from utils.configs import EnvConfig
@@ -12,6 +11,13 @@ from utils.llm_factory import chat_reasoning_kwargs, create_llm, model_supports
 from utils.message import extract_message_text
 
 from .inputs import build_user_content
+
+
+def create_agent(**kwargs):
+    from langchain.agents import create_agent as legacy_agent
+
+    return legacy_agent(**kwargs)
+
 
 type ModelRole = Literal["basic", "decision", "signal", "advanced", "daily_news"]
 

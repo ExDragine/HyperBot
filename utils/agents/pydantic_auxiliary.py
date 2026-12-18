@@ -3,19 +3,20 @@
 import json
 from types import SimpleNamespace
 
-from langchain_core.messages import HumanMessage
 from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOutput, UsageLimits
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelResponse, ToolReturnPart
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.configs import EnvConfig
+from utils.harness_profiles import repetition_guard
 from utils.llm_factory import create_agent_model, structured_output_options
 from utils.structured_llm import parse_json_response
 from utils.tool_registry import ToolSpec
 
 from .pydantic_messages import _content, _feedback, _project, usage_metadata
 from .pydantic_tools import LocalResult, native_tool
+from .transcript import TurnMessage
 from .usage import native_model_call, record_harness_tool
 
 
@@ -92,9 +93,12 @@ async def run_auxiliary(
         native_tool(item, state) if isinstance(item, ToolSpec) or hasattr(item, "coroutine") else item
         for item in tools or ()
     ]
+    controls = [_Usage(component), *(capabilities or ())]
+    if functions:
+        controls.append(repetition_guard())
     agent = Agent(
         model, instructions=instructions, output_type=output, deps_type=FrontierRuntimeContext,
-        capabilities=[_Usage(component), *(capabilities or ())], tools=functions, retries=0,
+        capabilities=controls, tools=functions, retries=0,
     )
     # A classifier must not silently make a second decision after invalid output.
     limits = UsageLimits(
@@ -104,7 +108,7 @@ async def run_auxiliary(
     result = await agent.run(_content(SimpleNamespace(content=content)), deps=context, usage_limits=limits)
     if not return_result:
         return result.output
-    messages = [HumanMessage(content=content)]
+    messages = [TurnMessage(type="human", content=content)]
     for msg in result.all_messages():
         if isinstance(msg, ModelResponse):
             messages.append(_project(msg, model.system))

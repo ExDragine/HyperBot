@@ -2,11 +2,13 @@
 
 `utils/providers/` 按供应商组织实现。`utils/llm_factory.py` 解析路由并通过注册表分发，主 Agent 使用对应路由提供的能力。
 
+默认调用 `create_agent_model`，由 `utils/providers/pydantic_models.py` 将 `Route` 和请求设置映射到 Pydantic AI 模型。模型能力从本地目录读取。只有选择兼容运行时才通过 `create_llm` 创建 LangChain 模型。
+
 ## 两个角色
 
 | 角色 | 负责什么 | 以什么为键 | 现有实现 |
 | --- | --- | --- | --- |
-| `ChatAdapter` | 构造 LangChain 模型：SDK 类、可接受的构造参数、参数改名、默认的结构化输出策略 | `[providers.<name>].type` | `openai`、`google`、`anthropic`、`deepseek` |
+| `ChatAdapter` | 声明协议、默认结构化输出策略及旧运行时的模型构造参数 | `[providers.<name>].type` | `openai`、`google`、`anthropic`、`deepseek` |
 | `Vendor` | 官方服务的请求语义：识别官方端点、专属请求字段、推理强度取值、托管搜索、结构化输出覆盖 | 官方端点 | `deepseek`、`openai`、`anthropic` |
 
 两者分开，是因为它们各自独立变化：DeepSeek 一家厂商可经三种适配器到达（`deepseek`、`openai` Responses、`anthropic` Messages）；`openai` 适配器又同时服务任意兼容代理，这些代理不能收到 OpenAI 专属字段。没有 `Vendor` 认领的路由一律按兼容代理处理，不发送任何专属字段。
@@ -19,7 +21,7 @@
 
 `ChatAdapter`：
 
-- `create_chat_model(route, kwargs, *, catalog_profile, vendor)` 过滤 SDK 参数、应用已匹配厂商的扩展并构造模型。
+- `create_chat_model(route, kwargs, *, catalog_profile, vendor)` 仅用于旧运行时，过滤 SDK 参数并构造模型。
 - `structured_output_method(route, capabilities)` 选择适配器的默认结构化输出策略。
 - `structured_output_options(method)` 将策略映射到 SDK 参数。OpenAI 适配器在 JSON Schema 模式下启用 `strict`。
 - `api_modes` 和 `default_api_mode` 声明支持的协议和缺省协议，路由和配置校验读取同一份声明。

@@ -73,7 +73,7 @@ class ToolSpec:
 def native_runtime() -> bool:
     from utils.configs import EnvConfig
 
-    return getattr(EnvConfig, "AGENT_RUNTIME", "deepagents") == "pydantic_ai"
+    return EnvConfig.AGENT_RUNTIME == "pydantic_ai"
 
 
 def tool(function=None, *, response_format="content"):

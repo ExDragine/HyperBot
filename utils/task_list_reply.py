@@ -3,8 +3,6 @@
 import json
 from collections.abc import Sequence
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-
 from utils.markdown_rich import MAX_RICH_BLOCK_CHARS, MAX_UI_COMPONENTS
 from utils.message_catalog import CATALOG_ID
 
@@ -45,9 +43,9 @@ def current_task_list(messages: Sequence[object], *, rich: bool) -> str:
     for message in reversed(messages):
         if isinstance(message, dict) and message.get("role") == "user":
             break
-        if isinstance(message, HumanMessage) and not message.additional_kwargs.get("lc_source"):
+        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("lc_source"):
             break
-        if isinstance(message, ToolMessage) and message.name == "list_my_scheduled_tasks":
+        if getattr(message, "type", None) == "tool" and message.name == "list_my_scheduled_tasks":
             if rich and message.status == "success" and isinstance(message.artifact, dict) and "tasks" in message.artifact:
                 return task_list_source(message.artifact["tasks"], str(message.content))
             if message.status == "success" and isinstance(message.content, str):
@@ -58,7 +56,7 @@ def current_task_list(messages: Sequence[object], *, rich: bool) -> str:
 
 def result_messages(messages: list, final, *, include_messages: bool, rich: bool) -> list:
     """Resolve the display request before the runtime discards intermediate tool messages."""
-    if isinstance(final, AIMessage) and final.text.strip() == TASK_LIST_MARKER:
+    if getattr(final, "type", None) == "ai" and getattr(final, "text", "").strip() == TASK_LIST_MARKER:
         rendered = final.model_copy(update={"content": current_task_list(messages, rich=rich)})
         return [rendered if item is final else item for item in messages] if include_messages else [rendered]
     return messages if include_messages else [final]

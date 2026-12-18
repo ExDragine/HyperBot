@@ -14,7 +14,7 @@ from utils.configs import EnvConfig
 from utils.media import detect_mime_type
 from utils.media_access import has_media_permission
 from utils.paint_service import agent_paint_rate_limiter
-from utils.providers.web_search import HostedTools, HostedToolsMiddleware
+from utils.providers.web_search import HostedTools
 
 logger = logging.getLogger(__name__)
 _MAX_FILE_BYTES = 20_000_000
@@ -118,17 +118,3 @@ class OpenAIHostedTools(HostedTools):
             artifacts.append(artifact)
             remaining -= len(artifact.data)
         return artifacts
-
-
-class OpenAIHostedToolsMiddleware(OpenAIHostedTools, HostedToolsMiddleware):
-    def wrap_model_call(self, request, handler):
-        request, reservation = self._prepare_call(request)
-        response = handler(request)
-        self._settle(reservation, response)
-        return response
-
-    async def awrap_model_call(self, request, handler):
-        request, reservation = self._prepare_call(request)
-        response = await handler(request)
-        self._settle(reservation, response)
-        return response

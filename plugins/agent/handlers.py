@@ -11,7 +11,6 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from langchain.messages import AIMessage
 from nonebot import get_bot, get_driver, logger, on_message, on_notice
 from nonebot.adapters.milky.event import (
     GroupDisbandEvent,
@@ -44,6 +43,7 @@ from utils.agents.message_envelope import (
 from utils.agents.message_envelope import content_for_persisted_images as _remove_attached_image_placeholders
 from utils.agents.neutral_core import FrontierAgentCore
 from utils.agents.runtime_gateway import FrontierAgentRuntime
+from utils.agents.transcript import reply as agent_reply
 from utils.configs import EnvConfig
 from utils.database import MessageDatabase
 from utils.database.qq_sessions import QqSessionKey, QqTurnContext
@@ -371,7 +371,7 @@ async def _send_qq_neutral_notice(context: AgentRequestContext, text: str) -> bo
         delivery = await send_messages(
             context.group_id,
             reply_id,
-            {"messages": [AIMessage(content=text)]},
+            {"messages": [agent_reply(text)]},
         )
     except Exception as exc:
         logger.warning("QQ 中立路径错误提示发送失败: {}", type(exc).__name__)
@@ -433,7 +433,7 @@ async def _run_qq_neutral(
         return await send_messages(
             context.group_id,
             reply_id,
-            {"messages": [AIMessage(content=text)]},
+            {"messages": [agent_reply(text)]},
         )
 
     delivery = _QqNeutralDelivery(context=context, trigger_id=trigger_id, text_sender=send_text)
@@ -580,7 +580,7 @@ async def _process_queued_agent_request(
         try:
             async with asyncio.timeout(15):
                 delivery = await send_messages(
-                    context.group_id, context.event_id, {"messages": [AIMessage(content=notice)]}
+                    context.group_id, context.event_id, {"messages": [agent_reply(notice)]}
                 )
                 if delivery.errors:
                     logger.warning("会话超时提示未送达: {}", delivery.errors)

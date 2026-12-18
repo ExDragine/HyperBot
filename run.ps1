@@ -1,6 +1,6 @@
 .venv/Scripts/Activate.ps1
 
 do {
-    uv run --locked nb run
+    uv run --locked --no-dev nb run
     sleep 5
 }while($true)

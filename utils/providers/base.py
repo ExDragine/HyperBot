@@ -26,10 +26,10 @@ from pydantic import SecretStr
 
 if TYPE_CHECKING:
     from langchain.agents.middleware import AgentMiddleware
-    from langchain_core.language_models import BaseChatModel, ModelProfile
+    from langchain_core.language_models import BaseChatModel
 
     from utils.decision.models import DecisionProvider
-    from utils.providers.web_search import HostedToolsMiddleware
+    from utils.providers.web_search import HostedTools
 
 CHAT_COMPLETIONS = "chat_completions"
 RESPONSES = "responses"
@@ -117,7 +117,7 @@ class ChatAdapter(Protocol):
         route: Route,
         kwargs: Mapping[str, Any],
         *,
-        catalog_profile: ModelProfile | None = None,
+        catalog_profile: dict[str, Any] | None = None,
         vendor: Vendor | None = None,
     ) -> BaseChatModel:
         """Construct the model, dropping parameters the SDK does not accept."""
@@ -155,7 +155,7 @@ class Vendor(Protocol):
         """Return ``(supported, reason)``, or ``None`` to use the generic rule."""
         ...
 
-    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedToolsMiddleware | None:
+    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedTools | None:
         """Additional server-executed tools available to this workspace."""
         ...
 
@@ -211,7 +211,7 @@ class BaseChatAdapter:
         route: Route,
         kwargs: Mapping[str, Any],
         *,
-        catalog_profile: ModelProfile | None = None,
+        catalog_profile: dict[str, Any] | None = None,
         vendor: Vendor | None = None,
     ) -> BaseChatModel:
         params: dict[str, Any] = {
@@ -260,7 +260,7 @@ class BaseVendor:
     def native_web_search(self, route: Route) -> tuple[bool, str] | None:
         return None
 
-    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedToolsMiddleware | None:
+    def hosted_tools_middleware(self, route: Route, *, workspace_key: str, image_generation: bool) -> HostedTools | None:
         return None
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:

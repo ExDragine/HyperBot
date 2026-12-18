@@ -102,8 +102,8 @@ uv run --locked ruff check .
 uv run --locked pytest test/ -q
 ```
 
-CI 还对运行边界执行 ty 检查。真实依赖契约测试使用独立 Python 进程，覆盖真实
-LangChain / Deep Agents 工具调用与 MCP HTTP，避免全局替身掩盖升级兼容性问题。
+CI 对运行边界执行 ty 检查。独立 Python 进程覆盖 Pydantic AI Harness、MCP HTTP 和可选的 DeepAgents 回退路径。
+`test/integration/native_only_test.py` 阻止旧框架导入，验证插件加载、工具调用、重复调用保护、Decision 和辅助模型。也可在仅安装生产依赖的环境中执行 `uv run --locked python test/integration/native_only_test.py`。
 一般单元测试在应用边界注入替身，动态导入和 monkeypatch 必须在测试结束后恢复。
 
 依赖升级单独提交 pyproject.toml / uv.lock，并运行同一套契约测试；不要把自动升级放进机器人重启循环。

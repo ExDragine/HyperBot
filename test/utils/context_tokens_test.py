@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
+from utils.agents.legacy_usage import RunUsageCallback
 from utils.agents.session_context import compact_history, history_budget, recent_complete_turns
-from utils.agents.usage import RunUsageCallback, UsageRegistry
+from utils.agents.usage import UsageRegistry
 
 
 def test_fallback_counts_chinese_and_full_tool_declarations():

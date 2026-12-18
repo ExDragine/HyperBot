@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from langchain_anthropic import ChatAnthropic
-
 from ..base import MESSAGES, BaseChatAdapter, BaseVendor, Route, targets_https_api
 
 if TYPE_CHECKING:
@@ -26,6 +24,8 @@ class AnthropicAdapter(BaseChatAdapter):
     base_url_field = "anthropic_api_url"
 
     def model_class(self) -> Any:
+        from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic
 
     def prepare(self, route: Route, params: dict[str, Any]) -> dict[str, Any] | None:

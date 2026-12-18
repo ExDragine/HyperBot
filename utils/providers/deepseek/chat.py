@@ -11,8 +11,6 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from langchain_deepseek import ChatDeepSeek
-
 from ..base import (
     CHAT_COMPLETIONS,
     MESSAGES,
@@ -72,6 +70,8 @@ class DeepSeekAdapter(BaseChatAdapter):
     base_url_field = "api_base"
 
     def model_class(self) -> Any:
+        from langchain_deepseek import ChatDeepSeek
+
         return ChatDeepSeek
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
@@ -168,9 +168,10 @@ class DeepSeekVendor(BaseVendor):
     def web_search_middleware(self, *, user_text: str, user_id: str, bot_user_id: str | None):
         from utils.tool_registry import native_runtime
 
-        from .agent_web import DeepSeekWebSearch, DeepSeekWebSearchMiddleware
-
-        policy = DeepSeekWebSearch if native_runtime() else DeepSeekWebSearchMiddleware
+        if native_runtime():
+            from .agent_web import DeepSeekWebSearch as policy
+        else:
+            from ..legacy_web import DeepSeekWebSearchMiddleware as policy
         return policy.for_turn(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:

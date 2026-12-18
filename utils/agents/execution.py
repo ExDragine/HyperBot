@@ -10,18 +10,8 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import Any, Literal, NotRequired, TypedDict
 
-from langchain.messages import AIMessage
-from langchain_core.exceptions import (
-    ContextOverflowError,
-    ModelAuthenticationError,
-    ModelConnectionError,
-    ModelError,
-    ModelInvalidRequestError,
-    ModelNotFoundError,
-    ModelPermissionDeniedError,
-    ModelRateLimitError,
-    ModelTimeoutError,
-)
+from pydantic_ai import exceptions as model_errors
+from pydantic_ai_harness.detect_loops import LoopDetectedError
 
 from utils.agent_protocol import AgentArtifact
 from utils.configs import EnvConfig
@@ -29,6 +19,7 @@ from utils.configs import EnvConfig
 from .progress import ProgressEvent, emit_progress
 from .runtime import conversation_workspace_key, normalize_workspace_key, run_serialized
 from .tool_errors import BUDGET_ERRORS, ToolExecutionUncertainError
+from .transcript import reply
 from .usage import collect_run_usage, usage_registry
 
 logger = logging.getLogger(__name__)
@@ -50,25 +41,54 @@ class AgentResult(TypedDict):
     usage: NotRequired[dict[str, Any]]
 
 
-def agent_error_message(exc: Exception) -> str:  # noqa: C901
-    """User-facing summaries must not contain provider response payloads."""
+def failure_code(exc: Exception) -> str | None:
+    """Keep public error codes stable without translating native failures into SDK exceptions."""
     if isinstance(exc, BUDGET_ERRORS):
-        return "本次任务已达到调用上限，已停止继续执行。请缩小任务范围后再试。"
+        return "budget_exceeded"
+    if isinstance(exc, LoopDetectedError):
+        return "repeated_tool_calls"
     if isinstance(exc, ToolExecutionUncertainError):
-        return "工具执行遇到异常，已停止后续操作。此前操作可能已经生效，请先核实执行结果。"
-    if isinstance(exc, ContextOverflowError):
-        return "本次对话内容超出处理上限，请缩短消息或拆分任务后重试。"
-    if isinstance(exc, (ModelTimeoutError, TimeoutError)):
-        return "本次请求超时，请稍后重试。"
-    if isinstance(exc, ModelRateLimitError):
-        return "服务请求过于频繁，请稍后重试。"
-    if isinstance(exc, ModelConnectionError):
-        return "暂时无法连接服务，请稍后重试。"
-    if isinstance(exc, (ModelAuthenticationError, ModelPermissionDeniedError, ModelNotFoundError)):
+        return "tool_execution_uncertain"
+    if isinstance(exc, TimeoutError):
+        return "ModelTimeoutError"
+    for kind, code in (
+        (model_errors.ModelContextWindowExceededError, "ContextOverflowError"),
+        (model_errors.ModelTimeoutError, "ModelTimeoutError"),
+        (model_errors.ModelRateLimitError, "ModelRateLimitError"),
+        (model_errors.ModelQuotaExceededError, "ModelRateLimitError"),
+        (model_errors.ModelConnectionError, "ModelConnectionError"),
+        (model_errors.ModelAuthenticationError, "ModelAuthenticationError"),
+        (model_errors.ModelNotFoundError, "ModelNotFoundError"),
+        (model_errors.ModelRequestRejectedError, "ModelInvalidRequestError"),
+        (model_errors.ModelAPIError, "ModelAPIError"),
+    ):
+        if isinstance(exc, kind):
+            return code
+    if EnvConfig.AGENT_RUNTIME == "deepagents":
+        from .legacy_usage import legacy_error_code
+
+        return legacy_error_code(exc)
+    return None
+
+
+_ERROR_MESSAGES = {
+    "budget_exceeded": "本次任务已达到调用上限，已停止继续执行。请缩小任务范围后再试。",
+    "repeated_tool_calls": "检测到重复工具调用，已停止本轮。请先核对已完成的操作。",
+    "tool_execution_uncertain": "工具执行遇到异常，已停止后续操作。此前操作可能已经生效，请先核实执行结果。",
+    "ContextOverflowError": "本次对话内容超出处理上限，请缩短消息或拆分任务后重试。",
+    "ModelTimeoutError": "本次请求超时，请稍后重试。",
+    "ModelRateLimitError": "服务请求过于频繁，请稍后重试。",
+    "ModelConnectionError": "暂时无法连接服务，请稍后重试。",
+    "ModelInvalidRequestError": "服务无法处理本次请求，请联系管理员检查请求参数。",
+}
+
+
+def agent_error_message(exc: Exception) -> str:
+    """User-facing summaries must not contain provider response payloads."""
+    code = failure_code(exc)
+    if code in {"ModelAuthenticationError", "ModelPermissionDeniedError", "ModelNotFoundError"}:
         return "服务配置或访问权限异常，请联系管理员检查。"
-    if isinstance(exc, ModelInvalidRequestError):
-        return "服务无法处理本次请求，请联系管理员检查请求参数。"
-    return "💥 服务暂时不可用，请稍后重试。"
+    return _ERROR_MESSAGES.get(code or "", "💥 服务暂时不可用，请稍后重试。")
 
 
 async def _emit_failure_progress(reporter, event: ProgressEvent) -> None:
@@ -122,26 +142,24 @@ def managed_agent_turn(function):
                 logger.info("Agent cancelled run_id=%s scope=%s", run_id, scope)
                 raise
             except Exception as exc:
-                status = "timeout" if isinstance(exc, (ModelTimeoutError, TimeoutError)) else "failed"
-                logger.exception("Agent failed run_id=%s scope=%s error_type=%s", run_id, scope, type(exc).__name__)
+                code = failure_code(exc)
+                status = "timeout" if code == "ModelTimeoutError" else "failed"
+                error_code = ("timeout" if isinstance(exc, TimeoutError) else code) or status
+                error_name = code if code and isinstance(exc, model_errors.ModelAPIError) else type(exc).__name__
+                logger.error("Agent failed run_id=%s scope=%s error_type=%s", run_id, scope, error_name)
                 outcome = status
-                error_code = (
-                    "budget_exceeded" if isinstance(exc, BUDGET_ERRORS)
-                    else "tool_execution_uncertain" if isinstance(exc, ToolExecutionUncertainError)
-                    else type(exc).__name__ if isinstance(exc, ModelError) else status
-                )
                 await _emit_failure_progress(reporter, ProgressEvent(type="done", message=agent_error_message(exc), detail={
                     "success": False, "status": status, "run_id": run_id,
                 }))
                 result = {
-                    "response": {"messages": [AIMessage(agent_error_message(exc))]},
+                    "response": {"messages": [reply(agent_error_message(exc))]},
                     "total_time": time.monotonic() - started,
                     "artifacts": [],
                     "uni_messages": [],
                     "should_reply": True,
                     "status": status,
                     "run_id": run_id,
-                    "error": type(exc).__name__,
+                    "error": error_name,
                     "error_code": error_code,
                 }
                 return result

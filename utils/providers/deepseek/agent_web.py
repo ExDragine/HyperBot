@@ -4,12 +4,12 @@ import json
 import logging
 
 from anthropic import APIStatusError as AnthropicStatusError
-from langchain_core.exceptions import ModelAPIError, ModelInvalidRequestError
 from openai import UnprocessableEntityError
+from pydantic_ai import exceptions as pai_errors
 
 from utils.agents.message_envelope import AGENT_MESSAGE_SCHEMA, DIRECT_MENTION_CONTEXT_MARKER
 
-from ..web_search import NativeWebSearchMiddleware, WebSearch
+from ..web_search import WebSearch
 from .chat import DEEPSEEK_WEB_TOOLS
 from .web import SEARCH_PROMPT_HINT, TOOL_NAMES
 
@@ -27,7 +27,7 @@ _DEEPSEEK_WEB_FALLBACK_HINT = (
 )
 
 _LOOKUP_FOLLOWUPS = frozenset({"找一下", "查一下", "搜一下", "帮我找一下", "帮我查一下", "帮我确认", "再找一下", "再查一下"})
-_WEB_REQUEST_ERRORS = (AnthropicStatusError, ModelAPIError, ModelInvalidRequestError, UnprocessableEntityError, ValueError)
+
 
 
 def _lookup_text(text: str, bot_user_id: str | None) -> str:
@@ -64,14 +64,19 @@ def _lookup_topic(message_text: str, user_id: str, bot_user_id: str | None) -> s
 
 
 def _deepseek_web_request_failed(exc: Exception) -> bool:
-    if isinstance(exc, (ModelInvalidRequestError, UnprocessableEntityError)):
+    if isinstance(exc, (pai_errors.ModelAuthenticationError, pai_errors.ModelNotFoundError,
+                        pai_errors.ModelContextWindowExceededError, pai_errors.ModelRateLimitError,
+                        pai_errors.ModelConnectionError, pai_errors.ModelQuotaExceededError)):
+        return False
+    if isinstance(exc, (pai_errors.ModelRequestRejectedError, UnprocessableEntityError)):
         # DeepSeek also uses HTTP 400 for content review. Keep those refusals.
         return (
-            getattr(exc, "code", None) not in {"content_filter", "content_policy_violation"}
+            getattr(exc, "provider_error_code", None) not in {"content_filter", "content_policy_violation"}
+            and getattr(exc, "code", None) not in {"content_filter", "content_policy_violation"}
             and getattr(exc, "error_code", None) not in {"content_filter", "content_policy_violation"}
             and "content exists risk" not in str(exc).lower()
         )
-    if isinstance(exc, ModelAPIError):
+    if isinstance(exc, pai_errors.ModelAPIError):
         return True
     if isinstance(exc, AnthropicStatusError):
         return exc.status_code == 422 or (exc.status_code == 200 and exc.type in {"api_error", "overloaded_error"})
@@ -216,35 +221,3 @@ class DeepSeekWebSearch(WebSearch):
     def _fallback_request(self, request):
         self.disable()
         return self._request_without_deepseek_web(request)
-
-
-class DeepSeekWebSearchMiddleware(DeepSeekWebSearch, NativeWebSearchMiddleware):
-    def wrap_model_call(self, request, handler):
-        request = self._with_lookup_context(request)
-        if self._hosted_disabled:
-            return handler(self._request_without_deepseek_web(request))
-        primary = self._request_with_tools(request)
-        try:
-            response = handler(primary)
-        except _WEB_REQUEST_ERRORS as exc:
-            if not _deepseek_web_request_failed(exc):
-                raise
-        else:
-            if not _deepseek_web_result_unusable(response):
-                return response
-        return handler(self._fallback_request(request))
-
-    async def awrap_model_call(self, request, handler):
-        request = self._with_lookup_context(request)
-        if self._hosted_disabled:
-            return await handler(self._request_without_deepseek_web(request))
-        primary = self._request_with_tools(request)
-        try:
-            response = await handler(primary)
-        except _WEB_REQUEST_ERRORS as exc:
-            if not _deepseek_web_request_failed(exc):
-                raise
-        else:
-            if not _deepseek_web_result_unusable(response):
-                return response
-        return await handler(self._fallback_request(request))

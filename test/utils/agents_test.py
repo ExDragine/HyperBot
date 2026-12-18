@@ -19,13 +19,15 @@ from utils.agent_protocol import AgentArtifact
 from utils.agents import assistant as assistant_mod
 from utils.agents import cognitive as cognitive_mod
 from utils.agents import inputs as inputs_mod
+from utils.agents import legacy_graph
 from utils.agents import progress as progress_mod
 from utils.agents import prompts as prompts_mod
 from utils.agents import runtime as runtime_mod
 from utils.agents import workspace as workspace_mod
 from utils.providers.deepseek import agent_web as deepseek_web
 from utils.providers.deepseek.web import SEARCH_PROMPT_HINT
-from utils.providers.web_search import WEB_SEARCH_PROMPT_HINT, NativeWebSearchMiddleware
+from utils.providers.legacy_web import DeepSeekWebSearchMiddleware, NativeWebSearchMiddleware
+from utils.providers.web_search import WEB_SEARCH_PROMPT_HINT
 
 
 def _standard_test_image_block() -> dict[str, str]:
@@ -825,7 +827,9 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
 
     backend = captured["backend"]
 
-    assert isinstance(backend, workspace_mod.CompositeBackend)
+    from deepagents.backends import CompositeBackend
+
+    assert isinstance(backend, CompositeBackend)
     assert backend.default.virtual_mode is True
     assert backend.default.root_dir == str(tmp_path / "sandbox" / "workspaces" / "group-123")
     expected_routes = {"/skills/", "/memory/group-123/"}
@@ -846,7 +850,7 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
     memory_middleware = next(
         item
         for item in captured["middleware"]
-        if isinstance(item, cognitive_mod.MemoryMiddleware)
+        if isinstance(item, legacy_graph.MemoryMiddleware)
     )
     assert memory_middleware.backend is backend
     assert memory_middleware.sources == ["/memory/group-123/SOUL.md"]
@@ -857,7 +861,7 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
     assert captured["subagents"] == [
         frontier.document_subagent,
     ]
-    assert captured["state_schema"] is cognitive_mod.FrontierAgentState
+    assert captured["state_schema"] is legacy_graph.GraphState
     assert captured["context_schema"] is cognitive_mod.FrontierRuntimeContext
     assert captured["permissions"][0].mode == "deny"
     assert captured["permissions"][0].operations == ["write"]
@@ -1350,7 +1354,7 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
         "webpage_screenshot",
     ]
     skill_middleware = next(
-        middleware for middleware in captured["middleware"] if isinstance(middleware, cognitive_mod.TurnSkillsMiddleware)
+        middleware for middleware in captured["middleware"] if isinstance(middleware, legacy_graph.TurnSkillsMiddleware)
     )
     assert [tool.name for tool in skill_middleware.tools] == ["ens_normal", "get_china_earthquake"]
     assert captured["subagents"] == [frontier.document_subagent]
@@ -1482,7 +1486,7 @@ async def test_daily_news_graph_uses_json_prompt_without_qq_persona_or_memory(mo
     assert captured["skills"] == ["/skills/daily-news"]
     assert captured["payload"]["pinned_skills"] == ["daily-news"]
     assert captured["memory"] is None
-    assert not any(isinstance(item, cognitive_mod.MemoryMiddleware) for item in captured["middleware"])
+    assert not any(isinstance(item, legacy_graph.MemoryMiddleware) for item in captured["middleware"])
     assert any(isinstance(item, NativeWebSearchMiddleware) for item in captured["middleware"]) is research
 
 
@@ -1515,7 +1519,7 @@ async def test_chat_agent_injects_native_web_search_when_supported(monkeypatch, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("allow_tools", [True, False])
 async def test_chat_agent_mounts_hosted_tools_independently_of_web_search(monkeypatch, tmp_path, allow_tools):
-    from utils.providers.openai.hosted_tools import OpenAIHostedToolsMiddleware
+    from utils.providers.legacy_web import OpenAIHostedToolsMiddleware
 
     monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "official")
     monkeypatch.setattr(cognitive_mod.EnvConfig, "LLM_PROVIDERS", {"official": {
@@ -1552,7 +1556,7 @@ async def test_chat_agent_advertises_deepseek_hosted_tools(monkeypatch, tmp_path
     monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "deepseek_responses")
     captured = await _run_chat_agent_with_web_search(monkeypatch, tmp_path, supported=True, model="deepseek-flash")
     assert SEARCH_PROMPT_HINT not in captured["system_prompt"]
-    middleware = next(item for item in captured["middleware"] if isinstance(item, deepseek_web.DeepSeekWebSearchMiddleware))
+    middleware = next(item for item in captured["middleware"] if isinstance(item, DeepSeekWebSearchMiddleware))
     assert middleware.tool_types == hosted
     assert deepseek_web.DEEPSEEK_WEB_SEARCH_PROMPT_HINT not in captured["system_prompt"]
     assert WEB_SEARCH_PROMPT_HINT not in captured["system_prompt"]
@@ -1575,7 +1579,7 @@ async def test_chat_agent_pins_ens_for_explicit_vep_only_when_tools_are_allowed(
 
     assert ("ens-weather" in captured["payload"].get("pinned_skills", [])) is allow_local_tools
     assert "ens_professional" not in {item.name for item in captured["tools"]}
-    assert any(isinstance(item, cognitive_mod.TurnSkillsMiddleware) for item in captured["middleware"]) is allow_local_tools
+    assert any(isinstance(item, legacy_graph.TurnSkillsMiddleware) for item in captured["middleware"]) is allow_local_tools
 
 
 @pytest.mark.asyncio
@@ -1640,7 +1644,7 @@ def test_native_web_search_middleware_injects_deepseek_chatbot_tools():
         captured["system_message"] = updated.system_message
         return types.SimpleNamespace(result=[AIMessage("ok")])
 
-    deepseek_web.DeepSeekWebSearchMiddleware().wrap_model_call(request, handler)
+    DeepSeekWebSearchMiddleware().wrap_model_call(request, handler)
 
     assert captured["tools"] == [
         {"type": "deepseek_web_search"},
@@ -1656,7 +1660,7 @@ def test_deepseek_search_fallback_preserves_prompt_and_propagates_second_failure
 
     local = types.SimpleNamespace(name="local_lookup")
     request = Request(tools=[local], system_message=SystemMessage("Original system prompt"))
-    middleware = deepseek_web.DeepSeekWebSearchMiddleware()
+    middleware = DeepSeekWebSearchMiddleware()
     attempts = []
 
     def handler(updated):
@@ -1694,7 +1698,7 @@ def test_deepseek_search_followup_uses_same_sender_topic_without_changing_histor
             return Request(**(vars(self) | changes))
 
     request = Request(tools=[], messages=[*previous, current, pinned], system_message=None)
-    middleware = deepseek_web.DeepSeekWebSearchMiddleware.for_turn(
+    middleware = DeepSeekWebSearchMiddleware.for_turn(
         user_text=current.content, user_id="123", bot_user_id="555",
     )
     captured = []
@@ -1729,7 +1733,7 @@ def test_skip_reply_updates_state_and_closes_model_loop():
 
     assert command.update["suppress_reply"] is True
     assert command.update["messages"][0].tool_call_id == "call-1"
-    middleware = cognitive_mod.SilentReplyMiddleware()
+    middleware = legacy_graph.SilentReplyMiddleware()
     assert middleware.before_model({"suppress_reply": True}, None) == {"jump_to": "end"}
     assert middleware.before_model({"suppress_reply": False}, None) is None
 
@@ -1780,7 +1784,7 @@ async def test_chat_agent_can_finish_without_a_reply(monkeypatch, tmp_path):
 
     assert cognitive_mod.skip_reply in captured["tools"]
     assert any(
-        isinstance(item, cognitive_mod.SilentReplyMiddleware)
+        isinstance(item, legacy_graph.SilentReplyMiddleware)
         for item in captured["middleware"]
     )
     assert captured["payload"]["suppress_reply"] is False
@@ -1801,7 +1805,7 @@ async def test_provider_tool_search_excludes_native_provider_tools(monkeypatch, 
         def __init__(self, *, searchable_tools):
             captured_searchable_tools.append(searchable_tools)
 
-    monkeypatch.setattr(cognitive_mod, "ProviderToolSearchMiddleware", DummyProviderToolSearchMiddleware)
+    monkeypatch.setattr(legacy_graph, "ProviderToolSearchMiddleware", DummyProviderToolSearchMiddleware)
     from utils import llm_factory
 
     monkeypatch.setattr(llm_factory.EnvConfig, "LLM_PROVIDERS", {"openai": {

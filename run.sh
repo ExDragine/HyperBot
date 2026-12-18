@@ -3,6 +3,6 @@
 source .venv/bin/activate
 
 while true; do
-    uv run --locked nb run
+    uv run --locked --no-dev nb run
     sleep 5
 done

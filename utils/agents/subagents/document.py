@@ -2,14 +2,11 @@
 
 from typing import Any
 
-from deepagents import FilesystemPermission, SubAgent
-from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
-
 from utils.configs import EnvConfig
 from utils.llm_factory import chat_reasoning_kwargs
 from utils.llm_factory import create_agent_model as create_llm
 
-from ..media_inputs import MediaInputMiddleware, MediaInputs
+from ..media_inputs import MediaInputs
 from ..tool_errors import tool_error_middleware
 
 
@@ -26,7 +23,11 @@ def build_document_spec() -> dict[str, Any]:
             EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER, EnvConfig.BASIC_REASONING_EFFORT,
         ),
     )
-    media_policy = MediaInputs if EnvConfig.AGENT_RUNTIME == "pydantic_ai" else MediaInputMiddleware
+    media_policy = MediaInputs
+    if EnvConfig.AGENT_RUNTIME == "deepagents":
+        from ..legacy_graph import MediaInputMiddleware
+
+        media_policy = MediaInputMiddleware
     return {
         "name": "document-agent",
         "description": (
@@ -53,7 +54,10 @@ def build_document_spec() -> dict[str, Any]:
     }
 
 
-def build_document_subagent() -> SubAgent:
+def build_document_subagent():
+    from deepagents import FilesystemPermission, SubAgent
+    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
     spec = build_document_spec()
     middleware: list[Any] = [
         tool_error_middleware(all_read_only=True),

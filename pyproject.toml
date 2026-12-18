@@ -10,14 +10,7 @@ dependencies = [
   "nonebot-plugin-apscheduler",
   "nonebot-adapter-milky>=1.3.0",
   "nb-cli",
-  "langchain-core",
-  "langchain-openai",
   "openai>=3.69.1,<4",
-  "langchain[mcp]>=1.6.0,<1.7",
-  "langchain-google-genai",
-  "langchain-anthropic",
-  "langchain-deepseek",
-  "deepagents>=0.7.53,<0.8",
   "beautifulsoup4",
   "playwright",
   "httpx2[http2]",
@@ -44,6 +37,9 @@ dependencies = [
 local-tokenizer = [
     "tokenizers>=0.23.3,<1",
 ]
+
+[tool.uv]
+default-groups = []
 
 [[tool.uv.index]]
 name = "tencent"
@@ -100,7 +96,17 @@ line-length = 119
 indent-width = 4
 
 [dependency-groups]
+legacy = [
+    "langchain-core",
+    "langchain-openai",
+    "langchain[mcp]>=1.6.0,<1.7",
+    "langchain-google-genai",
+    "langchain-anthropic",
+    "langchain-deepseek",
+    "deepagents>=0.7.53,<0.8",
+]
 dev = [
+    { include-group = "legacy" },
     "agentevals>=0.0.6,<0.1",
     "nonebug>=0.4.3",
     "pytest",

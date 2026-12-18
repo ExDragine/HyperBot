@@ -6,8 +6,6 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from langchain_openai import ChatOpenAI
-
 from models import ApiMode, ModelFeature, get_model
 
 from ..base import CHAT_COMPLETIONS, RESPONSES, BaseChatAdapter, BaseVendor, Route, clean, is_https_api_base
@@ -77,6 +75,8 @@ class OpenAIAdapter(BaseChatAdapter):
     base_url_field = "openai_api_base"
 
     def model_class(self) -> Any:
+        from langchain_openai import ChatOpenAI
+
         return ChatOpenAI
 
     def prepare(self, route: Route, params: dict[str, Any]) -> None:
@@ -138,9 +138,13 @@ class OpenAIVendor(BaseVendor):
             return None
         from utils.tool_registry import native_runtime
 
-        from .hosted_tools import OpenAIHostedTools, OpenAIHostedToolsMiddleware
+        if native_runtime():
+            from .hosted_tools import OpenAIHostedTools
 
-        return (OpenAIHostedTools if native_runtime() else OpenAIHostedToolsMiddleware)(tools)
+            return OpenAIHostedTools(tools)
+        from ..legacy_web import OpenAIHostedToolsMiddleware
+
+        return OpenAIHostedToolsMiddleware(tools)
 
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return "json_schema" if capabilities.get("structured_output") is True else None

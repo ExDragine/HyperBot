@@ -7,14 +7,15 @@ from functools import lru_cache, partial
 from typing import Any, get_type_hints
 
 import anyio
-from langchain_core.messages import ToolMessage
 from pydantic import ConfigDict, ValidationError, create_model
 from pydantic_ai import RunContext, Tool, ToolReturn
+from pydantic_ai_harness.detect_loops import LoopDetectedError
 
 from utils.agent_context import FrontierRuntimeContext
 from utils.tool_registry import ToolContext, ToolSpec
 
 from .tool_errors import BUDGET_ERRORS, ToolExecutionUncertainError, tool_failure
+from .transcript import TurnMessage
 
 _INJECTED = frozenset({"config", "runtime", "state"})
 
@@ -42,14 +43,14 @@ def _contract(function):
 class LocalResult:
     """Only our own tool receipts may populate the delivery transcript."""
 
-    message: ToolMessage
+    message: TurnMessage
 
 
 def local_result(ctx, name, content, *, artifact=None, failed=False):
     if not isinstance(content, (str, list)):
         content = json.dumps(content, ensure_ascii=False, default=str)
-    message = ToolMessage(
-        content=content, name=name, tool_call_id=ctx.tool_call_id, artifact=artifact,
+    message = TurnMessage(
+        type="tool", content=content, name=name, tool_call_id=ctx.tool_call_id, artifact=artifact,
         status="error" if failed else "success",
     )
     return ToolReturn(message.text, metadata=LocalResult(message))
@@ -100,7 +101,7 @@ def _python_tool(impl, turn) -> Tool:
                     raise ValueError("Missing tool artifact pair")
                 value, artifact = value
             return local_result(ctx, name, value, artifact=artifact)
-        except (*BUDGET_ERRORS, ToolExecutionUncertainError):
+        except (*BUDGET_ERRORS, LoopDetectedError, ToolExecutionUncertainError):
             raise
         except Exception as exc:
             reason = tool_failure(exc, name, kwargs, read_only=name in turn.read_only_tools)

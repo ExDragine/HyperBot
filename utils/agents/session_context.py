@@ -3,8 +3,6 @@
 import json
 import math
 
-from langchain.agents.middleware import AgentMiddleware
-
 from .context_tokens import message_tokens, tool_tokens
 from .usage import current_input_margin
 
@@ -105,11 +103,3 @@ class SessionHistory:
                 message_tokens(item, self.model) for item in shared
             )
         return request.override(messages=[*history, *current])
-
-
-class SessionHistoryMiddleware(SessionHistory, AgentMiddleware):
-    def wrap_model_call(self, request, handler):
-        return handler(self._request(request))
-
-    async def awrap_model_call(self, request, handler):
-        return await handler(self._request(request))

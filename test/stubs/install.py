@@ -2,7 +2,6 @@
 
 import sys
 import types
-from typing import TypedDict
 
 import langchain_core.callbacks  # noqa: F401
 import langchain_core.exceptions  # noqa: F401
@@ -13,6 +12,7 @@ from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededErr
 from langchain.agents.middleware.tool_error import ToolErrorMiddleware
 from langchain_core.tools import ToolException
 from langgraph.checkpoint.memory import InMemorySaver
+from typing_extensions import TypedDict
 
 from .dummies import (
     DummyCompositeBackend,

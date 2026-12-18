@@ -5,9 +5,6 @@ import os
 import time
 from pathlib import Path
 
-from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend, StoreBackend
-from langgraph.store.memory import InMemoryStore
-
 SKILLS_BACKEND_PATH = "/skills"
 MEMORY_BACKEND_PATH = "/memory"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +41,10 @@ def prepare_workspace(working_dir: str, workspace_key: str) -> tuple[str, str]:
     return workspace_dir, memory_dir
 
 
-def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False) -> CompositeBackend:
+def build_agent_backend(working_dir: str, workspace_key: str, *, qq_group: bool = False):
+    from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend, StoreBackend
+    from langgraph.store.memory import InMemoryStore
+
     workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
     skills_dir = str(PROJECT_ROOT / "skills")
     routes = {

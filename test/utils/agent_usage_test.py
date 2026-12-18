@@ -7,7 +7,8 @@ import pytest
 
 from utils.agents import execution
 from utils.agents.execution import managed_agent_turn
-from utils.agents.usage import RunUsageCallback, UsageRegistry, _current_usage
+from utils.agents.legacy_usage import RunUsageCallback
+from utils.agents.usage import UsageRegistry, _current_usage
 
 
 def response(input_tokens=10, output_tokens=5):
