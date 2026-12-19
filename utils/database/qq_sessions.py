@@ -13,7 +13,7 @@ from sqlmodel import Field, Index, Session, SQLModel, col, select
 from utils.agent_protocol import ChatMessage
 
 from .engine import _run_database
-from .models import MESSAGE_SOURCE_TYPE_NORMAL, Message, MessageInsertResult
+from .models import MESSAGE_SOURCE_TYPE_NORMAL, Message, MessageInsertResult, resolve_message_sender_user_id
 from .qq_group_history import QqGroupExchange, link_group_reply, select_group_exchanges
 from .qq_lifecycle import (
     QqIngress,
@@ -51,6 +51,10 @@ class QqSession(SQLModel, table=True):
     bot_id: int
     group_scope_id: int
     user_id: int
+
+    @property
+    def key(self) -> QqSessionKey:
+        return QqSessionKey(self.bot_id, self.group_scope_id or None, self.user_id)
 
 
 class QqSessionTurn(SQLModel, table=True):
@@ -141,6 +145,12 @@ def persist_session_reply(session: Session, trigger_id: int, message: Message, d
     if message.role != "assistant" or delivery_status not in {"delivered", "partial"}:
         raise ValueError("Only confirmed QQ assistant text can settle a turn")
     _transition(session, trigger_id, "sending", "settled", delivery_status=delivery_status, delivered_at_ms=message.time)
+    turn = session.get(QqSessionTurn, trigger_id)
+    key = session.get(QqSession, turn.session_id).key
+    if (message.bot_user_id, message.group_id) != (key.bot_id, key.group_id) or (
+        key.group_id is None and message.user_id != key.user_id
+    ):
+        raise ValueError("QQ reply belongs to a different conversation")
     existing = None
     if message.platform_key is not None:
         existing = session.exec(select(Message).where(Message.platform_key == message.platform_key)).first()
@@ -154,7 +164,7 @@ def persist_session_reply(session: Session, trigger_id: int, message: Message, d
             raise ValueError("Confirmed QQ reply conflicts with an inbound message")
         reply.content = message.content
         reply.model_content = None
-    session.get(QqSessionTurn, trigger_id).reply_message_id = reply.id
+    turn.reply_message_id = reply.id
     if message.group_id is not None:
         link_group_reply(session, trigger_id, reply, message.time, text_sequences)
     return MessageInsertResult(message_id=reply.id, time=reply.time, inserted=existing is None)
@@ -174,9 +184,6 @@ def _group_history(session, key, trigger_id, trigger_time, quote, limit, prior):
     if key.group_id is None:
         return [], False, {}
     started = time.perf_counter_ns()
-    original = session.get(Message, trigger_id)
-    if (original.bot_user_id, original.group_id, original.sender_user_id) != (key.bot_id, key.group_id, key.user_id):
-        raise ValueError("QQ group trigger does not belong to this requester")
     session.add(QqGroupExchange(trigger_id=trigger_id, bot_id=key.bot_id, group_id=key.group_id))
     exchanges, hide_quote = select_group_exchanges(session, key, trigger_id, trigger_time, quote, limit)
     metrics = {
@@ -198,13 +205,18 @@ class QqSessionStore:
     async def enqueue(self, key: QqSessionKey, trigger_id: int) -> bool:
         def write():
             with Session(self.engine) as session:
+                original = session.get(Message, trigger_id)
+                if original is None or (
+                    original.bot_user_id, original.group_id, resolve_message_sender_user_id(original)
+                ) != (key.bot_id, key.group_id, key.user_id):
+                    raise ValueError("QQ trigger does not belong to this requester")
                 scope = {"bot_id": key.bot_id, "group_scope_id": key.group_id or 0, "user_id": key.user_id}
                 session.execute(insert(QqSession).values(**scope).on_conflict_do_nothing())
                 session_id = session.exec(select(QqSession.id).filter_by(**scope)).one()
                 result = session.execute(insert(QqSessionTurn).values(
                     session_id=session_id, trigger_message_id=trigger_id, queued_at_ms=_now_ms(), status="queued",
                 ).on_conflict_do_nothing(index_elements=["trigger_message_id"]))
-                close_ingress(session, session.get(Message, trigger_id).platform_key)
+                close_ingress(session, original.platform_key)
                 session.commit()
                 return result.rowcount == 1
 
@@ -217,6 +229,8 @@ class QqSessionStore:
             with Session(self.engine, expire_on_commit=False) as session:
                 _transition(session, trigger_id, "queued", "running")
                 turn = session.get(QqSessionTurn, trigger_id)
+                if session.get(QqSession, turn.session_id).key != key:
+                    raise ValueError("QQ turn does not belong to this requester")
                 prior = session.exec(
                     select(QqSessionTurn, Message)
                     .outerjoin(Message, QqSessionTurn.reply_message_id == Message.id)

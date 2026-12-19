@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
+from hyperbot.sessions import split_history
 from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, RetryOnModelErrors, ToolSearch
@@ -35,6 +36,7 @@ from .private_turn import private_run
 from .progress import ProgressEvent, emit_progress
 from .pydantic_messages import _feedback, _prompt_message, request_model
 from .pydantic_tools import EndTurn, LocalResult, PrivateReadFailure, native_tool, reject_tool
+from .session_context import qq_history
 from .tool_errors import AgentBudgetExceeded
 from .transcript import TurnMessage
 from .usage import record_harness_tool
@@ -91,6 +93,7 @@ class _Turn:
         self.instructions = ""
         self.pending_input = True
         self.private_harness = None
+        self.history = None
         self.failure_hints: dict[tuple[str, str], str] = {}
         self.initial_size = 0
         self.prompt = system_prompt
@@ -188,6 +191,7 @@ class _Turn:
         return "\n\n".join(instructions)
 
     def prepare_attempt(self, messages, definitions):
+        history, messages = split_history(messages) if self.history else ([], messages)
         if self.pending_input:
             self.instructions = self._receive(messages)
             self.pending_input = False
@@ -203,6 +207,8 @@ class _Turn:
             TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.context,
         )
         self.answer = None
+        if history:
+            request = self.history.prepare(history, request)
         for policy in self.policies:
             request = policy.prepare_request(request)
         if self.private_harness and self.private_harness.planning:
@@ -504,6 +510,7 @@ async def _harness_features(turn, workspace, scoped, capabilities, allow_local_t
 async def run_pydantic(
     *, model, system_prompt, tools, skill_tools, middleware, state, context, config, document,
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
+    session_window=None,
 ):
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
@@ -521,6 +528,10 @@ async def run_pydantic(
         state=state, context=context, config=config, reporter=reporter, read_only_tools=read_only_tools,
     )
     turn.state["messages"] = [_redact(item) for item in turn.state["messages"]]
+    if session_window is not None:
+        *prior, current = turn.state["messages"]
+        turn.state["messages"] = [current]
+        turn.history = qq_history(prior, context, scoped, session_window, EnvConfig.ADVAN_MODEL)
     turn.user_prompt = turn.state["messages"][-1].text
     private = group or _private_context(turn, profile)
     hosted = private.harness if private else None
@@ -558,6 +569,7 @@ async def run_pydantic(
 
 
 async def _drive(turn, private, context, workspace, toolsets, capabilities):
+    conversation = turn.history.conversation if turn.history else None
     tools = [native_tool(t, turn) for t in turn.registry.values()]
     limits = UsageLimits(
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
@@ -573,6 +585,7 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
             ]))
         await private.harness.run_agent(
             _provider(turn), turn.user_prompt, deps=context, workspace=workspace, limits=limits,
+            conversation=conversation,
             instructions=turn.prompt + ("""
 你正在执行本群的协作任务。以 task.objective 为目标，按需使用计划，完成时更新各项。
 可用 run_code 在隔离环境做计算，用 analyst、critic、document-agent 或 run_workflow 分工。
@@ -600,4 +613,4 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
         _provider(turn), instructions=turn.prompt, deps_type=AgentContext,
         tools=tools, toolsets=toolsets, capabilities=capabilities,
     )
-    await agent.run(turn.user_prompt, deps=context, workspace=workspace, usage_limits=limits)
+    await agent.run(turn.user_prompt, conversation=conversation, deps=context, workspace=workspace, usage_limits=limits)

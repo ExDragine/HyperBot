@@ -7,6 +7,8 @@ from pydantic_ai_harness import ArtifactScanner
 from ..atlas import Atlas
 from ..atlas.models import terminal
 from ..core import AccessContext, Component, Conflict, Denied, check_payload, digest, invoke
+from ..sessions import SessionKey
+from .capability import GroupContext
 from .models import (
     Contribution,
     GroupDecision,
@@ -55,6 +57,22 @@ class GroupAgent(Component):
     The host authenticates membership, manager privileges and lifecycle events in authorize.
     Tasks are additionally partitioned by owner. Group observations never confer a grant.
     """
+
+    async def session(
+        self, a: AccessContext, topic_id: str, *, current=None, updates=None, extra=None
+    ) -> GroupContext:
+        """Load the authorized public topic and its per-run capability from one snapshot."""
+        state = await self.state(a)
+        if state.topic(topic_id).state != "open":
+            raise Denied("inactive topic")
+        return GroupContext(
+            state,
+            topic_id,
+            current=current,
+            updates=updates,
+            extra=extra,
+            session_key=SessionKey.topic(a, topic_id),
+        )
 
     async def state(self, a: AccessContext) -> GroupState:
         await self.guard(a, "group.read")

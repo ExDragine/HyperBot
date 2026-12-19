@@ -5,7 +5,7 @@ import asyncio
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from hyperbot import AccessContext, GroupAgent, GroupContext, GroupMessage, GroupProfile, Identity
+from hyperbot import AccessContext, GroupAgent, GroupMessage, GroupProfile, Identity
 
 
 def member(name: str) -> AccessContext:
@@ -42,9 +42,11 @@ async def main():
         if decision.action != "answer":
             raise RuntimeError("expected a direct answer")
         qa = await group.begin(bob, question, decision)
-        context = GroupContext(await group.state(bob), qa.id, current=question)
+        context = await group.session(bob, qa.id, current=question)
         agent = Agent(TestModel(call_tools=[], custom_output_text="Friday."), capabilities=[context])
-        answer = await agent.run(question.text, usage_limits=context.limits(4, 4))
+        answer = await agent.run(
+            question.text, conversation=context.conversation, usage_limits=context.limits(4, 4)
+        )
         print(answer.output)
         await group.delivered(bob, qa.id, question.id, text=answer.output, references=["q2"])
 
@@ -53,12 +55,13 @@ async def main():
         topic = await group.begin(owner, request, await group.route(owner, request))
 
         async def execute(turn):
-            context = GroupContext(await group.state(owner), topic.id)
+            context = await group.session(owner, topic.id)
             result = await turn.run_agent(
                 TestModel(call_tools=[], custom_output_text="Launch on Friday, including Linux."),
                 turn.task.objective,
                 instructions="Draft one public sentence.",
                 capabilities=[context],
+                conversation=context.conversation,
                 limits=context.limits(4, 4),
                 deps=None,
             )

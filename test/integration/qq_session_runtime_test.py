@@ -26,12 +26,22 @@ sys.path.insert(0, sys.argv[1])
 os.environ.setdefault('NICKNAME', '["Test"]')
 
 from test.integration.scripted_model import answer, scripted_model, pai
+from pydantic_ai import Agent, Conversation
 from utils.agent_protocol import ConversationRef
 from utils.agents import cognitive
 from utils.agents.session_context import QQ_TRIGGER_ID_PREFIX
 from utils.database import MessageDatabase
 
 observed = []
+conversations = []
+run = Agent.run
+async def track(self, *args, **kwargs):
+    conversation = kwargs.get("conversation")
+    assert isinstance(conversation, Conversation)
+    assert "message_history" not in kwargs and "conversation_id" not in kwargs
+    conversations.append(conversation)
+    return await run(self, *args, **kwargs)
+Agent.run = track
 def observe(names, parts):
     observed.append([("human" if isinstance(p,pai.UserPromptPart) else "ai", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart))])
 
@@ -58,10 +68,21 @@ async def main():
         {'role': 'assistant', 'content': 'confirmed answer', 'id': 'recent-reply'},
     ])
     await turn(11, [])
+    await turn(12, [
+        {'role': 'user', 'content': 'current 12'},
+        {'role': 'user', 'content': 'unanswered'},
+        {'role': 'user', 'content': 'never replay this', 'additional_kwargs': {'context_source': 'pinned_skill'}},
+    ])
+    assert len({c.conversation_id for c in conversations}) == 1
+    assert [len(c.messages) for c in conversations] == [2, 0, 2]
+    assert all(c.usage.requests == 0 for c in conversations)
     assert [item for item in observed[0] if item[0] != 'system'] == [
         ('human', 'recent question'), ('ai', 'confirmed answer'), ('human', 'current 10'),
     ], observed[0]
     assert [item for item in observed[1] if item[0] != 'system'] == [('human', 'current 11')], observed[1]
+    assert observed[2] == [
+        ('human', 'current 12'), ('human', 'unanswered'), ('human', 'current 12')
+    ], observed[2]
 
 asyncio.run(main())
 '''

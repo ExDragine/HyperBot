@@ -2,6 +2,8 @@
 
 ## 0.1.0
 
+Atlas sessions use Pydantic AI conversations and scoped native stores. GroupAgent sessions project the current public topic into a native conversation. Existing host-managed delivery records and group state remain compatible.
+
 The task engine is `Atlas`. Import it from `hyperbot` and its task types from `hyperbot.atlas.models`. The package no longer exports aliases for the former engine name.
 
 GroupAgent answers questions through native Pydantic AI capabilities by default. Group hosts can request explicit tasks, forward public supplements and verify delivery. Keyword matches no longer start tasks.

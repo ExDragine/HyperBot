@@ -3,17 +3,17 @@
 import json
 import math
 
+from hyperbot import GroupContext, SessionKey, SessionWindow
+from hyperbot.core import digest
+from pydantic_ai import Conversation
+from pydantic_ai import messages as pai
+
 from .context_tokens import message_tokens, tool_tokens
+from .group_turn import GroupRun
+from .transcript import TurnMessage
 from .usage import current_input_margin
 
 QQ_TRIGGER_ID_PREFIX = "qq:session:trigger:"
-
-
-def history_budget(settings, profile, *, reserved_tokens: int = 0) -> int:
-    window = (profile or {}).get("max_input_tokens")
-    if isinstance(window, int) and window > 0:
-        return max(0, min(settings.history_max_tokens, int(window * settings.history_window_fraction), window - reserved_tokens))
-    return min(settings.history_max_tokens, 8000)
 
 
 def compact_history(messages, current):
@@ -47,53 +47,32 @@ def compact_history(messages, current):
     return projected
 
 
-def recent_complete_turns(messages, max_tokens: int, model: str = ""):
-    """Retain complete dialogue turns without replaying earlier skill instructions."""
-    turns = []
-    for message in messages:
-        role = message.get("role") if isinstance(message, dict) else getattr(message, "type", None)
-        metadata = (
-            message.get("additional_kwargs", {}) if isinstance(message, dict)
-            else getattr(message, "additional_kwargs", {})
-        )
-        if metadata.get("context_source") == "pinned_skill":
-            continue
-        if role in {"user", "human"}:
-            turns.append([])
-        if turns:
-            turns[-1].append(message)
-    chosen = []
-    remaining = max_tokens
-    for turn in reversed(turns):
-        tokens = sum(message_tokens(item, model) for item in turn)
-        if tokens > remaining:
-            break
-        chosen.append(turn)
-        remaining -= tokens
-    return [message for turn in reversed(chosen) for message in turn]
+class QqHistory:
+    """Map approved QQ records to native history, isolated from this turn's receipts."""
 
-
-class SessionHistory:
-    def __init__(self, current_id, settings, profile, model=""):
+    def __init__(self, conversation: Conversation, window: SessionWindow, model: str, topic: GroupContext | None = None):
+        self.conversation = conversation
+        self.window = window
         self.model = model
-        self.current_id = current_id
-        self.settings = settings
-        self.profile = profile
+        self.topic = topic
+        self.quoted_id = f"qq:group:turn:{topic.quoted_id}" if topic and topic.quoted_id else None
 
-    def prepare_request(self, request):
-        messages = request.messages
-        cutoff = next((index for index, message in enumerate(messages) if message.id == self.current_id), None)
-        if cutoff is None:
-            return request
-        current = messages[cutoff:]
-        reserved = sum(message_tokens(item, self.model) for item in current)
-        if request.system_message is not None:
-            reserved += message_tokens(request.system_message, self.model)
-        reserved += tool_tokens(request.tools, self.model)
+    def prepare(self, parts, request):
+        history = [
+            TurnMessage(
+                type="human" if isinstance(part, pai.UserPromptPart) else "ai",
+                content=part.content, id=f"qq:group:turn:{part.source_id}" if self.topic else part.source_id,
+            )
+            for part in parts
+        ]
+        reserved = sum(message_tokens(item, self.model) for item in request.messages)
+        reserved += message_tokens(request.system_message, self.model) + tool_tokens(request.tools, self.model)
         margin = current_input_margin(self.model)
-        budget = history_budget(self.settings, self.profile, reserved_tokens=math.ceil(reserved * margin) + 4096)
-        budget = int(budget / margin)
-        history = recent_complete_turns(messages[:cutoff], budget, self.model)
+        history = self.window.select(
+            history, starts_turn=lambda item: item.type == "human", tokens=lambda item: message_tokens(item, self.model),
+            reserved_tokens=math.ceil(reserved * margin) + 4096, margin=margin,
+            preferred=(lambda item: item.id == self.quoted_id) if self.quoted_id else None,
+        )
         shared = [item for item in history if (item.id or "").startswith("qq:group:turn:")]
         if shared:
             from utils.database.qq_sessions import qq_session_metrics
@@ -102,4 +81,29 @@ class SessionHistory:
             qq_session_metrics["group_history_tokens_estimated"] += sum(
                 message_tokens(item, self.model) for item in shared
             )
-        return request.override(messages=[*history, *current])
+        return request.override(messages=[*history, *request.messages])
+
+
+def qq_history(messages, context, scoped, window: SessionWindow, model: str):
+    """Consume prior messages once. Topic history comes from GroupAgent's authorized public view."""
+    if isinstance(scoped, GroupRun) and scoped.capability.conversation is not None:
+        return QqHistory(scoped.capability.conversation, window, model, scoped.capability)
+    key = scoped.session_key if scoped else None
+    if key is None:
+        # Legacy QQ callers can enter the core without an Atlas/GroupAgent scope.
+        ref = context.conversation
+        key = SessionKey(
+            scope=digest("qq", ref.account_id if ref else None, context.group_id, context.user_id), thread="legacy",
+        )
+    prior = [
+        item for item in messages
+        if item.type in {"human", "ai"} and item.additional_kwargs.get("context_source") != "pinned_skill"
+    ]
+    conversation = key.project(
+        pai.ModelRequest(parts=[pai.UserPromptPart(item.text)], metadata={"id": item.id})
+        if item.type == "human" else pai.ModelResponse(parts=[pai.TextPart(item.text)], metadata={"id": item.id})
+        for item in window.select(
+            prior, starts_turn=lambda item: item.type == "human", tokens=lambda item: message_tokens(item, model),
+        )
+    )
+    return QqHistory(conversation, window, model)

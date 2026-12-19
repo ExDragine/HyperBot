@@ -11,7 +11,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from typing import Any
 
-from pydantic_ai import Agent, DeferredToolRequests, RunContext, Tool, UsageLimits
+from pydantic_ai import Agent, Conversation, DeferredToolRequests, RunContext, Tool, UsageLimits
 from pydantic_ai.capabilities import AbstractCapability, Hooks
 from pydantic_ai.exceptions import ApprovalRequired, CallDeferred
 from pydantic_ai_harness import Goal, Planning, SubAgent, SubAgents
@@ -21,6 +21,7 @@ from pydantic_ai_harness.planning import InMemoryPlanStore, PlanItem, TaskStatus
 from ..adapters.pydantic_ai import as_model
 from ..core import AccessContext, Conflict, Denied, Unconfirmed, canonical, check_payload, digest, invoke
 from ..learning.harness import learning_capabilities
+from ..sessions import _turn_limits
 from . import deferred
 from .advanced import PLAN_APPROVAL, PLAN_MUTATIONS, PLAN_TOOLS, components
 from .models import Ask, Question, Task
@@ -474,6 +475,7 @@ class HarnessTurn:
         workspace=None,
         limits=None,
         retries=None,
+        conversation: Conversation | None = None,
     ):
         """Own one native Agent.run while the host supplies its provider, workspace and tools."""
         if self.started:
@@ -504,15 +506,18 @@ class HarnessTurn:
             **({"retries": retries} if retries else {}),
         )
         self.native = True
-        restore = deferred.resume(self, prompt)
+        if conversation is None:
+            conversation = Conversation(conversation_id=digest(self.a.owner, self.task.id))
+        conversation, restored = deferred.resume(self, prompt, conversation)
+        prior = conversation.usage
         try:
             result = await agent.run(
-                None if restore else prompt,
-                **restore,
+                None if restored else prompt,
+                deferred_tool_results=restored,
                 deps=deps,
                 workspace=workspace,
-                conversation_id=digest(self.a.owner, self.task.id),
-                usage_limits=self.remaining_limits(limits),
+                conversation=conversation,
+                usage_limits=_turn_limits(self.remaining_limits(limits), prior),
             )
         except _Pause as pause:
             self.questions = pause.questions
@@ -521,12 +526,14 @@ class HarnessTurn:
             self.native = False
         await self.check()
 
+        spent = result.usage - prior
+
         def usage(s):
             row = self.active(s)
             row.pop("deferred", None)
             counts = row.setdefault("harness_usage", {})
             for key in ("input_tokens", "output_tokens"):
-                counts[key] = counts.get(key, 0) + getattr(result.usage, key)
+                counts[key] = counts.get(key, 0) + getattr(spent, key)
 
         await self.host._db(self.a, usage)
         if isinstance(result.output, DeferredToolRequests):

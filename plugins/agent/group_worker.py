@@ -3,7 +3,7 @@
 import time
 from datetime import UTC, datetime
 
-from hyperbot import Denied, GroupContext, SQLiteStore, Unconfirmed
+from hyperbot import Denied, SQLiteStore, Unconfirmed
 from hyperbot.core import canonical, digest
 from nonebot import get_bot, logger
 
@@ -64,7 +64,7 @@ class Worker:
         if not turn.task.delegated:
             raise Denied("background grant required")
         await self.account.agent.status(self.a, self.row["topic"], self.id, "running")
-        state = await self.account.agent.state(self.a)
+        session = await self.account.agent.session(self.a, self.row["topic"])
         model = create_agent_model(
             model=EnvConfig.ADVAN_MODEL,
             provider=EnvConfig.ADVAN_MODEL_PROVIDER,
@@ -76,7 +76,8 @@ class Worker:
             model,
             canonical({"objective": turn.task.objective, "answers": turn.task.answers}),
             instructions="只处理本话题公开文字，可用计划和隔离计算。无网络、文件或平台权限。缺少材料用 ask_user。只输出最终公开结果。",
-            capabilities=[GroupContext(state, self.row["topic"])],
+            capabilities=[session],
+            conversation=session.conversation,
             deps=None,
         )
         if turn.questions:

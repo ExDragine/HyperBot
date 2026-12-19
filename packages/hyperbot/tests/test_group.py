@@ -252,18 +252,44 @@ async def test_short_native_qa_has_only_the_selected_history_and_keeps_quoted_an
         b = access("bob")
         msg = GroupMessage(id="8", text="specific question", reply_to="101")
         await g.begin(b, msg, await g.route(b, msg))
-        cap = GroupContext(await g.state(b), topic.id, current=msg)
+        cap = await g.session(b, topic.id, current=msg)
         history = cap.context["public_conversation"]
         assert [e["id"] for e in history] == ["1", "5", "6", "7"]
         assert history[0]["answer"] == "old answer" and history[0]["actor"] == "alice"
         assert "task" not in cap.context and cap.get_toolset() is None
         agent = Agent(NativeModel(call_tools=[], custom_output_text="brief"), capabilities=[cap])
-        result = await agent.run(msg.text)
+        result = await agent.run(msg.text, conversation=cap.conversation)
         transcript = str(result.all_messages())
-        assert transcript.count("specific question") == 1 and "一到三句" in transcript
+        assert transcript.count("specific question") == transcript.count("old answer") == 1
+        assert "一到三句" in transcript
         assert (
             "一到三句" not in GroupContext(await g.state(a), topic.id, extra={"plan": []}).get_instructions()
         )
+
+
+async def test_session_projects_only_the_live_topic_across_restart(tmp_path):
+    owner, member = access(), access("bob")
+    async with SQLiteStore(tmp_path) as db:
+        group = GroupAgent(storage=db, authorize=allow)
+        topic = await open_topic(group, owner, "q1", "launch")
+        await group.delivered(owner, topic.id, "q1", text="public date", references=["r1"])
+        other = await open_topic(group, owner, "q2", "unrelated topic")
+        before = (await group.session(owner, topic.id)).conversation
+    async with SQLiteStore(tmp_path) as db:
+        group = GroupAgent(storage=db, authorize=allow)
+        public = (await group.session(member, topic.id)).conversation
+        separate = (await group.session(member, other.id)).conversation
+        assert before.conversation_id == public.conversation_id != separate.conversation_id
+        assert "public date" in str(public.messages) and "public date" not in str(separate.messages)
+        assert "unrelated topic" not in str(public.messages)
+        assert all(m.kind == "request" for m in public.messages)
+        await group.control(owner, topic.id, "muted")
+        with pytest.raises(Denied):
+            await group.session(member, topic.id)
+        await group.withdraw(owner, message_id="r1")
+        with pytest.raises(KeyError):
+            await group.session(member, topic.id)
+    assert not (tmp_path / "conversations.sqlite").exists()
 
 
 async def test_two_queued_acceptances_cannot_start_the_same_invitation_twice():

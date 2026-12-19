@@ -1,10 +1,11 @@
 """Exercise the actual Harness hooks, Monty worker and Evals using deterministic models."""
 
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai_harness.step_persistence import SqliteStepStore
 
-from hyperbot import AdvancedHarness, Atlas, Denied, SkillLab, SQLiteStore
+from hyperbot import AdvancedHarness, Atlas, Denied, SessionKey, SkillLab, SQLiteStore
 from hyperbot.atlas.advanced import step_file
 
 pytest.importorskip("pydantic_monty")
@@ -79,9 +80,25 @@ async def test_advanced_checkpoint_log_and_cleanup(a, allow, tmp_path):
         return next(responses)
 
     async def host(turn):
-        result = await turn.run_agent(
-            FunctionModel(answer), "demo", instructions="test", deps=None, tools=[fetch]
+        history = SessionKey.personal(a).project(
+            [
+                ModelRequest(parts=[UserPromptPart("prior_question")]),
+                say("prior_answer"),
+                ModelRequest(parts=[UserPromptPart("prior_unanswered")]),
+            ]
+            if not turn.task.answers
+            else []
         )
+        result = await turn.run_agent(
+            FunctionModel(answer),
+            "demo",
+            instructions="test",
+            deps=None,
+            tools=[fetch],
+            conversation=history,
+        )
+        if turn.task.answers:
+            assert not history.messages and not history.deferred_tool_requests
         return result.output if result else None
 
     async with SQLiteStore(tmp_path) as db:
@@ -101,6 +118,10 @@ async def test_advanced_checkpoint_log_and_cleanup(a, allow, tmp_path):
         assert "X" * 20000 not in seen[1]
         file = step_file(db, a.owner, "durable")
         assert file.is_file()
+        assert "prior_answer" in seen[0] and "prior_unanswered" in seen[0]
+        steps = SqliteStepStore(database=file)
+        snapshot = await steps.latest_snapshot(run_id=state["tasks"]["durable"]["step_run"])
+        assert snapshot and "prior_" not in str(snapshot.messages) and "fetch" in str(snapshot.messages)
     async with SQLiteStore(tmp_path) as db:
         agent = Atlas(
             storage=db,
@@ -114,6 +135,7 @@ async def test_advanced_checkpoint_log_and_cleanup(a, allow, tmp_path):
         result = await agent.tick(a)
         assert result.result == "ok", result
         assert "1 request including this one" in seen[-1]
+        assert "prior_" not in seen[-1]
         trace = await agent.trace(a, "durable")
         assert (
             trace["recovery"]["last_settled_step"] is not None and trace["recovery"]["work_log_entries"] > 0

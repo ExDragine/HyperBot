@@ -56,6 +56,7 @@ For a complete offline run, use `uv run python examples/full_runtime.py`. It wir
 | Entry point | Use | Example |
 | --- | --- | --- |
 | Atlas | Plan, ask, delegate, persist and resume work | [Delegation](examples/multi_agent.py), [background tasks](examples/background_task.py) |
+| ChatSession | Continue a Pydantic AI conversation, stage a candidate and reopen SQLite | [Sessions](examples/sessions.py), [storage and access](docs/api.md#sessions) |
 | GroupAgent | Answer channel questions and start explicit Atlas tasks | [Group conversations](examples/group_agent.py) |
 | ContinuousLearning | Recall preferences and evaluate reusable methods | [Skill lifecycle](examples/skill_lifecycle.py) |
 | ResearchSupervisor | Verify evidence and bind approval to the exact output | [Evidence digest](examples/supervised_research.py) |

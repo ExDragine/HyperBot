@@ -4,6 +4,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from hyperbot import SessionKey
+
 from .citations import cited_message
 from .harness_workspace import normalize_virtual_path
 from .transcript import TurnMessage
@@ -83,6 +85,7 @@ class HarnessRun:
         return self.permits("platform")
 
     harness: Any = None
+    session_key: SessionKey | None = None
     decision_factory: Any = None
     tools: tuple = ()
     unfinished: bool = False

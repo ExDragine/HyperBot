@@ -134,7 +134,9 @@ class PrivateConversation:
         self.routines = PrivateRoutines(self.tasks, self.authorize)
         self.skills = PrivateSkills(self.access, self.storage, self.authorize)
         self.memory = LearningTurn(self.access, self.task_id, self.storage, self.authorize)
-        self.run_data = PrivateRun(context.user_id, decision_factory=decision_model)
+        self.run_data = PrivateRun(
+            context.user_id, decision_factory=decision_model, session_key=self.agent.session(self.access).key,
+        )
         self.supervisor = ResearchSupervisor(
             authorize=self.authorize,
             reviewer=review,

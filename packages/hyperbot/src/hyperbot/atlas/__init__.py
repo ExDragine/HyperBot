@@ -7,6 +7,7 @@ import builtins
 from copy import deepcopy
 
 from ..core import AccessContext, Conflict, Denied, Stale, Unconfirmed, check_payload, digest, invoke
+from ..sessions import ChatSession
 from .coordinator import Coordinator
 from .followup import FollowUp
 from .models import Delegate, Task, step_adapter, terminal
@@ -14,6 +15,9 @@ from .models import Delegate, Task, step_adapter, terminal
 
 class Atlas(FollowUp, Coordinator):
     """Run and resume tasks, coordinate delegates, and handle follow-ups."""
+
+    def session(self, a: AccessContext, thread: str = "default") -> ChatSession:
+        return ChatSession(self, a, thread)
 
     def __init__(
         self,

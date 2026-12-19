@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -11,8 +11,10 @@ from uuid import uuid4
 from pydantic_ai import Agent, Tool, UsageLimits
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai_harness import Peers
+from pydantic_ai_harness.step_persistence import ContinuableSnapshot, SqliteStepStore
 
 from ..core import check_payload, digest
+from ..sessions import split_history
 
 PLAN_APPROVAL = "hyperbot_plan_approval"
 PLAN_MUTATIONS = ("write_plan", "add_task", "remove_task", "update_task_status", "update_task_statuses")
@@ -128,12 +130,20 @@ def step_file(storage, owner, task_id):
     return None
 
 
+class _TaskStepStore(SqliteStepStore):
+    """Persist task steps without copying the host's revocable transcript into each snapshot."""
+
+    async def save_snapshot(self, snapshot: ContinuableSnapshot) -> None:
+        _, messages = split_history(snapshot.messages)
+        await super().save_snapshot(replace(snapshot, messages=messages))
+
+
 async def checkpoints(turn):
-    from pydantic_ai_harness.step_persistence import InMemoryStepStore, SqliteStepStore, StepPersistence
+    from pydantic_ai_harness.step_persistence import InMemoryStepStore, StepPersistence
 
     file = step_file(turn.host.storage, turn.a.owner, turn.task.id)
     store = (
-        SqliteStepStore(database=file, max_snapshots_per_run=4)
+        _TaskStepStore(database=file, max_snapshots_per_run=4)
         if file
         else InMemoryStepStore(max_snapshots_per_run=4)
     )

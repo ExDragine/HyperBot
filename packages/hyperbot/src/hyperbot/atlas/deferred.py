@@ -1,6 +1,8 @@
 """Bridge one deferred model call to the authenticated host's durable questions."""
 
-from pydantic_ai import DeferredToolRequests, DeferredToolResults
+from dataclasses import replace
+
+from pydantic_ai import Conversation, DeferredToolRequests, DeferredToolResults
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai_harness.ask_user import (
     AskUserAnswer,
@@ -60,11 +62,11 @@ def suspend(turn, result: DeferredToolRequests):
     check_payload(turn.a, [turn.questions, turn.pending])
 
 
-def resume(turn, prompt):
+def resume(turn, prompt, conversation: Conversation) -> tuple[Conversation, DeferredToolResults | None]:
     """Only reconstruct the pending call. Do not replay stale instructions, credentials or other calls."""
     row = turn.row.get("deferred")
     if not row:
-        return {}
+        return conversation, None
     call = ToolCallPart(row["name"], row["args"], tool_call_id=row["id"])
     answers = {key: turn.task.answers[key] for key in row["keys"]}
     if row["approval"]:
@@ -77,10 +79,15 @@ def resume(turn, prompt):
     else:
         value = answers if call.tool_name == "ask_user" else choice_result(call, list(answers.values()))
         results = DeferredToolResults(calls={call.tool_call_id: value})
-    return {
-        "message_history": [ModelRequest(parts=[UserPromptPart(prompt)]), ModelResponse(parts=[call])],
-        "deferred_tool_results": results,
-    }
+    pending = (
+        DeferredToolRequests(approvals=[call]) if row["approval"] else DeferredToolRequests(calls=[call])
+    )
+    messages = [
+        *conversation.messages,
+        ModelRequest(parts=[UserPromptPart(prompt)]),
+        ModelResponse(parts=[call]),
+    ]
+    return replace(conversation, messages=messages, deferred_tool_requests=pending), results
 
 
 def choice_result(call, values):

@@ -406,12 +406,24 @@ async def test_task_status_and_background_submission_skip_foreground_review(room
 
 @pytest.mark.usefixtures("offline_agent_eval")
 async def test_qq_questions_reach_native_agent_without_a_task(room, monkeypatch):
+    from pydantic_ai import Agent, Conversation
+
     from plugins.agent import handlers
     from test.integration.scripted_model import answer, scripted_model
     from utils.agents import cognitive
     from utils.agents.neutral_core import HyperBotCore
+    from utils.database.qq_sessions import qq_session_metrics
 
+    measured = qq_session_metrics["group_history_tokens_estimated"]
     calls = []
+    conversations = []
+    run = Agent.run
+
+    async def track(self, *args, **kwargs):
+        conversations.append(kwargs.get("conversation"))
+        return await run(self, *args, **kwargs)
+
+    monkeypatch.setattr(Agent, "run", track)
     model = scripted_model(
         observe=lambda names, parts: calls.append((names, parts)),
         responses=[answer("建议注明时间与地点。"), answer("可以写成周五下午三点。")],
@@ -425,7 +437,13 @@ async def test_qq_questions_reach_native_agent_without_a_task(room, monkeypatch)
     await room.run("那周五几点？", user="9", reply=1001, addressed=False)
     await room.run("谢谢", user="9", reply=1002, addressed=False)
     assert room.sent == ["建议注明时间与地点。", "可以写成周五下午三点。"]
-    assert len(calls) == 2 and "建议注明时间与地点" in str(calls[1][1])
+    assert len(calls) == 2 and str(calls[1][1]).count("建议注明时间与地点") == 1
+    assert len(conversations) == 2 and all(isinstance(c, Conversation) for c in conversations)
+    first, second = conversations
+    assert first.conversation_id == second.conversation_id
+    assert not first.messages and "建议注明时间与地点" in str(second.messages)
+    assert "那周五几点" not in str(second.messages)
+    assert qq_session_metrics["group_history_tokens_estimated"] > measured
     for names, _parts in calls:
         assert not {"delegate_task", "ask_user", "run_code", "add_task", "write_file", "set_group_name"} & names
     (topic,) = (await room.state()).topics

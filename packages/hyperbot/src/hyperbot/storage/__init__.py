@@ -9,17 +9,43 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from pydantic_ai.conversation_store import ConversationStore, InMemoryConversationStore
+
 from ..core import Conflict, canonical
 from .parts import TaskParts, upgrade
 
 
 class SQLiteStore:
-    def __init__(self, directory: str | Path | None = None, *, learning_backend=None):
+    def __init__(
+        self,
+        directory: str | Path | None = None,
+        *,
+        learning_backend=None,
+        conversation_store: ConversationStore | None = None,
+    ):
         self.directory = Path(directory) if directory and str(directory) != ":memory:" else None
         self._connections: dict[str, sqlite3.Connection] = {}
         self._lock = threading.Lock()
         self.closed = False
         self.backend = learning_backend
+        self._conversations = conversation_store
+
+    @property
+    def conversations(self) -> ConversationStore:
+        """Create a native store only for callers who persist whole conversations."""
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("store closed")
+            if self._conversations is None:
+                if self.directory:
+                    from pydantic_ai_harness.conversation_store import SqliteConversationStore
+
+                    self._conversations = SqliteConversationStore(
+                        database=self.directory / "conversations.sqlite"
+                    )
+                else:
+                    self._conversations = InMemoryConversationStore()
+            return self._conversations
 
     def _connect(self, name):
         if self.closed:

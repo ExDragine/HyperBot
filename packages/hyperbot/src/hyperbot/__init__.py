@@ -25,6 +25,7 @@ from .learning.lab import SkillLab
 from .runtime import HyperBot, RunResult
 from .runtime.runs import NextAction, RunEngine, Stage, Workflow
 from .runtime.workspace import SCOPES, ActionPolicy, Experiments, Library, Product
+from .sessions import ChatSession, SessionKey, SessionWindow
 from .storage import SQLiteStore
 from .storage.postgres import PostgresLearningStore
 from .supervisor import ResearchSupervisor
@@ -76,6 +77,9 @@ __all__ = [
     "AccessContext",
     "Receipt",
     "SQLiteStore",
+    "ChatSession",
+    "SessionKey",
+    "SessionWindow",
     "PostgresLearningStore",
     "RunResult",
     "Denied",

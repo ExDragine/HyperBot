@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from hyperbot import Conflict, Denied, GroupContext
+from hyperbot import Conflict, Denied
 from nonebot import logger
 
 from utils.agent_protocol import AgentResponse, DeliveryStatus
@@ -192,28 +192,26 @@ class GroupConversation:
         return replace(request, history=(), current=replace(request.current, metadata=meta))
 
     async def invoke(self, topic_id, turn=None):
-        state = await self.agent.state(self.a)
-        topic = state.topic(topic_id)
-        if topic.state != "open":
-            raise Denied("inactive topic")
-        if self.ctx.admission:
-            self.ctx.admission.sources |= (
-                {e.id for e in topic.entries}
-                | {r for e in topic.entries for r in e.replies}
-                | {m.source for m in state.memory}
-            )
         extra = (
             {"objective": turn.task.objective, "answers": turn.task.answers, "plan": turn.row.get("plan", [])}
             if turn
             else None
         )
-        capability = GroupContext(
-            state,
-            topic.id,
+        capability = await self.agent.session(
+            self.a,
+            topic_id,
             current=None if turn else self.message,
             updates=self.channel.drain if turn else None,
             extra=extra,
         )
+        state = capability.state
+        if self.ctx.admission:
+            topic = state.topic(topic_id)
+            self.ctx.admission.sources |= (
+                {e.id for e in topic.entries}
+                | {r for e in topic.entries for r in e.replies}
+                | {m.source for m in state.memory}
+            )
         scope = GroupRun(
             self.ctx.user_id,
             self.ctx.group_id,

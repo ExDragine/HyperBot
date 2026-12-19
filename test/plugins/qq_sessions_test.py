@@ -47,6 +47,30 @@ def _turn_row(database, trigger_id):
         return session.get(QqSessionTurn, trigger_id)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong", [QqSessionKey(98, None, 10), QqSessionKey(99, None, 11), QqSessionKey(99, 20, 10)])
+async def test_session_binding_is_checked_before_read_and_confirmed_write(database, wrong):
+    sessions = database.qq_sessions
+    owner = QqSessionKey(99, None, 10)
+    trigger = await _user(database, 701, "hello", group=None)
+    with pytest.raises(ValueError, match="trigger"):
+        await sessions.enqueue(wrong, trigger)
+    assert await sessions.enqueue(owner, trigger)
+    with pytest.raises(ValueError, match="turn"):
+        await sessions.start(wrong, trigger, 1000, {"content": "hello"}, limit=10)
+    assert _turn_row(database, trigger).status == "queued"
+    await sessions.start(owner, trigger, 1000, {"content": "hello"}, limit=10)
+    await sessions.begin_delivery(trigger)
+    with pytest.raises(ValueError, match="reply"):
+        await database.insert(
+            1100, 702, wrong.user_id, wrong.group_id, "bot", "assistant", "misdirected",
+            bot_user_id=wrong.bot_id, session_trigger_id=trigger,
+        )
+    assert _turn_row(database, trigger).status == "sending"
+    await database.insert(1100, 702, 10, None, "bot", "assistant", "ok", bot_user_id=99, session_trigger_id=trigger)
+    assert _turn_row(database, trigger).status == "settled"
+
+
 async def _run(agent, key, trigger_id, sequence, text, *, when=1000, quote=None):
     from plugins.agent.session_admission import reserve
 
@@ -648,3 +672,53 @@ async def test_cancel_waits_for_inflight_sqlite_commit_before_removing_file(data
     indexed = await database.select_attachments_by_msg_time(1000, message_id=message_id)
     assert [row.physical_path for row in indexed] == [str(item.local_path)]
     assert item.local_path.read_bytes() == b"test"
+
+
+@pytest.mark.asyncio
+async def test_private_atlas_receives_only_approved_native_history(agent, database, monkeypatch, tmp_path):
+    from pydantic_ai import Agent, Conversation
+
+    from plugins.agent import private_conversation
+    from test.integration.scripted_model import answer, scripted_model
+    from utils.agents import cognitive
+    from utils.agents.neutral_core import HyperBotCore
+
+    seen, sessions = [], []
+    model = scripted_model(
+        observe=lambda _, parts: seen.append(str(parts)),
+        responses=[answer("已确认"), answer("继续完成"), answer("其他用户")],
+    )
+    original = Agent.run
+
+    async def track(self, *args, **kwargs):
+        if kwargs.get("conversation") is not None:
+            sessions.append(kwargs["conversation"])
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Agent, "run", track)
+    monkeypatch.setattr(agent, "HyperBotCore", HyperBotCore)
+    monkeypatch.setattr(agent, "chat_engine", cognitive.ChatEngine())
+    monkeypatch.setattr(cognitive, "create_agent_model", lambda **_: model)
+    monkeypatch.setattr(cognitive, "native_web_search_support", lambda *_: (False, "offline"))
+    sent = []
+
+    async def send(_group, _reply, response):
+        sent.append(agent.outgoing_message_content(response["messages"][-1]))
+        return DeliveryResult(attempted=1, sent=1, message_ids=(5000 + len(sent),))
+
+    async def decide(_self, _prompt, _content, schema, **_kwargs):
+        return schema(passed=True) if schema is private_conversation.Review else schema(signals=[])
+
+    monkeypatch.setattr(agent, "send_messages", send)
+    monkeypatch.setattr(private_conversation.DecisionLLM, "structured", decide)
+    for seq, (user, text) in enumerate([(7, "第一条"), (7, "第二条"), (8, "第三条")], start=800):
+        message_id = await _user(database, seq, text, user=user, group=None)
+        assert await _run(agent, QqSessionKey(99, None, user), message_id, seq, text)
+        assert _turn_row(database, message_id).status == "settled"
+    assert sent == ["已确认", "继续完成", "其他用户"]
+    assert len(sessions) == 3 and all(isinstance(c, Conversation) for c in sessions)
+    assert sessions[0].conversation_id == sessions[1].conversation_id != sessions[2].conversation_id
+    assert [len(c.messages) for c in sessions] == [0, 2, 0]
+    assert seen[1].count("已确认") == 1 and seen[1].count("第一条") == 1
+    assert "已确认" not in seen[2] and "第一条" not in seen[2]
+    assert not list(tmp_path.rglob("conversations.sqlite"))

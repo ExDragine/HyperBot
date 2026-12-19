@@ -2,12 +2,12 @@
 
 # ruff: noqa: S101
 import json
-from types import SimpleNamespace
 
 import pytest
+from hyperbot import SessionWindow
 
 from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
-from utils.agents.session_context import compact_history, history_budget, recent_complete_turns
+from utils.agents.session_context import compact_history
 from utils.agents.usage import RunUsage, UsageRegistry
 
 
@@ -41,13 +41,17 @@ def test_personal_projection_preserves_structured_and_delayed_context():
 
 
 def test_history_limits_keep_complete_pairs_and_honor_overrides():
-    cfg = SimpleNamespace(history_max_tokens=32000, history_window_fraction=.25)
-    assert history_budget(cfg, {"max_input_tokens": 128000}) == 32000
-    assert history_budget(cfg, {"max_input_tokens": 4096}, reserved_tokens=4097) == 0
-    assert history_budget(cfg, {}) == 8000
+    assert SessionWindow(32000, .25, 128000).available() == 32000
+    assert SessionWindow(32000, .25, 4096).available(reserved_tokens=4097) == 0
+    assert SessionWindow(32000, .25).available() == 8000
     pair = [{"role": "user", "content": "问" * 20}, {"role": "assistant", "content": "答" * 20}]
-    assert recent_complete_turns(pair * 3, 50) == pair
-    assert not recent_complete_turns(pair, 40)
+    def fits(messages, limit):
+        return SessionWindow(limit).select(
+            messages, starts_turn=lambda item: item["role"] == "user", tokens=message_tokens,
+        )
+
+    assert fits(pair * 3, 50) == pair
+    assert not fits(pair, 40)
 
 
 def test_callback_accounts_per_call_without_retaining_contents_or_counting_cache_twice():

@@ -1,6 +1,6 @@
 # Python API
 
-Use async context managers for services. Every operation below that takes an access context is asynchronous. Timestamps use Unix seconds. The public types live in hyperbot.core and the three subpackages. Protocol implementations may use async functions or ordinary functions where a callback is requested.
+Use async context managers for services. Session binding is synchronous. Operations that read or change storage are asynchronous. Timestamps use Unix seconds. The public types live in hyperbot.core and the three subpackages. Protocol implementations may use async functions or ordinary functions where a callback is requested.
 
 ## Access and extension points
 
@@ -15,6 +15,17 @@ Create Identity with realm_id and actor_id, then AccessContext with identity, sc
 | Review and delivery | audit, evidence, deliver |
 
 Use a strict allowlist. The host must bind delegated grants to the exact task, request signature and expiration. Returning True unconditionally is suitable only for synthetic examples. Denied, Conflict, Stale and Unconfirmed represent authorization, incompatible operations, stale versions and uncertain effects.
+
+## Sessions
+
+For an actor's private transcript, bind `chat = atlas.session(access, thread="default")`. The account, scope, actor and thread determine its stable ID. Read and write authorization receives `session.read` and `session.write` with the thread name. Deletion requires `session.delete`. Check these in your authorization callback. Treat the backend and the access context as trusted server objects.
+
+- `await chat.run(agent, prompt, usage_limits=limits)` loads a [native conversation](https://pydantic.dev/docs/ai/core-concepts/persistence/), calls the supplied Pydantic AI agent, then saves its result. The returned result contains cumulative usage. A limit passed to this method applies to one turn, including the default request limit. Native deferred requests survive a save. Resume through `chat.run(agent, deferred_tool_results=...)` after checking the current user's authorization.
+- For review before delivery, pass `commit=False`. Call `await chat.save(result)` once the host approves the complete transcript. Discarding the candidate leaves the old revision intact. A concurrent writer raises `pydantic_ai.conversation_store.ConversationConflict`. Reconcile the delivery with the host before doing more work. The SDK never retries an external effect on conflict.
+- `await chat.load()` returns the current `Conversation` or an empty one. `await chat.fork("draft")` creates another thread in the same owner scope. `await chat.delete()` removes the selected thread. For model-driven recall, include `chat.search_capability()` in `Agent(capabilities=[...])`. The native search source checks read access and only searches the bound thread. Agents can also use Harness [compaction](https://pydantic.dev/docs/ai/harness/compaction/).
+- `SQLiteStore()` uses an in-memory conversation store. `SQLiteStore(directory)` lazily opens Harness SQLite in `conversations.sqlite`. Pass `conversation_store=` to supply a different [native backend](https://pydantic.dev/docs/ai/harness/conversation-store/). Saving full results can persist tool inputs, outputs and attachments. Keep store access private. See the [offline example](../examples/sessions.py).
+
+Hosts with a delivery ledger can build a fresh `Conversation` with `chat.key.project(approved_messages)` and pass it to `Agent.run(conversation=...)`. Supply only authorized user messages and delivered text. Keep confirmation, recall and deduplication in the host transaction. No secondary store is opened. `SessionWindow` limits the model input to complete turns after reservations for current input, tools and instructions. For shared channels use [GroupAgent.session](groups.md), which projects public contributions and keeps permissions per speaker.
 
 ## Native Harness runs
 

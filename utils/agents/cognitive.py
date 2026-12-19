@@ -8,6 +8,8 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast
 
+from hyperbot import SessionWindow
+
 import tools as _tool_registry
 from utils.agent_context import AgentContext, AgentState
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant
@@ -41,13 +43,7 @@ from .progress import (
 from .prompts import JobPrompt, PromptProfile
 from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import agent_thread_id, conversation_workspace_key, normalize_workspace_key
-from .session_context import (
-    QQ_TRIGGER_ID_PREFIX,
-    SessionHistory,
-    compact_history,
-    history_budget,
-    recent_complete_turns,
-)
+from .session_context import QQ_TRIGGER_ID_PREFIX, compact_history
 from .subagents import build_document_spec
 from .tool_errors import WEB_SEARCH_TOOL_NAMES
 from .transcript import reply
@@ -556,18 +552,16 @@ class ChatEngine:
         )
         current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
         has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
-        history_ids = set()
-        model_profile = None
-        if has_qq_history:
-            model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", ""))
-            messages = [
-                *recent_complete_turns(
-                    compact_history(messages[:-1], messages[-1]), history_budget(EnvConfig.SESSIONS, model_profile),
-                    EnvConfig.ADVAN_MODEL,
-                ),
-                messages[-1],
-            ]
-            history_ids = {message["id"] for message in messages[:-1] if isinstance(message, dict) and "id" in message}
+        from .private_turn import private_run
+        scoped = private_run.get() if profile == "qq" and group_id is None else group
+        session_window = None
+        if has_qq_history or scoped:
+            model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", "")) or {}
+            session_window = SessionWindow(
+                EnvConfig.SESSIONS.history_max_tokens, EnvConfig.SESSIONS.history_window_fraction,
+                model_profile.get("max_input_tokens"),
+            )
+            messages = [*compact_history(messages[:-1], messages[-1]), messages[-1]]
         recalled_paths: list[str] = []
         blocked_virtual_paths: list[str] = []
         if qq_group:
@@ -587,12 +581,8 @@ class ChatEngine:
             if callable(is_read_only_tool) and is_read_only_tool(tool)
         )
         middleware: list[Any] = []
-        if has_qq_history:
-            middleware.append(SessionHistory(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
-        from .private_turn import private_run
-        scoped = private_run.get() if profile=="qq" and group_id is None else group
         hosted_middleware = provider_hosted_tools_middleware(
             EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER, workspace_key=workspace_key,
         ) if allow_local_tools and (not scoped or scoped.scopes is None) else None
@@ -649,6 +639,7 @@ class ChatEngine:
             model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
             middleware=middleware, state=input_data, context=runtime_context, config=config,
             document=document_subagent, memory_dir=memory_dir, profile=profile,
+            session_window=session_window,
             read_only_tools=frozenset(read_only_tools),
             mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
             native_search=native_search,
@@ -656,10 +647,6 @@ class ChatEngine:
         )
         if response is None:
             response = {}
-        if history_ids:
-            response = {**response, "messages": [
-                message for message in response.get("messages", []) if getattr(message, "id", None) not in history_ids
-            ]}
         should_reply = not bool(response.get("suppress_reply", False))
         artifacts = (
             await ChatEngine.extract_artifacts(response) if should_reply else []
