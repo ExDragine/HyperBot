@@ -50,7 +50,7 @@ async def test_signal_explicit_function_calling_keeps_request_shape_for_deepseek
         "provider": "deepseek",
         "temperature": 0,
         "extra_body": {"thinking": {"type": "disabled"}},
-        "tags": ["frontier:signal"],
+        "tags": ["hyperbot:signal"],
     }
     assert "Classify the gateway." in captured["instructions"]
     assert captured["prompt"] == "Is this gateway safe?"
@@ -111,7 +111,7 @@ async def test_decision_llm_uses_decision_model_and_tag(monkeypatch):
     assert response.is_safe is True
     assert captured["llm_kwargs"]["model"] == "decision-model"
     assert captured["llm_kwargs"]["provider"] == "decision-provider"
-    assert captured["llm_kwargs"]["tags"] == ["frontier:decision"]
+    assert captured["llm_kwargs"]["tags"] == ["hyperbot:decision"]
 
 
 @pytest.mark.asyncio

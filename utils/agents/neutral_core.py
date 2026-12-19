@@ -22,10 +22,11 @@ from utils.agent_protocol import (
 )
 from utils.media import resolve_media, standard_media_block
 
+from .message_envelope import AGENT_CONTEXT_SCHEMA
 from .runtime_gateway import (
     AgentRuntimeMedia,
     AgentRuntimeRequest,
-    FrontierAgentRuntime,
+    HyperBotRuntime,
 )
 from .session_context import QQ_TRIGGER_ID_PREFIX
 
@@ -155,7 +156,7 @@ def _history_message(message: ChatMessage) -> dict[str, Any]:
 def _current_content(request: AgentRequest) -> list[object]:
     current = request.current
     context = {
-        "schema": "frontier.message_context.v1",
+        "schema": AGENT_CONTEXT_SCHEMA,
         "time": current.created_at.isoformat(),
         "message_id": current.message_id,
         "sender": {"user_id": current.sender.id, "display_name": current.sender.display_name},
@@ -204,11 +205,11 @@ def _current_media(request: AgentRequest) -> tuple[
     return tuple(images), tuple(audio), tuple(videos)
 
 
-class FrontierAgentCore:
+class HyperBotCore:
     """Implement the neutral ``AgentCore`` port using the Pydantic AI Harness."""
 
-    def __init__(self, runtime: FrontierAgentRuntime | None = None) -> None:
-        self._runtime = runtime or FrontierAgentRuntime()
+    def __init__(self, runtime: HyperBotRuntime | None = None) -> None:
+        self._runtime = runtime or HyperBotRuntime()
 
     async def run(
         self,
@@ -270,4 +271,4 @@ class FrontierAgentCore:
         )
 
 
-__all__ = ["FrontierAgentCore"]
+__all__ = ["HyperBotCore"]

@@ -46,9 +46,9 @@ async def test_qq_handler_passes_neutral_identity_and_capabilities(monkeypatch):
             captured["progress_reporter"] = progress_reporter
             return AgentRuntimeResult(text="", status="silent")
 
-    monkeypatch.setattr(agent, "FrontierAgentRuntime", Runtime)
+    monkeypatch.setattr(agent, "HyperBotRuntime", Runtime)
     monkeypatch.setattr(agent.EnvConfig, "QQ_TEXT_CANARY_ENABLED", False)
-    monkeypatch.setattr(agent, "f_cognitive", object())
+    monkeypatch.setattr(agent, "chat_engine", object())
 
     context = _context(agent)
     assert await agent._process_agent_request(context, history_messages=[]) is False

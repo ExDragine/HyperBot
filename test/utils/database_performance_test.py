@@ -25,7 +25,7 @@ def requires_fts5():
 
 
 def test_get_engine_configures_sqlite_for_concurrent_bot_workload(tmp_path: Path):
-    db_url = f"sqlite:///{tmp_path / 'frontier-test.db'}"
+    db_url = f"sqlite:///{tmp_path / 'hyperbot-test.db'}"
 
     engine = db_module.get_engine(db_url)
 
@@ -37,7 +37,7 @@ def test_get_engine_configures_sqlite_for_concurrent_bot_workload(tmp_path: Path
 
 
 def test_message_database_creates_query_shaped_indexes(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
 
     database = MessageDatabase()
 
@@ -58,7 +58,7 @@ def test_message_database_creates_query_shaped_indexes(tmp_path: Path, monkeypat
 
 @pytest.mark.asyncio
 async def test_select_treats_zero_group_id_as_valid_scope(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1000, 1, 10, 0, "Zero", "user", "zero group")
@@ -71,7 +71,7 @@ async def test_select_treats_zero_group_id_as_valid_scope(tmp_path: Path, monkey
 
 
 def test_recent_group_query_avoids_temp_sort(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     SQLModel.metadata.create_all(database.engine)
@@ -103,7 +103,7 @@ def test_recent_group_query_avoids_temp_sort(tmp_path: Path, monkeypatch):
 
 
 def test_attachment_cleanup_query_uses_expires_at_index(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     with Session(database.engine) as session:
@@ -140,7 +140,7 @@ def test_attachment_cleanup_query_uses_expires_at_index(tmp_path: Path, monkeypa
 
 @pytest.mark.asyncio
 async def test_insert_images_keeps_one_attachment_per_image_path(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     monkeypatch.chdir(tmp_path)
     database = MessageDatabase()
 
@@ -154,7 +154,7 @@ async def test_insert_images_keeps_one_attachment_per_image_path(tmp_path: Path,
 
 
 def test_message_database_creates_fts_table_and_triggers_when_supported(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
 
     database = MessageDatabase()
 
@@ -170,7 +170,7 @@ def test_message_database_creates_fts_table_and_triggers_when_supported(tmp_path
 
 @pytest.mark.asyncio
 async def test_search_messages_uses_fts_for_content_query_and_preserves_scope(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1000, 10, 1, 123, "Alice", "user", "今天讨论 Python 搜索")
@@ -187,7 +187,7 @@ async def test_search_messages_uses_fts_for_content_query_and_preserves_scope(tm
 
 @pytest.mark.asyncio
 async def test_search_messages_keeps_like_fallback_for_short_cjk_query(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1000, 10, 1, 123, "Alice", "user", "讨论数据库性能")
@@ -198,7 +198,7 @@ async def test_search_messages_keeps_like_fallback_for_short_cjk_query(tmp_path:
 
 
 def test_database_diagnostics_reports_pragmas_counts_indexes_and_fts(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     diagnostics = cast(dict[str, Any], db_module.get_database_diagnostics(database.engine))
@@ -215,7 +215,7 @@ def test_database_diagnostics_reports_pragmas_counts_indexes_and_fts(tmp_path: P
 
 
 def test_run_database_maintenance_reports_optimize_and_checkpoint(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     result = db_module.run_database_maintenance(database.engine, checkpoint=True)
@@ -227,8 +227,24 @@ def test_run_database_maintenance_reports_optimize_and_checkpoint(tmp_path: Path
     assert "wal_checkpoint" in result
 
 
+async def test_fts_metadata_is_recorded_without_rebuilding_an_existing_index(tmp_path, monkeypatch, requires_fts5, caplog):
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
+    database = MessageDatabase()
+    await database.insert(1000, 10, 1, 123, "Alice", "user", "数据库性能")
+    with database.engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE message_fts_metadata RENAME TO archived_fts_metadata")
+
+    with caplog.at_level("INFO", logger="utils.database.fts"):
+        restarted = MessageDatabase()
+    assert "index rebuild started" not in caplog.text
+    assert db_module.check_message_fts(restarted.engine)["schema_version_matches"]
+    with restarted.engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT version FROM archived_fts_metadata").scalar_one() == db_module.MESSAGE_FTS_SCHEMA_VERSION
+        assert conn.exec_driver_sql("SELECT msg_id FROM message_fts WHERE message_fts MATCH '数据库'").scalar_one() == 10
+
+
 def test_check_message_fts_repairs_a_missing_external_content_index(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     with database.engine.begin() as conn:
@@ -246,7 +262,7 @@ def test_check_message_fts_repairs_a_missing_external_content_index(tmp_path: Pa
 
 
 def test_database_maintenance_recreates_missing_external_content_index(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     with database.engine.begin() as conn:
@@ -261,7 +277,7 @@ def test_database_maintenance_recreates_missing_external_content_index(tmp_path:
 
 @pytest.mark.asyncio
 async def test_message_search_details_returns_fts_score_and_snippet(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1000, 10, 1, 123, "Alice", "user", "Python 搜索结果应该包含摘要")
@@ -282,7 +298,7 @@ async def test_message_search_details_returns_fts_score_and_snippet(tmp_path: Pa
 
 @pytest.mark.asyncio
 async def test_message_timeline_keeps_conversation_scope_and_window(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1_000, 10, 1, 123, "Alice", "user", "before")
@@ -297,7 +313,7 @@ async def test_message_timeline_keeps_conversation_scope_and_window(tmp_path: Pa
 
 
 def test_message_fts_initialization_logs_rebuild(tmp_path: Path, monkeypatch, caplog):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     caplog.set_level("INFO", logger="utils.database")
 
     MessageDatabase()
@@ -309,7 +325,7 @@ def test_message_fts_initialization_logs_rebuild(tmp_path: Path, monkeypatch, ca
 
 @pytest.mark.asyncio
 async def test_search_messages_can_sort_fts_results_by_relevance(tmp_path: Path, monkeypatch, requires_fts5):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
     await database.insert(1000, 10, 1, 123, "Alice", "user", "Python Python Python")
@@ -364,7 +380,7 @@ async def test_search_messages_can_sort_fts_results_by_relevance(tmp_path: Path,
 
 
 def test_cleanup_task_execution_history_applies_day_and_per_job_retention(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'frontier-test.db'}")
+    monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     engine = db_module.get_engine()
     with engine.begin() as conn:
         conn.execute(

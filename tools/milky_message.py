@@ -4,7 +4,7 @@ from typing import cast
 
 from nonebot import get_bot
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agents.runtime import conversation_workspace_key
 from utils.milky_tools import (
     ToolInputError,
@@ -19,7 +19,7 @@ from utils.milky_tools import (
 from utils.tool_registry import ToolConfig, ToolContext, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
+_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 _MAX_INLINE_TEXT_CHARS = 1000
 _LONG_TEXT_FILE_NAME = "长文本.txt"
 _MAX_FILE_TITLE_CHARS = 60
@@ -136,7 +136,7 @@ async def get_message(
     include_attachments: bool = False,
     attachment_index: int | None = None,
     config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """获取单条消息，可按需恢复当前会话历史图片和文件，再用 read_file 读取返回的路径。
 

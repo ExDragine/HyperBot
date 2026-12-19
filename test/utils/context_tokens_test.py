@@ -84,13 +84,17 @@ def test_optional_local_tokenizer_is_used_without_network(tmp_path, monkeypatch)
     from utils.configs import EnvConfig
 
     tokenizer = tokenizers.Tokenizer(tokenizers.models.WordLevel({"测试分词": 0}))
+    tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.Whitespace()
+    tokenizer.truncation = tokenizers.Truncation(max_length=1)
+    tokenizer.padding = tokenizers.Padding(length=8)
     path = tmp_path / "tokenizer.json"
     tokenizer.save(str(path))
     monkeypatch.setattr(EnvConfig, "ADVAN_MODEL", "offline-test")
-    monkeypatch.setenv("FRONTIER_TOKENIZER_JSON", str(path))
+    monkeypatch.setenv("HYPERBOT_TOKENIZER_JSON", str(path))
     _encoder.cache_clear()
     try:
         assert text_tokens("测试分词", "offline-test") == 1
+        assert text_tokens("测试分词 测试分词", "offline-test") == 2
         assert text_tokens("测试分词", "other") == 4
     finally:
         _encoder.cache_clear()

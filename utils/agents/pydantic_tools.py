@@ -8,16 +8,20 @@ from typing import Any, get_type_hints
 
 import anyio
 from pydantic import ConfigDict, ValidationError, create_model
-from pydantic_ai import RunContext, Tool, ToolReturn
+from pydantic_ai import RunContext, Tool, ToolFailed, ToolReturn
 from pydantic_ai_harness.detect_loops import LoopDetectedError
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.tool_registry import ToolContext, ToolSpec
 
 from .tool_errors import BUDGET_ERRORS, ToolExecutionUncertainError, tool_failure
 from .transcript import TurnMessage
 
 _INJECTED = frozenset({"config", "runtime", "state"})
+
+
+class PrivateReadFailure(Exception):
+    """Only sanitized, conclusive read failures may be reported by ReportToolErrors."""
 
 
 class EndTurn(Exception):
@@ -56,6 +60,13 @@ def local_result(ctx, name, content, *, artifact=None, failed=False):
     return ToolReturn(message.text, metadata=LocalResult(message))
 
 
+def reject_tool(turn, ctx, name, reason):
+    if not getattr(turn, "private_harness", None):
+        return local_result(ctx, name, reason, failed=True)
+    turn.failure_hints[name, ctx.tool_call_id] = reason
+    raise ToolFailed(reason)
+
+
 async def _invoke(function, arguments) -> Any:
     if inspect.iscoroutinefunction(function):
         return await function(**arguments)
@@ -73,11 +84,11 @@ def _python_tool(impl: ToolSpec, turn) -> Tool:
     schema, injected = _contract(function)
     name = impl.name
 
-    async def execute(ctx: RunContext[FrontierRuntimeContext], /, **kwargs):
+    async def execute(ctx: RunContext[AgentContext], /, **kwargs):
         try:
             parsed = schema.model_validate({k: v for k, v in kwargs.items() if k not in injected})
         except ValidationError:
-            return local_result(ctx, name, "工具参数不合法，请按工具定义核对参数。", failed=True)
+            return reject_tool(turn, ctx, name, "工具参数不合法，请按工具定义核对参数。")
         supplied = {
             "config": turn.config, "state": turn.state,
             "runtime": ToolContext(ctx.deps, turn.config, turn.state, ctx.tool_call_id or name),
@@ -96,6 +107,9 @@ def _python_tool(impl: ToolSpec, turn) -> Tool:
             raise
         except Exception as exc:
             reason = tool_failure(exc, name, kwargs, read_only=name in turn.read_only_tools)
+            if getattr(turn, "private_harness", None):
+                # tool_failure raises for writes and unknown operations.
+                raise PrivateReadFailure(reason) from None
             return local_result(ctx, name, reason, failed=True)
 
     return Tool.from_schema(

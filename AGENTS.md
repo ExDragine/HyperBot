@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-HyperBot 是基于 NoneBot2 和 Milky 适配器的 AI QQ 聊天机器人。消息经归一化、存储、门控和内容安全检查后，由 Pydantic AI 的 `Agent.run` 驱动对话和工具调用。Harness 提供工作区、技能、记忆、规划与文档委派。
+HyperBot QQ 是基于 NoneBot2 和 Milky 适配器的 AI QQ 聊天机器人。消息经归一化、存储、门控和内容安全检查后，由 Pydantic AI 的 `Agent.run` 驱动对话和工具调用。Harness 提供工作区、技能、记忆、规划与文档委派。
 
 **技术栈**: Python 3.14+、NoneBot2/FastAPI、nonebot-adapter-milky、nonebot_plugin_alconna、Pydantic AI/Harness、SQLModel/SQLite FTS、APScheduler、Playwright、Pillow。
 
@@ -41,8 +41,8 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   └─ Agent 执行
        run_serialized(delivery:workspace) 按群/私聊排队，覆盖执行与发送
        _process_agent_request 开始 QQ 会话轮次并准备历史 → _run_qq_neutral
-       → ConversationOrchestrator（平台中性编排）→ FrontierAgentCore
-       → FrontierAgentRuntime.prompt → FrontierAgentRuntime.run → FrontierCognitive.chat_agent
+       → ConversationOrchestrator（平台中性编排）→ HyperBotCore
+       → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent
        managed_agent_turn 在 workspace 锁内管理初始化、超时、取消和结果
        run_pydantic → Agent.run → 工具调用 → extract_artifacts → send_artifacts/send_messages
 ```
@@ -134,16 +134,18 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 
 ## Agent Construction
 
-`FrontierCognitive.chat_agent()` 的关键行为：
+`packages/hyperbot` 是独立的 HyperBot SDK。QQ 私聊由 [Atlas](docs/atlas.md) 处理，`/atlas` 管理任务。群聊由 [GroupAgent](docs/group-agent.md) 处理，默认走轻量问答，用户显式发起任务时复用 Atlas。两者的授权、存储和任务队列各自隔离。
+
+`ChatEngine.chat_agent()` 的关键行为：
 - 构造函数不创建模型或连接 MCP。首轮初始化组件，`EnvConfig.REVISION` 变化后在下一轮重建。
-- QQ、定时任务和日报共用 `FrontierAgentRuntime` 与 `chat_agent()`。本分支仅使用 Pydantic AI，不提供运行时切换。
+- QQ、定时任务和日报共用 `HyperBotRuntime` 与 `chat_agent()`。本分支仅使用 Pydantic AI，不提供运行时切换。
 - 使用 `EnvConfig.ADVAN_MODEL` 创建主对话模型；`assistant_agent()` 默认使用 `EnvConfig.BASIC_MODEL`，决策判断使用 `EnvConfig.DECISION_MODEL`。
 - 在 `[models]` 中用 `advanced_reasoning_effort` 和 `basic_reasoning_effort` 分别设置主模型和辅助模型的思考强度。两项均支持 `responses` 和 `chat_completions`。辅助 Agent、文档子代理和逆地理编码共用辅助模型设置。
 - Responses 主模型的思考强度留空时沿用 `[agent].reasoning_effort`（默认 `medium`）。其他留空情况使用供应商默认值。主 Agent 在 Responses 路由下还会传入 `verbosity = "low"`。
 - 根据模型自身的 `capabilities` 判断是否保留视觉输入；不支持 vision 时会移除图片并追加“图片已省略”提示。
 - 主代理接收当前消息和按预算裁剪的历史，直接使用聊天检索和基础消息工具。领域、群操作与媒体工具根据本轮技能和权限开放。
 - `utils/agents/subagents/` 声明只读的 `document-agent`。Harness 的 `SubAgents` 为它提供本轮工作区，不继承主代理业务工具。
-- `FrontierRuntimeContext` 通过 `deps` 提供不可变身份、群权限与工作区。模型消息使用 Pydantic AI 原生类型，业务回执使用 `TurnMessage`。
+- `AgentContext` 通过 `deps` 提供不可变身份、群权限与工作区。模型消息使用 Pydantic AI 原生类型，业务回执使用 `TurnMessage`。
 - `HarnessWorkspace` 负责路径映射与访问控制。
   - 默认根目录为 `cache/sandbox/workspaces/{workspace_key}`
   - `/skills/`: 仓库内置 `skills/`，Agent 只读
@@ -158,7 +160,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - `HarnessWorkspace` 禁止写入内置 skills 路径。
 
 Prompt 加载链：
-- `FrontierCognitive.load_system_prompt()` 组合 `prompts/AGENTS.md` 的全局规范与入口专属说明。QQ 使用 `[bot].system_prompt` 基础人设、`prompts/qq.md` 和当前会话风格，`{name}` 按唤醒词注入。定时任务和日报归档使用各自的任务说明。
+- `ChatEngine.load_system_prompt()` 组合 `prompts/AGENTS.md` 的全局规范与入口专属说明。QQ 使用 `[bot].system_prompt` 基础人设、`prompts/qq.md` 和当前会话风格，`{name}` 按唤醒词注入。定时任务和日报归档使用各自的任务说明。
 - Harness 的 `Memory` 通过工作区将主笔记映射到 `/memory/{workspace_key}/SOUL.md`。日报归档不注入 SOUL。
 - QQ 按需读取 rich-markdown 和 qq-a2ui，显式 pinned_skills 仍有效。无原生工具检索时，平台适配器的工具合并后再由 split_qq_tools 拆分，按 qq-group、qq-files、qq-account、qq-media、qq-tasks 的 include_tools 在当轮公开。
 - 固定技能由 `TurnMessage` 标记 `context_source=pinned_skill`，属于当轮操作说明。持久会话保存本人输入和确认送达的回复正文。
@@ -171,7 +173,7 @@ Prompt 加载链：
 
 ## Data & Persistence
 
-默认数据库是 `sqlite:///frontier.db`。`utils/database/` 包会：
+新安装默认使用 `sqlite:///hyperbot.db`。只有旧库 `frontier.db` 时继续使用它。`utils/database/` 包会：
 - 开启 SQLite WAL、busy timeout、cache/mmap、FTS5 支持和面向查询形状的索引。
 - 将同步 DB 操作包进 `asyncio.to_thread()`，避免阻塞事件循环；内存库例外。
 - 存储普通消息、合并转发 derived messages、图片/附件索引、群级 key-value 设置。
@@ -275,7 +277,7 @@ Milky 群管理工具会读取 `ToolConfig["configurable"]["group_member_role"]`
 
 6. 测试依赖 monkeypatch 和第三方 stub。插件测试通常先 patch `nonebot.require`，再延迟 import `plugins.agent.handlers`。
 
-7. 本地可能存在真实 `env.toml`、`.env`、`frontier.db`、`cache/`。做文档或代码变更时不要读取或泄露其中的密钥和私聊数据，除非用户明确要求。
+7. 本地可能存在真实 `env.toml`、`.env`、`hyperbot.db`、`frontier.db`、`cache/`。做文档或代码变更时不要读取或泄露其中的密钥和私聊数据，除非用户明确要求。
 
 ---
 
@@ -293,7 +295,7 @@ uv run --locked ruff check .
 
 测试规模以 `--collect-only` 输出为准，覆盖：
 - Agent 消息主流程和图片/文件记忆
-- `FrontierCognitive`、LLM 路由、进度事件
+- `ChatEngine`、LLM 路由、进度事件
 - 消息提取、网关、内容安全、Markdown 渲染
 - SQLite schema、索引、FTS、附件清理、历史检索
 - Milky 平台工具、媒体工具、ENS/天气/天文/占卜工具
@@ -302,7 +304,7 @@ uv run --locked ruff check .
 
 写测试时的惯例：
 - 使用 `nonebug` 的 `App.test_matcher()` 模拟 NoneBot 事件。
-- 使用 `monkeypatch` 替换模块级对象，如 `f_cognitive`、`messages_db`、`run_serialized`。
+- 使用 `monkeypatch` 替换模块级对象，如 `chat_engine`、`messages_db`、`run_serialized`。
 - 测试收集阶段和每项测试均使用临时目录与 v2 `env.toml`，不要依赖仓库根目录的真实配置。
 
 ---

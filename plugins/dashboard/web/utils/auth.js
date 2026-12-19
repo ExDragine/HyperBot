@@ -1,5 +1,5 @@
 const AuthUtils = {
-    TOKEN_KEY: 'frontier_dashboard_token',
+    TOKEN_KEY: 'hyperbot_dashboard_token',
 
     getToken() {
         return localStorage.getItem(this.TOKEN_KEY);

@@ -65,7 +65,7 @@ async def _ogg_to_wav(data: bytes, max_seconds: int) -> bytes:
 
 async def _input_wav(data: bytes, max_seconds: int) -> bytes:
     if data.startswith(SILK_HEADERS):
-        with tempfile.TemporaryDirectory(prefix="frontier-asr-") as directory:
+        with tempfile.TemporaryDirectory(prefix="hyperbot-asr-") as directory:
             wav_path = Path(directory) / "speech.wav"
             await decode_silk(data, wav_path, max_seconds)
             return wav_path.read_bytes()

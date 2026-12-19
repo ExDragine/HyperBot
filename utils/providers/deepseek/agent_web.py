@@ -5,7 +5,7 @@ import logging
 
 from pydantic_ai import exceptions as pai_errors
 
-from utils.agents.message_envelope import AGENT_MESSAGE_SCHEMA, DIRECT_MENTION_CONTEXT_MARKER
+from utils.agents.message_envelope import AGENT_CONTEXT_SCHEMA, AGENT_MESSAGE_SCHEMA, DIRECT_MENTION_CONTEXT_MARKER
 
 from ..web_search import WebSearch
 from .chat import DEEPSEEK_WEB_TOOLS
@@ -48,7 +48,7 @@ def _lookup_topic(message_text: str, user_id: str, bot_user_id: str | None) -> s
     schema = envelope.get("schema")
     if schema == AGENT_MESSAGE_SCHEMA:
         text = envelope.get("content")
-    elif schema == "frontier.message_context.v1":
+    elif schema == AGENT_CONTEXT_SCHEMA:
         text = message_text[end:]
     else:
         return None

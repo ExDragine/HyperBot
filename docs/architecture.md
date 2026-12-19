@@ -1,7 +1,19 @@
-# HyperBot 运行与维护边界
+# HyperBot QQ 运行与维护边界
 
 Agent 与平台解耦的目标架构、统一消息协议、端口和迁移阶段见
 [Agent 与平台解耦设计](agent-platform-separation.md)。本文描述当前运行边界；解耦设计文档描述未来实施边界。
+
+## SDK 和宿主
+
+HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 [HyperBot SDK](../packages/hyperbot/README.md) 的 `Atlas` 处理私聊，通过 `GroupAgent` 管理群聊。普通群聊问答直接运行 Pydantic AI。显式群任务复用 Atlas，并独立校验群权限。
+
+| 宿主组件 | 职责 |
+| --- | --- |
+| `HyperBotCore` | 平台中性请求和回复的转换 |
+| `HyperBotRuntime` | 调用入口、运行结果和超时控制 |
+| `ChatEngine` | 装配模型、工具与 Harness |
+| `AgentContext` / `AgentState` | 单轮身份、权限和工具输入 |
+| `HyperBotSettings` | 校验宿主配置 |
 
 ## 插件组件归属
 
@@ -28,8 +40,8 @@ Agent 与平台解耦的目标架构、统一消息协议、端口和迁移阶�
 
 ## 请求生命周期
 
-QQ、用户定时任务和日报使用 `FrontierAgentRuntime.run(AgentRuntimeRequest)`。
-`FrontierCognitive.chat_agent()` 保留为兼容入口，执行同样的生命周期管理。
+QQ、用户定时任务和日报使用 `HyperBotRuntime.run(AgentRuntimeRequest)`。
+`ChatEngine.chat_agent()` 保留为兼容入口，执行同样的生命周期管理。
 
 1. 入口构造请求、可信用户/群身份及投递目标。
 2. `plugins/agent/chat_context.py` 分配当前消息、引用和历史的媒体预算。
@@ -73,7 +85,7 @@ MCP 接入统一为 Streamable HTTP：每项必须提供 HTTP(S) `url`，`transp
 `startup_timeout_seconds` 可为单个服务设置 5–300 秒发现超时；字符串 `headers` 用于认证头。
 `mcp.json` 配置修改仍需重启。
 
-FrontierCognitive 构造函数不再构建模型或子代理。首次执行才初始化；EnvConfig 成功 reload 后
+ChatEngine 构造函数不再构建模型或子代理。首次执行才初始化；EnvConfig 成功 reload 后
 递增 REVISION，使下次执行重建依赖模型配置的组件。
 本轮先判断浏览器操作意图，再按权限选择工具和模型能力，构造独立的 Pydantic AI Agent。
 已构建的模型不会在运行中替换；工具在后续调用时读取的配置可以更新。

@@ -14,7 +14,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 def _run(tmp_path, script):
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", script], cwd=tmp_path,
-        env={**os.environ, "PYTHONPATH": str(_ROOT), "FRONTIER_CONFIG": str(tmp_path / "env.toml")},
+        env={**os.environ, "PYTHONPATH": str(_ROOT), "HYPERBOT_CONFIG": str(tmp_path / "env.toml")},
         capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -59,7 +59,7 @@ import os
 import pathlib
 
 # The entries read EnvConfig while registering, so give them a v2 file.
-pathlib.Path(os.environ['FRONTIER_CONFIG']).write_text('config_version = 2\\n', encoding='utf-8')
+pathlib.Path(os.environ['HYPERBOT_CONFIG']).write_text('config_version = 2\\n', encoding='utf-8')
 
 import nonebot
 nonebot.init(driver='nonebot.drivers.fastapi:Driver', log_level='WARNING')

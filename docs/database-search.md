@@ -15,7 +15,7 @@ FTS5 不可用、查询过短或索引查询失败时，会降级到带作用域
 
 ## 一致性与维护
 
-启动时会检查 FTS 表结构并记录 `frontier_fts_metadata` 中的 schema 版本。检测到结构
+启动时会检查 FTS 表结构并记录 `message_fts_metadata` 中的 schema 版本。检测到结构
 变化时会在事务内重建索引。运行时可以通过维护脚本检查或修复索引：
 
 ```bash

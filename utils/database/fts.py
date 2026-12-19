@@ -11,7 +11,7 @@ from .schema import _safe_table_count, _table_exists
 MESSAGE_FTS_MIN_QUERY_LENGTH = 3
 MESSAGE_FTS_SCHEMA_VERSION = 1
 MESSAGE_FTS_TABLE = "message_fts"
-MESSAGE_FTS_META_TABLE = "frontier_fts_metadata"
+MESSAGE_FTS_META_TABLE = "message_fts_metadata"
 
 logger = logging.getLogger(__name__)
 
@@ -98,12 +98,12 @@ def _message_fts_integrity_check_connection(conn) -> tuple[bool, str | None]:
 def sqlite_supports_fts5(engine: Engine) -> bool:
     with engine.begin() as conn:
         try:
-            conn.execute(text("CREATE VIRTUAL TABLE temp.frontier_fts5_probe USING fts5(content)"))
+            conn.execute(text("CREATE VIRTUAL TABLE temp.hyperbot_fts5_probe USING fts5(content)"))
         except Exception as exc:
             logger.warning("FTS5 probe failed during CREATE: %s: %s", type(exc).__name__, exc)
             return False
         try:
-            conn.execute(text("DROP TABLE temp.frontier_fts5_probe"))
+            conn.execute(text("DROP TABLE temp.hyperbot_fts5_probe"))
         except Exception as exc:
             logger.warning("FTS5 probe succeeded CREATE but failed DROP: %s: %s", type(exc).__name__, exc)
     return True

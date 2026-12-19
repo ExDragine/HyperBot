@@ -1,4 +1,4 @@
-"""Protocol-neutral entry point for running HyperBot's Pydantic AI Harness."""
+"""Protocol-neutral entry point for running the HyperBot QQ Pydantic AI Harness."""
 
 from __future__ import annotations
 
@@ -269,17 +269,17 @@ def _request_identity(request: AgentRuntimeRequest) -> tuple[str, str, int | Non
     return str(user_id), user_name, group_id, group_member_role
 
 
-class FrontierAgentRuntime:
-    """Adapt ``FrontierCognitive`` to a transport-independent request contract."""
+class HyperBotRuntime:
+    """Adapt ``ChatEngine`` to a transport-independent request contract."""
 
     def __init__(self, cognitive=None) -> None:
         self._cognitive = cognitive
 
     def _get_cognitive(self):
         if self._cognitive is None:
-            from utils.agents.cognitive import FrontierCognitive
+            from utils.agents.cognitive import ChatEngine
 
-            self._cognitive = FrontierCognitive()
+            self._cognitive = ChatEngine()
         return self._cognitive
 
     async def run(
@@ -367,5 +367,5 @@ __all__ = [
     "AgentRuntimeMedia",
     "AgentRuntimeRequest",
     "AgentRuntimeResult",
-    "FrontierAgentRuntime",
+    "HyperBotRuntime",
 ]

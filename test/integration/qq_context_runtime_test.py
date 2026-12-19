@@ -43,7 +43,7 @@ async def main():
         answer("你好"),
     ])
     cognitive.create_agent_model = lambda **kwargs: model
-    agent = cognitive.FrontierCognitive()
+    agent = cognitive.ChatEngine()
     async def run(i):
         current = {"role":"user", "content":"改群名" if i == 1 else "你好","id":QQ_TRIGGER_ID_PREFIX+str(i)}
         history = [

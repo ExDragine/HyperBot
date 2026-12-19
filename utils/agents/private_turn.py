@@ -1,0 +1,137 @@
+"""Request-local bridge to an existing QQ Harness. Never expose a second set of tools."""
+
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any
+
+from .citations import cited_message
+from .harness_workspace import normalize_virtual_path
+from .transcript import TurnMessage
+
+_INTERNAL = frozenset(
+    {
+        "load_capability",
+        "advisor",
+        "run_workflow",
+        "list_peers",
+        "send_message",
+        "read_work_log",
+        "search_work_log",
+        "exit_plan_mode",
+        "plan_snapshot",
+        "read_tool_result",
+        "grep_tool_result",
+        "propose_background",
+        "propose_routine",
+        "propose_workflow",
+        "propose_handoff",
+        "project_directory",
+        "find_report",
+        "read_procedure",
+        "private_resources",
+        "propose_computer",
+        "propose_private_skill",
+        "propose_followup",
+        "ask_user",
+        "ask_user_question",
+        "search_tools",
+        "read_memory",
+        "search_memory",
+        "write_plan",
+        "read_plan",
+        "add_task",
+        "remove_task",
+        "update_task_status",
+        "update_task_statuses",
+    }
+)
+
+
+def _is_evidence_file(args) -> bool:
+    """Classify the virtual mount without touching the filesystem or changing the receipt."""
+    raw = args.get("path") if isinstance(args, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    try:
+        path = normalize_virtual_path(raw)
+    except PermissionError:
+        return False
+    return path not in {"/", "/skills"} and not path.startswith("/skills/")
+
+
+@dataclass
+class HarnessRun:
+    user_id: str
+    hints: str = ""
+    scopes: frozenset[str] | None = None
+    managed: frozenset[str] = frozenset()
+
+    def permits(self, scope):
+        return self.scopes is None or scope in self.scopes
+
+    def allow_business(self, name, domain):
+        if self.scopes is None:
+            return True
+        if name in {"deepseek_web_search", "deepseek_read_url", "deepseek_web_fetch", "web_search", "read_url"}:
+            return self.permits("web")
+        if name in {"get_paint", "get_video", "get_speech", "send_audio", "send_image", "send_video", "send_voice"}:
+            return self.permits("media")
+        if name in {"webpage_screenshot", "webpage_recording"}:
+            return False
+        if domain:
+            return self.permits("skills")
+        return self.permits("platform")
+
+    harness: Any = None
+    decision_factory: Any = None
+    tools: tuple = ()
+    unfinished: bool = False
+    attempted: bool = False
+    tool_names: list[str] = field(default_factory=list)
+    observations: list[str] = field(default_factory=list)
+
+    def _sources(self, message):
+        _, sources = cited_message(message)
+        self.observations.extend(f"{s.title} {s.url}" for s in sources)
+        for block in message.content_blocks:
+            if not isinstance(block, dict) or block.get("type") not in {
+                "web_search_call",
+                "web_search_tool_result",
+                "web_fetch_tool_result",
+            }:
+                continue
+            self.attempted = True
+            items = block.get("sources") or block.get("content") or []
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and str(item.get("url", "")).startswith(("https://", "http://")):
+                        self.observations.append(f"{item.get('title', '')} {item['url']}")
+
+    def observe(self, messages: list[TurnMessage]) -> None:
+        """Only match fresh tool returns to actual calls from this run."""
+        calls = {}
+        for message in messages:
+            if message.type == "ai":
+                for call in message.tool_calls:
+                    name = call.get("name")
+                    if name == "delegate_task" and call.get("args", {}).get("agent_name") in {"analyst", "critic"}:
+                        continue
+                    if name in _INTERNAL or not call.get("id"):
+                        continue
+                    if name == "read_file" and not _is_evidence_file(call.get("args")):
+                        continue
+                    self.attempted = True
+                    calls[call["id"]] = name
+                self._sources(message)
+            elif message.type == "tool" and message.tool_call_id:
+                name = calls.pop(message.tool_call_id, None)
+                if name and name == message.name and message.status == "success" and message.text.strip():
+                    self.tool_names.append(name)
+                    self.observations.append(f"{name} {message.text[:360]}")
+
+
+class PrivateRun(HarnessRun):
+    """Private execution scope. Never installed for a group."""
+
+
+private_run: ContextVar[PrivateRun | None] = ContextVar("qq_private_run", default=None)

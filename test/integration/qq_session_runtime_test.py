@@ -39,7 +39,7 @@ cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, resp
 
 async def main():
     MessageDatabase()
-    agent = cognitive.FrontierCognitive()
+    agent = cognitive.ChatEngine()
 
     async def turn(number, history):
         current = {'role': 'user', 'content': f'current {number}', 'id': f'{QQ_TRIGGER_ID_PREFIX}{number}'}

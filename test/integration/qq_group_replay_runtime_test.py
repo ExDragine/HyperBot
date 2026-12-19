@@ -43,8 +43,8 @@ async def replay(live):
     from utils.agent_protocol import AgentRequest
     from utils.agents import cognitive
     from utils.agents.context_tokens import message_tokens
-    from utils.agents.neutral_core import FrontierAgentCore
-    from utils.agents.runtime_gateway import FrontierAgentRuntime
+    from utils.agents.neutral_core import HyperBotCore
+    from utils.agents.runtime_gateway import HyperBotRuntime
     from utils.configs import EnvConfig
     from utils.database import MessageDatabase
     from utils.database.qq_sessions import QqSessionKey
@@ -60,11 +60,11 @@ async def replay(live):
     db = MessageDatabase()
     adapter = QqMessageAdapter(99)
 
-    class ReplayRuntime(FrontierAgentRuntime):
+    class ReplayRuntime(HyperBotRuntime):
         async def prompt(self, request, **kwargs):
             return await super().prompt(replace(request, allow_local_tools=False, allow_native_web_search=False))
 
-    core = FrontierAgentCore(ReplayRuntime())
+    core = HyperBotCore(ReplayRuntime())
     for seq, text in [(1, "出行约定，周六穿青雀雨衣，周日穿银杏雨衣。记住了吗？"),
                       (3, "车次约定，周六乘寒星号，周日乘云舟号。记住了吗？")]:
         speaker = 10 + seq
@@ -127,7 +127,7 @@ if __name__ == "__main__":
         try:
             if not config:
                 Path("env.toml").write_text('config_version=2\n[models]\nadvanced_model="gpt-4o"\n', encoding="utf-8")
-            os.environ["FRONTIER_CONFIG"] = str(config or Path("env.toml").resolve())
+            os.environ["HYPERBOT_CONFIG"] = str(config or Path("env.toml").resolve())
             asyncio.run(replay(bool(config)))
         finally:
             os.chdir(previous)

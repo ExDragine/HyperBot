@@ -81,7 +81,7 @@ class _PendingFileWrite:
     def __init__(self, target_path: str, data: bytes):
         self.target_path = target_path
         suffix = f"{os.getpid()}-{time.time_ns()}"
-        self.temp_path = f"{target_path}.frontier-pending-{suffix}"
+        self.temp_path = f"{target_path}.hyperbot-pending-{suffix}"
         self.backup_path: str | None = None
         self.installed = False
         os.makedirs(os.path.dirname(target_path), exist_ok=True)
@@ -103,7 +103,7 @@ class _PendingFileWrite:
 
     def install(self) -> None:
         if os.path.exists(self.target_path):
-            self.backup_path = f"{self.target_path}.frontier-backup-{os.getpid()}-{time.time_ns()}"
+            self.backup_path = f"{self.target_path}.hyperbot-backup-{os.getpid()}-{time.time_ns()}"
             os.replace(self.target_path, self.backup_path)
         try:
             os.replace(self.temp_path, self.target_path)

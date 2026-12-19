@@ -65,7 +65,7 @@ class NewsConfig(BaseModel):
 
 
 def load_news_config(path: Path | None = None) -> NewsConfig:
-    path = path or Path(os.getenv("FRONTIER_NEWS_CONFIG", "news.toml"))
+    path = path or Path(os.getenv("HYPERBOT_NEWS_CONFIG") or "news.toml")
     if not path.exists():
         return NewsConfig()
     with path.open("rb") as file:

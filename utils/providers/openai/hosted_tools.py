@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import httpx2
 from openai import APIError
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agent_protocol import AgentArtifact
 from utils.configs import EnvConfig
 from utils.media import detect_mime_type
@@ -77,7 +77,7 @@ class OpenAIHostedTools(HostedTools):
         if not any(tool["type"] == "image_generation" for tool in self.tool_specs):
             return request
         context = request.context
-        if isinstance(context, FrontierRuntimeContext) and has_media_permission(context.user_id, context.group_id, policy=EnvConfig):
+        if isinstance(context, AgentContext) and has_media_permission(context.user_id, context.group_id, policy=EnvConfig):
             stamp = time.time()
             if agent_paint_rate_limiter.check(
                 context.user_id, now=stamp, max_requests=EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS,

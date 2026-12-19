@@ -13,7 +13,7 @@ import pytest
 from .stubs.install import install_all_third_party_stubs
 
 install_all_third_party_stubs()
-os.environ.setdefault("NICKNAME", '["FrontierBot"]')
+os.environ.setdefault("NICKNAME", '["HyperBot"]')
 _tools_dir = Path(__file__).resolve().parents[1] / "tools"
 _collection_env = pytest.StashKey[tuple[pytest.MonkeyPatch, tempfile.TemporaryDirectory]]()
 
@@ -57,10 +57,11 @@ def pytest_configure(config):
 
 
 def pytest_sessionstart(session):
-    temporary_dir = tempfile.TemporaryDirectory(prefix="frontier-test-collection-", ignore_cleanup_errors=True)
+    temporary_dir = tempfile.TemporaryDirectory(prefix="hyperbot-test-collection-", ignore_cleanup_errors=True)
     monkeypatch = pytest.MonkeyPatch()
     session.config.stash[_collection_env] = monkeypatch, temporary_dir
-    monkeypatch.delenv("FRONTIER_CONFIG", raising=False)
+    for key in ("HYPERBOT_CONFIG", "HYPERBOT_NEWS_CONFIG", "HYPERBOT_NEWS_DB", "HYPERBOT_TOKENIZER_JSON"):
+        monkeypatch.delenv(key, raising=False)
     _ensure_env_file(monkeypatch, Path(temporary_dir.name))
 
     import nonebot
@@ -85,7 +86,7 @@ def _ensure_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.delenv("OPENAI_API_BASE", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.setenv("NICKNAME", '["FrontierBot"]')
+    monkeypatch.setenv("NICKNAME", '["HyperBot"]')
     env_path = tmp_path / "env.toml"
     env_path.write_text(
         """
@@ -122,7 +123,7 @@ query_message_numbers = 5
 
 [dashboard]
 password = "admin"
-jwt_secret = "frontier-test-jwt-secret-at-least-32-bytes"
+jwt_secret = "hyperbot-test-jwt-secret-at-least-32-bytes"
 jwt_expire_hours = 1
 
 """,

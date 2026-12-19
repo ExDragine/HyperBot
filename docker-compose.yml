@@ -1,9 +1,9 @@
 services:
-  frontier:
+  hyperbot-qq:
     build:
       context: .
-      target: ${FRONTIER_DOCKER_TARGET:-runtime}
-    container_name: frontier
+      target: ${HYPERBOT_DOCKER_TARGET:-runtime}
+    container_name: hyperbot-qq
     init: true
     shm_size: "1gb"
     ports:
@@ -32,9 +32,12 @@ services:
     volumes:
       - ./env.toml:/app/env.toml:ro
       - ./mcp.json:/app/mcp.json:ro
-      - ./frontier.db:/app/frontier.db
-      - frontier_cache:/app/cache
+      - type: bind
+        source: ${HYPERBOT_DB_FILE:-./hyperbot.db}
+        target: /app/hyperbot.db
+        bind:
+          create_host_path: false
+      - hyperbot_cache:/app/cache
 
 volumes:
-  frontier_cache:
-    driver: local
+  hyperbot_cache: {}

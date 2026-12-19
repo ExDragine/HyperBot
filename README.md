@@ -1,8 +1,13 @@
-# HyperBot
+# HyperBot QQ
 
-HyperBot 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认由 [Pydantic AI Harness](docs/configuration.md#agent) 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
+HyperBot QQ 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认由 [Pydantic AI Harness](docs/configuration.md#agent) 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
 
-> 项目当前名称为 HyperBot。为兼容已有部署，代码保留了 `Frontier*`、`FRONTIER_CONFIG`、`frontier.db` 和 `frontier_cache` 等历史标识。
+[HyperBot SDK](packages/hyperbot/README.md) 提供两种对话入口。它们分别管理上下文和授权。
+
+- 私聊由 [Atlas](docs/atlas.md) 处理，直接发消息即可。发送 `/atlas 帮助` 查看规划、委托和后台任务的用法。
+- 群聊由 [GroupAgent](docs/group-agent.md) 处理，默认直接问答，引用回复可跨成员追问。发送 `/群助手` 查看设置，单独发送 `/群助手 执行 目标` 让 Atlas 执行指定任务。
+
+已有部署请在重启前核对[环境变量和存储挂载](docs/configuration.md#升级已有部署)。
 
 维护入口：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [变更记录](CHANGELOG.md) · [文档索引](docs/README.md)。设计文档描述当前边界或历史决策；具体行为以代码和测试为准。
 
@@ -45,7 +50,7 @@ message_gateway 门控（黑白名单 / @ / 唤醒词 / Decision LLM）
   ↓
 ConversationOrchestrator（平台中性编排）
   ↓
-FrontierAgentCore → FrontierAgentRuntime.run → FrontierCognitive.chat_agent()
+HyperBotCore → HyperBotRuntime.run → ChatEngine.chat_agent()
   ↓
 Pydantic AI Agent.run → Harness 技能、工作区、记忆、规划与子代理 → 工具执行与结果提取
   ↓
@@ -143,18 +148,20 @@ Windows 使用 `.\run.ps1`。两个脚本都会循环执行 `uv run --locked --n
 
 ### Docker
 
+先准备 `.env`、`env.toml` 和 `mcp.json`。首次部署预先创建可写的空文件 `hyperbot.db`。如果已有数据，请按[升级说明](docs/configuration.md#升级已有部署)指定原数据库文件和缓存卷。
+
 ```bash
 docker compose up -d
 ```
 
-镜像包含运行所需的 Python 依赖。首次部署前准备 `.env`、`env.toml`、`mcp.json` 和 `frontier.db`。Compose 通过 `env_file` 或卷在运行时提供这些文件，`.dockerignore` 将其排除在镜像外。Compose 默认把容器 `8080` 映射到宿主 `3000`，Dashboard 位于 `http://localhost:3000/dashboard`。
+Compose 服务名为 `hyperbot-qq`，默认把容器 `8080` 映射到宿主 `3000`。管理面板位于 `http://localhost:3000/dashboard`。配置、数据库和缓存由运行时提供，镜像不包含这些数据。
 
 ## 配置概览
 
 | 文件 | 用途 |
 | --- | --- |
 | `.env` | NoneBot 环境变量；`NICKNAME` 管理机器人全局名称和别名 |
-| `env.toml` | HyperBot 应用配置：system prompt、模型与供应商、功能开关、策略、限额和 Dashboard |
+| `env.toml` | HyperBot QQ 应用配置：system prompt、模型与供应商、功能开关、策略、限额和 Dashboard |
 | `mcp.json` | MCP 外部工具服务器定义 |
 
 `env.toml` 的要点：
@@ -188,7 +195,7 @@ API 前缀为 `/api/dashboard`，现有分组包括 auth、status、tasks、mess
 ## 项目结构
 
 ```text
-HyperBot/
+hyperbot-qq/
 ├── plugins/
 │   ├── agent/          # QQ 事件、引用、归一化、门控、附件和上下文
 │   ├── clockwork/      # 定时任务系统（daily_news 处理器位于 plugins/news）
@@ -210,7 +217,7 @@ HyperBot/
 ├── test/               # pytest / nonebug 测试
 ├── docs/               # 设计文档、配置参考、文档索引与历史归档
 ├── cache/              # 运行时缓存和 sandbox
-├── frontier.db         # 默认 SQLite 数据库
+├── hyperbot.db         # 新安装的默认 SQLite 数据库
 ├── env.toml.example
 ├── mcp.json.example
 └── pyproject.toml

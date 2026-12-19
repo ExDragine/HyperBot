@@ -32,7 +32,7 @@ def _body_blocks(content) -> list[dict]:
     assert isinstance(content, list)
     assert content[0]["type"] == "text"
     metadata = json.loads(content[0]["text"])
-    assert metadata["schema"] == "frontier.message_context.v1"
+    assert metadata["schema"] == "hyperbot.message_context.v1"
     assert metadata["sender"]["user_id"] == "456"
     return content[1:]
 
@@ -205,7 +205,7 @@ async def test_chat_turn_does_not_send_progress_messages(monkeypatch, group_id, 
         return DeliveryResult(attempted=1, sent=1)
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", send_final)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
 
@@ -300,7 +300,7 @@ async def test_agent_image_placeholders_follow_persistence(  # noqa: C901
         calls["schedule_summary"] += 1
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
@@ -415,7 +415,7 @@ async def test_agent_lazily_hydrates_recent_media_followup(monkeypatch):  # noqa
         )
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "hydrate_recent_media_context", fake_hydrate)
@@ -541,7 +541,7 @@ async def test_agent_injects_staged_file_memory_path_even_if_indexing_fails(  # 
         ]
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
@@ -687,7 +687,7 @@ async def test_rejected_group_file_message_does_not_stage_file_before_gateway(mo
         ]
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
@@ -810,7 +810,7 @@ async def test_agent_stores_expanded_forward_message_and_derived_nodes(monkeypat
         return True
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "send_messages", _delivered)
@@ -903,7 +903,7 @@ async def test_agent_does_not_duplicate_normalized_video_marker(monkeypatch):  #
         return [], [], [b"video-bytes"]
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "download_media", fake_download_media)
@@ -1011,7 +1011,7 @@ async def test_agent_appends_local_quoted_text_to_current_message(monkeypatch): 
             return types.SimpleNamespace(segments=[{"type": "text", "data": {"text": "原始消息内容"}}])
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
@@ -1111,7 +1111,7 @@ async def test_rejected_reply_does_not_resolve_quoted_images(monkeypatch):  # no
         return []
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: types.SimpleNamespace())
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
     monkeypatch.setattr(agent, "stage_message_files", fake_stage_message_files)
@@ -1253,7 +1253,7 @@ async def test_agent_fetches_unindexed_quoted_image_from_milky(monkeypatch):  # 
         return types.SimpleNamespace(content=b"quoted-image")
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: DummyBot())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
@@ -1332,7 +1332,7 @@ async def test_process_agent_request_adds_current_chat_metadata(monkeypatch, gro
             return {"response": {"messages": [types.SimpleNamespace(text="ok")]}, "uni_messages": []}
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "none")
@@ -1371,7 +1371,7 @@ async def test_process_agent_request_adds_current_chat_metadata(monkeypatch, gro
     assert _body_blocks(current_content) == [{"type": "text", "text": "hi"}]
     metadata = json.loads(current_content[0]["text"])
     assert metadata == {
-        "schema": "frontier.message_context.v1",
+        "schema": "hyperbot.message_context.v1",
         "time": "1970-01-01T00:00:01+00:00",
         "message_id": "1",
         "sender": {"user_id": "456", "display_name": "项目经理" if group_id is not None else "Bob"},
@@ -1381,7 +1381,7 @@ async def test_process_agent_request_adds_current_chat_metadata(monkeypatch, gro
     prompt = load_system_prompt(group_id)
     assert f'`{metadata["schema"]}`' in prompt
     assert all(f"`{field}`" in prompt for field in ("chat.type", "chat.id", "sender.user_id", "directly_mentioned"))
-    assert all(field not in prompt for field in ("frontier.qq_message.v1", "chat.group_id", "bot_context.user_id"))
+    assert all(field not in prompt for field in ("hyperbot.qq_message.v1", "chat.group_id", "bot_context.user_id"))
     conversation = captured["kwargs"]["conversation"]
     assert conversation.kind == expected_chat_type
     assert conversation.conversation_id == (str(group_id) if group_id is not None else "456")
@@ -1422,7 +1422,7 @@ async def test_process_agent_request_honors_silent_group_result(monkeypatch):
     async def reject_send(*_args, **_kwargs):
         raise AssertionError("silent turns must not send messages or artifacts")
 
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "messages_db", RejectingMessagesDb())
     monkeypatch.setattr(agent, "send_messages", reject_send)
     monkeypatch.setattr("utils.message.send_artifacts", reject_send)
@@ -1472,7 +1472,7 @@ async def test_process_agent_request_inlines_recent_history_image(monkeypatch):
             return {"response": {"messages": [types.SimpleNamespace(text="ok")]}, "uni_messages": []}
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "none")
@@ -1512,7 +1512,7 @@ async def test_process_agent_request_interprets_empty_text_as_user_calling_bot(m
             captured["messages"] = messages
             return {"response": {"messages": [types.SimpleNamespace(text="在呢")]}, "uni_messages": []}
 
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "none")
@@ -1559,7 +1559,7 @@ async def test_run_serialized_blocks_same_thread_concurrent_requests(monkeypatch
             return {"response": {"messages": [types.SimpleNamespace(text=f"ok-{index}")]}, "uni_messages": []}
 
     monkeypatch.setattr(agent, "messages_db", _InertMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "none")
@@ -1654,7 +1654,7 @@ async def test_gateway_approved_message_routes_directly_to_agent(monkeypatch):  
         return text
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "get_bot", lambda _self_id: _NoopBot())
     monkeypatch.setattr("utils.message.UniMessage", _recording_unimessage(sent_messages))
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
@@ -1840,7 +1840,7 @@ async def test_process_agent_request_leaves_main_model_effort_to_cognitive(monke
             return {"response": {"messages": [types.SimpleNamespace(text="ok")]}, "uni_messages": []}
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
 
@@ -1892,7 +1892,7 @@ async def test_process_agent_request_sanitizes_final_response(monkeypatch):
         return DeliveryResult(attempted=1, sent=1)
 
     monkeypatch.setattr(agent, "messages_db", DummyMessagesDb())
-    monkeypatch.setattr(agent, "f_cognitive", DummyCognitive())
+    monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr(agent, "sanitize_outgoing_text", fake_sanitize)
     monkeypatch.setattr(agent, "send_messages", fake_send_messages)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
@@ -1952,7 +1952,13 @@ async def test_agent_startup_cleans_cached_files_and_schedules_daily_job(monkeyp
     assert kwargs["id"] == agent.CACHE_CLEANUP_JOB_ID
     assert kwargs["hour"] == 4
     assert kwargs["timezone"] is SHANGHAI
-    assert len(calls) == 2
+    func, trigger, kwargs = calls[2]
+    assert func is agent.run_private_jobs and trigger == "interval"
+    assert kwargs["id"] == "hyperbot_private_atlas" and kwargs["max_instances"] == 1
+    func, trigger, kwargs = calls[3]
+    assert func is agent.run_group_jobs and trigger == "interval"
+    assert kwargs["id"] == "hyperbot_group_agent" and kwargs["max_instances"] == 1
+    assert len(calls) == 4
 
 
 @pytest.mark.asyncio

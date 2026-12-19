@@ -232,7 +232,7 @@ class QqMessageAdapter:
         """Convert one legacy QQ context/history row to a neutral message.
 
         ``MessageDatabase.prepare_message`` returns dictionaries whose
-        ``content`` is a serialized ``frontier.qq_message.v1`` envelope.  We
+        ``content`` is a serialized ``hyperbot.qq_message.v1`` envelope.  We
         keep that serialized value as the message content so the existing
         model prompt remains byte-for-byte compatible, while exposing parsed
         identity and timestamp fields on the neutral object for new adapters.

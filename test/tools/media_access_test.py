@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.media_access import MEDIA_ACCESS_DENIED
 
 
@@ -100,7 +100,7 @@ async def test_media_tool_prefers_frozen_identity_to_config(media_tool, monkeypa
     module, invoke = media_tool
     monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [456])
     monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_GROUP_LIST", [123])
-    runtime = SimpleNamespace(context=FrontierRuntimeContext("789", 999, None, "."))
+    runtime = SimpleNamespace(context=AgentContext("789", 999, None, "."))
 
     text, artifact = await invoke(
         "a cat",

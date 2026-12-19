@@ -1,18 +1,58 @@
 # 配置参考
 
-HyperBot 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml.example) 复制后，填写主模型、辅助模型和所用供应商的密钥，并设置 Dashboard 密码。其余字段按需修改，省略的段和字段使用默认值。真实配置文件含密钥，不进入版本库。
+HyperBot QQ 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml.example) 复制后，填写主模型、辅助模型和所用供应商的密钥，并设置 Dashboard 密码。其余字段按需修改，省略的段和字段使用默认值。真实配置文件含密钥，不进入版本库。
 
 本页描述当前实现；字段校验以 `utils/configs.py` 为准，能力与路由以 `utils/llm_factory.py` 和各服务代码为准。
+
+## 升级已有部署
+
+- **代码和命令**　用 `from hyperbot import Atlas, GroupAgent`。任务类型在 `hyperbot.atlas.models`，宿主类名见[运行架构](architecture.md#sdk-和宿主)。旧导入路径和命令别名已移除。私聊用 `/atlas` 管理原有任务。机器人昵称和唤醒词仍由 `NICKNAME` 和群设置决定。
+- **环境变量**　把 `FRONTIER_` 前缀改为 `HYPERBOT_`。需要检查的变量有 `HYPERBOT_CONFIG`、`HYPERBOT_NEWS_CONFIG`、`HYPERBOT_NEWS_DB`、`HYPERBOT_TOKENIZER_JSON` 和 `HYPERBOT_DOCKER_TARGET`。未设置时使用各项默认值。
+- **登录和模型请求**　旧名称的 Cookie 和浏览器令牌不再用于登录，请重新登录 Dashboard。模型供应商侧的匿名用户标识和提示缓存键使用新前缀，首次请求可能无法命中旧缓存。
+- **本地数据库**　直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
+
+### Windows 从 master 原地切换
+
+适用于用 Git、Python 3.14 和 uv 运行的近期 `master` 部署。保持原工作目录，已有的 `frontier.db`、`news.db` 和 `cache` 可以原地使用。不要提前创建 `hyperbot.db`。
+
+1. 在原项目目录运行 `git status --short --branch`，确认当前分支为 `master`。先保存本地代码改动，记录 `git rev-parse HEAD` 输出。不要强制覆盖本地文件。
+2. 停止旧版 `run.ps1` 及其自动重启任务，等应用进程退出。备份配置、数据库（包括现有的 SQLite 日志文件）和完整 `cache`。不要同时启动新旧实例。
+3. 确认 `env.toml` 为 `config_version = 2`。`master` 默认没有 `[agent].runtime`，可继续省略。若曾手动设置该字段，改为 `"pydantic_ai"` 或移除。使用自定义路径时，按上文更新环境变量，保留原值。
+4. 在原目录的 PowerShell 中逐条执行以下命令，前一步成功后再继续。项目会从 `packages/hyperbot` 安装配套 SDK。
+
+```powershell
+git fetch origin
+git switch pydantic
+git pull --ff-only origin pydantic
+uv sync --locked --no-dev
+uv run --locked --no-dev nb run
+```
+
+确认 Milky 已连接，检查私聊 `/atlas 帮助`、群聊 @ 问答、旧消息检索和 `/task`。验证后按 Ctrl+C 停止单次启动，再用 `.\run.ps1` 常驻运行。需要回退时停止新版，执行 `git switch master`，恢复旧配置与环境变量，运行 `uv sync --locked` 后启动旧版。先保存切换后产生的数据，以免恢复备份时覆盖新消息和任务记录。
+
+### Compose 升级
+
+1. 停止原服务并保留数据库和卷。记录原容器 `/app/cache` 对应的实际卷名，升级时不要使用 `docker compose down -v`。
+2. 数据库默认挂载 `./hyperbot.db`，文件必须已存在。若沿用旧文件，在 `.env` 设置 `HYPERBOT_DB_FILE=./frontier.db`。
+3. 新缓存卷名为 `hyperbot_cache`。要继续使用已有卷，在 `docker-compose.override.yml` 中按下面的写法引用旧卷。将示例名称换成第一步记录的实际卷名。
+4. 用 `docker compose config --quiet` 检查配置，再运行 `docker compose up -d`。服务名为 `hyperbot-qq`。
+
+```yaml
+volumes:
+  hyperbot_cache:
+    external: true
+    name: myproject_frontier_cache
+```
 
 ## 配置文件
 
 | 文件 | 职责 | 生效方式 |
 | --- | --- | --- |
 | `.env` | NoneBot 环境变量：`HOST`、`PORT`、`DRIVER`、`SUPERUSERS`、`NICKNAME` 等 | 进程启动时读取，修改后重启 |
-| `env.toml` | HyperBot 应用配置：人设、模型、供应商、密钥、功能开关、策略、限额、存储和 Dashboard | 启动时校验；Dashboard 保存后原子重载，后续请求/任务读取新值；手工编辑需重启 |
+| `env.toml` | HyperBot QQ 应用配置：人设、模型、供应商、密钥、功能开关、策略、限额、存储和 Dashboard | 启动时校验；Dashboard 保存后原子重载，后续请求/任务读取新值；手工编辑需重启 |
 | `mcp.json` | MCP 外部工具服务器定义 | 修改后重启 |
 
-`env.toml` 的路径可由环境变量 `FRONTIER_CONFIG` 覆盖，默认是工作目录下的 `env.toml`。机器人名称只来自 `.env` 的 `NICKNAME`：数组第一项是非空项中的默认显示名，全部非空项都作为全局唤醒词；某个群在数据库中配置了自定义唤醒词后，以该群配置为准。
+`env.toml` 的路径可由环境变量 `HYPERBOT_CONFIG` 覆盖，默认是工作目录下的 `env.toml`。机器人名称只来自 `.env` 的 `NICKNAME`：数组第一项是非空项中的默认显示名，全部非空项都作为全局唤醒词；某个群在数据库中配置了自定义唤醒词后，以该群配置为准。
 
 `mcp.json` 每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，也接受 `streamable_http`；支持 5–300 秒的 `startup_timeout_seconds` 和字符串 `headers`。旧的 stdio/SSE 接入以及 `command`、`args`、`env` 字段不再接受。
 
@@ -157,6 +197,14 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
 
+私聊自动化可选配置位于 `[agent]`。以下三项均默认留空，使用方式见[私聊 Atlas](atlas.md)。
+
+| 配置 | 说明 |
+| --- | --- |
+| `private_hook_secret` | 外部事件 HMAC-SHA256 密钥，至少 32 字节。留空或过短时入口返回 404。Dashboard 脱敏显示 |
+| `private_python_image` | 管理员预装的 Linux Python 镜像，须使用 `仓库@sha256:64位小写十六进制摘要` |
+| `private_python_users` | 允许申请离线 Docker Python 的 QQ 用户号整数数组。与镜像同时配置才有效 |
+
 ### `[speech_recognition]`
 
 语音识别默认关闭。启用后可选 `backend = "deepseek"` 或 `"openai"`，后者默认使用 `gpt-transcribe`。识别后的文字作为用户语音转写进入 Agent，原始音频继续保留为附件。网关通过后才调用转写 API。可设置 `timeout_seconds`、`max_audio_seconds`、`max_audio_bytes`、`max_audio_per_message` 和 `max_transcript_chars`。见 [OpenAI 配置](openai-platform.md#qq-语音) 与 [DeepSeek 配置](deepseek-media.md)。
@@ -177,6 +225,10 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 - `[paint_policy]`：绘画和视频共用，覆盖 `/paint`、`/video` 命令和聊天 Agent 的媒体生成工具。黑名单优先；`whitelist_mode = true` 时用户号在 `whitelist_person_list` 中或群号在 `whitelist_group_list` 中即可使用，两份名单均为空时全部拒绝。可在 Dashboard 的“绘画与视频权限”中修改，保存后对后续调用生效。
 
 ### `[limits]`
+
+私聊后台主模型按机器人及用户分开计数。北京时间每天最多请求 `private_daily_request_limit` 次，默认 120，取值 1 到 10000。不含独立审查、主动建议、网页预筛及嵌套模型的调用。超限任务会暂停，可次日手动继续。
+
+私聊 Atlas 使用现有模型请求与工具次数上限。补答时扣除已使用次数。主 Agent 可通过 `private_run_token_limit` 和 `private_run_usd_limit` 设置每次运行的额外 token 上限和美元预算，默认均为 0，表示不启用对应限制。启用美元上限前请确认模型有可用定价，无法定价时会拒绝继续执行。预算基于返回的用量，单次请求可能超出剩余额度。独立审查、技能生成和子代理有单独的调用范围，不能把该数值当作整个账号的账单上限。详见[私聊 Atlas](atlas.md)。
 
 绘画/视频限流与轮询、Agent 单轮超时、总任务超时、主图模型与工具调用预算。字段默认值与计数范围见 [Agent 执行控制](agent-execution-controls.md)。
 
@@ -234,3 +286,60 @@ uv run --locked pytest test/utils/configs_test.py -q
 ```
 
 `[events]`、`[limits]`、`[sessions]` 的行为分别以对应专题文档和代码为准；修改配置前先阅读该段说明，不要依赖历史部署的旧字段。
+
+### 私聊应用、登录和发布
+
+私聊工作台的可选资源配置位于 `cache/hyperbot/computers.toml`。按机器人账号和本人 QQ 号分开配置，限制文件访问权限。机器人从环境变量读取指定的秘密值。示例中的域名没有实际服务，部署时替换成已经批准的固定端点。
+
+```toml
+[owners."qq:42:7"]
+cdp = "wss://browser.example.invalid/owner-session"
+origins = ["https://app.example.invalid"]
+
+[owners."qq:42:7".vault.account]
+url = "https://app.example.invalid/login"
+secret_ref = "HYPERBOT_ACCOUNT_PASSWORD"
+
+[owners."qq:42:7".connectors.calendar]
+url = "https://apps.example.invalid/calendar/upcoming"
+[owners."qq:42:7".connectors.calendar.oauth]
+endpoint = "https://auth.example.invalid/token"
+client_id = "your-client-id"
+client_secret_ref = "HYPERBOT_CALENDAR_CLIENT_SECRET"
+refresh_ref = "HYPERBOT_CALENDAR_REFRESH_TOKEN"
+
+[owners."qq:42:7".connectors.gmail]
+url = "https://apps.example.invalid/mail/unread"
+bearer_ref = "HYPERBOT_MAIL_TOKEN"
+
+[owners."qq:42:7".connectors.github]
+url = "https://apps.example.invalid/repos/changes"
+bearer_ref = "HYPERBOT_REPO_TOKEN"
+
+[owners."qq:42:7".connectors.create_issue]
+url = "https://apps.example.invalid/issues"
+method = "POST"
+bearer_ref = "HYPERBOT_ISSUE_TOKEN"
+
+[owners."qq:42:7".publish]
+url = "https://deploy.example.invalid/static"
+bearer_ref = "HYPERBOT_PUBLISH_TOKEN"
+```
+
+接口可直连返回所需材料的 HTTPS 服务，或由运营方提供数据裁剪网关。Calendar、Gmail 和 GitHub 在此是配置别名。先在服务侧完成账号授权，给每个账号配置最小权限凭据。OAuth 读取采用 refresh_token 换取访问令牌，初次授权及刷新密钥轮换由运营方处理。固定 POST 接口只接收 JSON。发布端点接收 `id`、`version`、`content`、`hash` 和 `name`。请在接收端校验权限及版本并保证幂等。
+
+浏览器应按账号配置独立且限制网络出口的 Chromium 实例。仅环境变量引用名称以 `HYPERBOT_` 开头。请勿将凭据写入聊天、URL 参数、产品正文或工具结果。页面、截图、授权接口的返回正文可能被发给配置的模型、保存在私聊任务中并通过 QQ 返回。请在服务端先裁剪字段。更多说明见[私聊 Atlas](atlas.md)。
+
+### 私聊原生只读资源
+
+可在 `cache/hyperbot/computers.toml` 的本人配置下增加固定资源。以下为格式示例，部署时根据实际 MCP 工具列表确认带前缀的工具名、参数和只读标记。
+
+```toml
+[owners."qq:42:7".native.release]
+service = "github"
+tool = "github_get_latest_release"
+arguments = { owner = "example", repo = "example" }
+bearer_ref = "HYPERBOT_GITHUB_TOKEN"
+```
+
+`service` 支持 `github`、`gmail`、`calendar`。按账号分配最小权限令牌。可将 `bearer_ref` 换成已有的 OAuth 刷新配置。宿主安装了 SDK 的 `apps` 扩展。授权前不会连接服务。模型只能提供资源别名。本人需另行发送 `/审批 原生授权 release`，有效期 30 天。配置变化、过期或 `/审批 原生撤销 release` 后拒绝访问。令牌引用对应的账号改变时应更换引用名并重新授权。

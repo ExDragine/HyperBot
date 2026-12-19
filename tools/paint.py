@@ -3,7 +3,7 @@ from typing import Literal, cast
 
 from nonebot import logger
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
@@ -16,7 +16,7 @@ from utils.tool_registry import ToolConfig, ToolContext, tool
 
 PaintMode = Literal["auto", "generate", "edit"]
 _DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
+_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
 @tool(response_format="content_and_artifact")
@@ -25,7 +25,7 @@ async def get_paint(
     mode: PaintMode = "auto",
     state: dict | None = None,
     config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
     options: ImageOptions | None = None,
 ) -> tuple[str, AgentArtifact | UniMessage | None]:
     """生成或编辑图片。

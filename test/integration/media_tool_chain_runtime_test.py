@@ -85,7 +85,7 @@ async def run(extra=None, *, output_format=None):
     model = scripted_model(responses=responses)
     cognitive.create_agent_model = lambda **kwargs: model
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
-    agent = object.__new__(cognitive.FrontierCognitive)
+    agent = object.__new__(cognitive.ChatEngine)
     agent.tools = [paint_tool.get_paint, platform_write, *[
         getattr(adapter, name) for name in ('send_image', 'send_audio', 'send_voice', 'send_video')
     ], milky_file.upload_group_file, milky_file.upload_private_file]

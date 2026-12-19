@@ -208,7 +208,7 @@ async def test_message_query_tools_use_context_and_format_results(load_tool_modu
 @pytest.mark.asyncio
 async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_tool_module, monkeypatch, tmp_path):
     from plugins.agent import historical_attachments
-    from utils.agent_context import FrontierRuntimeContext
+    from utils.agent_context import AgentContext
     from utils.agent_protocol import ConversationRef
 
     mod = load_tool_module("milky_message")
@@ -221,7 +221,7 @@ async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_
         return {"sender_user_id": 111, "attachments": [{"path": "/memory/group-123/files/pic.png"}]}
 
     monkeypatch.setattr(historical_attachments, "load_historical_attachments", load)
-    runtime = types.SimpleNamespace(context=FrontierRuntimeContext(
+    runtime = types.SimpleNamespace(context=AgentContext(
         user_id="456", group_id=123, group_member_role=None, workspace_dir=str(tmp_path),
         conversation=ConversationRef("qq", "999", "group", "123"),
     ))

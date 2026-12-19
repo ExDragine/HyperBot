@@ -195,6 +195,7 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+pytest-of-*/
 cover/
 
 # Translations
@@ -335,4 +336,6 @@ env.toml
 temp
 *.db-shm
 *.db-wal
+*.db-journal
 news.toml
+/agent-systems-*.zip

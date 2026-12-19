@@ -106,11 +106,11 @@ async def test_group_write_checks_live_requester_role(group_bot):
 
 @pytest.mark.asyncio
 async def test_group_management_prefers_typed_runtime_context(group_bot):
-    from utils.agent_context import FrontierRuntimeContext
+    from utils.agent_context import AgentContext
 
     group, bot = group_bot
     runtime = types.SimpleNamespace(
-        context=FrontierRuntimeContext(
+        context=AgentContext(
             user_id="42",
             group_id=123,
             group_member_role="owner",

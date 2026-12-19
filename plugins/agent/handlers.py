@@ -32,7 +32,7 @@ from utils.agent_protocol import (
     MessageRef,
 )
 from utils.agents import (
-    FrontierCognitive,
+    ChatEngine,
     conversation_workspace_key,
     run_serialized,
 )
@@ -41,8 +41,8 @@ from utils.agents.message_envelope import (
     serialize_agent_payload,
 )
 from utils.agents.message_envelope import content_for_persisted_images as _remove_attached_image_placeholders
-from utils.agents.neutral_core import FrontierAgentCore
-from utils.agents.runtime_gateway import FrontierAgentRuntime
+from utils.agents.neutral_core import HyperBotCore
+from utils.agents.runtime_gateway import HyperBotRuntime
 from utils.agents.transcript import reply as agent_reply
 from utils.configs import EnvConfig
 from utils.database import MessageDatabase
@@ -100,6 +100,8 @@ async def handle_session_notice(
         if event.data.message_scene == "group":
             await messages_db.qq_lifecycle.recall(bot_id, event.data.peer_id, event.data.message_seq)
             cancel_group_work(bot_id, event.data.peer_id, sequence=event.data.message_seq)
+            from .group_channel import withdraw
+            await withdraw(bot_id, event.data.peer_id, message_id=str(event.data.message_seq))
         return
     group_id = event.data.group_id
     user_id = bot_id if isinstance(event, GroupDisbandEvent) else event.data.user_id
@@ -110,15 +112,19 @@ async def handle_session_notice(
         changed = await messages_db.qq_lifecycle.membership(bot_id, group_id, 0 if whole_group else user_id, event.time, active=active)
         if changed and not active:
             cancel_group_work(bot_id, group_id, user_id=None if whole_group else user_id)
+            from .group_channel import withdraw
+            await withdraw(bot_id, group_id, actor=None if whole_group else str(user_id), disband=whole_group)
 
     await run_serialized(f"qq-membership:{bot_id}:{group_id}", apply_notice)
-f_cognitive = FrontierCognitive()
+
+
+chat_engine = ChatEngine()
 driver = get_driver()
 
 common = on_message(priority=10)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CACHE_CLEANUP_JOB_ID = "frontier_daily_cache_cleanup"
+CACHE_CLEANUP_JOB_ID = "hyperbot_daily_cache_cleanup"
 _CANCEL_COMMAND = re.compile(r"^/cancel(?:\s+(\d{1,19}))?$", re.IGNORECASE)
 
 
@@ -147,6 +153,7 @@ class AgentRequestContext:
     message_id: int | None = None
     admission: QqAdmission | None = None
     delivery_started: bool = False
+    group_channel: Any = None
 
 
 def _agent_workspace_key(user_id: str, group_id: int | None) -> str:
@@ -167,7 +174,7 @@ def _qq_reply_ref(context: AgentRequestContext, conversation: ConversationRef) -
 
 
 def _agent_memory_dir(user_id: str, group_id: int | None) -> Path:
-    working_dir = Path(getattr(f_cognitive, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox")))
+    working_dir = Path(getattr(chat_engine, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox")))
     return working_dir / "memory" / _agent_workspace_key(user_id, group_id)
 
 
@@ -299,7 +306,7 @@ def _qq_neutral_eligible(context: AgentRequestContext) -> bool:
 class _QqNeutralCore:
     """Sanitize the neutral response before the QQ delivery port sends it."""
 
-    def __init__(self, core: FrontierAgentCore) -> None:
+    def __init__(self, core: HyperBotCore) -> None:
         self._core = core
 
     async def run(self, request: AgentRequest, *, tools=(), progress_reporter=None) -> AgentResponse:
@@ -437,20 +444,31 @@ async def _run_qq_neutral(
         )
 
     delivery = _QqNeutralDelivery(context=context, trigger_id=trigger_id, text_sender=send_text)
-    outcome = await ConversationOrchestrator(
-        _QqNeutralCore(FrontierAgentCore(FrontierAgentRuntime(cognitive=f_cognitive))),
-        history_limit=EnvConfig.QUERY_MESSAGE_NUMBERS,
-    ).handle(
-        message,
-        policy=QqReplyPolicy(allow_gateway_result),
-        history=QqHistoryStore(database=messages_db, loader=load_history, session_trigger_id=trigger_id),
-        delivery=delivery,
-        tools=QqToolProvider(),
-        workspace_key=_agent_workspace_key(context.user_id, context.group_id),
-        capabilities=frozenset({"platform:qq", "qq:tools"}),
-        allow_silent_reply=_allows_silent_reply(context),
-    )
-    await delivery.settle(outcome)
+    core = _QqNeutralCore(HyperBotCore(HyperBotRuntime(cognitive=chat_engine)))
+    async with AsyncExitStack() as scope:
+        if context.group_id is None:
+            from .private_conversation import PrivateConversation
+
+            session = PrivateConversation(context, conversation, core, delivery)
+        else:
+            from .group_conversation import GroupConversation
+
+            session = GroupConversation(context, conversation, core, delivery)
+        scope.push_async_callback(session.close)
+        outcome = await ConversationOrchestrator(
+            session,
+            history_limit=EnvConfig.QUERY_MESSAGE_NUMBERS,
+        ).handle(
+            message,
+            policy=QqReplyPolicy(allow_gateway_result),
+            history=QqHistoryStore(database=messages_db, loader=load_history, session_trigger_id=trigger_id),
+            delivery=session,
+            tools=QqToolProvider(),
+            workspace_key=_agent_workspace_key(context.user_id, context.group_id),
+            capabilities=frozenset({"platform:qq", "qq:tools"}),
+            allow_silent_reply=_allows_silent_reply(context),
+        )
+        await delivery.settle(outcome)
     if outcome.status in {TurnStatus.DELIVERED, TurnStatus.HISTORY_APPEND_FAILED}:
         if outcome.status == TurnStatus.HISTORY_APPEND_FAILED:
             logger.warning("QQ 回复已送达但历史写入失败: trigger_id={}", trigger_id)
@@ -618,6 +636,9 @@ async def _run_agent_turn(
     else:
         _ens_prefix.set("")
 
+    if context.group_channel:
+        await context.group_channel.interrupt()
+        context.group_channel.forward(context)
     await _process_queued_agent_request(context, history_messages, bot=bot)
 
 
@@ -644,6 +665,27 @@ async def on_startup():
             logger.warning("消息附件维护失败: {}: {}", type(exc).__name__, exc)
 
     add_daily_job(scheduler, CACHE_CLEANUP_JOB_ID, run_daily_cache_cleanup)
+    scheduler.add_job(
+        run_private_jobs, "interval", seconds=15, id="hyperbot_private_atlas",
+        replace_existing=True, max_instances=1, coalesce=True,
+    )
+
+    scheduler.add_job(
+        run_group_jobs, "interval", seconds=15, id="hyperbot_group_agent",
+        replace_existing=True, max_instances=1, coalesce=True,
+    )
+
+
+async def run_group_jobs():
+    from .group_worker import poll_groups
+
+    await poll_groups(messages_db)
+
+
+async def run_private_jobs():
+    from .private_worker import poll_private
+
+    await poll_private(messages_db)
 
 
 async def run_daily_cache_cleanup() -> None:
@@ -803,7 +845,17 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
         bot_user_id=int(event.self_id),
     )
 
-    if not await message_gateway(event, gateway_messages):
+    channel = None
+    if group_id is not None:
+        from .group_channel import GroupChannel, ingress
+
+        channel = GroupChannel(event, group_id, user_id, event_id, reply_seq, _group_member_role(event))
+        scope.push_async_callback(channel.close)
+        with ingress.set(channel):
+            permitted = await message_gateway(event, gateway_messages)
+    else:
+        permitted = await message_gateway(event, gateway_messages)
+    if not permitted:
         await common.finish()
 
     if message_id is not None:
@@ -1014,6 +1066,7 @@ async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C
         direct_mention=direct_mention,
         message_id=message_id,
         admission=admission if message_id is not None else None,
+        group_channel=channel,
     )
     preparation_deadline.reschedule(None)
     await _run_agent_turn(

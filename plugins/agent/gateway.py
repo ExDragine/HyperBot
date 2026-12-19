@@ -133,20 +133,14 @@ def _reply_check_content_text(content: Any) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _looks_like_reply_check_candidate(text: str, *, active_group: bool) -> bool:
-    compact_text = "".join(text.lower().split())
-    if not compact_text:
-        return False
-
-    has_strong_signal = any(keyword in compact_text for keyword in REPLY_CHECK_STRONG_KEYWORDS)
-    if active_group:
-        return has_strong_signal
-
-    if has_strong_signal:
+async def _reply_check_candidate(group_id: int, text: str) -> bool:
+    # Only weak questions need a database query about the activity of this group.
+    compact = "".join(text.lower().split())
+    if any(keyword in compact for keyword in REPLY_CHECK_STRONG_KEYWORDS):
         return True
-    if len(compact_text) < REPLY_CHECK_MIN_TEXT_LENGTH:
+    if len(compact) < REPLY_CHECK_MIN_TEXT_LENGTH or not any(k in compact for k in REPLY_CHECK_QUESTION_KEYWORDS):
         return False
-    return any(keyword in compact_text for keyword in REPLY_CHECK_QUESTION_KEYWORDS)
+    return not await _reply_check_group_is_active(group_id, int(time.time() * 1000))
 
 
 def _active_trigger_content(plaintext: str, wake_words: list[str]) -> str:
@@ -187,9 +181,7 @@ async def _reply_check_should_reply(group_id: int, plaintext: str, messages: lis
     if last_checked_at is not None and now - last_checked_at < REPLY_CHECK_GROUP_COOLDOWN_SECONDS:
         return False
 
-    now_ms = int(time.time() * 1000)
-    active_group = await _reply_check_group_is_active(group_id, now_ms)
-    if not _looks_like_reply_check_candidate(plaintext, active_group=active_group):
+    if not await _reply_check_candidate(group_id, plaintext):
         return False
     now = time.monotonic()
     last_checked_at = _reply_check_last_checked_at.get(group_id)
@@ -241,13 +233,30 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
     ).strip()
     wake_words = _get_wake_words(group_id)
     active_triggered = event.is_tome() or event.to_me or any(plaintext.startswith(w) for w in wake_words)
-    if active_triggered:
-        if group_id != 0:
-            return await _active_trigger_should_reply(plaintext, wake_words)
-        return True
+    channel = None
+    if group_id != 0:
+        from .group_channel import ingress
+
+        channel = ingress.get()
+        if channel and channel.event is not event:
+            channel = None
+        if channel and channel.command is not None:
+            # The command body may itself describe when to stay silent.
+            return await channel.route(plaintext, addressed=True)
+        # A quoted acceptance is checked against the actual invitation in the SDK.
+        quoted_yes = channel and channel.reply and plaintext.strip(ACTIVE_TRIGGER_STRIP_CHARS) in {"好", "好的"}
+        if (active_triggered or channel) and not quoted_yes and not await _active_trigger_should_reply(plaintext, wake_words):
+            return False
     auto_reply_allowed = group_id not in EnvConfig.AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST and (
         not EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE or group_id in EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST
     )
+    if channel:
+        return await channel.route(
+            plaintext, addressed=active_triggered, proactive=auto_reply_allowed,
+            opportunity=lambda: _reply_check_should_reply(group_id, plaintext, messages),
+        )
+    if active_triggered:
+        return True
     if group_id != 0 and auto_reply_allowed:
         return await _reply_check_should_reply(group_id, plaintext, messages)
     return False

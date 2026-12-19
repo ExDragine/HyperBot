@@ -48,13 +48,13 @@ def _inline_math(state: StateInline, silent: bool) -> bool:
     start = state.pos
     if state.src[start] != "$" and not state.src.startswith((r"\(", r"\["), start):
         return False
-    if not hasattr(state, "_frontier_math_ranges"):
-        state._frontier_math_ranges = _math_ranges(state.src)
-    end = state._frontier_math_ranges.get(start)
+    if not hasattr(state, "_hyperbot_math_ranges"):
+        state._hyperbot_math_ranges = _math_ranges(state.src)
+    end = state._hyperbot_math_ranges.get(start)
     if end is None or end > state.posMax:
         return False
     if not silent:
-        token = state.push("frontier_math", "", 0)
+        token = state.push("hyperbot_math", "", 0)
         token.content = state.src[start:end]
     state.pos = end
     return True
@@ -72,7 +72,7 @@ def _block_math(state: StateBlock, start: int, end: int, silent: bool) -> bool:
         content = state.src[state.bMarks[line] + state.tShift[line] : state.eMarks[line]].rstrip()
         if content == _DELIMITERS[marker]:
             if not silent:
-                token = state.push("frontier_math", "", 0)
+                token = state.push("hyperbot_math", "", 0)
                 token.block = True
                 token.map = [start, line + 1]
                 token.content = state.getLines(start, line + 1, state.blkIndent, False).strip()
@@ -87,8 +87,8 @@ def _block_math(state: StateBlock, start: int, end: int, silent: bool) -> bool:
 
 def message_markdown() -> MarkdownIt:
     md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
-    md.inline.ruler.before("escape", "frontier_math", _inline_math)
-    md.block.ruler.before("fence", "frontier_math", _block_math, {"alt": ["paragraph", "reference", "blockquote", "list"]})
+    md.inline.ruler.before("escape", "hyperbot_math", _inline_math)
+    md.block.ruler.before("fence", "hyperbot_math", _block_math, {"alt": ["paragraph", "reference", "blockquote", "list"]})
 
     def render(_renderer, tokens, index, options, env):
         token = tokens[index]
@@ -96,5 +96,5 @@ def message_markdown() -> MarkdownIt:
         formula = f'<span class="md-tex">{content}</span>'
         return f"<p>{formula}</p>\n" if token.block else formula
 
-    md.add_render_rule("frontier_math", render)
+    md.add_render_rule("hyperbot_math", render)
     return md

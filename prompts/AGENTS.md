@@ -1,4 +1,4 @@
-# HyperBot Agent 全局操作规范
+# HyperBot QQ 全局操作规范
 
 ## 当前请求
 

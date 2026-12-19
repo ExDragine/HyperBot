@@ -30,6 +30,20 @@ from utils.database import rows as db_rows
 from utils.media import resolve_media
 
 
+def test_default_database_preserves_existing_installations(tmp_path, monkeypatch):
+    from utils.database.engine import _local_database_url
+
+    monkeypatch.chdir(tmp_path)
+    assert _local_database_url() == "sqlite:///hyperbot.db"
+    legacy = tmp_path / "frontier.db"
+    legacy.write_bytes(b"legacy")
+    assert _local_database_url() == "sqlite:///frontier.db"
+    assert not (tmp_path / "hyperbot.db").exists()
+    (tmp_path / "hyperbot.db").touch()
+    assert _local_database_url() == "sqlite:///hyperbot.db"
+    assert legacy.read_bytes() == b"legacy"
+
+
 @pytest.fixture
 def memory_engine(monkeypatch):
     engine = create_engine("sqlite://")
@@ -118,7 +132,7 @@ async def test_private_history_does_not_include_group_messages_or_attachments(
         "[图片:群聊图]",
         reply_context_json=serialize_agent_payload(
             {
-                "schema": "frontier.qq_message_ref.v1",
+                "schema": "hyperbot.qq_message_ref.v1",
                 "message_id": "99",
                 "sender": {"user_id": "20", "display_name": "Bob", "role": "user"},
                 "content": "Bob 在群里的原话",
@@ -465,7 +479,7 @@ async def test_prepare_message_includes_chat_scope_metadata(monkeypatch, memory_
 
     group_prepared = await database.prepare_message(user_id=10, group_id=123, query_numbers=10, before_time=2000)
     group_payload = _wire_payload(group_prepared[0])
-    assert group_payload["schema"] == "frontier.qq_message.v1"
+    assert group_payload["schema"] == "hyperbot.qq_message.v1"
     assert group_payload["chat"]["type"] == "group"
     assert group_payload["chat"]["group_id"] == "123"
     assert group_payload["sender"]["user_id"] == "10"
@@ -495,7 +509,7 @@ async def test_prepare_message_preserves_group_participant_boundaries_and_unicod
         user_card="项目经理",
     )
     reply_to = {
-        "schema": "frontier.qq_message_ref.v1",
+        "schema": "hyperbot.qq_message_ref.v1",
         "message_id": "201",
         "sender": {"user_id": "10", "display_name": "项目经理", "role": "user"},
         "content": "我提议周日出发",

@@ -70,7 +70,7 @@ async def test_assistant_agent_model_selection(monkeypatch):
     assert result == "ok"
 
 
-def test_frontier_load_system_prompt_missing(monkeypatch):
+def test_chat_engine_load_system_prompt_missing(monkeypatch):
     """测试 env.toml 未配置 system_prompt 时返回错误提示"""
     monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "")
     prompt = prompts_mod.load_system_prompt()
@@ -99,8 +99,8 @@ def test_qq_system_prompt_composes_shared_and_chat_rules_once(monkeypatch):
     prompt = prompts_mod.load_system_prompt()
 
     assert "You are HyperBot." in prompt
-    assert "# HyperBot Agent 全局操作规范" in prompt
-    assert prompt.index("You are HyperBot.") < prompt.index("# HyperBot Agent 全局操作规范")
+    assert "# HyperBot QQ 全局操作规范" in prompt
+    assert prompt.index("You are HyperBot.") < prompt.index("# HyperBot QQ 全局操作规范")
     assert "## Workspace SOUL" not in prompt
     assert "【Markdown 渲染规范】" not in prompt
     assert "```chart" not in prompt
@@ -214,7 +214,7 @@ async def test_extract_artifacts():
             types.SimpleNamespace(type="ai", content="ok"),
         ]
     }
-    result = await cognitive_mod.FrontierCognitive.extract_artifacts(response)
+    result = await cognitive_mod.ChatEngine.extract_artifacts(response)
     assert result == [
         AgentArtifact(
             kind="image",
@@ -235,7 +235,7 @@ async def test_extract_artifacts_preserves_path_objects_in_media_segments(tmp_pa
         type="tool", name="send_media", artifact=[types.SimpleNamespace(type=kind, path=path)],
     )]}
 
-    result = await cognitive_mod.FrontierCognitive.extract_artifacts(response)
+    result = await cognitive_mod.ChatEngine.extract_artifacts(response)
 
     assert len(result) == 1
     assert result[0].kind == ("audio" if kind == "voice" else kind)
@@ -254,7 +254,7 @@ async def test_extract_artifacts_accepts_neutral_tool_mapping_without_sdk_types(
         ]
     }
 
-    result = await cognitive_mod.FrontierCognitive.extract_artifacts(response)
+    result = await cognitive_mod.ChatEngine.extract_artifacts(response)
 
     assert result == [AgentArtifact(kind="image", data=b"image", mime_type="image/png")]
 
@@ -277,7 +277,7 @@ async def test_extract_artifacts_supports_all_native_media_kinds_without_platfor
         ]
     }
 
-    result = await cognitive_mod.FrontierCognitive.extract_artifacts(response)
+    result = await cognitive_mod.ChatEngine.extract_artifacts(response)
 
     assert [artifact.kind for artifact in result] == ["image", "audio", "video", "file"]
     assert result[0].data == b"image"
@@ -307,7 +307,7 @@ async def test_extract_artifacts_includes_native_media_from_final_ai_message(mon
         ]
     }
 
-    result = await cognitive_mod.FrontierCognitive.extract_artifacts(response)
+    result = await cognitive_mod.ChatEngine.extract_artifacts(response)
 
     assert result == ["native:audio"]
 
@@ -444,20 +444,20 @@ def test_filter_messages_uses_advanced_role_for_shared_model(monkeypatch):
     assert filtered == messages
 
 
-def test_frontier_cognitive_collects_direct_tools(monkeypatch):
+def test_chat_engine_collects_direct_tools(monkeypatch):
     monkeypatch.setattr(cognitive_mod.agent_tools, "direct_tools", ["direct-tool"], raising=False)
     document_subagent = {"name": "document-agent", "description": "document", "tools": []}
     monkeypatch.setattr(cognitive_mod, "build_document_spec", lambda: document_subagent)
 
-    frontier = cognitive_mod.FrontierCognitive()
+    chat_engine = cognitive_mod.ChatEngine()
 
-    assert frontier.tools == ["direct-tool"]
-    assert not hasattr(frontier, "memory_subagent")
-    assert frontier.document_subagent is document_subagent
-    assert not hasattr(frontier, "subagents")
+    assert chat_engine.tools == ["direct-tool"]
+    assert not hasattr(chat_engine, "memory_subagent")
+    assert chat_engine.document_subagent is document_subagent
+    assert not hasattr(chat_engine, "subagents")
 
 
-def test_frontier_cognitive_selects_registry_tools_for_explicit_capabilities(monkeypatch):
+def test_chat_engine_selects_registry_tools_for_explicit_capabilities(monkeypatch):
     calls = []
 
     def direct_tools_for(capabilities):
@@ -469,11 +469,11 @@ def test_frontier_cognitive_selects_registry_tools_for_explicit_capabilities(mon
         "agent_tools",
         types.SimpleNamespace(direct_tools_for=direct_tools_for),
     )
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = ["legacy-direct"]
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = ["legacy-direct"]
 
-    assert frontier._tools_for_capabilities(frozenset()) == ["legacy-direct"]
-    assert frontier._tools_for_capabilities(frozenset({"qq:message"})) == ["qq-direct"]
+    assert chat_engine._tools_for_capabilities(frozenset()) == ["legacy-direct"]
+    assert chat_engine._tools_for_capabilities(frozenset({"qq:message"})) == ["qq-direct"]
     assert calls == [frozenset({"qq:message"})]
 
 
@@ -628,10 +628,10 @@ async def test_chat_agent_sends_only_explicit_effort_when_chat_completions(monke
     )
     monkeypatch.setattr(inputs_mod, "model_supports", lambda *_args, **_kwargs: False)
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[
             {
                 "role": "user",
@@ -677,18 +677,18 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages
     )
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
-    frontier.document_subagent = cast(
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
+    chat_engine.document_subagent = cast(
         Any, {"name": "document-agent", "description": "document", "tools": []}
     )
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
     conversation = (
         cognitive_mod.ConversationRef(platform=platform, account_id="bot", kind="group", conversation_id="123")
         if platform is not None else None
     )
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -699,9 +699,9 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
 
     assert captured["memory_dir"] == str(tmp_path / "sandbox" / "memory" / "group-123")
     assert captured["state"].get("pinned_skills", []) == expected_skills
-    assert ("frontier.message_context.v1" in captured["system_prompt"]) is (platform in (None, "qq"))
+    assert ("hyperbot.message_context.v1" in captured["system_prompt"]) is (platform in (None, "qq"))
     assert "/memory/group-123/SOUL.md" not in captured["system_prompt"]
-    assert captured["document"] is frontier.document_subagent
+    assert captured["document"] is chat_engine.document_subagent
     assert captured["context"].workspace_dir == captured["config"]["configurable"]["workspace_dir"]
     assert (tmp_path / "sandbox" / "workspaces" / "group-123").is_dir()
     assert (tmp_path / "sandbox" / "memory").is_dir()
@@ -709,7 +709,7 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
         tmp_path / "sandbox" / "workspaces" / "group-123"
     )
     assert captured["config"]["configurable"]["group_member_role"] == "owner"
-    assert captured["context"] == cognitive_mod.FrontierRuntimeContext(
+    assert captured["context"] == cognitive_mod.AgentContext(
         user_id="u1",
         group_id=123,
         group_member_role="owner",
@@ -737,12 +737,12 @@ async def test_chat_agent_without_local_tools_skips_platform_tools_and_delegatio
 
     monkeypatch.setattr(cognitive_mod, "detect_browser_capture_intent", unexpected_capture_check)
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = [types.SimpleNamespace(name="send_group_message")]
-    frontier.document_subagent = cast(Any, {"name": "document-agent", "tools": []})
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = [types.SimpleNamespace(name="send_group_message")]
+    chat_engine.document_subagent = cast(Any, {"name": "document-agent", "tools": []})
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="news-job",
         user_name="Daily news",
@@ -756,7 +756,7 @@ async def test_chat_agent_without_local_tools_skips_platform_tools_and_delegatio
     prompt = captured["system_prompt"]
     assert "日报归档或预览" in prompt
     assert "QQ-only persona" not in prompt
-    assert "frontier.message_context.v1" not in prompt
+    assert "hyperbot.message_context.v1" not in prompt
     assert "get_recent_conversation" not in prompt
     assert "这是 QQ 私聊" not in prompt
     assert prompt.count("不要在输出中使用 Markdown 链接。") == 1
@@ -815,11 +815,11 @@ async def test_chat_agent_uses_user_id_scoped_workspace_for_dm(monkeypatch, tmp_
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages
     )
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -842,15 +842,15 @@ async def test_chat_agent_passes_base_system_prompt_from_load_method(monkeypatch
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages
     )
     monkeypatch.setattr(
-        cognitive_mod.FrontierCognitive, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "base prompt")
+        cognitive_mod.ChatEngine, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "base prompt")
     )
     monkeypatch.setattr(cognitive_mod, "native_web_search_support", lambda *_args: (False, "test route"))
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -909,10 +909,10 @@ async def test_chat_agent_includes_reasoning_params_when_responses_api(monkeypat
         lambda _model, _provider, *, user_id, cache_key: {"model_kwargs": {"prompt_cache_key": cache_key}},
     )
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -1100,12 +1100,12 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
     )
     monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", "custom-model")
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = [tool("zeta"), tool("alpha"), tool("query-z"), tool("query-a")]
-    frontier.document_subagent = cast(Any, {"name": "document-agent", "tools": []})
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = [tool("zeta"), tool("alpha"), tool("query-z"), tool("query-a")]
+    chat_engine.document_subagent = cast(Any, {"name": "document-agent", "tools": []})
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "capture this page"}],
         user_id="u1",
         user_name="test",
@@ -1122,7 +1122,7 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
         "webpage_screenshot",
     ]
     assert [tool.name for tool in captured["skill_tools"]] == ["ens_normal", "get_china_earthquake"]
-    assert captured["document"] is frontier.document_subagent
+    assert captured["document"] is chat_engine.document_subagent
     assert "委派 document-agent" in captured["system_prompt"]
     assert "search_files" in captured["system_prompt"]
 
@@ -1155,11 +1155,11 @@ async def test_chat_agent_uses_consistent_model_config_and_timeout(monkeypatch, 
     monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", "initial-model")
     monkeypatch.setattr(cognitive_mod.EnvConfig, "AGENT_LLM_TIMEOUT_SECONDS", 1234, raising=False)
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
-    cast(Any, frontier).working_dir = os.getcwd()
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
+    cast(Any, chat_engine).working_dir = os.getcwd()
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -1190,11 +1190,11 @@ async def _run_chat_agent_with_web_search(
     if model is not None:
         monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", model)
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = tools or []
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = tools or []
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="u1",
         user_name="test",
@@ -1391,11 +1391,11 @@ def test_deepseek_search_fallback_preserves_prompt_and_local_tools():
     assert deepseek_web._DEEPSEEK_WEB_FALLBACK_HINT in attempts[1].system_message.text
 
 
-@pytest.mark.parametrize("schema", ["frontier.qq_message.v1", "frontier.message_context.v1"])
+@pytest.mark.parametrize("schema", ["hyperbot.qq_message.v1", "hyperbot.message_context.v1"])
 def test_deepseek_search_followup_uses_same_sender_topic_without_changing_history(schema):
     def context(user_id, text):
         envelope = {"schema": schema, "sender": {"user_id": user_id}}
-        if schema == "frontier.qq_message.v1":
+        if schema == "hyperbot.qq_message.v1":
             return TurnMessage(type="human", content=json.dumps({**envelope, "content": text}, ensure_ascii=False))
         return TurnMessage(type="human", content=f"{json.dumps(envelope, ensure_ascii=False)}\n{text}")
 
@@ -1552,7 +1552,7 @@ async def test_components_refresh_when_tools_change_without_config_change(monkey
     registry = types.SimpleNamespace(direct_tools=[])
     monkeypatch.setattr(cognitive_mod, "agent_tools", registry)
     monkeypatch.setattr(cognitive_mod, "build_document_spec", lambda: object())
-    agent = cognitive_mod.FrontierCognitive()
+    agent = cognitive_mod.ChatEngine()
     await agent._prepare_components()
     document = agent.document_subagent
     assert agent.tools == []
@@ -1577,7 +1577,7 @@ async def test_main_agent_owns_network_tools_with_read_only_errors(monkeypatch, 
     monkeypatch.setattr(cognitive_mod, "agent_tools", types.SimpleNamespace(
         restricted_tools=[], is_read_only_tool=lambda tool: tool is query_tool,
     ))
-    agent = object.__new__(cognitive_mod.FrontierCognitive)
+    agent = object.__new__(cognitive_mod.ChatEngine)
     agent.tools = [*network_tools, query_tool]
     agent.document_subagent = {"name": "document-agent", "tools": []}
     agent.working_dir = str(tmp_path / "sandbox")

@@ -172,11 +172,11 @@ async def _wait_for_renderer_ready(page) -> None:
     """等待本地 Markdown 渲染器完成（Mermaid/ECharts/KaTeX 等按需渲染）。"""
     try:
         await page.wait_for_selector(
-            "html[data-frontier-ready='true']",
+            "html[data-hyperbot-ready='true']",
             state="attached",
             timeout=10_000,
         )
-        render_errors = await page.evaluate("window.__FRONTIER_RENDER__?.errors ?? []")
+        render_errors = await page.evaluate("window.__HYPERBOT_RENDER__?.errors ?? []")
     except Exception as e:
         raise RuntimeError("Markdown local renderer did not become ready") from e
     if any(error.get("kind") == "a2ui" for error in render_errors):

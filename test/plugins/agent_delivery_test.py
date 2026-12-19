@@ -54,7 +54,7 @@ async def test_delivered_reply_can_be_quoted_as_original_text(monkeypatch, group
     async def reject(*_args, **_kwargs):
         raise AssertionError("stored assistant source must not fetch or read rendered media")
 
-    monkeypatch.setattr(agent, "f_cognitive", Cognitive())
+    monkeypatch.setattr(agent, "chat_engine", Cognitive())
     monkeypatch.setattr(agent, "messages_db", database)
     monkeypatch.setattr(agent, "send_messages", send)
     event = SimpleNamespace(self_id="1", data=SimpleNamespace(
@@ -97,7 +97,7 @@ async def test_history_only_records_delivered_response_after_send(monkeypatch, d
         calls.append(("send", "answer"))
         return DeliveryResult(attempted=1, sent=1) if delivered else DeliveryResult(attempted=1, errors=("fail",))
 
-    monkeypatch.setattr(agent, "f_cognitive", Cognitive())
+    monkeypatch.setattr(agent, "chat_engine", Cognitive())
     monkeypatch.setattr(agent, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", send)
     context = _context(agent)
@@ -145,7 +145,7 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
         calls.append(("links", text))
         return DeliveryResult(attempted=1, sent=1, message_ids=(901,)) if links_delivered else DeliveryResult(attempted=1)
 
-    monkeypatch.setattr(agent, "f_cognitive", Cognitive())
+    monkeypatch.setattr(agent, "chat_engine", Cognitive())
     monkeypatch.setattr(agent, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", body_sender)
     monkeypatch.setattr("utils.message.send_plain_message", sources_sender)
@@ -185,7 +185,7 @@ async def test_artifact_only_failure_is_not_retried_or_persisted(monkeypatch):
         sent.append("unexpected text")
         return DeliveryResult(attempted=1, sent=1)
 
-    monkeypatch.setattr(agent, "f_cognitive", Cognitive())
+    monkeypatch.setattr(agent, "chat_engine", Cognitive())
     monkeypatch.setattr(agent, "messages_db", Database())
     monkeypatch.setattr("utils.message.send_artifacts", send_artifacts)
     monkeypatch.setattr(agent, "send_messages", send_messages)

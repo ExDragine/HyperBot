@@ -34,7 +34,7 @@ def edition_for(now, cfg, namespace="published"):
 
 def context():
     cfg = load_news_config()
-    repo = NewsRepository(Path(os.getenv("FRONTIER_NEWS_DB", "news.db")))
+    repo = NewsRepository(Path(os.getenv("HYPERBOT_NEWS_DB") or "news.db"))
     service = NewsService(repo, None, NewsEditor(cfg, research_agent=True), cfg)
     return cfg, repo, service
 

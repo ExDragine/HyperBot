@@ -29,6 +29,7 @@ BACKUP_DIR = Path("configs/backups")
 _settings_write_lock = asyncio.Lock()
 
 SENSITIVE_FIELDS = {
+    "agent": {"private_hook_secret"},
     "key": {
         "nasa_api_key",
         "github_pat",

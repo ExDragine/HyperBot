@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.configs import SpeechSynthesisConfig
 from utils.media_access import MEDIA_ACCESS_DENIED
 from utils.speech_synthesis import SpeechSynthesisError, SynthesizedSpeech
@@ -37,7 +37,7 @@ async def test_disabled_and_untrusted_identity_never_infer(speech_tool, monkeypa
     monkeypatch.setattr(speech_tool, "synthesize_speech", unexpected)
     monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_MODE", True)
     monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [123])
-    frozen_runtime = SimpleNamespace(context=FrontierRuntimeContext("456", 0, None, "."))
+    frozen_runtime = SimpleNamespace(context=AgentContext("456", 0, None, "."))
     text, artifact = await speech_tool.get_speech(
         "你好",
         config={"configurable": {"user_id": "123"}},

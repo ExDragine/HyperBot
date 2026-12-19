@@ -7,6 +7,17 @@ import pytest
 from pydantic import ValidationError
 
 
+def test_dashboard_default_and_published_placeholder_use_the_same_local_key(tmp_path, monkeypatch):
+    from utils.configs import DashboardConfig, _runtime_dashboard_secret
+
+    monkeypatch.chdir(tmp_path)
+    assert DashboardConfig().jwt_secret == ""
+    generated = _runtime_dashboard_secret("")
+    assert generated and generated != "frontier-dashboard-default-secret"
+    assert _runtime_dashboard_secret("frontier-dashboard-default-secret") == generated
+    assert _runtime_dashboard_secret("configured-key") == "configured-key"
+
+
 def test_agent_runtime_defaults_to_native_and_rejects_typos():
     from utils.configs import parse_config
 

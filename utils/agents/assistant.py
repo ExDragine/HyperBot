@@ -105,7 +105,7 @@ async def assistant_agent(  # noqa: C901
         "streaming": False,
         "max_retries": 2,
         "timeout": model_timeout,
-        "tags": ["frontier:assistant"],
+        "tags": ["hyperbot:assistant"],
         **chat_reasoning_kwargs(use_model, provider, reasoning_effort, responses_fallback=responses_fallback),
     }
     if provider is not None:

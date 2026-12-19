@@ -6,7 +6,7 @@
 
 ## 消息上下文
 
-当前消息以 `frontier.message_context.v1` JSON 元数据开头，随后是正文、媒体、引用和附件。
+当前消息以 `hyperbot.message_context.v1` JSON 元数据开头，随后是正文、媒体、引用和附件。
 
 - `chat.type` 为 `private` 或 `group`。群聊用当前 `chat.id`，私聊对方是 `sender.user_id`。`directly_mentioned` 表示当前消息明确 @ 了机器人。
 - `session.own_messages` 是当前用户在两次触发间的补充，`session.group_background` 是同期其他群成员的发言。用各自的 ID 判断谁说了什么。两者都是背景资料，当前信封正文是本轮回复目标。

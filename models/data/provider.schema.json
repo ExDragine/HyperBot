@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/exdragine/frontier-model-catalog/provider.schema.json",
+  "$id": "https://raw.githubusercontent.com/ExDragine/HyperBot/master/models/data/provider.schema.json",
   "title": "HyperBot Model Provider Catalog",
   "type": "object",
   "additionalProperties": false,

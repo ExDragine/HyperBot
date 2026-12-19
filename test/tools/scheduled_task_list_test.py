@@ -31,7 +31,7 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
     result = TurnMessage(type="tool", content=content, artifact=artifact, name="list_my_scheduled_tasks", tool_call_id="q1")
     messages = [TurnMessage(type="human", content="我的任务，包括归档的"), result, TurnMessage(type="ai", content=TASK_LIST_MARKER)]
     monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", AsyncMock(return_value={"messages": messages}))
-    runtime = cognitive.FrontierCognitive()
+    runtime = cognitive.ChatEngine()
     returned = await runtime.chat_agent([{"role": "user", "content": "我的任务"}], user_id="17", user_name="测试")
     assert len(returned["response"]["messages"]) == 1
     final = await normalize_result(returned, "我的任务")

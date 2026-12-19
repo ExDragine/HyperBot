@@ -23,7 +23,7 @@ import yaml
 from test.integration.scripted_model import answer, scripted_model
 from utils.tool_registry import tool
 from utils.agents.pydantic_runtime import run_pydantic
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from tools import ModuleTools, _QQ_SKILLS
 from utils.agents.workspace import prepare_workspace
 from utils.providers.deepseek.tools import balance
@@ -93,7 +93,7 @@ async def invoke(prompt, pins=()):
         model=model, tools=[item for item in registry.direct_tools if item.name in DIRECT_TOOLS],
         skill_tools=tools, middleware=[], system_prompt="Inspect weather.",
         state={"messages":[{"role":"user","content":prompt}], "pinned_skills": pins},
-        context=FrontierRuntimeContext("test", None, None, workspace), config={"configurable":{"workspace_dir":workspace}},
+        context=AgentContext("test", None, None, workspace), config={"configurable":{"workspace_dir":workspace}},
         document=None, memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,
     )
 

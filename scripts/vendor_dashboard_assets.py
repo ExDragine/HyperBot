@@ -27,7 +27,7 @@ WEB_DIR = REPO_ROOT / "plugins" / "dashboard" / "web"
 VENDOR_DIR = WEB_DIR / "vendor"
 INDEX_HTML = WEB_DIR / "index.html"
 
-_USER_AGENT = "Mozilla/5.0 (compatible; frontier-dashboard-vendor/1.0)"
+_USER_AGENT = "Mozilla/5.0 (compatible; hyperbot-dashboard-vendor/1.0)"
 
 ASSETS: tuple[tuple[str, str], ...] = (
     ("tailwindcss.js", "https://cdn.tailwindcss.com/3.4.17"),

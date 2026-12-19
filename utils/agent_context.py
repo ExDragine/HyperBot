@@ -9,7 +9,7 @@ from utils.agent_protocol import ConversationRef, Participant
 
 
 @dataclass(frozen=True, slots=True)
-class FrontierRuntimeContext:
+class AgentContext:
     """Identity and authorization data for one Agent invocation."""
 
     user_id: str
@@ -21,7 +21,7 @@ class FrontierRuntimeContext:
     capabilities: frozenset[str] = frozenset()
 
 
-class FrontierAgentState(TypedDict):
+class AgentState(TypedDict):
     """Turn fields injected into trusted tools."""
 
     user_id: str

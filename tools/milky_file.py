@@ -5,7 +5,7 @@ from typing import cast
 
 from nonebot import get_bot
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.milky_tools import (
     ToolInputError,
     binary_kwargs_from_uri,
@@ -18,7 +18,7 @@ from utils.milky_tools import (
 from utils.tool_registry import ToolConfig, ToolContext, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
+_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 logger = logging.getLogger(__name__)
 
 
@@ -126,7 +126,7 @@ async def persist_group_file(
     file_id: str,
     group_id: int | None = None,
     config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
     """将群临时文件转存为永久文件。仅允许目标群的群主或管理员操作，需要 Milky 1.3。
 

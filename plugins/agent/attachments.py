@@ -182,7 +182,7 @@ class PendingAttachments:
 
 
 def _write_staged_file(target_path: Path, data: bytes) -> None:
-    temp_path = target_path.with_name(f".{target_path.name}.frontier-pending-{os.getpid()}-{time.time_ns()}")
+    temp_path = target_path.with_name(f".{target_path.name}.hyperbot-pending-{os.getpid()}-{time.time_ns()}")
     try:
         with temp_path.open("xb") as file:
             file.write(data)

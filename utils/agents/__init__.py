@@ -1,4 +1,4 @@
-"""HyperBot Agent public API with lazy imports for lightweight protocol startup."""
+"""HyperBot QQ agent API with lazy imports for lightweight protocol startup."""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ from importlib import import_module
 from typing import Any
 
 _EXPORTS = {
-    "FrontierAgentState": (".cognitive", "FrontierAgentState"),
-    "FrontierCognitive": (".cognitive", "FrontierCognitive"),
-    "FrontierAgentCore": (".neutral_core", "FrontierAgentCore"),
+    "AgentContext": ("..agent_context", "AgentContext"),
+    "AgentState": ("..agent_context", "AgentState"),
+    "ChatEngine": (".cognitive", "ChatEngine"),
+    "HyperBotCore": (".neutral_core", "HyperBotCore"),
+    "HyperBotRuntime": (".runtime_gateway", "HyperBotRuntime"),
     "ProgressEvent": (".progress", "ProgressEvent"),
     "ProgressReporter": (".progress", "ProgressReporter"),
     "agent_thread_id": (".runtime", "agent_thread_id"),

@@ -5,7 +5,7 @@ from typing import cast
 
 from nonebot import logger
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
@@ -17,14 +17,14 @@ from utils.tool_registry import ToolConfig, ToolContext, tool
 
 speech_rate_limiter = PaintRateLimiter()
 _DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
+_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
 @tool(response_format="content_and_artifact")
 async def get_speech(
     text: str,
     config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
 ) -> tuple[str, AgentArtifact | UniMessage | None]:
     """将文字转换为 合成语音，仅在用户明确要求语音或朗读时调用。
 
@@ -41,7 +41,7 @@ async def get_speech(
     if not has_media_tool_permission(config, runtime, policy=EnvConfig):
         return MEDIA_ACCESS_DENIED, None
     context = getattr(runtime, "context", None)
-    user_id = context.user_id if isinstance(context, FrontierRuntimeContext) else configurable(config).get("user_id")
+    user_id = context.user_id if isinstance(context, AgentContext) else configurable(config).get("user_id")
     limit = speech_rate_limiter.check(
         str(user_id or "anonymous"),
         now=time.time(),

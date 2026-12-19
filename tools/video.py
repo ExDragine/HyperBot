@@ -3,7 +3,7 @@ from typing import Literal, cast
 
 from nonebot import logger
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
@@ -18,7 +18,7 @@ from utils.video_service import generate_video
 video_rate_limiter = PaintRateLimiter()
 VideoInputType = Literal["text", "image", "video"]
 _DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[FrontierRuntimeContext, dict], None)
+_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
 def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | None:
@@ -37,7 +37,7 @@ async def get_video(
     input_type: VideoInputType = "text",
     state: dict | None = None,
     config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[FrontierRuntimeContext, dict] = _DEFAULT_RUNTIME,
+    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
 ) -> tuple[str, UniMessage | None]:
     """生成视频。
 

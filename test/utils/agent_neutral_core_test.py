@@ -22,8 +22,8 @@ from utils.agent_protocol import (
     TextPart,
     VideoPart,
 )
-from utils.agents.neutral_core import FrontierAgentCore
-from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeResult, FrontierAgentRuntime
+from utils.agents.neutral_core import HyperBotCore
+from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeResult, HyperBotRuntime
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def agent_request() -> AgentRequest:
         history=(ChatMessage(role="user", content="previous"),),
         workspace_key="feishu:tenant-1:chat-1",
         capabilities=frozenset({"feishu:message"}),
-        execution_profile="frontier",
+        execution_profile="hyperbot",
     )
 
 
@@ -75,7 +75,7 @@ class FakeRuntime:
 @pytest.mark.asyncio
 async def test_bridge_maps_neutral_request_and_result(agent_request):
     runtime = FakeRuntime()
-    response = await FrontierAgentCore(runtime).run(agent_request, tools=("tool-1",))
+    response = await HyperBotCore(runtime).run(agent_request, tools=("tool-1",))
 
     runtime_request = runtime.requests[0]
     assert runtime_request.tool_overrides == ("tool-1",)
@@ -113,7 +113,7 @@ async def test_bridge_keeps_media_nested_in_current_quote(agent_request):
     )
     runtime = FakeRuntime()
 
-    await FrontierAgentCore(runtime).run(request)
+    await HyperBotCore(runtime).run(request)
 
     runtime_request = runtime.requests[0]
     assert runtime_request.prompt == "follow up[引用: quoted]"
@@ -132,14 +132,14 @@ async def test_bridge_preserves_session_message_boundaries(agent_request):
     )
     runtime = FakeRuntime()
 
-    await FrontierAgentCore(runtime).run(request)
+    await HyperBotCore(runtime).run(request)
 
     messages = runtime.requests[0].messages
     assert messages[0]["id"] == "history-1"
     assert messages[-1]["id"] == "qq:session:trigger:9"
 
 
-class MappingRuntime(FrontierAgentRuntime):
+class MappingRuntime(HyperBotRuntime):
     async def run(self, runtime_agent_request, *, progress_reporter=None):
         class Media:
             type = "image"
@@ -156,7 +156,7 @@ class MappingRuntime(FrontierAgentRuntime):
 
 @pytest.mark.asyncio
 async def test_gateway_normalizes_media_result(agent_request):
-    response = await FrontierAgentCore(MappingRuntime()).run(agent_request)
+    response = await HyperBotCore(MappingRuntime()).run(agent_request)
 
     assert response.text == "mapping reply"
     assert response.run_id == "run-mapping"
@@ -166,7 +166,7 @@ async def test_gateway_normalizes_media_result(agent_request):
 
 @pytest.mark.asyncio
 async def test_bridge_drops_responses_reasoning_blocks(agent_request):
-    class MappingRuntime(FrontierAgentRuntime):
+    class MappingRuntime(HyperBotRuntime):
         async def run(self, runtime_agent_request, *, progress_reporter=None):
             return {
                 "response": {
@@ -187,14 +187,14 @@ async def test_bridge_drops_responses_reasoning_blocks(agent_request):
                 "status": "success",
             }
 
-    response = await FrontierAgentCore(MappingRuntime()).run(agent_request)
+    response = await HyperBotCore(MappingRuntime()).run(agent_request)
 
     assert response.text == "visible answer"
 
 
 @pytest.mark.asyncio
 async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_request):
-    class MappingRuntime(FrontierAgentRuntime):
+    class MappingRuntime(HyperBotRuntime):
         async def run(self, runtime_agent_request, *, progress_reporter=None):
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
@@ -210,7 +210,7 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
                 "status": "success",
             }
 
-    response = await FrontierAgentCore(MappingRuntime()).run(agent_request)
+    response = await HyperBotCore(MappingRuntime()).run(agent_request)
 
     assert response.artifacts == (
         AgentArtifact(
@@ -226,7 +226,7 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["video", "file"])
 async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
-    class MappingRuntime(FrontierAgentRuntime):
+    class MappingRuntime(HyperBotRuntime):
         async def run(self, runtime_agent_request, *, progress_reporter=None):
             class Media:
                 type = kind
@@ -239,7 +239,7 @@ async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
                 "status": "success",
             }
 
-    response = await FrontierAgentCore(MappingRuntime()).run(agent_request)
+    response = await HyperBotCore(MappingRuntime()).run(agent_request)
 
     assert len(response.artifacts) == 1
     assert response.artifacts[0].kind == kind
@@ -253,7 +253,7 @@ class SilentRuntime:
 
 @pytest.mark.asyncio
 async def test_bridge_preserves_silent_runtime_status(agent_request):
-    response = await FrontierAgentCore(SilentRuntime()).run(agent_request)
+    response = await HyperBotCore(SilentRuntime()).run(agent_request)
 
     assert response.status == "silent"
     assert response.should_reply is False
@@ -266,7 +266,7 @@ class FailedRuntime:
 
 @pytest.mark.asyncio
 async def test_bridge_keeps_failed_status_visible_to_orchestrator(agent_request):
-    response = await FrontierAgentCore(FailedRuntime()).run(agent_request)
+    response = await HyperBotCore(FailedRuntime()).run(agent_request)
 
     assert response.status == "failed"
     assert response.should_reply is True
@@ -277,7 +277,7 @@ async def test_current_sender_and_timestamp_reach_model_without_changing_tool_pr
     runtime = FakeRuntime()
     for sender in (Participant("alice", "Alice"), Participant("bob", "Bob")):
         current = replace(agent_request.current, sender=sender, parts=(TextPart("who am I?"),))
-        await FrontierAgentCore(runtime).run(replace(agent_request, current=current))
+        await HyperBotCore(runtime).run(replace(agent_request, current=current))
     first, second = runtime.requests
     assert first.messages[-1] != second.messages[-1]
     for sent, sender in zip(runtime.requests, ("alice", "bob"), strict=True):

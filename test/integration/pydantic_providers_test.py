@@ -115,7 +115,7 @@ async def main():
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
-    agent = object.__new__(cognitive.FrontierCognitive)
+    agent = object.__new__(cognitive.ChatEngine)
     agent.tools = [lookup]
     agent.document_subagent = None
     agent.working_dir = "sandbox"
@@ -154,13 +154,13 @@ async def main():
         if host == "api.deepseek.com":
             record, = [block for msg in result["response"]["messages"] for block in deepseek_web_calls(msg)]
             assert record["kind"] == "deep_search" and record["action"]["sources"] == [source], record
-            assert first.get("user", first.get("user_id","")).startswith("frontier-agent-v1_user_")
+            assert first.get("user", first.get("user_id","")).startswith("hyperbot-qq-v1_user_")
             assert {"deepseek_web_search", "deepseek_read_url"} <= {t["type"] for t in first["tools"]}
             if mode == "chat_completions":
                 assert first["reasoning_effort"] == "high", first
                 assert "signed-thinking" in str(calls[1][2]["messages"]), calls[1][2]["messages"]
         if host == "api.openai.com":
-            assert first["store"] is False and first["prompt_cache_key"].startswith("frontier-agent-v1:")
+            assert first["store"] is False and first["prompt_cache_key"].startswith("hyperbot-qq-v1:")
         if host == "proxy.example":
             assert not {"user", "user_id", "prompt_cache_key", "safety_check"} & first.keys()
             calls.clear()

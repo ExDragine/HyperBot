@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.milky_tools import ToolInputError
 from utils.platform_authorization import require_bot_owner
 
@@ -13,7 +13,7 @@ def test_frozen_identity_takes_precedence_over_config(monkeypatch, owner):
     from nonebot import get_driver
 
     monkeypatch.setattr(get_driver().config, "superusers", {owner})
-    context = FrontierRuntimeContext(user_id="456", group_id=None, group_member_role=None, workspace_dir=".")
+    context = AgentContext(user_id="456", group_id=None, group_member_role=None, workspace_dir=".")
     with pytest.raises(ToolInputError):
         require_bot_owner({"configurable": {"user_id": "123"}}, SimpleNamespace(context=context))
     require_bot_owner({"configurable": {"user_id": "123"}})

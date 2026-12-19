@@ -31,15 +31,15 @@ async def test_chat_agent_does_not_import_or_append_memory_v3_context(monkeypatc
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages
     )
     monkeypatch.setattr(
-        cognitive_mod.FrontierCognitive, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "base prompt")
+        cognitive_mod.ChatEngine, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "base prompt")
     )
     monkeypatch.setattr(cognitive_mod, "native_web_search_support", lambda *_args: (False, "test route"))
 
-    frontier = cognitive_mod.FrontierCognitive.__new__(cognitive_mod.FrontierCognitive)
-    frontier.tools = []
-    cast(Any, frontier).working_dir = str(tmp_path / "sandbox")
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine.tools = []
+    cast(Any, chat_engine).working_dir = str(tmp_path / "sandbox")
 
-    await frontier.chat_agent(
+    await chat_engine.chat_agent(
         messages=[{"role": "user", "content": "hi"}],
         user_id="123",
         user_name="tester",

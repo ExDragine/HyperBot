@@ -12,8 +12,9 @@ import json
 import zoneinfo
 from typing import NotRequired, TypedDict
 
-AGENT_MESSAGE_SCHEMA = "frontier.qq_message.v1"
-AGENT_MESSAGE_REF_SCHEMA = "frontier.qq_message_ref.v1"
+AGENT_CONTEXT_SCHEMA = "hyperbot.message_context.v1"
+AGENT_MESSAGE_SCHEMA = "hyperbot.qq_message.v1"
+AGENT_MESSAGE_REF_SCHEMA = "hyperbot.qq_message_ref.v1"
 DIRECT_MENTION_CONTEXT_MARKER = "[你被主动@了，这条消息是明确对你说的]"
 EMPTY_MESSAGE_CONTEXT_MARKER = "[用户叫了你一声]"
 ATTACHMENT_ONLY_CONTEXT_MARKER = "[消息内容见附件]"
@@ -266,6 +267,7 @@ def build_agent_message_ref_payload(
 
 __all__ = [
     "AGENT_MESSAGE_REF_SCHEMA",
+    "AGENT_CONTEXT_SCHEMA",
     "AGENT_MESSAGE_SCHEMA",
     "ATTACHMENT_ONLY_CONTEXT_MARKER",
     "DIRECT_MENTION_CONTEXT_MARKER",

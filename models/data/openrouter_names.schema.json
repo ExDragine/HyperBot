@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/exdragine/frontier-model-catalog/openrouter_names.schema.json",
+  "$id": "https://raw.githubusercontent.com/ExDragine/HyperBot/master/models/data/openrouter_names.schema.json",
   "title": "HyperBot OpenRouter Display Name Overlay",
   "type": "object",
   "additionalProperties": false,

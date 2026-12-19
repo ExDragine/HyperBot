@@ -34,7 +34,7 @@ def _request_bytes(url: str) -> bytes:
     if parsed.scheme != "https" or parsed.hostname != "registry.npmjs.org":
         raise ValueError(f"refusing unexpected model-bank URL: {url}")
     request = urllib.request.Request(  # noqa: S310 - HTTPS host is allowlisted above
-        url, headers={"User-Agent": "frontier-model-bank-sync/1"}
+        url, headers={"User-Agent": "hyperbot-model-bank-sync/1"}
     )
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed HTTPS registry
         return response.read()

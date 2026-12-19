@@ -24,8 +24,8 @@ nonebot.require("nonebot_plugin_alconna")
 from openai import AsyncOpenAI
 from utils.tool_registry import tool
 from plugins.agent.adapters.qq import qq_artifact_messages
-from utils.agent_context import FrontierRuntimeContext
-from utils.agents.cognitive import FrontierCognitive
+from utils.agent_context import AgentContext
+from utils.agents.cognitive import ChatEngine
 from utils.configs import EnvConfig
 from utils.llm_factory import provider_hosted_tools_middleware, native_web_search_middleware
 from utils.paint_service import agent_paint_rate_limiter
@@ -108,21 +108,21 @@ async def main():
         model = OpenAIResponsesModel(name, provider=OpenAIProvider(openai_client=client),
                                      settings={"openai_store":False, "openai_include_raw_annotations":True})
         request = {"messages": [{"role":"user", "content":"Make a chart and report"}]}
-        result = await invoke(request, context=FrontierRuntimeContext("u1", 123, None, "workspace"))
+        result = await invoke(request, context=AgentContext("u1", 123, None, "workspace"))
         assert len(calls) == 2
         assert any(i.get("type") == "function_call_output" and i.get("output") == "42" for i in calls[1]["input"])
         assert not agent_paint_rate_limiter.check("u1", now=time.time(), max_requests=1, window_seconds=600).allowed
-        files = await FrontierCognitive.extract_artifacts(result)
+        files = await ChatEngine.extract_artifacts(result)
         files.extend(await middleware.additional_artifacts(model, result["messages"]))
         assert [(f.kind, f.data, f.name) for f in files] == [("image", b"image", None), ("file", b"result", "report.txt")]
         picture, document = qq_artifact_messages(files)
         assert picture[0].raw == b"image" and document[0].name == "report.txt"
         assert len(downloads) == 1
-        blocked = await invoke(request, context=FrontierRuntimeContext("denied", 123, None, "workspace"))
+        blocked = await invoke(request, context=AgentContext("denied", 123, None, "workspace"))
         assert not await middleware.additional_artifacts(model, [*result["messages"], *blocked["messages"]])
         assert len(downloads) == 1
         for _ in range(2):
-            await invoke(request, context=FrontierRuntimeContext("text-only", 123, None, "workspace"))
+            await invoke(request, context=AgentContext("text-only", 123, None, "workspace"))
 
 asyncio.run(main())
 '''

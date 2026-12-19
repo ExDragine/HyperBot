@@ -26,7 +26,7 @@ from utils.command_cards import CardRow, card_page  # noqa: E402
 from utils.task_list_reply import task_list_source  # noqa: E402
 
 ui = {
-    "title": "HyperBot · 方案比较与任务说明",
+    "title": "HyperBot QQ · 方案比较与任务说明",
     "children": [
         {
             "type": "callout",
@@ -460,7 +460,7 @@ async def verify(
                             allMapLayers: mapLayers(content),
                             allFrames: content.querySelectorAll('iframe[sandbox=""]').length,
                             allFallbacks: content.querySelectorAll('.md-media-fallback').length,
-                            state: window.__FRONTIER_RENDER__,
+                            state: window.__HYPERBOT_RENDER__,
                             messageEngine: doc.dataset.messageEngine,
                             cardSlots: doc.querySelectorAll('[data-slot="card"]').length,
                             componentSlots: doc.querySelectorAll('[data-slot]').length,
@@ -608,7 +608,7 @@ async def verify(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=Path(tempfile.mkdtemp(prefix="frontier-ui-")))
+    parser.add_argument("--output-dir", type=Path, default=Path(tempfile.mkdtemp(prefix="hyperbot-ui-")))
     parser.add_argument(
         "--live-media", action="store_true", help="Verify real public sources (requires public network access)"
     )
@@ -619,7 +619,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.fake_ip_dns and not args.live_media:
         parser.error("--fake-ip-dns requires --live-media")
-    with tempfile.TemporaryDirectory(prefix="frontier-render-config-") as directory:
+    with tempfile.TemporaryDirectory(prefix="hyperbot-render-config-") as directory:
         config = Path(directory) / "env.toml"
         config.write_text(
             'config_version = 2\n[dashboard]\npassword = "renderer-qa"\njwt_secret = '
@@ -627,7 +627,7 @@ def main() -> None:
             + "\n",
             encoding="utf-8",
         )
-        os.environ["FRONTIER_CONFIG"] = str(config)
+        os.environ["HYPERBOT_CONFIG"] = str(config)
         os.environ["NICKNAME"] = '["Renderer QA"]'
         markdown_render.CACHE_DIR = Path(directory) / "cache"
         asyncio.run(

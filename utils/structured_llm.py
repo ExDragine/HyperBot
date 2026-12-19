@@ -23,7 +23,7 @@ def parse_json_response(schema: type[BaseModel], message):
 async def structured_call(
     *, model: str, provider: str, schema: type[BaseModel], system_prompt: str,
     user_prompt: str, timeout: int, extra_body: dict | None = None,
-    tag: str = "frontier:news",
+    tag: str = "hyperbot:news",
 ):
 
     kwargs = {
@@ -33,4 +33,4 @@ async def structured_call(
     if extra_body:
         kwargs["extra_body"] = extra_body
     from utils.agents.pydantic_auxiliary import run_auxiliary
-    return await run_auxiliary(kwargs, system_prompt, user_prompt, schema=schema, component=tag.removeprefix("frontier:"))
+    return await run_auxiliary(kwargs, system_prompt, user_prompt, schema=schema, component=tag.removeprefix("hyperbot:"))

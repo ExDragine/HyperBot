@@ -103,7 +103,7 @@ class RunUsage:
             }
 
 
-_current_usage: ContextVar[RunUsage | None] = ContextVar("frontier_run_usage", default=None)
+_current_usage: ContextVar[RunUsage | None] = ContextVar("hyperbot_run_usage", default=None)
 
 
 @contextmanager

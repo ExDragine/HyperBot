@@ -21,8 +21,9 @@ from utils.providers.openai import validate_native_decisions
 dotenv.load_dotenv()
 
 CONFIG_VERSION = 2
-CONFIG_PATH = Path(os.getenv("FRONTIER_CONFIG", "env.toml"))
-_DEFAULT_DASHBOARD_JWT_SECRET = "frontier-dashboard-default-secret"  # noqa: S105
+CONFIG_PATH = Path(os.getenv("HYPERBOT_CONFIG") or "env.toml")
+# A published placeholder in an existing config must never be used as a signing key.
+_JWT_PLACEHOLDERS = {"", "frontier-dashboard-default-secret"}
 
 
 class _FrozenConfig(BaseModel):
@@ -120,6 +121,9 @@ class AgentConfig(_FrozenConfig):
     reasoning_effort: str = "medium"
     message_image_text_threshold: int = Field(default=500, ge=1)
     message_media_fake_ip_fallback: bool = True
+    private_hook_secret: SecretStr = SecretStr("")
+    private_python_image: str = ""
+    private_python_users: list[int] = Field(default_factory=list)
 
 
 class SearchConfig(_FrozenConfig):
@@ -225,6 +229,9 @@ class LimitConfig(_FrozenConfig):
     agent_job_timeout_seconds: int = Field(default=3600, ge=1)
     agent_model_call_limit: int = Field(default=20, ge=1)
     agent_tool_call_limit: int = Field(default=40, ge=1)
+    private_daily_request_limit: int = Field(default=120, ge=1, le=10000)
+    private_run_token_limit: int = Field(default=0, ge=0)
+    private_run_usd_limit: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
 class SessionConfig(_FrozenConfig):
@@ -258,11 +265,11 @@ class DebugConfig(_FrozenConfig):
 
 class DashboardConfig(_FrozenConfig):
     password: str = "admin"  # noqa: S105 - backward-compatible insecure default warning
-    jwt_secret: str = _DEFAULT_DASHBOARD_JWT_SECRET
+    jwt_secret: str = ""
     jwt_expire_hours: int = Field(default=24, ge=1)
 
 
-class FrontierSettings(_FrozenConfig):
+class HyperBotSettings(_FrozenConfig):
     config_version: int = Field(default=CONFIG_VERSION, ge=CONFIG_VERSION, le=CONFIG_VERSION)
     bot: BotConfig = Field(default_factory=BotConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
@@ -475,7 +482,7 @@ def _normalize_models(models: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return normalized
 
 
-def parse_config(config: Mapping[str, Any]) -> FrontierSettings:
+def parse_config(config: Mapping[str, Any]) -> HyperBotSettings:
     """Validate the current configuration without converting older formats."""
     if not isinstance(config, Mapping):
         raise TypeError("配置根节点必须是 TOML table")
@@ -495,7 +502,7 @@ def parse_config(config: Mapping[str, Any]) -> FrontierSettings:
     _validate_model_provider_sections(models, providers, keys)
     normalized = {
         key: _section(config, key)
-        for key in FrontierSettings.model_fields
+        for key in HyperBotSettings.model_fields
         if key not in {"config_version", "models", "providers", "keys"}
     }
     for key in (
@@ -515,7 +522,7 @@ def parse_config(config: Mapping[str, Any]) -> FrontierSettings:
     normalized["agent"].pop("tool_long_text_forward_threshold", None)
     normalized["features"].setdefault("video_enabled", normalized["features"].get("paint_enabled", True))
     normalized["storage"].setdefault("media_ttl_days", normalized["storage"].get("image_ttl_days", 30))
-    settings = FrontierSettings.model_validate({
+    settings = HyperBotSettings.model_validate({
         **normalized,
         "config_version": version,
         "models": _normalize_models(models),
@@ -535,7 +542,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
 
 
 def _runtime_dashboard_secret(configured: str) -> str:
-    if configured and configured != _DEFAULT_DASHBOARD_JWT_SECRET:
+    if configured not in _JWT_PLACEHOLDERS:
         return configured
 
     cache_dir = Path.cwd() / "cache"
@@ -553,7 +560,7 @@ def _runtime_dashboard_secret(configured: str) -> str:
     return generated
 
 
-def _provider_profiles(settings: FrontierSettings) -> dict[str, dict[str, Any]]:
+def _provider_profiles(settings: HyperBotSettings) -> dict[str, dict[str, Any]]:
     profiles: dict[str, dict[str, Any]] = {}
     for name, profile in settings.providers.items():
         profiles[name] = profile.model_dump()
@@ -563,7 +570,7 @@ def _provider_profiles(settings: FrontierSettings) -> dict[str, dict[str, Any]]:
 class EnvConfig:
     """兼容现有调用点的配置门面；内部由不可变、已验证快照驱动。"""
 
-    settings: ClassVar[FrontierSettings]
+    settings: ClassVar[HyperBotSettings]
     SPEECH_RECOGNITION: ClassVar[SpeechRecognitionConfig]
     SPEECH_SYNTHESIS: ClassVar[SpeechSynthesisConfig]
 
@@ -602,6 +609,9 @@ class EnvConfig:
     GITHUB_PAT: ClassVar[SecretStr]
 
     AGENT_MODULE_ENABLED: ClassVar[bool]
+    PRIVATE_HOOK_SECRET: ClassVar[SecretStr]
+    PRIVATE_PYTHON_IMAGE: ClassVar[str]
+    PRIVATE_PYTHON_USERS: ClassVar[list[int]]
     PAINT_MODULE_ENABLED: ClassVar[bool]
     VIDEO_MODULE_ENABLED: ClassVar[bool]
     QQ_TEXT_CANARY_ENABLED: ClassVar[bool]
@@ -631,6 +641,9 @@ class EnvConfig:
     AGENT_JOB_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_MODEL_CALL_LIMIT: ClassVar[int]
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
+    PRIVATE_DAILY_REQUEST_LIMIT: ClassVar[int]
+    PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]
+    PRIVATE_RUN_USD_LIMIT: ClassVar[float]
     SESSIONS: ClassVar[SessionConfig]
     SEARCH: ClassVar[SearchConfig]
     DOCUMENT_PARSING: ClassVar[DocumentParsingConfig]
@@ -701,6 +714,9 @@ class EnvConfig:
             "NASA_API_KEY": keys.nasa_api_key,
             "GITHUB_PAT": keys.github_pat,
             "AGENT_MODULE_ENABLED": settings.features.agent_enabled,
+            "PRIVATE_HOOK_SECRET": settings.agent.private_hook_secret,
+            "PRIVATE_PYTHON_IMAGE": settings.agent.private_python_image,
+            "PRIVATE_PYTHON_USERS": list(settings.agent.private_python_users),
             "PAINT_MODULE_ENABLED": settings.features.paint_enabled,
             "VIDEO_MODULE_ENABLED": settings.features.video_enabled,
             "QQ_TEXT_CANARY_ENABLED": settings.features.qq_text_canary_enabled,
@@ -754,7 +770,7 @@ class EnvConfig:
                 '⚠️  Dashboard 密码仍为默认值 "admin"，请在 env.toml 的 [dashboard] 中修改。',
                 file=sys.stderr,
             )
-        if warn and settings.dashboard.jwt_secret == _DEFAULT_DASHBOARD_JWT_SECRET:
+        if warn and settings.dashboard.jwt_secret in _JWT_PLACEHOLDERS:
             print(
                 "⚠️  Dashboard JWT secret 未配置，已生成仅保存在 cache 中的运行时密钥。",
                 file=sys.stderr,

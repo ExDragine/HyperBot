@@ -59,7 +59,7 @@ async def run(responses, tools):
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
-    agent = object.__new__(cognitive.FrontierCognitive)
+    agent = object.__new__(cognitive.ChatEngine)
     agent.tools = tools
     agent.document_subagent = {
         "model": scripted_model([message("child", tokens=7)]), "system_prompt": "Read documents",

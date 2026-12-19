@@ -203,7 +203,7 @@ async def test_build_reply_context_expands_forwarded_messages_into_message_db():
 
     assert images == []
     assert quote_payload is not None
-    assert quote_payload["schema"] == "frontier.qq_message_ref.v1"
+    assert quote_payload["schema"] == "hyperbot.qq_message_ref.v1"
     assert quote_payload["sender"]["user_id"] == "111"
     assert quote_payload["sender"]["display_name"] == "项目经理"
     assert quote_payload["sender"]["nickname"] == "Alice"

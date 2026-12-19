@@ -208,7 +208,7 @@ from utils.agents.pydantic_runtime import run_pydantic
 from utils.agents.workspace import prepare_workspace
 from utils.tool_registry import tool
 from tools.deepseek_search import deepseek_web_fetch, deepseek_web_search
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model, native_web_search_middleware, native_web_search_tools
 
@@ -371,7 +371,7 @@ async def check(case):
                 system_prompt="Original system prompt", middleware=[native_web_search_middleware(
                     MODEL, PROVIDER, user_text="Complete the task", user_id="test-user", bot_user_id=None)],
                 state={"messages":[{"role":"user","content":"Complete the task"}]},
-                context=FrontierRuntimeContext("test-user", None, None, workspace), config={}, document=None,
+                context=AgentContext("test-user", None, None, workspace), config={}, document=None,
                 memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,
             )
         except ModelRequestRejectedError as exc:

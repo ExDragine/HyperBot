@@ -12,6 +12,8 @@ from utils.configs import EnvConfig
 
 logger = logging.getLogger(__name__)
 
+COOKIE_NAME = "hyperbot_token"
+
 security = HTTPBearer(auto_error=False)
 SECURITY_DEPENDENCY = Depends(security)
 
@@ -97,7 +99,7 @@ async def require_auth(
     token = credentials.credentials if credentials else None
 
     if not token:
-        token = request.cookies.get("frontier_token")
+        token = request.cookies.get(COOKIE_NAME)
 
     if not token:
         raise HTTPException(status_code=401, detail="缺少认证 token")

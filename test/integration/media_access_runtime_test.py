@@ -23,7 +23,7 @@ from test.integration.scripted_model import answer, scripted_model
 from utils.agents.pydantic_tools import native_tool
 from utils.agents.pydantic_runtime import run_pydantic
 from utils.agents.workspace import prepare_workspace
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED
 
@@ -67,7 +67,7 @@ async def main():
                 model=model, tools=[tool], skill_tools=[], middleware=[], system_prompt="Media",
                 state={"messages": [{"role": "user", "content": "generate media"}]},
                 config={"configurable": configured_identity}, document=None, memory_dir=memory, profile="qq",
-                context=FrontierRuntimeContext(user_id, group_id, None, workspace), allow_local_tools=True, reporter=None,
+                context=AgentContext(user_id, group_id, None, workspace), allow_local_tools=True, reporter=None,
             )
             assert result["messages"][-1].text == "done"
             return next(m for m in result["messages"] if m.type == "tool")

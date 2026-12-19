@@ -29,7 +29,7 @@ class _MarkdownDummyPage:
         return None
 
     async def evaluate(self, expression, *_args, **_kwargs):
-        if "__FRONTIER_RENDER__" in expression:
+        if "__HYPERBOT_RENDER__" in expression:
             return []
         return 100
 
@@ -134,7 +134,7 @@ async def test_markdown_to_image_calls(monkeypatch, tmp_path):
     (tmp_path / "templates" / "markdown_render.css").write_text("", encoding="utf-8")
     (tmp_path / "templates" / "markdown_assets" / "markdown-render.css").write_text("", encoding="utf-8")
     (tmp_path / "templates" / "markdown_assets" / "markdown-render.js").write_text(
-        "window.__FRONTIER_RENDER__ = {state: 'ready', errors: []};",
+        "window.__HYPERBOT_RENDER__ = {state: 'ready', errors: []};",
         encoding="utf-8",
     )
     (tmp_path / "cache").mkdir()
@@ -155,7 +155,7 @@ async def test_markdown_to_image_calls(monkeypatch, tmp_path):
     assert "--enable-webgl" in factory.playwright.chromium.launch_kwargs["args"]
     page = factory.playwright.chromium.browser.page
     assert page is not None
-    assert "html[data-frontier-ready='true']" in page.selectors
+    assert "html[data-hyperbot-ready='true']" in page.selectors
     assert len(page.routes) == 1
     assert "https?" in page.routes[0][0].pattern
 

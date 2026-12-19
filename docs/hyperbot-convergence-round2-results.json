@@ -1,0 +1,452 @@
+{
+  "versions": {
+    "pydantic-ai-slim": "2.82.0",
+    "pydantic-ai-harness": "0.82.0"
+  },
+  "plan_writes": {
+    "current": {
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "model_calls": 10,
+      "saves": 2,
+      "during_queries": [
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "completed"
+        ]
+      ],
+      "projections": [
+        [
+          [
+            "calculate"
+          ],
+          [],
+          [
+            "in_progress"
+          ]
+        ],
+        [
+          [
+            "calculate"
+          ],
+          [
+            "calculate"
+          ],
+          [
+            "completed"
+          ]
+        ]
+      ],
+      "errors": []
+    },
+    "without_hooks": {
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "model_calls": 10,
+      "saves": 2,
+      "during_queries": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "in_progress"
+        ]
+      ],
+      "projections": [
+        [
+          [
+            "calculate"
+          ],
+          [],
+          [
+            "in_progress"
+          ]
+        ],
+        [
+          [
+            "calculate"
+          ],
+          [
+            "calculate"
+          ],
+          [
+            "completed"
+          ]
+        ]
+      ],
+      "errors": []
+    },
+    "events": {
+      "states": [
+        "blocked"
+      ],
+      "model_calls": 0,
+      "saves": 0,
+      "during_queries": [],
+      "projections": [
+        [
+          [],
+          [],
+          []
+        ]
+      ],
+      "errors": [
+        "AssertionError: FunctionModel must receive a `stream_function` to support streamed requests"
+      ]
+    },
+    "events_stream": {
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "model_calls": 10,
+      "saves": 2,
+      "during_queries": [
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "completed"
+        ]
+      ],
+      "projections": [
+        [
+          [
+            "calculate"
+          ],
+          [],
+          [
+            "in_progress"
+          ]
+        ],
+        [
+          [
+            "calculate"
+          ],
+          [
+            "calculate"
+          ],
+          [
+            "completed"
+          ]
+        ]
+      ],
+      "errors": []
+    }
+  },
+  "advanced_writes": {
+    "current": {
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "model_calls": 10,
+      "saves": 2,
+      "during_queries": [
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "in_progress"
+        ],
+        [
+          "completed"
+        ]
+      ],
+      "projections": [
+        [
+          [
+            "calculate"
+          ],
+          [],
+          [
+            "in_progress"
+          ]
+        ],
+        [
+          [
+            "calculate"
+          ],
+          [
+            "calculate"
+          ],
+          [
+            "completed"
+          ]
+        ]
+      ],
+      "errors": []
+    },
+    "without_hooks": {
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "model_calls": 10,
+      "saves": 2,
+      "during_queries": [
+        [],
+        [],
+        [],
+        [],
+        [
+          "in_progress"
+        ]
+      ],
+      "projections": [
+        [
+          [
+            "calculate"
+          ],
+          [],
+          [
+            "in_progress"
+          ]
+        ],
+        [
+          [
+            "calculate"
+          ],
+          [
+            "calculate"
+          ],
+          [
+            "completed"
+          ]
+        ]
+      ],
+      "errors": []
+    }
+  },
+  "plan_exit": {
+    "current": {
+      "question": {
+        "id": "hyperbot_plan_approval",
+        "question": "核对后保存\n确认执行这份计划吗？",
+        "options": [
+          "批准",
+          "拒绝"
+        ]
+      },
+      "states": [
+        "waiting",
+        "completed"
+      ],
+      "exposed": [
+        false,
+        true,
+        true
+      ],
+      "writes": [
+        0,
+        1
+      ]
+    },
+    "only_plan_mode": {
+      "visible": true,
+      "writes": 1
+    }
+  },
+  "memory": {
+    "current": {
+      "visible": false,
+      "changed": false,
+      "checks": 3,
+      "end": "done"
+    },
+    "none": {
+      "visible": true,
+      "changed": true,
+      "checks": 0,
+      "end": "done"
+    },
+    "deny": {
+      "visible": true,
+      "changed": false,
+      "checks": 0,
+      "end": "done"
+    },
+    "deny_hide": {
+      "visible": false,
+      "changed": false,
+      "checks": 0,
+      "end": "done"
+    }
+  },
+  "receipts": {
+    "success": {
+      "worklog": [
+        "success"
+      ],
+      "outcome": "success",
+      "qq_status": "success",
+      "evidence": true,
+      "keeps_reason": false,
+      "raw_detail": false
+    },
+    "private_failure": {
+      "worklog": [
+        "failed"
+      ],
+      "outcome": "failed",
+      "qq_status": "error",
+      "evidence": false,
+      "keeps_reason": true,
+      "raw_detail": false
+    },
+    "group": {
+      "worklog": [
+        "success"
+      ],
+      "outcome": "success",
+      "qq_status": "error",
+      "evidence": false,
+      "keeps_reason": true,
+      "raw_detail": false
+    }
+  },
+  "withdrawal": {
+    "current": {
+      "model_calls": 0,
+      "denied": true
+    },
+    "permissions_only": {
+      "model_calls": 1,
+      "denied": false
+    }
+  },
+  "skill_projection": {
+    "name": "method-a7b1241a3f6e41d9",
+    "body": true,
+    "blocked": 3,
+    "read_only": true
+  },
+  "scan": {
+    "qq": {
+      "current": [
+        "password",
+        "otp",
+        "api",
+        "bearer",
+        "fullwidth"
+      ],
+      "default": [
+        "instruction",
+        "invisible"
+      ],
+      "custom_only": [
+        "password",
+        "otp",
+        "api",
+        "bearer",
+        "fullwidth"
+      ],
+      "combined": [
+        "password",
+        "otp",
+        "api",
+        "bearer",
+        "instruction",
+        "invisible",
+        "fullwidth"
+      ]
+    },
+    "sdk": {
+      "current": [
+        "api",
+        "phone",
+        "email",
+        "link",
+        "fence",
+        "bearer",
+        "instruction",
+        "invisible",
+        "fullwidth"
+      ],
+      "default": [
+        "instruction",
+        "invisible"
+      ],
+      "custom_only": [
+        "api",
+        "phone",
+        "email",
+        "link",
+        "fence",
+        "bearer",
+        "fullwidth"
+      ],
+      "combined": [
+        "api",
+        "phone",
+        "email",
+        "link",
+        "fence",
+        "bearer",
+        "instruction",
+        "invisible",
+        "fullwidth"
+      ]
+    }
+  },
+  "repeat": {
+    "after_two_calls": 1,
+    "after_same_conversation_resume": 2
+  },
+  "error_reporting": {
+    "default": {
+      "read": {
+        "attempts": 2,
+        "halted": false,
+        "rate_limit_hint": false
+      },
+      "write": {
+        "attempts": 2,
+        "halted": false,
+        "rate_limit_hint": false
+      }
+    },
+    "typed": {
+      "read": {
+        "attempts": 2,
+        "halted": false,
+        "rate_limit_hint": true
+      },
+      "write": {
+        "attempts": 1,
+        "halted": true
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import time
 import bcrypt
 import jwt
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from plugins.dashboard import auth
 
@@ -15,6 +15,27 @@ def test_create_and_verify_token(monkeypatch):
     token = auth.create_token("admin")
     payload = auth.verify_token(token)
     assert payload["sub"] == "admin"
+
+
+async def test_dashboard_cookie_login_and_logout(monkeypatch):
+    from plugins.dashboard.api import auth_routes
+
+    monkeypatch.setattr(auth_routes, "verify_password", lambda _password: True)
+    monkeypatch.setattr(auth_routes, "check_rate_limit", lambda _ip: True)
+    request = Request({"type": "http", "headers": []})
+    response = await auth_routes.login(request, auth_routes.LoginRequest(password=auth.EnvConfig.DASHBOARD_PASSWORD))
+    (cookie,) = response.headers.getlist("set-cookie")
+    assert cookie.startswith("hyperbot_token=") and "HttpOnly" in cookie
+    header = cookie.partition(";")[0].encode()
+    authenticated = Request({"type": "http", "headers": [(b"cookie", header)]})
+    assert (await auth.require_auth(authenticated, None))["sub"] == "admin"
+    with pytest.raises(HTTPException) as error:
+        await auth.require_auth(request, None)
+    assert error.value.status_code == 401
+
+    logout = await auth_routes.logout()
+    (cleared,) = logout.headers.getlist("set-cookie")
+    assert cleared.startswith("hyperbot_token=") and "Max-Age=0" in cleared
 
 
 def test_verify_token_expired(monkeypatch):

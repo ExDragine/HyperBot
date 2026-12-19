@@ -80,7 +80,7 @@ async def _raise_for_status(response: Any) -> None:
 async def _normalize_audio(data: bytes, max_seconds: int) -> tuple[bytes, str]:
     if not data:
         raise DeepSeekMediaError("empty_audio")
-    with tempfile.TemporaryDirectory(prefix="frontier-deepseek-asr-") as directory:
+    with tempfile.TemporaryDirectory(prefix="hyperbot-deepseek-asr-") as directory:
         root = Path(directory)
         if data.startswith(SILK_HEADERS):
             wav = root / "input.wav"

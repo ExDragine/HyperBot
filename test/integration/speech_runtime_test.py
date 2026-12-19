@@ -49,7 +49,7 @@ async def main():
     ])
     cognitive.create_agent_model = lambda **kwargs: model
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
-    agent = object.__new__(cognitive.FrontierCognitive)
+    agent = object.__new__(cognitive.ChatEngine)
     agent.tools = [speech_tool.get_speech]
     agent.document_subagent = None
     agent.working_dir = str(Path.cwd() / 'sandbox')

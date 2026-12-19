@@ -1,0 +1,420 @@
+{
+  "versions": {
+    "pydantic-ai-slim": "2.82.0",
+    "pydantic-ai-harness": "0.82.0"
+  },
+  "skill_catalog": {
+    "one": {
+      "equal": true,
+      "requests": 2,
+      "checks": 4,
+      "status": "done",
+      "hidden_first": true,
+      "loaded": true
+    },
+    "multiline": {
+      "equal": true,
+      "requests": 2,
+      "checks": 4,
+      "status": "done",
+      "hidden_first": true,
+      "loaded": true
+    },
+    "duplicate": {
+      "equal": true,
+      "requests": 2,
+      "checks": 4,
+      "status": "done",
+      "hidden_first": true,
+      "loaded": true
+    },
+    "multi": {
+      "equal": true,
+      "requests": 2,
+      "checks": 4,
+      "status": "done",
+      "hidden_first": true,
+      "loaded": true
+    },
+    "reversed": {
+      "equal": true,
+      "requests": 2,
+      "checks": 4,
+      "status": "done",
+      "hidden_first": true,
+      "loaded": true
+    },
+    "withdraw": {
+      "equal": true,
+      "requests": 1,
+      "checks": 2,
+      "status": "revoked",
+      "hidden_first": true,
+      "loaded": false
+    }
+  },
+  "sdk": {
+    "core": {
+      "file_reference": {
+        "states": [
+          {
+            "preference": true,
+            "body": false,
+            "write_tools": []
+          },
+          {
+            "preference": true,
+            "body": true,
+            "write_tools": []
+          }
+        ],
+        "calls": 2,
+        "status": "completed"
+      },
+      "inline": {
+        "states": [
+          {
+            "preference": true,
+            "body": false,
+            "write_tools": []
+          },
+          {
+            "preference": true,
+            "body": true,
+            "write_tools": []
+          }
+        ],
+        "calls": 2,
+        "status": "completed"
+      }
+    },
+    "advanced": {
+      "file_reference": {
+        "states": [
+          {
+            "preference": true,
+            "body": false,
+            "write_tools": []
+          },
+          {
+            "preference": true,
+            "body": true,
+            "write_tools": []
+          }
+        ],
+        "calls": 2,
+        "status": "completed"
+      },
+      "inline": {
+        "states": [
+          {
+            "preference": true,
+            "body": false,
+            "write_tools": []
+          },
+          {
+            "preference": true,
+            "body": true,
+            "write_tools": []
+          }
+        ],
+        "calls": 2,
+        "status": "completed"
+      }
+    }
+  },
+  "consent": {
+    "current": [
+      {
+        "requests": 2,
+        "reads": 1,
+        "checks": 4,
+        "status": "done"
+      },
+      {
+        "requests": 0,
+        "reads": 0,
+        "checks": 1,
+        "status": "denied"
+      },
+      {
+        "requests": 1,
+        "reads": 0,
+        "checks": 2,
+        "status": "denied"
+      },
+      {
+        "requests": 1,
+        "reads": 1,
+        "checks": 3,
+        "status": "denied"
+      },
+      {
+        "requests": 2,
+        "reads": 1,
+        "checks": 4,
+        "status": "denied"
+      }
+    ],
+    "hooks": [
+      {
+        "requests": 2,
+        "reads": 1,
+        "checks": 4,
+        "status": "done"
+      },
+      {
+        "requests": 0,
+        "reads": 0,
+        "checks": 1,
+        "status": "denied"
+      },
+      {
+        "requests": 1,
+        "reads": 0,
+        "checks": 2,
+        "status": "denied"
+      },
+      {
+        "requests": 1,
+        "reads": 1,
+        "checks": 3,
+        "status": "denied"
+      },
+      {
+        "requests": 2,
+        "reads": 1,
+        "checks": 4,
+        "status": "denied"
+      }
+    ]
+  },
+  "review_pool": {
+    "current": {
+      "while_a_held": [
+        "final",
+        "initial"
+      ],
+      "all": [
+        "final",
+        "initial",
+        "same_scope"
+      ]
+    },
+    "global": {
+      "while_a_held": [
+        "same_scope",
+        "initial",
+        "final"
+      ],
+      "all": [
+        "same_scope",
+        "initial",
+        "final"
+      ]
+    },
+    "layered": {
+      "while_a_held": [
+        "initial",
+        "final"
+      ],
+      "all": [
+        "initial",
+        "final",
+        "same_scope"
+      ]
+    }
+  },
+  "resumed_budget": {
+    "core": {
+      "current": {
+        "status": [
+          "waiting",
+          "blocked"
+        ],
+        "durable_tools": [
+          2,
+          2
+        ],
+        "executed_reads": [
+          1
+        ]
+      },
+      "per_run": {
+        "status": [
+          "waiting",
+          "completed"
+        ],
+        "durable_tools": [
+          0,
+          0
+        ],
+        "executed_reads": [
+          1,
+          2
+        ]
+      }
+    },
+    "advanced": {
+      "current": {
+        "status": [
+          "waiting",
+          "blocked"
+        ],
+        "durable_tools": [
+          2,
+          2
+        ],
+        "executed_reads": [
+          1
+        ]
+      },
+      "per_run": {
+        "status": [
+          "waiting",
+          "completed"
+        ],
+        "durable_tools": [
+          0,
+          0
+        ],
+        "executed_reads": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  "observations": {
+    "definition_and_result": [
+      [
+        "write_plan",
+        "planning",
+        null,
+        null,
+        "success"
+      ],
+      [
+        "read_plan",
+        "planning",
+        null,
+        null,
+        "success"
+      ],
+      [
+        "find_report",
+        null,
+        null,
+        null,
+        "success"
+      ],
+      [
+        "read_file",
+        "file_system",
+        "file_system.read_file",
+        "file_system.read_file",
+        "success"
+      ],
+      [
+        "read_file",
+        "file_system",
+        "file_system.read_file",
+        "file_system.read_file",
+        "success"
+      ],
+      [
+        "read_file",
+        "file_system",
+        "file_system.read_file",
+        "file_system.read_file",
+        "success"
+      ],
+      [
+        "read_file",
+        "file_system",
+        "file_system.read_file",
+        "file_system.read_file",
+        "success"
+      ],
+      [
+        "query_data",
+        null,
+        null,
+        null,
+        "success"
+      ]
+    ],
+    "worklog_success": [
+      "write_plan",
+      "read_plan",
+      "find_report",
+      "read_file",
+      "read_file",
+      "read_file",
+      "read_file",
+      "query_data"
+    ],
+    "qq": {
+      "/skills/name/SKILL.md": {
+        "current": {
+          "status": "missing",
+          "repair_attempts": 1
+        },
+        "canonical": {
+          "status": "missing",
+          "repair_attempts": 1
+        }
+      },
+      "skills/name/SKILL.md": {
+        "current": {
+          "status": "missing",
+          "repair_attempts": 1
+        },
+        "canonical": {
+          "status": "missing",
+          "repair_attempts": 1
+        }
+      },
+      "./skills/name/SKILL.md": {
+        "current": {
+          "status": "missing",
+          "repair_attempts": 1
+        },
+        "canonical": {
+          "status": "missing",
+          "repair_attempts": 1
+        }
+      },
+      "/notes.md": {
+        "current": {
+          "status": "verified",
+          "repair_attempts": 0
+        },
+        "canonical": {
+          "status": "verified",
+          "repair_attempts": 0
+        }
+      },
+      "accepted_tools": {
+        "current": [
+          "read_file",
+          "query_data"
+        ],
+        "canonical": [
+          "read_file",
+          "query_data"
+        ]
+      }
+    }
+  },
+  "delivery": {
+    "text_guard_passed": true,
+    "text_permit_for_envelope": false,
+    "envelope_permit": {
+      "same": true,
+      "media": false,
+      "citations": false,
+      "recipient": false
+    }
+  }
+}

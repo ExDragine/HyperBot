@@ -262,7 +262,7 @@ async def test_agent_failure_is_not_delivered_or_archived(monkeypatch, task_mana
 
     monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
     monkeypatch.setattr(agent_task_handler_module, "get_bot", lambda: object())
-    monkeypatch.setattr(agent_task_handler_module, "FrontierCognitive", FailingCognitive)
+    monkeypatch.setattr(agent_task_handler_module, "ChatEngine", FailingCognitive)
     monkeypatch.setattr(agent_task_handler_module, "_send_final_text", unexpected_delivery)
     executor = TaskExecutor(task_manager)
     monkeypatch.setattr(executor, "_load_handler", lambda *_args: agent_task_handler_module.run_agent_task)
@@ -340,7 +340,7 @@ async def test_agent_task_final_group_delivery_mentions_owner(monkeypatch, task_
             return types.SimpleNamespace(message_seq=77)
 
     monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
-    monkeypatch.setattr(agent_task_handler_module, "FrontierCognitive", lambda: DummyCognitive())
+    monkeypatch.setattr(agent_task_handler_module, "ChatEngine", lambda: DummyCognitive())
     monkeypatch.setattr(agent_task_handler_module, "get_bot", lambda: DummyBot(), raising=False)
 
     result = await agent_task_handler_module.run_agent_task("scheduled_1")
@@ -425,7 +425,7 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
     module = agent_task_handler_module
     monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
     monkeypatch.setattr(module, "get_bot", {"99": bot}.__getitem__)
-    monkeypatch.setattr(module, "FrontierCognitive", lambda: types.SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(module, "ChatEngine", lambda: types.SimpleNamespace(chat_agent=chat))
     monkeypatch.setattr(module, "qq_artifact_messages", lambda artifacts: [artifact])
     await update_groups("once", GroupsUpdate(group_ids=[30, 30]), task_manager=task_manager)
     detail = await get_task("once", task_manager=task_manager)
@@ -631,7 +631,7 @@ async def test_unbound_legacy_task_refuses_to_guess_account(task_manager, monkey
     module = agent_task_handler_module
     monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
     monkeypatch.setattr(module, "get_bots", lambda: {"1": object(), "2": object()})
-    monkeypatch.setattr(module, "FrontierCognitive", lambda: pytest.fail("Wrong account"))
+    monkeypatch.setattr(module, "ChatEngine", lambda: pytest.fail("Wrong account"))
     result = await TaskExecutor(task_manager).execute("once")
     assert result.status == "failed"
     assert "未绑定机器人账号" in (await task_manager.get_execution_history("once"))[0].error_message

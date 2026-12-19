@@ -23,8 +23,8 @@ def _retention_cutoff(days: int | None) -> int | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Inspect and maintain the HyperBot SQLite database.")
-    parser.add_argument("--database-url", default=None, help="SQLAlchemy database URL, defaults to frontier.db.")
+    parser = argparse.ArgumentParser(description="Inspect and maintain the HyperBot QQ SQLite database.")
+    parser.add_argument("--database-url", default=None, help="SQLAlchemy URL. Defaults to the host message database.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("diagnose", help="Print database diagnostics as JSON.")

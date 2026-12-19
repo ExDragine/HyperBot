@@ -1,6 +1,6 @@
 # DeepSeek 媒体能力
 
-Frontier 的语音识别、语音合成和文档 OCR 使用 DeepSeek 的托管 API，不再加载本地 SenseVoice 或 MOSS-TTS 模型。
+HyperBot QQ 的语音识别、语音合成和文档 OCR 使用 DeepSeek 的托管 API，不再加载本地 SenseVoice 或 MOSS-TTS 模型。
 
 在 `env.toml` 中启用：
 

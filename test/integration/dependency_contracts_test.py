@@ -167,7 +167,7 @@ cognitive.create_agent_model = lambda **kwargs: model
 cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
 EnvConfig.ADVAN_MODEL = "contract-model"
 EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 30
-agent = object.__new__(cognitive.FrontierCognitive)
+agent = object.__new__(cognitive.ChatEngine)
 agent.tools = [illustration]
 agent.document_subagent = None
 agent.working_dir = str(Path.cwd() / "sandbox")
@@ -223,15 +223,15 @@ from plugins.news.repository import NewsRepository
 from plugins.news.schemas import Article, Edition, NewsPayload
 from plugins.news.service import NewsService
 from utils.agents import cognitive
-from utils.agents.runtime_gateway import FrontierAgentRuntime
+from utils.agents.runtime_gateway import HyperBotRuntime
 from utils.configs import EnvConfig
 
 EnvConfig.ADVAN_MODEL = "deepseek-flash"
 EnvConfig.ADVAN_MODEL_PROVIDER = "deepseek_responses"
 EnvConfig.SYSTEM_PROMPT = "QQ-only persona for {name}"
-agent = object.__new__(cognitive.FrontierCognitive)
+agent = object.__new__(cognitive.ChatEngine)
 agent.working_dir = str(Path.cwd() / "sandbox")
-editor.FrontierAgentRuntime = lambda: FrontierAgentRuntime(agent)
+editor.HyperBotRuntime = lambda: HyperBotRuntime(agent)
 
 def news_model(research, text):
     def observe(names, messages):

@@ -12,7 +12,7 @@ from pydantic_ai_harness.memory import FileMemoryStore
 from .workspace import PROJECT_ROOT
 
 
-def _virtual(path: str) -> str:
+def normalize_virtual_path(path: str) -> str:
     parts = PurePosixPath(path).parts
     if "\\" in path or PureWindowsPath(path).drive or ".." in parts or "\0" in path:
         raise PermissionError("Invalid workspace path")
@@ -60,7 +60,7 @@ class HarnessWorkspace:
         self.root = root.resolve()
         self.memory = memory.resolve()
         self.skills = (PROJECT_ROOT / "skills").resolve()
-        self.blocked = tuple(_virtual(p).casefold() for p in blocked)
+        self.blocked = tuple(normalize_virtual_path(p).casefold() for p in blocked)
         self.notebook = notebook
 
     def memory_store(self):
@@ -74,7 +74,7 @@ class HarnessWorkspace:
         return "/"
 
     def _path(self, path: str, *, write: bool = False) -> Path:
-        path = _virtual(path)
+        path = normalize_virtual_path(path)
         parts = PurePosixPath(path).parts[1:]
         if any(p.casefold() == ".harness" for p in parts):
             raise PermissionError("Private workspace metadata")
@@ -105,7 +105,7 @@ class HarnessWorkspace:
 
     async def realpath(self, path: str) -> str:
         await _io(self._path, path)
-        return _virtual(path)
+        return normalize_virtual_path(path)
 
     async def exists(self, path: str) -> bool:
         return await _io(lambda: self._path(path).exists())
@@ -117,7 +117,7 @@ class HarnessWorkspace:
         return FileEntry(name=posixpath.basename(path), path=path, is_dir=directory, size=None if directory else stat.st_size)
 
     async def stat(self, path: str) -> FileEntry:
-        return await _io(self._entry, _virtual(path))
+        return await _io(self._entry, normalize_virtual_path(path))
 
     def _list(self, path: str) -> list[FileEntry]:
         if path == "/memory" and not self.notebook:
@@ -136,7 +136,7 @@ class HarnessWorkspace:
         return entries
 
     async def list_dir(self, path: str) -> list[FileEntry]:
-        return await _io(self._list, _virtual(path))
+        return await _io(self._list, normalize_virtual_path(path))
 
     async def read_bytes(self, path: str) -> bytes:
         def read():
@@ -162,7 +162,7 @@ class HarnessWorkspace:
         await _io(write)
 
     async def make_dir(self, path: str) -> None:
-        if _virtual(path) == "/":
+        if normalize_virtual_path(path) == "/":
             return
         await _io(lambda: self._path(path, write=True).mkdir(parents=True, exist_ok=True))
 

@@ -86,7 +86,7 @@ class FakeUniMessage:
 def news_e2e(monkeypatch, tmp_path):
     from plugins.news import delivery, editor, scheduler
 
-    monkeypatch.setenv("FRONTIER_NEWS_DB", str(tmp_path / "news.db"))
+    monkeypatch.setenv("HYPERBOT_NEWS_DB", str(tmp_path / "news.db"))
     monkeypatch.setattr(
         scheduler,
         "load_news_config",
@@ -99,7 +99,7 @@ def news_e2e(monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "render_image", AsyncMock(return_value=b"png-bytes"))
     monkeypatch.setattr(editor, "model_supports_native_web_search", lambda *_: True)
     monkeypatch.setattr(editor, "native_web_search_tools", lambda *_: ("deepseek_web_search", "deepseek_read_url"))
-    monkeypatch.setattr(editor.FrontierAgentRuntime, "run", fake_main_agent)
+    monkeypatch.setattr(editor.HyperBotRuntime, "run", fake_main_agent)
     FakeUniMessage.recorded = []
     monkeypatch.setattr(delivery, "UniMessage", FakeUniMessage)
 
@@ -138,7 +138,7 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
             ]}]}
             return result
 
-        monkeypatch.setattr(editor.FrontierAgentRuntime, "run", run_chat_completions)
+        monkeypatch.setattr(editor.HyperBotRuntime, "run", run_chat_completions)
     elif provider == "deepseek_anthropic":
         async def run_messages(runtime, request):
             result = await fake_main_agent(runtime, request)
@@ -157,7 +157,7 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
             ]
             return result
 
-        monkeypatch.setattr(editor.FrontierAgentRuntime, "run", run_messages)
+        monkeypatch.setattr(editor.HyperBotRuntime, "run", run_messages)
 
     result = await scheduler.daily_news(job_id="daily_news")
 
@@ -231,7 +231,7 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
             type="ai", content=draft.model_dump_json(),
         )]}}
 
-    monkeypatch.setattr(editor.FrontierAgentRuntime, "run", generate_draft)
+    monkeypatch.setattr(editor.HyperBotRuntime, "run", generate_draft)
 
     result = await news_e2e.daily_news(job_id="daily_news")
 

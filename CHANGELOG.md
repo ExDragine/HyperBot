@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Removed the ACP plugin, including the `/acp` command, external subagents, and the built-in stdio server.
-- Renamed the project branding from Frontier to HyperBot. The project continues to use existing Frontier-prefixed runtime identifiers, configuration names, and database filenames for upgrade compatibility.
-
+- HyperBot QQ (`hyperbot-qq`) uses Atlas for private conversations and GroupAgent for group questions. Use `/atlas` to manage private tasks.
+- Removed the former host and SDK aliases, command forwarding and environment variable fallbacks. Review the [upgrade notes](docs/configuration.md#升级已有部署) before restarting an existing installation.
 - Reorganized the documentation: `README.md` is now a concise project entry
   point, `docs/README.md` indexes every document by audience, and the detailed
   configuration material moved to `docs/configuration.md`. Historical design and review documents now live under
@@ -38,7 +38,7 @@
 - Aligned the documentation with the current code: the nine loaded plugins
   (including `plugins/events`, `plugins/news` and `plugins/wolfx`), the
   platform-neutral QQ path
-  through `ConversationOrchestrator` and `FrontierAgentCore`, the real
+  through `ConversationOrchestrator` and `HyperBotCore`, the real
   middleware chain, group and private final replies, media persistence
   through `insert_media`, and the `models/` catalog.
 - Hardened Dashboard authentication: passwords are no longer compared as
@@ -62,7 +62,7 @@
   same pinned CDN versions, and `scripts/vendor_dashboard_assets.py` fetches
   them in one command.
 - Removed the leftover PTC tool channel: `tools/__init__.py` no longer splits
-  direct from PTC tools and `FrontierCognitive` keeps a single direct snapshot,
+  direct from PTC tools and `ChatEngine` keeps a single direct snapshot,
   so the one-shot read-only tools (`weather`, `earthquake`, `radar`, `iching`,
   `tarot`, `deepseek_balance`, the `milky_*` getters and the `scheduled_task`
   listings) are visible to the main Agent again instead of being dropped.

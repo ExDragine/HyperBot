@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.providers.deepseek import web
 
 
@@ -145,7 +145,7 @@ async def test_fetch_uses_trusted_workspace_and_readable_virtual_path(
     content = "完整正文\n" * 2000
     client = install(monkeypatch, (200, {"title": "标题", "content": content}))
     tool = load_tool_module("deepseek_search")
-    runtime = SimpleNamespace(context=FrontierRuntimeContext("1", 123, None, str(tmp_path / "trusted")))
+    runtime = SimpleNamespace(context=AgentContext("1", 123, None, str(tmp_path / "trusted")))
     data = json.loads(
         await tool.deepseek_web_fetch(
             "https://example.com/article",

@@ -1,6 +1,6 @@
-# Contributing to HyperBot
+# Contributing to HyperBot QQ
 
-HyperBot is a NoneBot2/Milky bot with a large integration surface. Keep
+HyperBot QQ is a NoneBot2/Milky bot with a large integration surface. Keep
 changes small and preserve the platform-neutral boundary in
 `utils/agent_protocol/`.
 

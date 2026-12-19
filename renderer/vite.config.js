@@ -15,7 +15,7 @@ export default defineConfig({
     outDir: resolve(import.meta.dirname, "../templates/markdown_assets"),
     lib: {
       entry: resolve(import.meta.dirname, "src/main.js"),
-      name: "FrontierMarkdownRenderer",
+      name: "HyperBotMarkdownRenderer",
       formats: ["iife"],
       fileName: () => "markdown-render.js",
       cssFileName: "markdown-render",

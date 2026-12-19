@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +40,10 @@ async def exercise():
     nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
     assert nonebot.load_plugin("plugins.agent") is not None
     assert nonebot.load_plugin("plugins.news") is not None
+    # The private entry is lazy and must also work without graph dependencies.
+    from plugins.agent.private_conversation import PrivateConversation
+
+    assert callable(PrivateConversation)
 
     from pydantic import BaseModel
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -75,7 +80,7 @@ async def exercise():
         with patch.object(cognitive, "create_agent_model", return_value=model), \
              patch.object(cognitive, "detect_browser_capture_intent", return_value=set()), \
              patch.object(cognitive, "build_document_spec", return_value=None):
-            result = await cognitive.FrontierCognitive().chat_agent(
+            result = await cognitive.ChatEngine().chat_agent(
                 [{"role": "user", "content": "检查", "id": "qq:session:trigger:1"}],
                 user_id="123", user_name="tester", tool_overrides=(lookup,),
                 allow_native_web_search=False, include_messages=True,
@@ -116,12 +121,17 @@ async def exercise():
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     sys.meta_path.insert(0, NoGraphImports())
-    with tempfile.TemporaryDirectory() as root:
-        os.chdir(root)
-        os.environ.update(NICKNAME='["HyperBot"]', FRONTIER_CONFIG=str(Path(root, "env.toml")), PYTHON_DOTENV_DISABLED="1")
+    with tempfile.TemporaryDirectory() as root, chdir(root):
+        os.environ.update(NICKNAME='["HyperBot"]', HYPERBOT_CONFIG=str(Path(root, "env.toml")), PYTHON_DOTENV_DISABLED="1")
         Path("env.toml").write_text(
             'config_version=2\n[bot]\nsystem_prompt="You are {name}"\n[models]\nadvanced_model="contract-model"\n',
             encoding="utf-8",
         )
         Path("mcp.json").write_text("{}", encoding="utf-8")
-        asyncio.run(exercise())
+        try:
+            asyncio.run(exercise())
+        finally:
+            # Windows cannot remove the fixture database while a pooled handle is open.
+            from utils.database import get_engine
+
+            get_engine().dispose()

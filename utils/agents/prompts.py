@@ -1,4 +1,4 @@
-"""HyperBot system prompt loading and composition."""
+"""HyperBot QQ system prompt loading and composition."""
 
 import logging
 from typing import Literal

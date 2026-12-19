@@ -95,7 +95,7 @@ async def test_initialization_failure_is_reported_without_provider_secrets(monke
         raise ValueError("secret provider configuration")
 
     monkeypatch.setattr(cognitive, "build_document_spec", fail)
-    agent = cognitive.FrontierCognitive()
+    agent = cognitive.ChatEngine()
     result = await agent.chat_agent([], "1", "One")
     assert result["status"] == "failed"
     assert result["error"] == "ValueError"
@@ -114,7 +114,7 @@ async def test_configuration_revision_rebuilds_model_dependent_components(monkey
         return {"name": "document-agent"}
 
     monkeypatch.setattr(cognitive, "build_document_spec", document)
-    agent = cognitive.FrontierCognitive()
+    agent = cognitive.ChatEngine()
     await agent._prepare_components()
     await agent._prepare_components()
     assert len(builds) == 1

@@ -102,7 +102,7 @@ def test_agent_request_and_response_are_platform_neutral(conversation: Conversat
         history=history,
         workspace_key="feishu:tenant-1:thread:chat-1",
         capabilities=frozenset({"common.weather"}),
-        execution_profile="frontier",
+        execution_profile="hyperbot",
     )
     response = AgentResponse(
         text="hi",

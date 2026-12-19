@@ -7,10 +7,10 @@ from nonebot.adapters.milky.message import MessageSegment
 from nonebot_plugin_alconna import Target, UniMessage
 
 from plugins.agent.adapters.qq import QqMessageAdapter, qq_artifact_messages
-from utils.agents import FrontierCognitive
+from utils.agents import ChatEngine
 from utils.agents.message_envelope import build_agent_message_payload, serialize_agent_payload
 from utils.agents.runtime import conversation_workspace_key
-from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
+from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.message import outgoing_message_content, sanitize_outgoing_text
 
 from .task_models import ScheduledTaskMetadata, TaskRunResult
@@ -70,6 +70,13 @@ async def run_agent_task(  # noqa: C901
             raise RuntimeError("旧自动任务未绑定机器人账号，请使用目标账号重新创建")
         bot_user_id = next(iter(bots), None)
     bot = get_bot(bot_user_id) if bot_user_id else get_bot()
+    if (bot_user_id and metadata.target_type=="user" and metadata.delivery_mode=="final"
+            and str(metadata.target_id)==str(metadata.owner_user_id)):
+        from plugins.agent.private_worker import enqueue_clockwork
+
+        manager.begin_agent_delivery(job_id,claim_token,metadata.target_type,metadata.target_id)
+        key=await enqueue_clockwork(bot,job_id,claim_token,metadata)
+        return TaskRunResult(output_summary=f"已交给私聊 Atlas · {key}，执行与投递状态见 /atlas")
     target = _target(metadata)
     group_id = int(metadata.target_id) if metadata.target_type == "group" else None
     owner_user_id = metadata.owner_user_id or str(metadata.target_id)
@@ -91,8 +98,8 @@ async def run_agent_task(  # noqa: C901
         }
     ]
 
-    cognitive = FrontierCognitive()
-    result = await FrontierAgentRuntime(cognitive).run(AgentRuntimeRequest(
+    cognitive = ChatEngine()
+    result = await HyperBotRuntime(cognitive).run(AgentRuntimeRequest(
         session_id=f"scheduled-task:{job_id}",
         prompt=metadata.prompt,
         messages=tuple(messages),

@@ -30,13 +30,13 @@ def scripted_model(responses, *, observe=None):
 
 
 async def exercise(model, tools, *, prompt="test", context=None, config=None, policies=None, memory=None):
-    from utils.agent_context import FrontierRuntimeContext
+    from utils.agent_context import AgentContext
     from utils.agents.pydantic_runtime import run_pydantic
     from utils.agents.workspace import prepare_workspace
 
     if context is None:
         root, memory = prepare_workspace("sandbox", "test")
-        context = FrontierRuntimeContext("test", None, None, root)
+        context = AgentContext("test", None, None, root)
     return await run_pydantic(
         model=model, tools=tools, skill_tools=[], system_prompt="stable prefix",
         middleware=policies or [], state={"messages": [{"role": "user", "content": prompt}]},

@@ -19,7 +19,7 @@ sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
 from utils.agents.media_inputs import MediaInputs
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.tool_registry import tool
 from utils.agents import inputs
 from utils.media import inline_media_bytes
@@ -44,7 +44,7 @@ async def main():
     from utils.agents.workspace import prepare_workspace
     root, memory = prepare_workspace("sandbox", "group-123" if group else "dm-123")
     result = await exercise(model, [read_test_image], prompt="read the image",
-        context=FrontierRuntimeContext("123", 123 if group else None, None, root), memory=memory,
+        context=AgentContext("123", 123 if group else None, None, root), memory=memory,
         policies=[MediaInputs("test", max_images=4, max_bytes=1024 * 1024)])
     assert result["messages"][-1].text == "done"
     assert len(seen) == 2
@@ -77,7 +77,7 @@ sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
 from utils.agents.media_inputs import MediaInputs
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agents import inputs
 
 case = sys.argv[2]
@@ -97,7 +97,7 @@ async def main():
     memory = Path("memory/test")
     memory.mkdir(parents=True)
     result = await exercise(model, [], prompt="Compare the two files",
-        context=FrontierRuntimeContext("test", None, None, str(root)), memory=memory,
+        context=AgentContext("test", None, None, str(root)), memory=memory,
         policies=[MediaInputs("test", max_images=1, max_bytes=1 if case == "byte_budget" else 1024 * 1024)])
     assert result["messages"][-1].text == "done"
     assert len(seen) == 3
@@ -142,7 +142,7 @@ nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
 from utils.agents.media_inputs import MediaInputs
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.agents.pydantic_tools import native_tool
 from utils.agent_protocol import ConversationRef
 from utils.agents import inputs
@@ -202,7 +202,7 @@ async def main():
         }]), answer(content="placeholder"), answer(content="done"),
     ])
     model = scripted_model(replies, observe=observe)
-    context = FrontierRuntimeContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"))
+    context = AgentContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"))
     result = await exercise(model, [mod.get_message], prompt="Explain Alice's image in message 77", memory=memory,
         policies=[MediaInputs("test", max_images=4, max_bytes=1024 * 1024)],
         config={"configurable": {"user_id": "456", "group_id": 123, "virtual_roots": {"/memory/group-123/": str(memory)}}},

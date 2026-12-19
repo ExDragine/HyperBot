@@ -1,4 +1,4 @@
-"""Shared HyperBot turn preparation, Harness execution and result extraction."""
+"""Shared HyperBot QQ turn preparation, Harness execution and result extraction."""
 
 import hashlib
 import logging
@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast
 
 import tools as _tool_registry
-from utils.agent_context import FrontierAgentState, FrontierRuntimeContext
+from utils.agent_context import AgentContext, AgentState
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant
 from utils.configs import EnvConfig
 from utils.ens_gate import _ens_prefix
@@ -218,7 +218,7 @@ def _iter_tool_artifact_segments(value: object):
     yield value
 
 
-_DEFAULT_TOOL_RUNTIME = cast(ToolContext[FrontierRuntimeContext, FrontierAgentState], None)
+_DEFAULT_TOOL_RUNTIME = cast(ToolContext[AgentContext, AgentState], None)
 
 
 @tool
@@ -229,7 +229,7 @@ def skip_reply(
         "duplicate_or_stale",
         "would_interrupt",
     ],
-    runtime: ToolContext[FrontierRuntimeContext, FrontierAgentState] = _DEFAULT_TOOL_RUNTIME,
+    runtime: ToolContext[AgentContext, AgentState] = _DEFAULT_TOOL_RUNTIME,
 ) -> Any:
     """在无需打扰群聊时结束本轮且不发送任何回复。
 
@@ -243,7 +243,7 @@ def skip_reply(
     raise EndTurn
 
 
-_PROMPT_CACHE_NAMESPACE = "frontier-agent-v1"
+_PROVIDER_NAMESPACE = "hyperbot-qq-v1"
 
 
 def _named_item_key(item: Any) -> tuple[str, str]:
@@ -275,20 +275,16 @@ def _merge_named_items(*groups) -> list:
 
 def _prompt_cache_key(*, model: str, workspace_key: str) -> str:
     """Build a short pseudonymous OpenAI cache-routing key for one workspace."""
-    material = "\0".join(
-        (_PROMPT_CACHE_NAMESPACE, "openai-prompt-cache", model, "frontier", workspace_key)
-    )
+    material = "\0".join((_PROVIDER_NAMESPACE, "openai-prompt-cache", model, workspace_key))
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:40]
-    return f"{_PROMPT_CACHE_NAMESPACE}:{digest}"
+    return f"{_PROVIDER_NAMESPACE}:{digest}"
 
 
 def _provider_user_id(*, workspace_key: str) -> str:
     """Build a provider-safe pseudonym for a workspace."""
-    material = "\0".join(
-        (_PROMPT_CACHE_NAMESPACE, "provider-user", "frontier", workspace_key)
-    )
+    material = "\0".join((_PROVIDER_NAMESPACE, "provider-user", workspace_key))
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:40]
-    return f"{_PROMPT_CACHE_NAMESPACE}_user_{digest}"
+    return f"{_PROVIDER_NAMESPACE}_user_{digest}"
 
 
 def _provider_request_overrides(
@@ -314,7 +310,7 @@ class _LazyToolRegistry:
 agent_tools = _LazyToolRegistry()
 
 
-class FrontierCognitive:
+class ChatEngine:
     def __init__(self):
         self._component_revision = None
 
@@ -344,10 +340,11 @@ class FrontierCognitive:
             return _stable_named_items(direct_for(capabilities))
         return default_tools
 
-    async def _prepare_components(self):
+    async def _prepare_components(self, *, with_document: bool = True):
         if "_component_revision" not in self.__dict__:
             return
-        if self._component_revision != EnvConfig.REVISION:
+        # A tools-only group turn must leave the full model revision pending.
+        if with_document and self._component_revision != EnvConfig.REVISION:
             self._build_components()
         else:
             self.tools = _stable_named_items(agent_tools.direct_tools)
@@ -433,9 +430,17 @@ class FrontierCognitive:
         allow_native_web_search: bool = True,
         job_prompt: JobPrompt | None = None,
     ):
-        allowed_capture_tools = await detect_browser_capture_intent(user_text) if allow_local_tools else set()
+        from .group_turn import group_run
+        group = group_run.get() if group_id is not None and job_prompt is None else None
+        if group:
+            if (group.group_id, group.user_id) != (group_id, str(user_id)):
+                raise ValueError("group turn identity mismatch")
+            allow_native_web_search = allow_native_web_search and group.permits("web")
+        capture = allow_local_tools and (not group or group.allow_business("webpage_screenshot", False))
+        allowed_capture_tools = await detect_browser_capture_intent(user_text) if capture else set()
+        group_qa = group is not None and group.harness is None
         if allow_local_tools:
-            await self._prepare_components()
+            await self._prepare_components(with_document=not group_qa)
         selected_tools = self._tools_for_capabilities(capabilities) if allow_local_tools else []
         if allow_local_tools and tool_overrides:
             selected_tools = _merge_named_items(selected_tools, tool_overrides)
@@ -458,7 +463,7 @@ class FrontierCognitive:
             "max_retries": 0,
             "timeout": EnvConfig.AGENT_LLM_TIMEOUT_SECONDS,
             "provider": EnvConfig.ADVAN_MODEL_PROVIDER,
-            "tags": ["frontier:main"],
+            "tags": ["hyperbot:main"],
             **reasoning,
         }
         if uses_responses_api:
@@ -530,7 +535,14 @@ class FrontierCognitive:
                 logger.warning("主 Agent 使用 Responses API，但未挂载服务端原生联网工具: %s", search_reason)
             else:
                 logger.debug("当前请求未挂载服务端原生联网工具: %s", search_reason)
-        document_subagent = getattr(self, "document_subagent", None) if allow_local_tools else None
+        document_subagent = None
+        if group_qa:
+            system_prompt += (
+                "\n本轮为群聊问答。用已开放的工具直接回答，勿声称已执行未获授权的操作。"
+                "只有用户确实要发起写操作或多步任务时，才提示单独发送 /群助手 执行 目标。"
+            )
+        elif allow_local_tools:
+            document_subagent = getattr(self, "document_subagent", None)
         if document_subagent:
             system_prompt += (
                 "\n简单查找、短文阅读和结果核对由主代理直接完成。仅在大型文档需分段分析或多文档对比时"
@@ -579,9 +591,11 @@ class FrontierCognitive:
             middleware.append(SessionHistory(current_id, EnvConfig.SESSIONS, model_profile, EnvConfig.ADVAN_MODEL))
         if search_middleware is not None:
             middleware.append(search_middleware)
+        from .private_turn import private_run
+        scoped = private_run.get() if profile=="qq" and group_id is None else group
         hosted_middleware = provider_hosted_tools_middleware(
             EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER, workspace_key=workspace_key,
-        ) if allow_local_tools else None
+        ) if allow_local_tools and (not scoped or scoped.scopes is None) else None
         if hosted_middleware is not None:
             middleware.append(hosted_middleware)
         middleware.append(MediaInputs(
@@ -592,7 +606,7 @@ class FrontierCognitive:
         logger.info("Agent 启动 runtime=pydantic_ai 思考等级: %s 用户: %s (ID: %s)",
                     reasoning.get("reasoning_effort", "default"), user_name, user_id)
         config: dict[str, Any] = {
-            "metadata": {"frontier_run_id": current_run_id.get()},
+            "metadata": {"hyperbot_run_id": current_run_id.get()},
             "configurable": {
                 "thread_id": thread_id,
                 **({"blocked_virtual_paths": blocked_virtual_paths} if blocked_virtual_paths else {}),
@@ -607,7 +621,7 @@ class FrontierCognitive:
                 },
             }
         }
-        runtime_context = FrontierRuntimeContext(
+        runtime_context = AgentContext(
             user_id=str(user_id),
             group_id=group_id,
             group_member_role=group_member_role,
@@ -648,7 +662,7 @@ class FrontierCognitive:
             ]}
         should_reply = not bool(response.get("suppress_reply", False))
         artifacts = (
-            await FrontierCognitive.extract_artifacts(response) if should_reply else []
+            await ChatEngine.extract_artifacts(response) if should_reply else []
         )
         if should_reply and hosted_middleware is not None:
             artifacts.extend(await hosted_middleware.additional_artifacts(model, response.get("messages", [])))

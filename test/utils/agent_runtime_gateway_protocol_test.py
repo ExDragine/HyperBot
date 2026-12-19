@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant
-from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
+from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.agents.transcript import TurnMessage
 
 
@@ -34,7 +34,7 @@ async def test_runtime_maps_neutral_feishu_identity_without_group_semantics():
     )
     principal = Participant(id="user-1", display_name="Alice", role="member")
 
-    await FrontierAgentRuntime(Cognitive()).run(
+    await HyperBotRuntime(Cognitive()).run(
         AgentRuntimeRequest(
             prompt="hello",
             conversation=conversation,
@@ -64,7 +64,7 @@ async def test_runtime_derives_legacy_qq_group_id_from_neutral_conversation():
             captured.update(kwargs)
             return {"response": {"messages": []}, "uni_messages": [], "should_reply": False}
 
-    await FrontierAgentRuntime(Cognitive()).run(
+    await HyperBotRuntime(Cognitive()).run(
         AgentRuntimeRequest(
             prompt="hello",
             conversation=ConversationRef(
@@ -98,7 +98,7 @@ async def test_runtime_derives_platform_scoped_workspace_when_key_is_omitted():
         kind="thread",
         conversation_id="chat/1",
     )
-    await FrontierAgentRuntime(Cognitive()).run(
+    await HyperBotRuntime(Cognitive()).run(
         AgentRuntimeRequest(
             prompt="hello",
             conversation=conversation,
@@ -123,7 +123,7 @@ async def test_runtime_forwards_platform_tool_overrides():
             return {"response": {"messages": []}, "uni_messages": [], "should_reply": False}
 
     tool = object()
-    await FrontierAgentRuntime(Cognitive()).run(
+    await HyperBotRuntime(Cognitive()).run(
         AgentRuntimeRequest(prompt="hello", tool_overrides=(tool,))
     )
 
@@ -146,7 +146,7 @@ async def test_runtime_prompt_returns_neutral_artifacts_without_platform_convers
                 "should_reply": True,
             }
 
-    result = await FrontierAgentRuntime(Cognitive()).prompt(
+    result = await HyperBotRuntime(Cognitive()).prompt(
         AgentRuntimeRequest(prompt="hello")
     )
 
@@ -179,7 +179,7 @@ async def test_runtime_prompt_drops_responses_reasoning_blocks():
                 "should_reply": True,
             }
 
-    result = await FrontierAgentRuntime(Cognitive()).prompt(
+    result = await HyperBotRuntime(Cognitive()).prompt(
         AgentRuntimeRequest(prompt="hello")
     )
 

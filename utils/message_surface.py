@@ -158,7 +158,7 @@ class _MessageCompiler:
         return self.surface.add("DataPanel", {"children": [child]})
 
     def block(self, node: SyntaxTreeNode) -> str:
-        if node.type == "frontier_component" and (data := node.meta.get("node")):
+        if node.type == "hyperbot_component" and (data := node.meta.get("node")):
             config = UIBlock.model_validate({"children": [data]}).model_dump(mode="json", exclude_none=True)
             return self.document(config)
         if node.type == "fence" and (key := self.fence(node)):

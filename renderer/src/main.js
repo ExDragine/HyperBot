@@ -22,7 +22,7 @@ use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, AriaComponen
 
 const CHART_COLORS = ["#18181b", "#6366f1", "#a1a1aa", "#059669", "#d97706", "#64748b", "#be123c", "#0891b2"];
 const renderState = { state: "pending", errors: [] };
-window.__FRONTIER_RENDER__ = renderState;
+window.__HYPERBOT_RENDER__ = renderState;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -349,7 +349,7 @@ async function renderDocument() {
     recordError("a2ui", error);
   } finally {
     renderState.state = "ready";
-    document.documentElement.dataset.frontierReady = "true";
+    document.documentElement.dataset.hyperbotReady = "true";
   }
 }
 

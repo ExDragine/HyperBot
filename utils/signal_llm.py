@@ -14,7 +14,7 @@ class DecisionLLM:
 
     _model_attribute = "DECISION_MODEL"
     _provider_attribute = "DECISION_MODEL_PROVIDER"
-    _request_tag = "frontier:decision"
+    _request_tag = "hyperbot:decision"
     _extra_body_resolver = staticmethod(provider_decision_extra_body)
 
     def __init__(
@@ -71,7 +71,7 @@ class DecisionLLM:
         from utils.agents.pydantic_auxiliary import run_auxiliary
         return await run_auxiliary(
             kwargs, system_prompt.strip() or "按指定结构返回判断结果。", user_prompt,
-            schema=schema, method=method, allow_prose=True, component=self._request_tag.removeprefix("frontier:"),
+            schema=schema, method=method, allow_prose=True, component=self._request_tag.removeprefix("hyperbot:"),
         )
 
 
@@ -80,7 +80,7 @@ class SignalLLM(DecisionLLM):
 
     _model_attribute = "SIGNAL_MODEL"
     _provider_attribute = "SIGNAL_MODEL_PROVIDER"
-    _request_tag = "frontier:signal"
+    _request_tag = "hyperbot:signal"
     _extra_body_resolver = staticmethod(provider_signal_extra_body)
 
 

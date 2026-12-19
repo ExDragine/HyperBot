@@ -118,7 +118,7 @@ def test_qq_message_adapter_maps_current_file_refs_to_file_parts():
 
 def test_qq_message_adapter_maps_serialized_history_envelope_to_chat_message():
     payload = {
-        "schema": "frontier.qq_message.v1",
+        "schema": "hyperbot.qq_message.v1",
         "time": "2026-09-27 10:11:12",
         "sender": {"user_id": "7", "display_name": "Alice", "role": "user"},
         "content": "hello",

@@ -278,5 +278,5 @@ def test_old_ui_json_still_renders_alongside_the_new_dialect():
 def test_markdown_skill_examples_use_real_components_without_fallback(name):
     source = (Path(__file__).resolve().parents[2] / "skills/rich-markdown/examples" / f"{name}.md").read_text()
     md = message_markdown().use(markdown_components_plugin)
-    components = [token for token in md.parse(source) if token.type == "frontier_component"]
+    components = [token for token in md.parse(source) if token.type == "hyperbot_component"]
     assert components and all(token.meta.get("node") for token in components)

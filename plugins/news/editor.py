@@ -1,4 +1,4 @@
-"""News research and editing through HyperBot's Agent runtime."""
+"""News research and editing through the HyperBot QQ agent runtime."""
 
 import hashlib
 import json
@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from utils.agents.assistant import parse_structured_response_from_messages
-from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
+from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports_native_web_search, native_web_search_tools
 from utils.providers.deepseek.agent_web import deepseek_web_calls
@@ -113,7 +113,7 @@ class NewsEditor:
             "min_stories": self.cfg.min_stories,
             "schema": NewsPayload.model_json_schema(),
         }, ensure_ascii=False)
-        result = await FrontierAgentRuntime().run(AgentRuntimeRequest(
+        result = await HyperBotRuntime().run(AgentRuntimeRequest(
             session_id=f"daily-news:{edition.report_id}",
             workspace_key=f"daily-news-{edition.namespace}",
             user_name="Daily news",

@@ -25,8 +25,8 @@ ENV UV_COMPILE_BYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-noto-cjk git nodejs \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system frontier \
-    && useradd --system --gid frontier --home-dir /app --shell /usr/sbin/nologin frontier
+    && groupadd --system hyperbot \
+    && useradd --system --gid hyperbot --home-dir /app --shell /usr/sbin/nologin hyperbot
 
 WORKDIR /app
 
@@ -37,6 +37,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock .python-version ./
+COPY packages/hyperbot/pyproject.toml packages/hyperbot/README.md ./packages/hyperbot/
+COPY packages/hyperbot/src ./packages/hyperbot/src
 RUN uv sync --locked --no-dev --no-install-project
 
 FROM base AS runtime-system
@@ -45,12 +47,12 @@ ARG PLAYWRIGHT_VERSION
 RUN uvx --from "playwright==${PLAYWRIGHT_VERSION}" playwright install --with-deps --only-shell chromium \
     && rm -rf /root/.cache/uv \
     && mkdir -p /app/cache /ms-playwright \
-    && chown -R frontier:frontier /app /ms-playwright
+    && chown -R hyperbot:hyperbot /app /ms-playwright
 
-COPY --chown=frontier:frontier . /app
-COPY --from=markdown-assets --chown=frontier:frontier /build/templates/markdown_assets /app/templates/markdown_assets
+COPY --chown=hyperbot:hyperbot . /app
+COPY --from=markdown-assets --chown=hyperbot:hyperbot /build/templates/markdown_assets /app/templates/markdown_assets
 
-USER frontier
+USER hyperbot
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/dashboard/', timeout=5).close()"]
@@ -59,7 +61,7 @@ ENTRYPOINT ["nb", "run"]
 
 FROM runtime-system AS runtime
 
-COPY --from=dependencies --chown=frontier:frontier /app/.venv /app/.venv
+COPY --from=dependencies --chown=hyperbot:hyperbot /app/.venv /app/.venv
 
 # Kept as a compatibility target: content-check dependencies are now part of
 # the regular project environment.

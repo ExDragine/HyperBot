@@ -34,8 +34,8 @@ _CLOSE = re.compile(r"^:{2,}[ \t]*$")
 _FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _CANDIDATE = re.compile(r":{2,}[ \t]*(?:" + "|".join(sorted(_COMPONENTS)) + r")\b")
 _NUMBER_FIELDS = {"columns", "height", "latitude", "longitude", "zoom"}
-_DEPTH_KEY = "frontier_component_depth"
-_RULE_NAME = "frontier_component"
+_DEPTH_KEY = "hyperbot_component_depth"
+_RULE_NAME = "hyperbot_component"
 
 
 def _plain_parser() -> MarkdownIt:

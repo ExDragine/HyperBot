@@ -18,8 +18,13 @@ const HeaderComponent = {
         </div>
     `,
     setup() {
-        const handleLogout = () => {
-            if (confirm('确定要登出吗？')) {
+        const handleLogout = async () => {
+            if (!confirm('确定要登出吗？')) return;
+            try {
+                await ApiClient.post('/auth/logout');
+            } catch {
+                showToast('未能清除登录 Cookie，请检查网络或清除此站点的数据。', 'warning');
+            } finally {
                 AuthUtils.logout();
             }
         };

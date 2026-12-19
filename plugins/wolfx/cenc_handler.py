@@ -48,6 +48,7 @@ class CencEventResult:
     groups_sent: list[int]
     messages_sent: int
     output_summary: str
+    report: CencEewPayload | None = None
 
 
 def _parse_report_time(value: str) -> datetime.datetime | None:
@@ -165,7 +166,7 @@ async def process_cenc_event(
             },
         )
         if not image:
-            return CencEventResult([], 0, "cenc render returned no image")
+            return CencEventResult([], 0, "cenc render returned no image", payload)
 
         message = UniMessage().image(raw=image)
         groups_sent: list[int] = []
@@ -179,6 +180,7 @@ async def process_cenc_event(
 
         return CencEventResult(
             groups_sent=groups_sent,
+            report=payload,
             messages_sent=len(groups_sent),
             output_summary=f"cenc sent {len(groups_sent)} group(s)",
         )

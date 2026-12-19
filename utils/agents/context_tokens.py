@@ -19,16 +19,16 @@ _HASHES = {
 def _encoder(model: str):
     """Use a configured local tokenizer or a verified, already cached tiktoken vocabulary."""
     try:
-        if path := os.environ.get("FRONTIER_TOKENIZER_JSON"):
+        if path := os.getenv("HYPERBOT_TOKENIZER_JSON"):
             from utils.configs import EnvConfig
 
             if model and model == EnvConfig.ADVAN_MODEL:
                 from tokenizers import Tokenizer
 
-                tokenizer = Tokenizer.from_file(path)
-                tokenizer.no_truncation()
-                tokenizer.no_padding()
-                return lambda text: len(tokenizer.encode(text, add_special_tokens=False).ids)
+                tokenizer = Tokenizer.from_file(path).compile()
+                return lambda text: len(
+                    tokenizer.encode(text, add_special_tokens=False, padding=None, truncation=None).ids
+                )
         if not model.startswith(("gpt-", "o1", "o3", "o4")):
             return None
         import tiktoken

@@ -1,6 +1,6 @@
 # Message renderer
 
-HyperBot compiles each QQ reply to an A2UI 1.0 surface. The official A2UI
+HyperBot QQ compiles each QQ reply to an A2UI 1.0 surface. The official A2UI
 React renderer draws it with React 19, Tailwind CSS 4 and shadcn/ui components. Vite bundles the browser code and CSS into
 `templates/markdown_assets/`. Production remains Python + Playwright; Node.js 24
 is only needed when developing or rebuilding these checked-in assets.
@@ -11,7 +11,7 @@ is only needed when developing or rebuilding these checked-in assets.
 npm ci --prefix renderer
 uv run --locked python scripts/generate_renderer_types.py
 npm run build --prefix renderer
-uv run --locked python scripts/check_message_renderer.py --output-dir /tmp/frontier-ui
+uv run --locked python scripts/check_message_renderer.py --output-dir /tmp/hyperbot-ui
 ```
 
 The schema generator imports only the pure Python message models. CI checks that

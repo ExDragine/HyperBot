@@ -26,9 +26,10 @@ from pydantic_ai.workspaces import WorkspaceReadOnlyError
 from utils.tool_registry import ToolContext, tool
 from test.integration.scripted_model import answer, scripted_model, pai
 from utils.agents import cognitive
-from utils.agents.runtime_gateway import AgentRuntimeRequest, FrontierAgentRuntime
+from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.agents.subagents import document
 from utils.agents.harness_workspace import HarnessWorkspace
+from utils.agents.private_turn import PrivateRun, private_run
 from utils.configs import EnvConfig
 from utils.providers.web_search import WebSearch
 
@@ -51,6 +52,11 @@ async def set_group_name(new_group_name: str) -> str:
     """A gated operation."""
     writes.append(new_group_name)
     return "changed"
+
+@tool
+async def search_messages() -> str:
+    """A read-only query returning a rate limit."""
+    raise TimeoutError("429 confidential provider detail")
 
 started = asyncio.Event()
 
@@ -81,7 +87,7 @@ async def main():
         answer("", tool_calls=[call("read_file", "read", path="/note.txt")]), answer("document result"),
     ])
     document.create_agent_model = lambda **kw: child
-    runtime = FrontierAgentRuntime()
+    runtime = HyperBotRuntime()
     directory = Path("cache/sandbox/workspaces/dm-123")
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "note.txt").write_text("sample-note")
@@ -149,6 +155,194 @@ async def main():
     assert "stable-preference" in soul.read_text() and "remember-this" in soul.read_text()
     assert any("turn-only-task" in str(msg) for msg in calls[-1][1] if isinstance(msg, pai.ToolReturnPart))
     assert result["usage"]["tool_calls"] == 3, result["usage"]
+    private = PrivateRun("123", hints="private-only-preference")
+    with private_run.set(private):
+        await run(
+            answer("", tool_calls=[call("add_task", "plan-private", content="read note")]),
+            answer("", tool_calls=[call("read_file", "read-private", path="/note.txt")]),
+            answer("result"),
+        )
+    assert private.unfinished and private.attempted
+    assert "sample-note" in str(private.observations), private.observations
+    assert "private-only-preference" in str(calls[0][1])
+    await run(answer("new turn"))
+    assert "private-only-preference" not in str(calls[0][1])
+    from plugins.agent.private_tasks import create_agent, identity
+    access = identity("42", "123")
+    normal_tools = calls[0][0]
+    assert "ask_user" not in normal_tools
+    child_responses = [answer("independent finding")]
+    checker = scripted_model(observe=observe, responses=child_responses)
+    async def host(harness):
+        from pydantic_ai import Tool
+        async def private_task_status() -> str:
+            return "owner-verified"
+        private = PrivateRun("123", harness=harness, tools=(Tool(private_task_status),))
+        with private_run.set(private):
+            if not harness.task.answers:
+                result = await run(answer("", tool_calls=[
+                    call("ask_user", "ask", questions=[{"id": "focus", "question": "Which aspect?"}]),
+                ]))
+                assert result["status"] == "silent" and not result["artifacts"], result
+                return None
+            runtime._get_cognitive().document_subagent["model"] = checker
+            result = await run(
+                answer("", tool_calls=[call("delegate_task", "child", agent_name="critic", task="cross-check")]),
+                answer("", tool_calls=[call("run_code", "math", code="(await sandbox_status()) + str(6 * 7)")]),
+                answer("checked"),
+            )
+            assert any("owner-verified42" in str(x) for x in calls[-1][1]), str(calls[-1][1])[-1200:]
+            assert normal_tools <= calls[0][0] and "ask_user" in calls[0][0]
+            assert {"run_code","run_workflow","list_peers","advisor","search_work_log"} <= calls[0][0]
+            assert not {"run_code","run_workflow","list_peers","advisor","search_work_log"} & normal_tools
+            assert not calls[1][0] and "independent finding" in str(calls[2][1])
+            return result["response"]["messages"][-1].text
+    async with create_agent(None, lambda *_: True, host, lambda _: True) as agent:
+        await agent.submit(access, "check", "check")
+        waiting = await agent.tick(access, "check")
+        assert waiting.status == "waiting" and waiting.questions[0].id == "focus", waiting
+        await agent.answer(access, "check", {"focus": "accuracy"})
+        task = await agent.tick(access, "check")
+        assert task.result == "checked" and task.history[0]["member"] == "critic", (task, [c[0] for c in calls])
+
+    async def approve_write(harness):
+        data = PrivateRun("123", harness=harness, scopes=frozenset({"workspace"}))
+        with private_run.set(data):
+            if harness.task.answers:
+                result = await run(answer("verified"))
+                assert any(isinstance(p, pai.ToolReturnPart) and p.tool_name=="write_file" for p in calls[0][1]), calls[0]
+            else:
+                result = await run(answer("", tool_calls=[call("write_file", "write-new", path="/controlled.txt", content="confirmed")]))
+            assert "guarded_write" not in calls[0][0]
+            return None if harness.questions else result["response"]["messages"][-1].text
+    import time
+    from hyperbot import AgentRun
+    async with create_agent(None, lambda *_: True, approve_write, lambda _: True) as agent:
+        await agent.submit(access, "change", "write controlled.txt", delegated=True,
+                           run=AgentRun(origin="background", scopes=["workspace"]), deadline=time.time() + 300)
+        waiting = await agent.tick(access, "change")
+        assert waiting.status == "waiting" and not (directory / "controlled.txt").exists(), waiting
+        assert "controlled.txt" in waiting.questions[0].question
+        await agent.answer(access, "change", {waiting.questions[0].id: "批准"})
+        completed = await agent.tick(access, "change")
+        assert completed.status == "completed", completed
+        assert (directory / "controlled.txt").read_text()=="confirmed"
+        assert next(iter((await agent.trace(access,"change"))["receipts"].values()))["status"]=="succeeded"
+    async def invalid_write(harness):
+        with private_run.set(PrivateRun("123", harness=harness)):
+            if not harness.task.answers:
+                await run(answer("", tool_calls=[call("guarded_write", "bad-input", unexpected=1)]))
+                return None
+            await run(answer("invalid input"))
+            assert "工具参数不合法" in str(calls[0][1])
+            return "invalid input"
+
+    prior = list(writes)
+    async with create_agent(None, lambda *_: True, invalid_write, lambda _: True) as agent:
+        await agent.submit(access, "invalid", "try invalid arguments")
+        waiting = await agent.tick(access, "invalid")
+        assert waiting.status == "waiting", waiting
+        await agent.answer(access, "invalid", {waiting.questions[0].id: "批准"})
+        completed = await agent.tick(access, "invalid")
+        assert completed.status == "completed" and writes == prior, completed
+        receipts = (await agent.trace(access, "invalid"))["receipts"]
+        assert [r["status"] for r in receipts.values()] == ["failed"], receipts
+
+    async def limited_read(harness):
+        data = PrivateRun("123", harness=harness)
+        with private_run.set(data):
+            await run(answer("", tool_calls=[call("search_messages","quota")]), answer("partial"),
+                      tool_overrides=(search_messages,))
+        assert "限流" in str(calls[1][1]) and "confidential provider" not in str(calls[1][1]), calls[-1]
+        assert data.attempted and not data.observations and not data.tool_names
+        return "partial"
+
+    async with create_agent(None, lambda *_: True, limited_read, lambda _: True) as agent:
+        await agent.submit(access,"limited","read")
+        task = await agent.tick(access,"limited")
+        assert task.status=="completed", task
+        log = (await agent.storage.apply("tasks",access.owner))["tasks"]["limited"]["work_log"]
+        assert [x["outcome"] for x in log if x["tool_name"]=="search_messages"]==["failed"], log
+        assert "confidential provider" not in str(log)
+    from hyperbot import GroupAgent, GroupContext, GroupMessage, GroupProfile, AdvancedHarness
+    from plugins.agent.group_channel import identity as group_identity
+    from utils.agents.group_turn import GroupRun, group_run
+    room = group_identity("42", 456, "123")
+    async with GroupAgent(authorize=lambda *_: True) as groups:
+        # A cold ordinary group question must not even construct the document model or a task plan.
+        from unittest.mock import patch
+        from utils.agents import pydantic_runtime as pai_runtime
+
+        original_runtime = runtime
+        runtime = HyperBotRuntime()
+        qa = GroupMessage(id="qa", text="群公告怎么写？", addressed=True)
+        qa_topic = await groups.begin(room, qa, await groups.route(room, qa))
+        with patch.object(cognitive, "build_document_spec", side_effect=AssertionError("unexpected document")), \
+             patch.object(pai_runtime, "InMemoryPlanStore", side_effect=AssertionError("unexpected plan")), \
+             group_run.set(GroupRun("123", 456, GroupContext(await groups.state(room), qa_topic.id, current=qa))):
+            result = await run(answer("给出时间和地点。"), group_id=456, prompt=qa.text)
+        assert len(calls) == result["usage"]["model_calls"] == 1
+        names, parts = calls[0]
+        assert {"load_capability", "read_file", "web_search"} <= names, names
+        assert not {"add_task", "write_plan", "read_plan", "delegate_task", "run_code", "run_workflow",
+                    "advisor", "ask_user", "guarded_write", "set_group_name", "write_file", "read_memory",
+                    "search_group_memory", "write_memory", "private_task_status"} & names, names
+        assert "一到三句" in str(parts) and str(parts).count(qa.text) == 1 and "stable-preference" not in str(parts)
+        await groups.remember(room, "decision", "date", "public-date", source="note")
+        with group_run.set(GroupRun("123", 456, GroupContext(await groups.state(room), qa_topic.id))):
+            await run(answer("", tool_calls=[call("search_group_memory", "lookup", query="date")]),
+                      answer("public-date"), group_id=456)
+        assert "search_group_memory" in calls[0][0] and "public-date" in str(calls[1][1][-1].content)
+        msg = GroupMessage(id="1", text="task", addressed=True, task=True)
+        topic = await groups.begin(room,msg,await groups.route(room,msg))
+        await groups.remember(room,"decision","release","Friday-public",source="222")
+        async def group_host(harness):
+            additions=iter([[], [{"actor":"124","text":"also Linux"}]])
+            cap=GroupContext(await groups.state(room),topic.id,updates=lambda: next(additions,[]))
+            data=GroupRun("123",456,cap,harness=harness)
+            with group_run.set(data):
+                result=await run(answer("",tool_calls=[call("run_code","group-math",code="6 * 7")]),
+                                 answer("group done"), group_id=456)
+            assert private_run.get() is None
+            return result["response"]["messages"][-1].text
+        async with groups.runtime(harness=group_host,verifier=lambda _:True,advanced=AdvancedHarness()) as agent:
+            work=await groups.submit(room,agent,topic.id,msg.id,"calculate")
+            done=await agent.tick(room,work.id)
+            assert done.status=="completed", (done, calls[-1][0])
+            assert {"run_code","run_workflow","delegate_task","advisor","ask_user"}<=calls[0][0]
+            assert not {"propose_private_skill","private_task_status","write_file","write_memory"} & calls[0][0]
+            assert "Friday-public" in str(calls[0][1]) and "also Linux" in str(calls[1][1])
+            assert "42" in str(calls[1][1]) and "stable-preference" not in str(calls[0][1])
+        async def group_write(harness):
+            data=GroupRun("123",456,GroupContext(await groups.state(room),topic.id),harness=harness)
+            with group_run.set(data):
+                if not harness.task.answers:
+                    await run(answer("",tool_calls=[call("guarded_write","group-write")]),group_id=456)
+                    return None
+                await run(answer("authorized"),group_id=456)
+                return "authorized"
+        prior=list(writes)
+        async with groups.runtime(harness=group_write,verifier=lambda _:True,advanced=AdvancedHarness(code=False)) as agent:
+            await agent.submit(room,"write","write")
+            waiting=await agent.tick(room,"write")
+            assert waiting.status=="waiting" and writes==prior and "run_code" not in calls[0][0], waiting
+            await agent.answer(room,"write",{waiting.questions[0].id:"批准"})
+            completed=await agent.tick(room,"write")
+            assert completed.status=="completed" and writes==[*prior,("123","member","group-write")],(completed,writes)
+            assert await agent.tick(room,"write") is None
+        await groups.configure(room,GroupProfile(scopes=[]))
+        with group_run.set(GroupRun("123",456,GroupContext(await groups.state(room),topic.id))):
+            await run(answer("restricted"),group_id=456)
+            assert not {"guarded_write","read_file","delegate_task","write_memory","web_search"} & calls[0][0], calls[0][0]
+    assert group_run.get() is None
+    runtime = original_runtime
+    await run(answer("", tool_calls=[call("search_messages","group-quota")]), answer("partial"),
+              group_id="456", tool_overrides=(search_messages,))
+    assert "限流" in str(calls[1][1]) and "confidential provider" not in str(calls[1][1])
+    with private_run.set(PrivateRun("123", scopes=frozenset({"web"}))):
+        await run(answer("scoped"))
+        assert not {"write_file", "read_file", "read_memory", "write_memory", "delegate_task"} & calls[0][0], calls[0][0]
+        assert "stable-preference" not in str(calls[0][1])
     assert Path("cache/sandbox/harness/dm-123/main").is_dir()
     (soul.parent / "revoked.md").write_text("matching-key secret-attachment")
     await run(answer("", tool_calls=[call("search_memory", "search", query="matching-key")]), answer("checked"))

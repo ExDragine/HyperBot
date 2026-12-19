@@ -2,12 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ..auth import check_rate_limit, create_token, require_auth, verify_password
+from ..auth import COOKIE_NAME, check_rate_limit, create_token, require_auth, verify_password
 
 router = APIRouter()
 AUTH_DEPENDENCY = Depends(require_auth)
-
-COOKIE_NAME = "frontier_token"
 
 
 class LoginRequest(BaseModel):

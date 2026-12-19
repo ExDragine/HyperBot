@@ -8,12 +8,21 @@ work runs in a worker thread, except for in-memory databases" stays in one place
 import asyncio
 import sys
 from functools import lru_cache
+from pathlib import Path
 
 from sqlalchemy import Engine, event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
-DATABASE_FILE = "sqlite:///frontier.db"
+
+def _local_database_url() -> str:
+    """Choose once on startup. Never move an existing SQLite database or its WAL."""
+    if not Path("hyperbot.db").exists() and Path("frontier.db").is_file():
+        return "sqlite:///frontier.db"
+    return "sqlite:///hyperbot.db"
+
+
+DATABASE_FILE = _local_database_url()
 SQLITE_BUSY_TIMEOUT_MS = 5000
 SQLITE_CACHE_SIZE_KIB = 65536
 SQLITE_MMAP_SIZE_BYTES = 256 * 1024 * 1024

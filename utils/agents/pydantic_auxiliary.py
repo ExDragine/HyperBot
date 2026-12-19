@@ -7,7 +7,7 @@ from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOut
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelResponse, ToolReturnPart
 
-from utils.agent_context import FrontierRuntimeContext
+from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard
 from utils.llm_factory import create_agent_model, structured_output_options
@@ -84,7 +84,7 @@ async def run_auxiliary(
             )
     config = config or {}
     identity = config.get("configurable", {})
-    context = FrontierRuntimeContext(
+    context = AgentContext(
         user_id=str(identity.get("user_id", "")), group_id=identity.get("group_id"),
         group_member_role=identity.get("group_member_role"), workspace_dir=identity.get("workspace_dir", ""),
     )
@@ -97,7 +97,7 @@ async def run_auxiliary(
     if functions:
         controls.append(repetition_guard())
     agent = Agent(
-        model, instructions=instructions, output_type=output, deps_type=FrontierRuntimeContext,
+        model, instructions=instructions, output_type=output, deps_type=AgentContext,
         capabilities=controls, tools=functions, retries=0,
     )
     # A classifier must not silently make a second decision after invalid output.

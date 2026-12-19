@@ -16,7 +16,7 @@ def build_document_spec() -> dict[str, Any]:
         streaming=False,
         max_retries=2,
         timeout=300,
-        tags=["frontier:document"],
+        tags=["hyperbot:document"],
         **chat_reasoning_kwargs(
             EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER, EnvConfig.BASIC_REASONING_EFFORT,
         ),
