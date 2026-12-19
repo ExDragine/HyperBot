@@ -23,7 +23,8 @@ def check_consumer():
     print("Installed", version("hyperbot"), hyperbot.__file__, flush=True)
     OpenAIModel(model="demo", base_url="https://example.invalid", api_key=None).callback("verifier")
     for example in sorted((root / "examples").glob("[!_]*.py")):
-        subprocess.run([sys.executable, "-E", "-s", str(example)], check=True)
+        # -E ignores PYTHONUTF8. Redirected Windows CI logs must preserve multilingual output.
+        subprocess.run([sys.executable, "-E", "-s", "-X", "utf8", str(example)], check=True)
 
 
 if __name__ == "__main__":
@@ -44,6 +45,8 @@ if __name__ == "__main__":
                     str(artifact),
                     "python",
                     "-I",
+                    "-X",
+                    "utf8",
                     __file__,
                     "--consumer",
                 ],
