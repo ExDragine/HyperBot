@@ -87,6 +87,7 @@ async def test_bridge_maps_neutral_request_and_result(agent_request):
     assert runtime_request.capabilities == frozenset({"feishu:message"})
     assert runtime_request.capability is None
     assert runtime_request.workspace_key == "feishu:tenant-1:chat-1"
+    assert runtime_request.session_id == "feishu:tenant-1:chat-1"
     assert runtime_request.image_inputs == (b"image-bytes",)
     assert runtime_request.audio_inputs == (b"audio-bytes",)
     assert runtime_request.video_inputs == (b"video-bytes",)
