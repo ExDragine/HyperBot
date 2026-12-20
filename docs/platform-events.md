@@ -4,7 +4,7 @@
 普通消息仍走 `plugins.agent`；戳一戳、群解散和其他通知保留原有处理器。第一版不让模型扫描所有通知，
 也不提供拥有主聊天工具全集的多步 Event Agent。
 
-默认 `[events].enabled = true`，未配置的请求类型使用 `record`：只记录，不调用模型、不操作平台、不发聊天消息。
+默认 `[events].enabled = true`。好友申请默认进入 `decision` 流程，但未配置明确的允许规则时只有 `defer` 可选，因此不会自动同意。其他未配置的请求类型使用 `record`，只记录，不调用模型、不操作平台、不发聊天消息。
 没有读取或修改部署环境真实配置的要求；按下面示例在自己的配置中选择启用范围。
 
 ## 配置
@@ -18,9 +18,9 @@ ttl_seconds = 3600
 max_pending = 1000
 retention_days = 30
 
-# 先只评估，查看 /events 后再改为 decision。
+# 只有满足这里的规则才允许自动同意，其余选择 defer。
 [events.rules.friend_request]
-mode = "shadow"
+mode = "decision"
 actions = ["accept", "defer"]
 initiator_ids = [123456789] # 可选授权范围；空列表表示不限制发起者
 instructions = "只有申请附言明确说明已约定的测试用途时同意，否则保留待处理。"
@@ -41,7 +41,7 @@ action = "accept"
 ```
 
 模式：`ignore` 不落库；`record` 只记录；`rule` 执行配置的固定 action；`shadow` 只记录模型建议；
-`decision` 判断后执行。`defer` 始终可选；发起者不在允许范围或过滤请求未获授权时只能 defer。
+`decision` 判断后执行。好友申请只允许 `accept` 或 `defer`，不会自动拒绝。`defer` 始终可选；发起者不在允许范围或过滤请求未获授权时只能 defer。
 修改规则通过现有 `EnvConfig.reload()` 生效，执行前再次核对配置；workers 数量在重启时调整。
 配置改动不会自动重放已记录、已评估或待人工处理的事件。
 

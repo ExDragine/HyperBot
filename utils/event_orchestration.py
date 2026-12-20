@@ -64,7 +64,7 @@ class EventOrchestrator:
                 if row["expires"] <= time.time():
                     await self.store.finish(event.key, "expired")
                     return
-                choices = allowed_actions(rule, event.data)
+                choices = allowed_actions(rule, event.data, event.kind)
                 action = await self._propose(event, rule, choices)
                 if action not in choices:
                     action = "defer"

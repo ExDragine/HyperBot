@@ -178,7 +178,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 能力 | 行为与边界 |
 | --- | --- |
 | `DetectLoops` | 最近 10 次工具调用内，同一工具和参数出现 5 次时终止后续请求。同一批出现 5 次相同调用时在执行前拦截。详见[执行控制](agent-execution-controls.md)。 |
-| `Skills` | 用 `load_capability(id="qq-group")` 加载技能，也支持用 `read_file` 读取相应的 `SKILL.md`。工具从当前会话允许的集合中按轮开放。群管理仍校验发送者权限。 |
+| `Skills` | QQ 对话首轮直接提供媒体、提醒与自动任务、文件和账号工具。群聊仍用 `load_capability(id="qq-group")` 加载群管理技能，也支持用 `read_file` 读取相应的 `SKILL.md`。专业技能仍按需加载，工具权限在当前会话和执行时继续校验。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到原有的 `/memory/{workspace_key}/SOUL.md`，用 `write_memory` 更新。独立笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |

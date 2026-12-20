@@ -62,7 +62,7 @@ async def main():
     await run(2)
     assert len(seen) == 4, [s for s,_ in seen]
     assert ["set_group_name" in names for names,_ in seen] == [False,True,True,False]
-    assert all("get_recent_conversation" in names and "get_paint" not in names for names,_ in seen)
+    assert all("get_recent_conversation" in names and "get_paint" in names for names,_ in seen)
     assert all("rich-markdown" not in str(m.content) for _,msgs in seen for m in msgs if isinstance(m, pai.UserPromptPart))
     assert "管理员" in str(seen[2][1][-1].content), seen[2][1][-1]
     parts = [call["estimated"] for call in calls]

@@ -104,15 +104,33 @@ async def test_four_requests_execute_only_once_with_bound_target(store, kind):
 
 
 @pytest.mark.asyncio
-async def test_default_only_records_and_ignore_does_not_persist(store):
+async def test_default_friend_request_defers_and_ignore_does_not_persist(store):
     event = inbound()
     runner = EventOrchestrator(store, EventConfig, lambda _: pytest.fail("no bot needed"))
     await runner.ingest(event)
-    assert (await store.recent())[0]["status"] == "recorded"
-    assert await store.claim(["100"], 180) is None
+    assert (await store.recent())[0]["status"] == "pending"
+    row = await run_one(store, runner)
+    assert row["status"] == "deferred"
+    assert row["proposal"] == "defer"
+    assert row["detail"] == "no_authorized_action"
     runner.config = lambda: EventConfig(rules={"friend_request": EventRule(mode="ignore")})
     assert not await runner.ingest(inbound(key="ignored"))
     assert len(await store.recent()) == 1
+
+
+@pytest.mark.asyncio
+async def test_friend_request_reject_action_is_downgraded_to_defer(store):
+    event = inbound()
+    bot = Bot(event)
+    cfg = EventConfig(rules={
+        "friend_request": EventRule(mode="rule", actions=("reject",), action="reject"),
+    })
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot)
+    await runner.ingest(event)
+    row = await run_one(store, runner)
+    assert row["status"] == "deferred"
+    assert row["proposal"] == "defer"
+    assert not bot.writes
 
 
 @pytest.mark.asyncio
@@ -240,7 +258,10 @@ def test_config_defaults_group_override_and_invalid_mode():
         "groups": {"123": {"group_join_request": {"mode": "shadow", "actions": ["accept", "defer"]}}},
     }})
     assert settings.events.rule_for("group_join_request", 123).mode == "shadow"
-    assert settings.events.rule_for("friend_request", None).mode == "record"
+    default_friend_rule = settings.events.rule_for("friend_request", None)
+    assert default_friend_rule.mode == "decision"
+    assert default_friend_rule.actions == ("defer",)
+    assert settings.events.rule_for("group_join_request", None).mode == "record"
     with pytest.raises(ValidationError):
         EventRule(mode="agent_with_unrestricted_tools")
 

@@ -835,15 +835,32 @@ async def test_chat_agent_uses_user_id_scoped_workspace_for_dm(monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
-async def test_private_qq_media_tools_are_directly_available(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("group_id", "conversation_kind", "conversation_id"),
+    [(None, "private", "u1"), (123, "group", "g1")],
+)
+async def test_qq_common_tools_are_directly_available(
+    monkeypatch, tmp_path, group_id, conversation_kind, conversation_id,
+):
     captured = _capture_turn(monkeypatch)
     direct = types.SimpleNamespace(name="get_recent_conversation")
     paint = types.SimpleNamespace(name="get_paint")
+    reminder = types.SimpleNamespace(name="create_reminder")
+    private_file = types.SimpleNamespace(name="upload_private_file")
+    account = types.SimpleNamespace(name="get_login_info")
+    group = types.SimpleNamespace(name="set_group_name")
     registry = types.SimpleNamespace(
-        direct_tools=[direct, paint],
-        skill_tools=[paint],
+        direct_tools=[direct, paint, reminder, private_file, account, group],
+        skill_tools=[paint, reminder, private_file, account, group],
         restricted_tools=[],
-        split_qq_tools=lambda tools: ([direct], [paint]),
+        split_qq_tools=lambda tools: ([direct], [paint, reminder, private_file, account, group]),
+        tool_metadata={
+            "get_paint": {"module": "paint"},
+            "create_reminder": {"module": "reminder"},
+            "upload_private_file": {"module": "milky_file"},
+            "get_login_info": {"module": "milky_system"},
+            "set_group_name": {"module": "milky_group"},
+        },
         is_read_only_tool=lambda _tool: False,
     )
     monkeypatch.setattr(cognitive_mod, "agent_tools", registry)
@@ -860,11 +877,14 @@ async def test_private_qq_media_tools_are_directly_available(monkeypatch, tmp_pa
         messages=[{"role": "user", "content": "画一只猫"}],
         user_id="u1",
         user_name="test",
-        group_id=None,
-        conversation=cognitive_mod.ConversationRef("qq", "bot", "private", "u1"),
+        group_id=group_id,
+        conversation=cognitive_mod.ConversationRef("qq", "bot", conversation_kind, conversation_id),
     )
 
-    assert "get_paint" in {tool.name for tool in captured["tools"]}
+    assert {"get_paint", "create_reminder", "upload_private_file", "get_login_info"} <= {
+        tool.name for tool in captured["tools"]
+    }
+    assert "set_group_name" not in {tool.name for tool in captured["tools"]}
 
 
 @pytest.mark.asyncio

@@ -53,7 +53,10 @@ logger = logging.getLogger(__name__)
 
 
 _ARTIFACT_KINDS = frozenset({"image", "audio", "video", "file"})
-_QQ_MEDIA_TOOLS = frozenset({"get_paint", "get_video", "get_speech"})
+_QQ_COMMON_DEFAULT_MODULES = frozenset(
+    {"milky_file", "milky_friend", "milky_system", "paint", "video", "speech", "reminder", "scheduled_task"}
+)
+_QQ_COMMON_DEFAULT_NAMES = frozenset({"get_paint", "get_video", "get_speech"})
 
 def _normalized_artifact_kind(value: object) -> MediaKind | None:
     kind = str(value or "").lower()
@@ -507,15 +510,25 @@ class ChatEngine:
                 skill_tools,
                 (tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names),
             )
-            # Private chats already have the user's media scope. Keep media
-            # generation in the first tool snapshot so a model does not need
-            # to discover qq-media before it can draw. Group chats retain the
-            # on-demand skill disclosure to keep their lightweight QA path.
-            if group_id is None:
-                media_tools = [tool for tool in skill_tools if tool.name in _QQ_MEDIA_TOOLS]
-                if media_tools:
-                    effective_tools = _merge_named_items(effective_tools, media_tools)
-                    skill_tools = [tool for tool in skill_tools if tool.name not in _QQ_MEDIA_TOOLS]
+            # QQ chats have a complete user-owned QQ scope. Keep common
+            # platform tools in the first snapshot so a model does not need to
+            # discover a skill before handling a reminder, file, account or
+            # media request. Group management and professional skills remain
+            # on demand to keep the QA path focused.
+            is_qq_scope = group_id is None or (
+                conversation is not None and conversation.platform == "qq"
+            )
+            if profile == "qq" and is_qq_scope:
+                metadata = getattr(agent_tools, "tool_metadata", {})
+
+                def is_common_default(tool):
+                    module = metadata.get(tool.name, {}).get("module") if isinstance(metadata, dict) else None
+                    return module in _QQ_COMMON_DEFAULT_MODULES or tool.name in _QQ_COMMON_DEFAULT_NAMES
+
+                default_tools = [tool for tool in skill_tools if is_common_default(tool)]
+                if default_tools:
+                    effective_tools = _merge_named_items(effective_tools, default_tools)
+                    skill_tools = [tool for tool in skill_tools if not is_common_default(tool)]
         if allowed_capture_tools:
             for restricted_tool in _stable_named_items(agent_tools.restricted_tools):
                 if restricted_tool.name in allowed_capture_tools:
