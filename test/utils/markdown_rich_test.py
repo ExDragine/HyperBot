@@ -198,7 +198,7 @@ def test_ui_capacity_is_bounded_across_the_whole_tree():
 @pytest.mark.parametrize("name", ["article", "comparison", "guide", "media"])
 def test_skill_examples_match_the_live_component_contract(name):
     root = Path(__file__).resolve().parents[2] / "skills" / "rich-markdown" / "examples"
-    block = json.loads((root / f"{name}.json").read_text())
+    block = json.loads((root / f"{name}.json").read_text(encoding="utf-8"))
     rendered = _render(f"```ui\n{json.dumps(block)}\n```")
     assert 'data-rich-kind="ui"' in rendered
     assert "language-ui" not in rendered

@@ -91,12 +91,12 @@ root = Document("方案比较", _, _, [Grid(2, [left, right])])
             raise SystemExit("QQ A2UI skill is stale. Run scripts/generate_renderer_types.py")
         if not catalog_path.exists() or catalog_path.read_text(encoding="utf-8") != catalog:
             raise SystemExit("A2UI catalog is stale. Run: uv run --locked python scripts/generate_renderer_types.py")
-        if not OUTPUT.exists() or OUTPUT.read_text() != content:
+        if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != content:
             raise SystemExit("Message types are stale. Run: uv run --locked python scripts/generate_renderer_types.py")
     else:
         skill_path.parent.mkdir(exist_ok=True)
         skill_path.write_text(skill.to_markdown(), encoding="utf-8")
-        OUTPUT.write_text(content)
+        OUTPUT.write_text(content, encoding="utf-8")
         catalog_path.parent.mkdir(exist_ok=True)
         catalog_path.write_text(catalog, encoding="utf-8")
 

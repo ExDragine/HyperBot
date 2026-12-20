@@ -134,8 +134,10 @@ ui = {
 def load_cases():
     cases = {"compat": ui}
     for name in ("article", "comparison", "guide", "media"):
-        cases[name] = json.loads((PROJECT_ROOT / "skills" / "rich-markdown" / "examples" / f"{name}.json").read_text())
-        source = (PROJECT_ROOT / "skills" / "rich-markdown" / "examples" / f"{name}.md").read_text()
+        cases[name] = json.loads(
+            (PROJECT_ROOT / "skills" / "rich-markdown" / "examples" / f"{name}.json").read_text(encoding="utf-8")
+        )
+        source = (PROJECT_ROOT / "skills" / "rich-markdown" / "examples" / f"{name}.md").read_text(encoding="utf-8")
         cases[f"markdown-{name}"] = {"title": source.splitlines()[0].removeprefix("# "), "markdown": source}
     cases["compat"]["children"].append(
         {

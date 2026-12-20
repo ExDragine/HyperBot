@@ -135,7 +135,7 @@ async def test_body_previews_keep_all_results_and_full_files(configured, monkeyp
     assert sum(len(item["content"]) for item in data["results"]) == 256
     for item, original in zip(data["results"], bodies, strict=True):
         assert item["truncated"] is True
-        assert (tmp_path / item["content_path"].lstrip("/")).read_text() == original
+        assert (tmp_path / item["content_path"].lstrip("/")).read_text(encoding="utf-8") == original
 
 
 @pytest.mark.asyncio
@@ -155,7 +155,7 @@ async def test_fetch_uses_trusted_workspace_and_readable_virtual_path(
     )
     assert data["status"] == "ok" and data["truncated"] is True
     assert data["url"] == "https://example.com/article" and data["title"] == "标题"
-    assert (tmp_path / "trusted" / data["content_path"].lstrip("/")).read_text() == content
+    assert (tmp_path / "trusted" / data["content_path"].lstrip("/")).read_text(encoding="utf-8") == content
     assert not (tmp_path / "wrong").exists()
     assert client.calls[0][0] == "https://api.deepseek.com/v1/tools/fetch"
     assert client.calls[0][1]["json"] == {"url": "https://example.com/article"}
