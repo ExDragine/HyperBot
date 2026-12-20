@@ -248,9 +248,9 @@ function fitDisplayMath() {
     const width = display.clientWidth;
     if (!width || display.scrollWidth <= width + 1) continue;
     display.classList.add("md-math-wrap");
-    // Each direct .base is a KaTeX-approved unbreakable group. Fractions,
+    // Each direct .katex-base is a KaTeX-approved unbreakable group. Fractions,
     // matrices and nested expressions retain their internal layout.
-    const parts = display.querySelectorAll(":scope > .katex > .katex-html > .base");
+    const parts = display.querySelectorAll(":scope > .katex > .katex-html > .katex-base");
     keepMathTermsTogether(parts);
     for (const part of parts) {
       const size = part.getBoundingClientRect().width;

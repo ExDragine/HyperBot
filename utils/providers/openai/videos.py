@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import binascii
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -20,6 +21,9 @@ from utils.markdown_media import MAX_BYTES, PublicFetcher, failure_reason
 from utils.providers.openai import OPENAI_API_HOST, resolve_openai_base_url
 
 httpx_client = get_http_client("video_service")
+
+_PENDING_STATUSES = frozenset({"queued", "pending", "in_progress", "processing", "running", "generating"})
+_COMPLETED_STATUSES = frozenset({"completed", "succeeded", "success", "done", "ready"})
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,54 @@ def _file_tuple(reference: MediaReference, *, stem: str) -> tuple[str, bytes, st
     return f"{stem}.{extension}", reference.data, reference.mime_type
 
 
+def _job_field(job: object, name: str, default: object = None) -> object:
+    """Read a field from SDK models and the envelopes used by video gateways."""
+    if isinstance(job, Mapping):
+        if name in job and job[name] is not None:
+            value = job[name]
+            return value
+        for envelope in (job.get("data"), job.get("video"), job.get("result"), job.get("output")):
+            if isinstance(envelope, Mapping) and name in envelope:
+                return envelope[name]
+        return default
+    value = getattr(job, name, default)
+    if value is not None:
+        return value
+    for envelope_name in ("data", "video", "result", "output"):
+        envelope = getattr(job, envelope_name, None)
+        if isinstance(envelope, Mapping) and name in envelope:
+            return envelope[name]
+        if envelope is not None and hasattr(envelope, name):
+            return getattr(envelope, name)
+    return default
+
+
+def _job_status(job: object) -> str:
+    return str(_job_field(job, "status", "")).strip().lower().replace("-", "_")
+
+
+def _job_id(job: object) -> str | None:
+    value = _job_field(job, "id")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _job_urls(job: object) -> tuple[str, ...]:
+    values: list[str] = []
+    for name in ("url", "video_url", "download_url", "content_url", "output_url", "result_url"):
+        value = _job_field(job, name)
+        if isinstance(value, str) and value and value not in values:
+            values.append(value)
+    return tuple(values)
+
+
+def _endpoint_unsupported(exc: BaseException) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    response = getattr(exc, "response", None)
+    if status_code is None and response is not None:
+        status_code = getattr(response, "status_code", None)
+    return status_code in {404, 405, 501}
+
+
 def _build_openai_client() -> AsyncOpenAI:
     profile = get_provider_profile(EnvConfig.VIDEO_MODEL_PROVIDER)
     if str(profile.get("type", "")).strip().lower() != "openai":
@@ -103,9 +155,20 @@ async def _create_video_job(
         default_mime_type=_guess_video_mime_type(video) if isinstance(video, bytes) else "video/mp4",
     )
     if video_ref is not None:
-        return await client.videos.edit(  # ty: ignore[deprecated]
-            prompt=prompt, video=_file_tuple(video_ref, stem="reference")
-        )
+        reference = _file_tuple(video_ref, stem="reference")
+        try:
+            return await client.videos.edit(  # ty: ignore[deprecated]
+                prompt=prompt, video=reference
+            )
+        except Exception as exc:
+            # A number of OpenAI-compatible gateways expose video editing on
+            # POST /videos and accept the reference as input_reference instead
+            # of implementing the older /videos/edits route.
+            if not _endpoint_unsupported(exc):
+                raise
+            options = VideoCreateParams(prompt=prompt, model=EnvConfig.VIDEO_MODEL)
+            options["input_reference"] = cast(InputReference, reference)
+            return await client.videos.create(**options)  # ty: ignore[deprecated]
 
     image_ref = _coerce_media_reference(
         image,
@@ -127,16 +190,26 @@ async def _poll_video_job(client: AsyncOpenAI, job):
     timeout_seconds = EnvConfig.VIDEO_POLL_TIMEOUT_SECONDS
     try:
         async with asyncio.timeout(timeout_seconds if timeout_seconds > 0 else None):
-            while getattr(job, "status", None) in {"queued", "in_progress"}:
+            while _job_status(job) in _PENDING_STATUSES:
+                job_id = _job_id(job)
+                if job_id is None:
+                    logger.warning("视频网关返回待处理任务但缺少 id")
+                    return None
                 await asyncio.sleep(max(0, EnvConfig.VIDEO_POLL_INTERVAL_SECONDS))
-                job = await client.videos.retrieve(job.id)  # ty: ignore[deprecated]
+                job = await client.videos.retrieve(job_id)  # ty: ignore[deprecated]
     except TimeoutError:
         logger.warning("视频网关轮询超时: timeout={}s", timeout_seconds)
         return None
 
-    if getattr(job, "status", None) != "completed":
-        error = getattr(job, "error", None) or getattr(job, "last_error", None)
-        logger.warning(f"OpenAI 视频生成失败: status={getattr(job, 'status', None)}, error={error}")
+    status = _job_status(job)
+    if not status and (
+        _job_urls(job)
+        or any(_inline_video(_job_field(job, name)) for name in ("b64_json", "video_base64", "base64", "content"))
+    ):
+        return job
+    if status not in _COMPLETED_STATUSES:
+        error = _job_field(job, "error") or _job_field(job, "last_error")
+        logger.warning(f"视频生成失败: status={status or 'unknown'}, error={error}")
         return None
     return job
 
@@ -152,7 +225,13 @@ async def _download_video_content(client: AsyncOpenAI, job_id: str) -> bytes:
 
 
 def _inline_video(encoded: object) -> bytes | None:
-    if not isinstance(encoded, str) or not 0 < len(encoded) <= ((MAX_BYTES + 2) // 3) * 4:
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    if encoded.startswith("data:"):
+        _header, separator, encoded = encoded.partition(",")
+        if not separator or ";base64" not in _header:
+            return None
+    if len(encoded) > ((MAX_BYTES + 2) // 3) * 4:
         return None
     try:
         raw = base64.b64decode(encoded, validate=True)
@@ -162,33 +241,56 @@ def _inline_video(encoded: object) -> bytes | None:
     return raw if 0 < len(raw) <= MAX_BYTES else None
 
 
-async def _video_result(client: AsyncOpenAI, job) -> VideoGenerationResult | None:
-    redirect = None
+async def _fetch_video_url(url: str) -> bytes | None:
     try:
-        if raw := await _download_video_content(client, job.id):
-            return VideoGenerationResult(raw=raw)
+        fetcher = PublicFetcher(
+            httpx_client, Path("cache/video"), fake_ip_fallback=EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK,
+        )
+        raw, _mime = await fetcher.get(url, limit=MAX_BYTES)
+        return raw or None
+    except Exception as exc:
+        logger.warning("下载视频来源失败: {}", failure_reason(exc))
+        return None
+
+
+async def _download_video_content_result(client: AsyncOpenAI, job_id: str | None) -> tuple[bytes | None, str | None]:
+    if not job_id:
+        return None, None
+    try:
+        return await _download_video_content(client, job_id), None
     except APIStatusError as exc:
         if exc.response.is_redirect and (location := exc.response.headers.get("location")):
-            redirect = urljoin(str(exc.request.url), location)
+            return None, urljoin(str(exc.request.url), location)
         else:
             logger.warning("视频网关内容接口返回 HTTP {}", exc.status_code)
     except Exception as exc:
         logger.warning("读取视频网关内容失败: {}", type(exc).__name__)
+    return None, None
 
-    if raw := _inline_video(getattr(job, "b64_json", None)):
+
+async def _video_result(client: AsyncOpenAI, job) -> VideoGenerationResult | None:
+    raw, redirect = await _download_video_content_result(client, _job_id(job))
+    if raw:
         return VideoGenerationResult(raw=raw)
 
-    for url in (redirect, getattr(job, "url", None), getattr(job, "download_url", None)):
-        if isinstance(url, str) and url:
-            try:
-                fetcher = PublicFetcher(
-                    httpx_client, Path("cache/video"), fake_ip_fallback=EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK,
-                )
-                raw, _mime = await fetcher.get(url, limit=MAX_BYTES)
-                if raw:
-                    return VideoGenerationResult(raw=raw)
-            except Exception as exc:
-                logger.warning("下载视频来源失败: {}", failure_reason(exc))
+    for encoded in (
+        _job_field(job, "b64_json"),
+        _job_field(job, "video_base64"),
+        _job_field(job, "base64"),
+    ):
+        if raw := _inline_video(encoded):
+            return VideoGenerationResult(raw=raw)
+
+    if raw := _inline_video(_job_field(job, "content")):
+        return VideoGenerationResult(raw=raw)
+
+    for url in (redirect, *_job_urls(job)):
+        if not isinstance(url, str) or not url:
+            continue
+        if raw := _inline_video(url):
+            return VideoGenerationResult(raw=raw)
+        if raw := await _fetch_video_url(url):
+            return VideoGenerationResult(raw=raw)
 
     logger.warning("OpenAI 视频 API 响应缺少可发送的视频内容")
     return None

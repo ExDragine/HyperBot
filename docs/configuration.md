@@ -150,7 +150,7 @@ DeepSeek 可分别配置为 `deepseek + chat_completions`、`openai + responses`
 - `models/` 模型目录为命中的模型卡注入上下文窗口、输出上限和能力元数据；目录外模型按未知模型降级。
 - 绘图使用 `type = "openai"`。官方端点通过 Images API 生成和编辑图片，独立于聊天协议。兼容网关按 `api_mode` 选择 Images API 或可重写顶层模型的 Responses `image_generation` 接口。
 - 官方 GPT-Image-2.6 支持通过 Agent 工具选择 GIF、SVG 和复杂度，GPT-Image-2.5 与 2.6 支持标注编辑。见 [OpenAI 媒体和平台接口](openai-platform.md)。
-- 视频仅供支持 Videos API 的兼容网关使用。配置 `video_model` 和 `video_model_provider`，并将该 `type = "openai"` profile 指向网关。下载限制为 20 MB，响应中的结果链接通过公网地址校验后下载。 [官方停用公告](https://developers.openai.com/api/docs/deprecations)
+- 视频仅供兼容网关使用，官方 Sora 视频接口已停用。配置 `video_model` 和 `video_model_provider`，并将该 `type = "openai"` profile 指向网关。HyperBot 接受标准 Videos API 响应以及 `data`、`video`、`result` 或 `output` 包裹的任务响应，兼容 `pending`、`processing`、`running`、`succeeded` 和 `ready` 等状态。视频编辑优先使用 `/videos/edits`，网关返回 404、405 或 501 时会回退到 `/videos` 的 `input_reference` 形式。下载限制为 20 MB，响应中的结果链接通过公网地址校验后下载。 [官方停用公告](https://developers.openai.com/api/docs/deprecations)
 - 每日新闻使用 `advanced_model` / `advanced_model_provider` 对应的主模型。归档预览和定时日报需要启用服务端联网的官方 DeepSeek Flash，可走 Chat Completions、Responses 或 Anthropic Messages。旧日报模型字段仍可解析。 [新闻插件运维](news-plugin.md)
 
 ## 其余配置段

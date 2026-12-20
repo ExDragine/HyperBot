@@ -162,6 +162,90 @@ async def test_generate_video_uses_edit_endpoint_for_video_reference(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_generate_video_falls_back_to_create_for_legacy_edit_gateway(monkeypatch):
+    calls = {}
+
+    class UnsupportedEdit(Exception):
+        status_code = 404
+
+    class DummyVideos(StreamingVideos):
+        async def edit(self, **_kwargs):
+            raise UnsupportedEdit()
+
+        async def create(self, **kwargs):
+            calls["create"] = kwargs
+            return SimpleNamespace(id="video_legacy", status="completed")
+
+        def download_content(self, _video_id):
+            return DummyBinaryResponse(b"legacy-video")
+
+    class DummyClient:
+        def __init__(self, **_kwargs):
+            self.videos = DummyVideos()
+
+        async def close(self):
+            return None
+
+    _set_video_config(monkeypatch)
+    monkeypatch.setattr(videos, "AsyncOpenAI", DummyClient)
+
+    result = await video_service.generate_video(
+        "extend this",
+        video=video_service.MediaReference(data=b"video-bytes", mime_type="video/mp4"),
+    )
+
+    assert result == video_service.VideoGenerationResult(raw=b"legacy-video")
+    assert calls["create"]["input_reference"] == ("reference.mp4", b"video-bytes", "video/mp4")
+
+
+@pytest.mark.asyncio
+async def test_generate_video_accepts_gateway_envelopes_and_inline_data_url(monkeypatch):
+    class DummyVideos(StreamingVideos):
+        async def create(self, **_kwargs):
+            return {
+                "data": {
+                    "status": "succeeded",
+                    "video_url": "data:video/mp4;base64,Z2F0ZXdheQ==",
+                }
+            }
+
+    class DummyClient:
+        def __init__(self, **_kwargs):
+            self.videos = DummyVideos()
+
+        async def close(self):
+            return None
+
+    _set_video_config(monkeypatch)
+    monkeypatch.setattr(videos, "AsyncOpenAI", DummyClient)
+
+    assert await video_service.generate_video("a gateway video") == video_service.VideoGenerationResult(
+        raw=b"gateway"
+    )
+
+
+@pytest.mark.asyncio
+async def test_generate_video_accepts_gateway_result_without_status(monkeypatch):
+    class DummyVideos(StreamingVideos):
+        async def create(self, **_kwargs):
+            return {"output": {"url": "data:video/mp4;base64,c3RhdHVzLWxlc3M="}}
+
+    class DummyClient:
+        def __init__(self, **_kwargs):
+            self.videos = DummyVideos()
+
+        async def close(self):
+            return None
+
+    _set_video_config(monkeypatch)
+    monkeypatch.setattr(videos, "AsyncOpenAI", DummyClient)
+
+    assert await video_service.generate_video("a direct gateway result") == video_service.VideoGenerationResult(
+        raw=b"status-less"
+    )
+
+
+@pytest.mark.asyncio
 async def test_generate_video_returns_none_for_failed_job(monkeypatch):
     class DummyVideos:
         async def create(self, **_kwargs):

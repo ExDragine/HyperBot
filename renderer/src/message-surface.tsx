@@ -9,6 +9,13 @@ import type { MessageNode, Renderers } from "./message-types";
 import type { UIItem } from "./message-schema";
 
 type LocalAsset = { rendered?: string } & Record<string, unknown>;
+type ComponentProps = {
+  children?: (string | { id: string; basePath: string })[];
+  tag?: "ul" | "ol" | "li" | "blockquote";
+  start?: number;
+  text?: string;
+  [key: string]: unknown;
+};
 const contract = Catalog.fromJson(catalogDocument, "1.0");
 
 export function renderSurface(host: HTMLElement, renderers: Renderers) {
@@ -16,7 +23,10 @@ export function renderSurface(host: HTMLElement, renderers: Renderers) {
   host.removeAttribute("data-payload");
   const local: Record<string, LocalAsset> = assets;
   const entries = Array.from(contract.components, ([name, api]) =>
-    createComponentImplementation(api, ({ props, buildChild, context }) => {
+    createComponentImplementation(api, ({ props: rawProps, buildChild, context }) => {
+      // A2UI 0.17's React helper exposes unknown props with Zod 4's types.
+      // The catalog schema is the source of truth for these component fields.
+      const props = rawProps as ComponentProps;
       const id = context.componentModel.id;
       const asset = local[id];
       const references: (string | { id: string; basePath: string })[] = props.children ?? [];
@@ -29,7 +39,7 @@ export function renderSurface(host: HTMLElement, renderers: Renderers) {
           return <>{children}</>;
         case "Document":
           return <div className="md-rich-block md-ui-document" data-message-engine="a2ui">
-            <Header config={props} document />{children}
+            <Header config={props as { title?: string; description?: string; eyebrow?: string }} document />{children}
           </div>;
         case "DataPanel":
           return <div className="md-rich-block">{children}</div>;

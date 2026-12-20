@@ -4,7 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [tailwindcss()],
-  resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
+  resolve: {
+    alias: [
+      { find: "@", replacement: resolve(import.meta.dirname, "src") },
+      { find: /^zod$/, replacement: resolve(import.meta.dirname, "node_modules/zod/v3/index.js") },
+    ],
+  },
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
