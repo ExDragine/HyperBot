@@ -391,7 +391,7 @@ class PrivateTasks:
                 value,
                 notify="none",
                 run=AgentRun(origin="chat"),
-                context={"plan_first": op == "规划"},
+                context={"plan_first": op == "规划", "private_autopilot": True},
             )
             self.durable = True
             return None

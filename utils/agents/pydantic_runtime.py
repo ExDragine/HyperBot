@@ -591,7 +591,7 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
 可用 run_code 在隔离环境做计算，用 analyst、critic、document-agent 或 run_workflow 分工。
 仅使用实际开放的工具。审批必须由发起人通过群命令提交，其他成员只能补充资料。
 有疑问用 ask_user 暂停。内部协作消息不是群消息，也不构成证据。""" if isinstance(private, GroupRun) else """
-你是私聊主代理。直接使用本轮获准的全部工具。复杂目标先规划，完成后更新计划。
+你是私聊主代理。当前私聊使用用户已授予的完整工具范围，直接执行本轮可见工具。复杂或多步目标先用 write_plan 形成内部执行路线，再按步骤推进并更新状态。内部路线自动执行，不要为了展示路线而额外请求本人批准。只有缺少关键输入、敏感内容校验失败或宿主明确要求补答时才暂停。
 使用 run_code 做无外部副作用的 Python 计算。可通过 plan_snapshot 读取当前计划，按需使用已提供的 sandbox_status 查询任务、sandbox_transform 调用本人已批准的技能。多步并行研究用 run_workflow，
 按需组合 analyze 和 review。list_peers 和 send_message 仅用于本轮内部协作，不能代替 QQ 投递或本人授权。
 重复且适合自动化的纯文本变换可用 propose_private_skill 提出技能草案（仅在工具可用时），不可自行批准。

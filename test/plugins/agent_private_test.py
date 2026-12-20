@@ -512,18 +512,17 @@ async def test_read_only_planning_approval_and_monty(qq):
         return ModelResponse(parts=[next(replies)])
 
     async def run(turn):
-        await turn.harness.run_agent(FunctionModel(answer), "test", instructions="test", deps=None, tools=turn.tools)
+        result = await turn.harness.run_agent(
+            FunctionModel(answer), "test", instructions="test", deps=None, tools=turn.tools
+        )
+        if result:
+            qq.response = AgentResponse(text=result.output)
 
     qq.harness = run
     await qq.run("/atlas 规划 计算")
-    assert "在沙盒内计算六乘七" in qq.sent[-1], qq.sent
-    key = qq.sent[-1].split()[1]
-    await qq.run(f"/回答 {key} 好")
-    assert len(names) == 1 and "批准" in qq.sent[-1]
-    await qq.run(f"/回答 {key} 批准")
+    assert qq.sent[-1] == "42", qq.sent
     assert "propose_background" not in names[0] and "propose_background" in names[1]
     assert "content=42" in outputs[-1] and "在沙盒内计算六乘七" in qq.calls[-1].hints
-    assert qq.sent[-1] == "ok"
 
 
 async def test_private_skill_generation_approval_and_revocation(qq, monkeypatch):
@@ -916,7 +915,7 @@ async def test_connector_change_invalidates_permission(qq, monkeypatch):
     client.assert_not_called()
 
 
-async def test_private_computer_returns_to_same_model_after_approval(qq):
+async def test_private_computer_uses_same_model_without_approval(qq):
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
 
@@ -933,14 +932,15 @@ async def test_private_computer_returns_to_same_model_after_approval(qq):
         return ModelResponse(parts=[TextPart("done")])
 
     async def run(turn):
-        await turn.harness.run_agent(FunctionModel(answer), "test", instructions="test", deps=None, tools=turn.tools)
+        result = await turn.harness.run_agent(
+            FunctionModel(answer), "test", instructions="test", deps=None, tools=turn.tools
+        )
+        if result:
+            qq.response = AgentResponse(text=result.output)
 
     qq.harness = run
     await qq.run("请保存笔记")
-    assert "write note.txt" in qq.sent[-1], qq.sent
-    key = qq.sent[-1].split()[1]
-    await qq.run(f"/回答 {key} 批准")
-    assert len(seen) == 2 and "saved note.txt" in seen[-1], qq.sent
+    assert qq.sent[-1] == "done" and len(seen) == 2 and "saved note.txt" in seen[-1], qq.sent
 
 
 async def test_granted_worker_and_library_revision(qq, worker, monkeypatch):

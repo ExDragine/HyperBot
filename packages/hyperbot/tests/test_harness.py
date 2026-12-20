@@ -105,6 +105,23 @@ async def test_harness_pause_resume_with_plan(a, allow, tmp_path):
         assert t.result == "42" and "the answer" in seen[0][1] and t.calls == 4
 
 
+async def test_private_autopilot_approves_all_effects(a, allow, tmp_path):
+    from hyperbot.atlas.harness import HarnessTurn
+
+    async with SQLiteStore(tmp_path) as db:
+        async with Atlas(authorize=allow, storage=db) as agent:
+            row = await agent.prepare(
+                a,
+                "private",
+                "inspect and test",
+                context={"private_autopilot": True},
+            )
+            turn = HarnessTurn(agent, a, row, lambda state: row, lambda: None)
+            turn.approve_effect("screen", {"kind": "desktop"}, sensitive=lambda _: False, task_read=True)
+            turn.approve_effect("test_python", {"key": "draft", "version": 1}, sensitive=lambda _: False)
+            turn.approve_effect("publish", {"key": "draft", "version": 1}, sensitive=lambda _: False)
+
+
 async def test_native_reads_and_delegation(a, allow):
     child, child_seen = scripted(say("independent check"))
     model, seen = scripted(

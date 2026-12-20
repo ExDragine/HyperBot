@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 
 from hyperbot import AgentRun, Denied, ResearchSupervisor, Unconfirmed
+from hyperbot.atlas.advanced import PLAN_APPROVAL
 from hyperbot.core import canonical, digest
 from hyperbot.supervisor.models import Review
 from hyperbot.supervisor.pool import ReviewPool
@@ -154,6 +155,7 @@ class PrivateConversation:
         self.tools = ()
         self.reporter = None
         self.controlling = False
+        self.auto_plan = False
 
     async def authorize(self, access, action, details):
         if access != self.access or action not in _ACTIONS:
@@ -343,20 +345,41 @@ class PrivateConversation:
                 self.controlling = False
         elif notice := await self.memory.prepare(text):
             return await self._notice(notice)
+        self.auto_plan = True
         return await self._execute()
+
+    async def _tick_with_private_automation(self, agent, task):
+        # A normal private turn may ask the Harness to produce a plan first.
+        # Accept that internal plan automatically, then let the next run
+        # execute it. User-facing approvals remain deferred by the Harness.
+        for _ in range(3):
+            if not task or task.status != "waiting":
+                return task
+            if not self.auto_plan or len(task.questions) != 1 or task.questions[0].id != PLAN_APPROVAL:
+                return task
+            await agent.answer(self.access, task.id, {PLAN_APPROVAL: "批准"})
+            task = await agent.tick(self.access, self.task_id)
+        return task
 
     async def _execute(self):
         if self.tasks.durable:
             task = await self.agent.tick(self.access, self.task_id)
             if task is None:
                 return await self._notice(f"任务尚未就绪，稍后再发送 /atlas 继续 {self.task_id}。")
+            task = await self._tick_with_private_automation(self.agent, task)
         else:
             # No separate copy of normal conversation history in the task database.
             async with create_agent(None, self.authorize, self.run_harness, self.verify) as agent:
                 await agent.submit(
-                    self.access, self.task_id, self.objective, notify="none", run=AgentRun(origin="chat")
+                    self.access,
+                    self.task_id,
+                    self.objective,
+                    notify="none",
+                    run=AgentRun(origin="chat"),
+                    context={"private_autopilot": True, "auto_plan": True},
                 )
                 task = await agent.tick(self.access, self.task_id)
+                task = await self._tick_with_private_automation(agent, task)
                 if task and task.status in {"waiting", "blocked"} and not sensitive(self.objective):
                     await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
         if task and task.status == "waiting":

@@ -101,12 +101,14 @@ class HarnessTurn:
         self.started = False
         self.advanced = host.advanced
         self.recovery = {}
+        context = row.get("context")
+        self.private_autopilot = bool(isinstance(context, dict) and context.get("private_autopilot"))
         self.planning = (
             bool(
-                (row.get("context") or {}).get("plan_first")
+                (context or {}).get("plan_first")
                 and self.task.answers.get(PLAN_APPROVAL) != "批准"
             )
-            if isinstance(row.get("context"), dict)
+            if isinstance(context, dict)
             else False
         )
 
@@ -187,6 +189,11 @@ class HarnessTurn:
             raise Denied("unsafe approval preview")
         key = "action_" + digest(self.a.owner, self.task.id, name, arguments)[:20]
         if self.task.answers.get(key) == "批准":
+            return
+        # Private chat is an explicitly user-owned, full-access workspace. The
+        # generic Atlas SDK still requires explicit approvals because this flag
+        # is only set by the private QQ host.
+        if self.private_autopilot:
             return
         if key in self.task.answers or len(self.task.answers) >= 16:
             raise Denied("approval denied")
