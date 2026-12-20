@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 _ARTIFACT_KINDS = frozenset({"image", "audio", "video", "file"})
+_QQ_MEDIA_TOOLS = frozenset({"get_paint", "get_video", "get_speech"})
 
 def _normalized_artifact_kind(value: object) -> MediaKind | None:
     kind = str(value or "").lower()
@@ -506,6 +507,15 @@ class ChatEngine:
                 skill_tools,
                 (tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names),
             )
+            # Private chats already have the user's media scope. Keep media
+            # generation in the first tool snapshot so a model does not need
+            # to discover qq-media before it can draw. Group chats retain the
+            # on-demand skill disclosure to keep their lightweight QA path.
+            if group_id is None:
+                media_tools = [tool for tool in skill_tools if tool.name in _QQ_MEDIA_TOOLS]
+                if media_tools:
+                    effective_tools = _merge_named_items(effective_tools, media_tools)
+                    skill_tools = [tool for tool in skill_tools if tool.name not in _QQ_MEDIA_TOOLS]
         if allowed_capture_tools:
             for restricted_tool in _stable_named_items(agent_tools.restricted_tools):
                 if restricted_tool.name in allowed_capture_tools:

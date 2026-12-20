@@ -835,6 +835,39 @@ async def test_chat_agent_uses_user_id_scoped_workspace_for_dm(monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
+async def test_private_qq_media_tools_are_directly_available(monkeypatch, tmp_path):
+    captured = _capture_turn(monkeypatch)
+    direct = types.SimpleNamespace(name="get_recent_conversation")
+    paint = types.SimpleNamespace(name="get_paint")
+    registry = types.SimpleNamespace(
+        direct_tools=[direct, paint],
+        skill_tools=[paint],
+        restricted_tools=[],
+        split_qq_tools=lambda tools: ([direct], [paint]),
+        is_read_only_tool=lambda _tool: False,
+    )
+    monkeypatch.setattr(cognitive_mod, "agent_tools", registry)
+    monkeypatch.setattr(cognitive_mod, "create_agent_model", lambda **_kwargs: object())
+    monkeypatch.setattr(cognitive_mod, "native_web_search_support", lambda *_args: (False, "test route"))
+    monkeypatch.setattr(cognitive_mod.ChatEngine, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "prompt"))
+
+    chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
+    chat_engine._component_revision = cognitive_mod.EnvConfig.REVISION
+    chat_engine.working_dir = str(tmp_path / "sandbox")
+    chat_engine.document_subagent = None
+
+    await chat_engine.chat_agent(
+        messages=[{"role": "user", "content": "画一只猫"}],
+        user_id="u1",
+        user_name="test",
+        group_id=None,
+        conversation=cognitive_mod.ConversationRef("qq", "bot", "private", "u1"),
+    )
+
+    assert "get_paint" in {tool.name for tool in captured["tools"]}
+
+
+@pytest.mark.asyncio
 async def test_chat_agent_passes_base_system_prompt_from_load_method(monkeypatch, tmp_path):
     captured = _capture_turn(monkeypatch)
     monkeypatch.setattr(cognitive_mod, "create_agent_model", lambda **_kwargs: object())
