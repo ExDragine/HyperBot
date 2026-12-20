@@ -228,8 +228,15 @@ class HyperBotCore:
         if request.current.conversation.platform in {"qq", "milky"}:
             parts = parts[:1]
         user_text = "\n".join(part.text for part in parts if isinstance(part, TextPart))
+        # ``request_id`` identifies this single orchestration attempt and is
+        # intentionally regenerated for every inbound message.  It must not
+        # be used as the Harness session/thread ID, otherwise every turn is
+        # placed in a fresh native session and any session-backed context is
+        # lost.  The workspace key is the stable conversation scope assigned
+        # by ConversationOrchestrator.
+        session_id = request.workspace_key
         runtime_request = AgentRuntimeRequest(
-            session_id=request.request_id,
+            session_id=session_id or "",
             prompt=_prompt_text(request.current.parts),
             citation_request_text=user_text,
             images=images,
