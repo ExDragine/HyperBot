@@ -17,9 +17,10 @@ from hyperbot.sessions import split_history
 from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, RetryOnModelErrors, ToolSearch
-from pydantic_ai.exceptions import ModelAPIError, ToolFailedError, UsageLimitExceeded
+from pydantic_ai.exceptions import ModelAPIError, ToolFailedError, ToolRetryError, UsageLimitExceeded
 from pydantic_ai.models import check_allow_model_requests
 from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent, SubAgents
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
 from pydantic_ai_harness.planning import InMemoryPlanStore, TaskStatus
@@ -35,9 +36,9 @@ from .harness_workspace import HarnessWorkspace
 from .private_turn import private_run
 from .progress import ProgressEvent, emit_progress
 from .pydantic_messages import _feedback, _prompt_message, request_model
-from .pydantic_tools import EndTurn, LocalResult, PrivateReadFailure, native_tool, reject_tool
+from .pydantic_tools import EndTurn, LocalResult, native_tool, reject_tool
 from .session_context import qq_history
-from .tool_errors import AgentBudgetExceeded
+from .tool_errors import AgentBudgetExceeded, ReadFailure
 from .transcript import TurnMessage
 from .usage import record_harness_tool
 
@@ -140,15 +141,17 @@ class _Turn:
             self.failure_hints[info.name, info.tool_call_id] = reason
             return reason
 
-        return ReportToolErrors(exceptions=(PrivateReadFailure,), format_error=format_error)
+        return ReportToolErrors(exceptions=(ReadFailure,), format_error=format_error)
 
     def _tool_feedback(self, part):
         feedback = _feedback(part)
-        if self.private_harness and part.outcome == "failed":
+        if part.outcome in {"failed", "retried"}:
             # Never relay arbitrary exception or MCP text, even with a reused call ID.
             hint = self.failure_hints.pop((part.tool_name, part.tool_call_id), None)
             if hint and hint == part.content:
-                feedback[0] = feedback[0].model_copy(update={"content": hint})
+                feedback[0] = feedback[0].model_copy(update={
+                    "content": hint, "additional_kwargs": {"tool_retry": part.retry} if part.retry else {},
+                })
             return feedback
         if self.private_harness and isinstance(part.metadata, dict) and (
             "prompt_injection" in part.metadata or "tool_call_judge" in part.metadata
@@ -207,7 +210,7 @@ class _Turn:
             TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.context,
         )
         self.answer = None
-        if history:
+        if history and self.history:
             request = self.history.prepare(history, request)
         for policy in self.policies:
             request = policy.prepare_request(request)
@@ -290,13 +293,15 @@ class _TurnPolicy(AbstractCapability):
             await private.harness.reserve_effect(name, call.args_as_dict())
             return private.harness
 
-    async def _dispatch(self, call, args, handler, reserved):
+    async def _dispatch(self, ctx, call, args, handler, reserved):
         try:
             return await handler(args)
-        except ToolFailedError as error:
-            # A rejected local schema never entered the write function.
+        except (ToolFailedError, ToolRetryError) as error:
+            # Native usage counts successful returns only. Charge failed attempts too.
+            ctx.usage.incr(RunUsage(tool_calls=1))
+            part = error.tool_failed if isinstance(error, ToolFailedError) else error.tool_retry
             hint = self.turn.failure_hints.get((call.tool_name, call.tool_call_id))
-            if reserved and hint and hint == error.tool_failed.content:
+            if reserved and hint and hint == part.content:
                 await reserved.confirm_effect(call.tool_name, call.args_as_dict(), False)
             raise
 
@@ -317,7 +322,7 @@ class _TurnPolicy(AbstractCapability):
             if group and name in self.turn.registry and not group.permits_call(call.args_as_dict()):
                 return reject_tool(self.turn, ctx, name, "只允许操作当前群。")
             reserved = await self._reserve_effect(call)
-            result = await self._dispatch(call, args, handler, reserved)
+            result = await self._dispatch(ctx, call, args, handler, reserved)
             # Older prompts can still read an installed SKILL.md explicitly.
             # Only a successful read of that exact catalog path counts.
             if name == "read_file" and isinstance(result, str):
@@ -576,8 +581,8 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
     )
     if isinstance(private, GroupRun):
         limits = private.capability.limits(EnvConfig.AGENT_MODEL_CALL_LIMIT, EnvConfig.AGENT_TOOL_CALL_LIMIT)
+    capabilities.append(turn.read_failure_reporter())
     if private and private.harness:
-        capabilities.append(turn.read_failure_reporter())
         if pending := private.harness.row.get("deferred"):
             turn.visible = set(turn.tools)
             turn.state["messages"].append(TurnMessage(type="ai", content="", tool_calls=[

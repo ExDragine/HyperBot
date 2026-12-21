@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Iterator
 
-from nonebot.adapters.milky.exception import ActionFailed
+from nonebot.adapters.milky.exception import ActionFailed, NetworkError
 
 _HEADERS = re.compile(r'''(?im)["']?\b(?:authorization|proxy-authorization|cookie|set-cookie)["']?\s*[:=]\s*[^\r\n]*''')
 _SECRETS = re.compile(
@@ -19,6 +19,11 @@ _PATHS = re.compile(r'''(?:[A-Za-z]:[\\/]|(?<!\w)/)[^\s<>"',;}\]]+''')
 _TOKENS = re.compile(r"(?i)\b(?:bearer\s+[^\s,;}\]]+|sk-[a-z0-9_-]+)")
 _EMAILS = re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b")
 _IDENTIFIERS = re.compile(r"(?<!\w)\d{5,}(?!\w)")
+
+
+def is_milky_transport_error(exc: Exception) -> bool:
+    # Subclasses include InvalidAccessToken and UnsupportedApi, which never benefit from retrying.
+    return type(exc) is NetworkError
 
 
 def _sensitive_strings(value: object, depth: int = 0) -> Iterator[str]:

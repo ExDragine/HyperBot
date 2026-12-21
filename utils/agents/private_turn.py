@@ -8,6 +8,7 @@ from hyperbot import SessionKey
 
 from .citations import cited_message
 from .harness_workspace import normalize_virtual_path
+from .tool_errors import WEB_SEARCH_TOOL_NAMES
 from .transcript import TurnMessage
 
 _INTERNAL = frozenset(
@@ -90,6 +91,7 @@ class HarnessRun:
     tools: tuple = ()
     unfinished: bool = False
     attempted: bool = False
+    failed_web_read: bool = False
     tool_names: list[str] = field(default_factory=list)
     observations: list[str] = field(default_factory=list)
 
@@ -128,9 +130,16 @@ class HarnessRun:
                 self._sources(message)
             elif message.type == "tool" and message.tool_call_id:
                 name = calls.pop(message.tool_call_id, None)
-                if name and name == message.name and message.status == "success" and message.text.strip():
-                    self.tool_names.append(name)
-                    self.observations.append(f"{name} {message.text[:360]}")
+                if name and name == message.name:
+                    self._receipt(name, message)
+
+    def _receipt(self, name: str, message: TurnMessage) -> None:
+        if message.status == "error":
+            if name in WEB_SEARCH_TOOL_NAMES or name == "fetch_page":
+                self.failed_web_read = True
+        elif message.text.strip():
+            self.tool_names.append(name)
+            self.observations.append(f"{name} {message.text[:360]}")
 
 
 class PrivateRun(HarnessRun):

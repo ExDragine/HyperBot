@@ -13,7 +13,7 @@ from utils.milky_tools import (
     truncate_text,
 )
 from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 _GROUP_REQUEST_TYPES = {"join_request", "invited_join_request"}
 _REACTION_TYPES = {"face", "emoji"}
@@ -301,7 +301,7 @@ async def set_group_member_mute(
     """
     resolved_group_id = await require_admin_group(group_id, config, runtime)
     if duration < 0:
-        return "禁言时长不能为负数。"
+        return ToolFailure("禁言时长不能为负数。")
     await get_bot().set_group_member_mute(group_id=resolved_group_id, user_id=user_id, duration=duration)
     if duration == 0:
         return f"已取消群 {resolved_group_id} 内用户 {user_id} 的禁言"
@@ -425,7 +425,7 @@ async def get_group_essence_messages(
     """
     resolved_group_id = require_group_id(group_id, config)
     if page_index < 0:
-        return "页码索引不能为负数。"
+        return ToolFailure("页码索引不能为负数。")
     page_size = max(1, min(page_size, 100))
     response = await get_bot().get_group_essence_messages(
         group_id=resolved_group_id,
@@ -491,7 +491,7 @@ async def send_group_message_reaction(
         group_id: 可选群号，未传时使用当前群聊
     """
     if reaction_type not in _REACTION_TYPES:
-        return "reaction_type 仅支持 face 或 emoji。"
+        return ToolFailure("reaction_type 仅支持 face 或 emoji。")
     resolved_group_id = require_group_id(group_id, config)
     await get_bot().send_group_message_reaction(
         group_id=resolved_group_id,
@@ -563,7 +563,7 @@ async def accept_group_request(
     resolved_group_id = await require_admin_group(group_id, config, runtime)
     normalized_type = _normalize_group_request_type(notification_type)
     if normalized_type is None:
-        return "notification_type 仅支持 join_request 或 invited_join_request。"
+        return ToolFailure("notification_type 仅支持 join_request 或 invited_join_request。")
     await get_bot().accept_group_request(
         notification_seq=notification_seq,
         notification_type=normalized_type,
@@ -596,7 +596,7 @@ async def reject_group_request(
     resolved_group_id = await require_admin_group(group_id, config, runtime)
     normalized_type = _normalize_group_request_type(notification_type)
     if normalized_type is None:
-        return "notification_type 仅支持 join_request 或 invited_join_request。"
+        return ToolFailure("notification_type 仅支持 join_request 或 invited_join_request。")
     await get_bot().reject_group_request(
         notification_seq=notification_seq,
         notification_type=normalized_type,

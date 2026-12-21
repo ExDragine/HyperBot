@@ -1,7 +1,5 @@
-from nonebot import logger
-
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 httpx_client = get_http_client("weather")
 
@@ -21,5 +19,4 @@ async def mars_weather() -> str:
         data = resp.json()
         return f"火星天气: {data['descriptions']}"
     except Exception as e:
-        logger.error("Mars weather error", exc_info=e)
-        return f"❌ 火星天气失败: {e}"
+        return ToolFailure("❌ 火星天气失败", cause=e)

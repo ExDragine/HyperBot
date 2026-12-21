@@ -264,6 +264,83 @@ async def main():
         log = (await agent.storage.apply("tasks",access.owner))["tasks"]["limited"]["work_log"]
         assert [x["outcome"] for x in log if x["tool_name"]=="search_messages"]==["failed"], log
         assert "confidential provider" not in str(log)
+
+    # Real memory adapter + Atlas. A recovered query has one receipt, but every attempt is charged.
+    from tools import memory
+    from unittest.mock import AsyncMock, patch
+
+    async def memory_run(harness):
+        data = PrivateRun("123", harness=harness)
+        lookup = AsyncMock(side_effect=[TimeoutError("secret backend"), ConnectionResetError(), []])
+        with private_run.set(data), patch.object(memory.message_db, "search_messages", lookup):
+            result = await run(answer("", tool_calls=[call("search_messages","recovered")]), answer("done"),
+                               tool_overrides=(memory.search_messages,))
+        assert lookup.await_count == 3 and len(calls) == 2, (lookup.await_count, calls)
+        assert result["usage"]["tool_calls"] == 3 and result["usage"]["tool_errors"] == 2, result
+        assert data.observations == ["search_messages 未找到匹配的聊天记录。"], data.observations
+        assert "secret backend" not in str(calls)
+        return "done"
+
+    async with create_agent(None, lambda *_: True, memory_run, lambda _: True) as agent:
+        await agent.submit(access, "recover", "read")
+        task = await agent.tick(access, "recover")
+        assert task.status == "completed", task
+        row = (await agent.storage.apply("tasks", access.owner))["tasks"]["recover"]
+        assert row["harness_usage"]["tools"] == 3, row
+        log = [x for x in row["work_log"] if x["tool_name"] == "search_messages"]
+        assert [x["outcome"] for x in log] == ["success"], log
+
+    async def page_run(harness):
+        from pydantic_ai import Tool
+        from plugins.agent.private_execution import PrivateExecution
+
+        execution = object.__new__(PrivateExecution)
+        page = Tool(execution.fetch_page, sequential=True)
+        data = PrivateRun("123", harness=harness, tools=(page,), managed=frozenset({"fetch_page"}))
+        fetch = AsyncMock(side_effect=[TimeoutError("private exception"), "public response"])
+        with private_run.set(data), patch("plugins.agent.private_execution.read_public", fetch):
+            result = await run(answer("", tool_calls=[call("fetch_page","page",url="https://example.org/")]),
+                               answer("done"))
+        assert fetch.await_count == result["usage"]["tool_calls"] == 2, result
+        assert data.tool_names == ["fetch_page"] and "public response" in data.observations[0]
+        assert not data.failed_web_read and "private exception" not in str(calls)
+        return "done"
+
+    async with create_agent(None, lambda *_: True, page_run, lambda _: True) as agent:
+        await agent.submit(access, "page", "read")
+        task = await agent.tick(access, "page")
+        assert task.status == "completed", task
+
+    async def refused_read(harness):
+        data = PrivateRun("123", harness=harness)
+        with private_run.set(data):
+            result = await run(answer("", tool_calls=[call("search_messages", "invalid-date", start_date="bad")]),
+                               answer("no evidence"), tool_overrides=(memory.search_messages,))
+        part, = [p for p in calls[1][1] if isinstance(p, pai.ToolReturnPart)]
+        assert part.outcome == "failed" and "日期格式错误" in part.content, part
+        assert result["usage"]["tool_errors"] == 1 and not data.observations
+        return "no evidence"
+
+    async with create_agent(None, lambda *_: True, refused_read, lambda _: True) as agent:
+        await agent.submit(access, "refusal", "read")
+        task = await agent.tick(access, "refusal")
+        assert task.status == "completed", task
+        row = (await agent.storage.apply("tasks", access.owner))["tasks"]["refusal"]
+        assert [x["outcome"] for x in row["work_log"] if x["tool_name"] == "search_messages"] == ["failed"]
+
+    # Schema correction uses Pydantic AI retry metadata. Invalid writes must never enter the function.
+    old = list(writes)
+    await run(*(answer("", tool_calls=[call("guarded_write", f"bad-{i}", unexpected="raw-value")])
+                for i in range(3)), answer("give up"))
+    parts = [p for p in calls[-1][1] if isinstance(p, pai.ToolReturnPart)]
+    assert [p.outcome for p in parts] == ["retried", "retried", "failed"], parts
+    assert [p.retry.attempt for p in parts[:2]] == [1, 2]
+    assert all("raw-value" not in str(p.content) for p in parts) and writes == old
+    await run(answer("", tool_calls=[call("guarded_write", "bad", bad=True)]),
+              answer("", tool_calls=[call("guarded_write", "fixed")]), answer("done"))
+    assert writes == [*old, ("123", "member", "fixed")], writes
+    writes[:] = old
+
     from hyperbot import GroupAgent, GroupContext, GroupMessage, GroupProfile, AdvancedHarness
     from plugins.agent.group_channel import identity as group_identity
     from utils.agents.group_turn import GroupRun, group_run

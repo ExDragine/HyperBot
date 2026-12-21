@@ -13,7 +13,7 @@ from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.milky_tools import configurable
 from utils.paint_service import PaintRateLimiter
 from utils.speech_synthesis import SpeechSynthesisError, synthesize_speech
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 speech_rate_limiter = PaintRateLimiter()
 _DEFAULT_CONFIG = cast(ToolConfig, None)
@@ -37,9 +37,9 @@ async def get_speech(
     """
     settings = EnvConfig.SPEECH_SYNTHESIS
     if not settings.enabled:
-        return "语音合成未启用", None
+        return ToolFailure("语音合成未启用"), None
     if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return MEDIA_ACCESS_DENIED, None
+        return ToolFailure(MEDIA_ACCESS_DENIED), None
     context = getattr(runtime, "context", None)
     user_id = context.user_id if isinstance(context, AgentContext) else configurable(config).get("user_id")
     limit = speech_rate_limiter.check(
@@ -49,12 +49,12 @@ async def get_speech(
         window_seconds=settings.rate_limit_window_seconds,
     )
     if not limit.allowed:
-        return f"语音生成太频繁，请 {limit.retry_after_seconds} 秒后再试", None
+        return ToolFailure(f"语音生成太频繁，请 {limit.retry_after_seconds} 秒后再试"), None
     try:
         result = await synthesize_speech(text, settings=settings)
     except SpeechSynthesisError as exc:
         logger.warning("语音合成失败 backend={} code={}", settings.backend, exc.code)
-        return f"语音生成失败，错误码：{exc.code}；可改用文字回复。", None
+        return ToolFailure(f"语音生成失败，错误码：{exc.code}；可改用文字回复。"), None
     logger.info(
         "语音合成完成 backend={} audio_seconds={:.2f} elapsed_seconds={:.2f} chars={}",
         settings.backend,

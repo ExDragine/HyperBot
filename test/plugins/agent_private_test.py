@@ -193,6 +193,21 @@ async def test_private_evidence_uses_workspace_paths(qq, monkeypatch, path, usab
         assert not qq.saved and not qq.packets and "暂停" in qq.sent[-1]
 
 
+@pytest.mark.parametrize("name", ["deepseek_web_search", "fetch_page", "web_search_exa"])
+async def test_failed_web_read_does_not_trigger_another_query_during_review(qq, monkeypatch, name):
+    from plugins.agent import private_sources
+
+    repair = AsyncMock(return_value=None)
+    monkeypatch.setattr(private_sources, "repair", repair)
+    qq.observations = [
+        TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": name, "args": {}}]),
+        TurnMessage(type="tool", name=name, tool_call_id="one", status="error", content="stop"),
+    ]
+    await qq.run("请联网核实")
+    repair.assert_not_awaited()
+    assert not qq.calls[-1].observations and not qq.packets and not qq.saved
+
+
 async def test_evidence_review_binds_sanitized_answer_and_rejects_draft(qq, monkeypatch):
     from plugins.agent import handlers
 

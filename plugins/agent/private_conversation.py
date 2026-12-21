@@ -238,7 +238,7 @@ class PrivateConversation:
                     )
                 )
             ]
-        if not rows and _RESEARCH.search(self.objective):
+        if not rows and not self.run_data.failed_web_read and _RESEARCH.search(self.objective):
             from .private_sources import repair
 
             if source := await repair(self.objective):

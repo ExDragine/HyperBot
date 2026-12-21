@@ -125,7 +125,7 @@ async def test_ens_batch_keeps_successful_media_when_another_query_fails(load_to
 
     async def execute(scenario, location, time, **kwargs):
         if location == "未知":
-            raise ValueError("unknown location")
+            raise module._QueryInputError("unknown location")
         return location, location.encode(), location == "北京"
 
     monkeypatch.setattr(module, "_execute_single_query", execute)
@@ -137,6 +137,20 @@ async def test_ens_batch_keeps_successful_media_when_another_query_fails(load_to
     assert "unknown location" in text
     assert [segment.type for segment in artifact] == ["video", "image"]
     assert [segment.raw for segment in artifact] == ["北京".encode(), "上海".encode()]
+
+
+async def test_ens_batch_all_failed_is_a_redacted_failure(load_tool_module, monkeypatch):
+    from utils.tool_registry import ToolFailure
+
+    module = load_tool_module("ens_normal", skill="ens-weather")
+
+    async def execute(*args, **kwargs):
+        raise ValueError("private provider message")
+
+    monkeypatch.setattr(module, "_execute_single_query", execute)
+    text, artifact = await module.run_ens_normal(queries=[{"scenario": "风速", "location": "北京"}])
+    assert isinstance(text, ToolFailure) and "获取失败" in text
+    assert "private provider message" not in text and artifact is None
 
 
 @pytest.mark.parametrize("batch", [False, True])

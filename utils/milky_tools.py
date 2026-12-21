@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlparse
 
 from utils.attachment_refs import format_attachment_refs
 from utils.card_message import card_message_text
+from utils.tool_registry import ToolFailure
 
 MISSING_GROUP_ID = "缺少群号：请在群聊中使用，或显式传入 group_id。"
 MISSING_USER_ID = "缺少用户号：请显式传入 user_id，或在用户上下文中使用。"
@@ -183,7 +184,7 @@ def input_error_text(func):
         try:
             return await func(*args, **kwargs)
         except ToolInputError as exc:
-            return str(exc)
+            return ToolFailure(str(exc))
 
     return wrapper
 

@@ -8,7 +8,7 @@ from typing import Any, cast
 from nonebot import get_bot
 
 from utils.milky_tools import configurable
-from utils.tool_registry import ToolConfig, tool
+from utils.tool_registry import ToolConfig, ToolFailure, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
 
@@ -70,15 +70,15 @@ async def create_scheduled_task_record(
 
     owner_user_id = _owner_user_id(config)
     if not owner_user_id:
-        return "缺少用户上下文，无法创建自动任务"
+        return ToolFailure("缺少用户上下文，无法创建自动任务")
 
     if (target_type is None) != (target_id is None):
-        return "target_type 和 target_id 必须同时传入，或都不传以使用当前会话"
+        return ToolFailure("target_type 和 target_id 必须同时传入，或都不传以使用当前会话")
 
     if target_type is None and target_id is None:
         default_target_type, default_target_id = _default_target(config)
         if default_target_type is None or default_target_id is None:
-            return "缺少投递目标：请在群聊/私聊中使用，或显式传入 target_type 和 target_id"
+            return ToolFailure("缺少投递目标：请在群聊/私聊中使用，或显式传入 target_type 和 target_id")
         target_type = default_target_type
         target_id = default_target_id
 
@@ -89,7 +89,7 @@ async def create_scheduled_task_record(
     if validate_target:
         error = await _validate_target(target_type, target_id, bot_user_id)
         if error:
-            return error
+            return ToolFailure(error)
 
     for _ in range(3):
         job_id = f"scheduled_{owner_user_id}_{uuid.uuid4().hex}_{int(time.time() * 1000)}"
@@ -111,7 +111,7 @@ async def create_scheduled_task_record(
             continue
         break
     else:
-        return "自动任务 ID 冲突，创建失败，请稍后重试"
+        return ToolFailure("自动任务 ID 冲突，创建失败，请稍后重试")
     return f"已创建自动任务 {job_id}，触发时间：{_trigger_label(trigger_type, trigger_args)}，目标：{target_type}:{target_id}"
 
 
@@ -157,7 +157,7 @@ async def list_my_scheduled_tasks(
 
     owner_user_id = _owner_user_id(config)
     if not owner_user_id:
-        return "缺少用户上下文，无法查询自动任务", None
+        return ToolFailure("缺少用户上下文，无法查询自动任务"), None
     tasks = await task_manager.list_tasks(owner_user_id=owner_user_id, include_archived=include_archived)
     if not tasks:
         return "你还没有自动任务。", {"tasks": []}
@@ -178,9 +178,9 @@ async def _manage_my_task(job_id: str, config: ToolConfig | None, operation: str
 
     owner_user_id = _owner_user_id(config)
     if not owner_user_id:
-        return "缺少用户上下文，无法管理自动任务"
+        return ToolFailure("缺少用户上下文，无法管理自动任务")
     if not await task_manager.user_can_manage_task(job_id, owner_user_id):
-        return f"没有权限管理任务 {job_id}"
+        return ToolFailure(f"没有权限管理任务 {job_id}")
     if operation == "cancel":
         success = await task_manager.archive_task(job_id)
         action = "取消"
@@ -191,8 +191,8 @@ async def _manage_my_task(job_id: str, config: ToolConfig | None, operation: str
         success = await task_manager.enable_task(job_id)
         action = "恢复"
     else:
-        return f"未知操作：{operation}"
-    return f"任务 {job_id} 已{action}" if success else f"任务 {job_id} {action}失败"
+        return ToolFailure(f"未知操作：{operation}")
+    return f"任务 {job_id} 已{action}" if success else ToolFailure(f"任务 {job_id} {action}失败")
 
 
 @tool(response_format="content")

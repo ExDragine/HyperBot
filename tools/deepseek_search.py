@@ -7,10 +7,16 @@ from pydantic import Field
 
 from utils.agent_context import AgentContext
 from utils.providers.deepseek.web import fetch_web, search_web
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
 _DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
+
+
+def _receipt(result: dict) -> str:
+    # The service constructs the error envelope locally, including stop_search.
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return ToolFailure(text) if result["status"] == "error" else text
 
 
 def _workspace(config, runtime) -> str | None:
@@ -47,9 +53,9 @@ async def deepseek_web_search(
         count=count,
         need_content=need_content,
         ori_question=ori_question,
-        workspace_dir=_workspace(config, runtime),
+        workspace_dir=_workspace(config, runtime), managed=isinstance(runtime, ToolContext),
     )
-    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return _receipt(result)
 
 
 @tool(response_format="content")
@@ -68,5 +74,5 @@ async def deepseek_web_fetch(
     Args:
         url: 最长 8192 字符的 HTTP(S) 地址，必须含 host，不能携带用户名或密码
     """
-    result = await fetch_web(url, workspace_dir=_workspace(config, runtime))
-    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    result = await fetch_web(url, workspace_dir=_workspace(config, runtime), managed=isinstance(runtime, ToolContext))
+    return _receipt(result)

@@ -1,7 +1,5 @@
-from nonebot import logger
-
 from utils.configs import get_provider_profile
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 from ..balance import fetch_balance
 
@@ -35,10 +33,9 @@ async def get_deepseek_api_balance() -> str:
     profile = get_provider_profile("deepseek")
     api_key = str(profile.get("api_key", "")).strip()
     if not api_key:
-        return "未配置 DeepSeek API Key：请在 env.toml 的 [providers.deepseek].api_key 中填写。"
+        return ToolFailure("未配置 DeepSeek API Key：请在 env.toml 的 [providers.deepseek].api_key 中填写。")
 
     try:
         return _format_balance(await fetch_balance(str(profile.get("base_url", "")), api_key))
     except Exception as e:
-        logger.error("DeepSeek balance query error", exc_info=e)
-        return f"获取 DeepSeek API 余额失败: {e}"
+        return ToolFailure(f"获取 DeepSeek API 余额失败: {e}", cause=e)

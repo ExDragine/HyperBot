@@ -3,7 +3,7 @@ import time
 from nonebot import logger
 
 from utils.alconna import UniMessage
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 
 @tool(response_format="content_and_artifact")
@@ -25,4 +25,4 @@ async def aurora_live() -> tuple[str, UniMessage | None]:
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: aurora_live - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return f"获取北极光实时图像失败: {str(e)}", None
+        return ToolFailure("获取北极光实时图像失败，请稍后再试。"), None

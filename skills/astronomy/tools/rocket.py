@@ -1,11 +1,8 @@
-import logging
 import zoneinfo
 from datetime import UTC, datetime, timedelta
 
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
-
-logger = logging.getLogger(__name__)
+from utils.tool_registry import ToolFailure, ToolHTTPError, tool
 
 LAUNCH_API_URL = "https://ll.thespacedevs.com/2.3.0/launches/"
 
@@ -30,7 +27,7 @@ async def get_launches(days: int = 7):
         response = await http_client.get(url, params=params, timeout=10)
 
         if response.status_code != 200:
-            return f"❌ 请求失败: {response.status_code}"
+            return ToolFailure(f"❌ 请求失败: {response.status_code}", cause=ToolHTTPError(response))
 
         data = response.json()
         results = data.get("results", [])
@@ -79,5 +76,4 @@ async def get_launches(days: int = 7):
             )
         return messages
     except Exception as e:
-        logger.error("Failed to fetch launch schedule: %s", e)
-        return f"❌ 获取发射计划时发生错误： {e}。"
+        return ToolFailure("❌ 获取发射计划时发生错误。", cause=e)

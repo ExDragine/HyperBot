@@ -1,5 +1,5 @@
 from utils.alconna import UniMessage
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 
 @tool(response_format="content_and_artifact")
@@ -20,5 +20,5 @@ async def get_wind_map(name: str) -> tuple[str, UniMessage | None]:
         "vorticity": "https://tropic.ssec.wisc.edu/real-time/westpac/winds/wgmsvor.GIF",
     }
     if name not in url:
-        return "❌ 图像名称无效", None
+        return ToolFailure("❌ 图像名称无效"), None
     return "获取成功", UniMessage.image(url=url[name])

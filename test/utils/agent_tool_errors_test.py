@@ -5,10 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 from nonebot.adapters.milky.exception import ActionFailed
+from pydantic_ai.usage import RunUsage
 
 from utils.agents.execution import managed_agent_turn
 from utils.agents.pydantic_tools import native_tool
-from utils.agents.tool_errors import AgentBudgetExceeded, ToolExecutionUncertainError
+from utils.agents.tool_errors import AgentBudgetExceeded, ReadFailure, ToolExecutionUncertainError
 from utils.tool_registry import tool
 
 
@@ -19,8 +20,8 @@ async def invoke(req, fn, *, read_only=False):
         return await fn(req)
 
     action.__name__ = name
-    turn = SimpleNamespace(config={}, state={}, read_only_tools={name} if read_only else set())
-    ctx = SimpleNamespace(deps=None, tool_call_id=req.tool_call["id"])
+    turn = SimpleNamespace(config={}, state={}, failure_hints={}, read_only_tools={name} if read_only else set())
+    ctx = SimpleNamespace(deps=None, usage=RunUsage(), tool_call_id=req.tool_call["id"])
     result = await native_tool(tool(action), turn).function(ctx, **req.tool_call["args"])
     return result.metadata.message
 
@@ -37,13 +38,12 @@ async def test_query_error_is_sanitized_and_not_retried():
         calls.append(1)
         raise ValueError("secret-api-key /private/file")
 
-    message = await invoke(request("lookup"), fail, read_only=True)
+    with pytest.raises(ReadFailure) as failure:
+        await invoke(request("lookup"), fail, read_only=True)
     assert calls == [1]
-    assert message.status == "error"
-    assert message.tool_call_id == "call-1"
-    assert "参数" in message.content
-    assert "secret" not in message.content
-    assert "/private" not in message.content
+    assert "参数" in str(failure.value)
+    assert "secret" not in str(failure.value)
+    assert "/private" not in str(failure.value)
 
 
 @pytest.mark.asyncio
@@ -102,3 +102,79 @@ async def test_milky_write_logs_redacted_response_without_retry_or_model_exposur
     log = records[0].getMessage()
     assert "milky_retcode=1200" in log and "消息过长" in log
     assert not any(value in log for value in ("private message", "private-key", "private-data"))
+
+
+@pytest.mark.parametrize(("status", "header", "expected"), [
+    (408, None, 0.5), (503, None, 0.5), (502, "3", 3), (500, "90", None),
+    (429, "2", 2), (429, "0", 0.5), (429, "NaN", None), (429, None, None),
+    (429, "-1", None), (429, "999", None), (429, "bad date", None),
+    (401, "1", None), (403, None, None), (404, None, None), (400, None, None),
+])
+def test_retry_classification(status, header, expected):
+    from utils.agents.tool_errors import retry_delay
+    from utils.tool_registry import ToolHTTPError
+
+    headers = {"Retry-After": header} if header is not None else {}
+    exc = ToolHTTPError(SimpleNamespace(status_code=status, headers=headers))
+    assert retry_delay(exc, 0) == expected
+    assert retry_delay(exc, 2) is None
+
+
+def test_platform_credential_and_protocol_errors_are_not_network_retries():
+    from nonebot.adapters.milky.exception import InvalidAccessToken, NetworkError, UnsupportedApi
+
+    from utils.agents.tool_errors import retry_delay
+
+    assert retry_delay(NetworkError(), 0) == 0.5
+    assert retry_delay(InvalidAccessToken(), 0) is None
+    assert retry_delay(UnsupportedApi(), 0) is None
+
+
+@pytest.mark.asyncio
+async def test_transport_retries_only_known_reads(monkeypatch):
+    from utils.agents import tool_errors
+    from utils.mcp import _invoke_tool
+
+    waits, calls = [], []
+    async def wait(delay):
+        waits.append(delay)
+
+    async def fail(name, args):
+        calls.append(name)
+        raise ConnectionResetError("private address")
+
+    ctx = SimpleNamespace(deps=None, usage=RunUsage())
+    monkeypatch.setattr(tool_errors.asyncio, "sleep", wait)
+    with pytest.raises(ReadFailure, match="暂时不可用"):
+        await _invoke_tool(ctx, fail, "web_search_exa", {})
+    assert waits == [0.5, 1.0] and calls == ["web_search_exa"] * 3
+    with pytest.raises(ToolExecutionUncertainError):
+        await _invoke_tool(ctx, fail, "get_unregistered", {})
+    assert len(waits) == 2 and calls[3:] == ["get_unregistered"]
+
+
+@pytest.mark.asyncio
+async def test_cancelling_backoff_stops_before_second_attempt(monkeypatch):
+    from utils.agents import tool_errors
+
+    calls = []
+    async def fail(_):
+        calls.append(1)
+        raise TimeoutError()
+
+    async def cancel(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(tool_errors.asyncio, "sleep", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await invoke(request("lookup"), fail, read_only=True)
+    assert calls == [1]
+
+
+@pytest.mark.asyncio
+async def test_error_words_in_normal_data_do_not_trigger_retry():
+    async def search(_):
+        return "聊天历史中提到：消息搜索失败，请稍后重试。"
+
+    result = await invoke(request("search_messages"), search, read_only=True)
+    assert result.status == "success" and "搜索失败" in result.content

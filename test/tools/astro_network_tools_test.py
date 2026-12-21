@@ -30,6 +30,9 @@ async def test_comet_tool_info_and_list(load_tool_module, monkeypatch):
         def __init__(self, payload):
             self._payload = payload
 
+        def raise_for_status(self):
+            pass
+
         def json(self):
             return self._payload
 

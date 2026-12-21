@@ -102,7 +102,7 @@ async def main():
     assert calls == [TARGET]
     outputs = {message.tool_call_id: message for message in result["messages"] if message.type == "tool"}
     assert outputs["before"].status == "error"
-    assert outputs["balance"].status == "success"
+    assert outputs["balance"].status == outputs["ocr"].status == "error"
     assert "未配置 DeepSeek API Key" in outputs["balance"].content
     assert json.loads(outputs["ocr"].content)["code"] == "file_not_found"
     assert all(DIRECT_TOOLS <= visible for visible in visible_steps)

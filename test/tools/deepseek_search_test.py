@@ -283,3 +283,33 @@ async def test_explicit_larger_search_retains_rank_and_marks_long_previews(confi
     assert len(data["results"]) == 20
     assert data["results"][0]["summary_truncated"]
     assert data["results"][0]["summary"] == "文" * 600 + "…"
+
+
+@pytest.mark.asyncio
+async def test_agent_search_uses_one_retry_budget_and_honors_stop(configured, monkeypatch, load_tool_module):
+    from pydantic_ai import ToolFailed
+    from pydantic_ai.usage import RunUsage
+
+    from utils.agents import tool_errors
+    from utils.agents.pydantic_tools import native_tool
+    from utils.agents.tool_errors import ReadFailure
+
+    async def no_delay(_):
+        pass
+
+    monkeypatch.setattr(tool_errors.asyncio, "sleep", no_delay)
+    client = install(monkeypatch, (503, {}), TimeoutError(), (502, {}), (429, {}), (200, {"results": []}))
+    spec = load_tool_module("deepseek_search").deepseek_web_search
+    turn = SimpleNamespace(config={}, state={}, failure_hints={}, read_only_tools={spec.name})
+    ctx = SimpleNamespace(deps=None, usage=RunUsage(), tool_call_id="search-1")
+    query = native_tool(spec, turn).function
+    with pytest.raises(ReadFailure):
+        await query(ctx, query="query")
+    assert len(client.calls) == 3
+    with pytest.raises(ToolFailed) as failure:
+        await query(ctx, query="query")
+    assert json.loads(str(failure.value))["error"]["stop_search"] is True
+    assert len(client.calls) == 4
+    receipt = await query(ctx, query="query")
+    assert receipt.metadata.message.status == "success"
+    assert json.loads(receipt.return_value)["status"] == "empty"

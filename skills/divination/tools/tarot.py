@@ -7,7 +7,7 @@ from pathlib import Path
 
 from nonebot import logger
 
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 TAROT_DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "tarot_cards.json"
 
@@ -218,7 +218,7 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
     try:
         tarot_data = load_tarot_data()
         if not tarot_data:
-            return "❌ 塔罗牌数据加载失败，请检查数据文件是否存在"
+            return ToolFailure("❌ 塔罗牌数据加载失败，请检查数据文件是否存在")
 
         predefined_spreads = {
             "single": 1,
@@ -240,17 +240,17 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
 
         if spread_type == "custom":
             if card_count <= 0:
-                return (
+                return ToolFailure(
                     "❌ 使用自定义牌阵时，请指定card_count参数 (1-78)\n"
                     "例如: tarot_reading('custom', '感情问题', card_count=10)"
                 )
             if card_count > 78:
-                return f"❌ 抽牌数量不能超过78张，您请求了{card_count}张"
+                return ToolFailure(f"❌ 抽牌数量不能超过78张，您请求了{card_count}张")
             count = card_count
         elif spread_type in predefined_spreads:
             count = predefined_spreads[spread_type]
         else:
-            return (
+            return ToolFailure(
                 f"❌ 不支持的牌阵类型: {spread_type}\n\n"
                 f"✅ 支持的牌阵类型:\n"
                 f"   情感类: single, three_card, love_cross, relationship\n"
@@ -271,7 +271,7 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
 
     except Exception as e:
         logger.error("塔罗占卜失败", exc_info=e)
-        return f"❌ 塔罗占卜失败: {str(e)}"
+        return ToolFailure(f"❌ 塔罗占卜失败: {str(e)}", cause=e)
 
 
 @tool(response_format="content")
@@ -284,7 +284,7 @@ async def list_tarot_spreads() -> str:
     try:
         tarot_data = load_tarot_data()
         if not tarot_data:
-            return "❌ 无法加载塔罗牌数据"
+            return ToolFailure("❌ 无法加载塔罗牌数据")
 
         spreads = tarot_data.get("spreads", {})
 
@@ -319,4 +319,4 @@ async def list_tarot_spreads() -> str:
 
     except Exception as e:
         logger.error("列出牌阵失败", exc_info=e)
-        return f"❌ 列出牌阵失败: {str(e)}"
+        return ToolFailure(f"❌ 列出牌阵失败: {str(e)}", cause=e)

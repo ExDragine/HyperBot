@@ -2,12 +2,12 @@ import datetime
 import zoneinfo
 from typing import Literal
 
-from nonebot import get_bot, logger
+from nonebot import get_bot
 
 from utils.attachment_refs import format_attachment_refs, message_segments
 from utils.database import Message, MessageDatabase, resolve_message_sender_user_id
 from utils.milky_tools import configurable, format_messages
-from utils.tool_registry import ToolConfig, tool
+from utils.tool_registry import ToolConfig, ToolFailure, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -165,10 +165,10 @@ async def get_recent_conversation(
     """
     user_id, group_id, context_error = _current_scope(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
     bot_user_id, context_error = _current_bot_id(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
     query_limit = max(1, min(limit, 100))
     max_chars = max(_MIN_CONTENT_CHARS, min(content_max_chars, _MAX_CONTENT_CHARS))
     try:
@@ -188,8 +188,7 @@ async def get_recent_conversation(
             **({"bot_user_id": bot_user_id} if bot_user_id is not None else {}),
         )
     except Exception as exc:
-        logger.error(f"最近对话读取失败: {type(exc).__name__}: {exc}")
-        return "最近对话读取失败，请稍后重试。"
+        return ToolFailure("最近对话读取失败，请稍后重试。", cause=exc)
     if not messages:
         return "当前会话还没有可用的历史消息。"
     return _format_recent_conversation(messages, content_max_chars=max_chars, current_group_id=group_id)
@@ -232,11 +231,11 @@ async def search_messages(  # noqa: C901
     content_query = _clean_optional_text(query)
     user_name_query = _clean_optional_text(target_user_name)
     if sort not in {"auto", "time", "relevance"}:
-        return "排序方式错误：仅支持 auto、time 或 relevance。"
+        return ToolFailure("排序方式错误：仅支持 auto、time 或 relevance。")
     if role not in {None, "user", "assistant"}:
-        return "消息角色错误：仅支持 user 或 assistant。"
+        return ToolFailure("消息角色错误：仅支持 user 或 assistant。")
     if sort == "relevance" and not content_query:
-        return "relevance 排序需要提供 query。"
+        return ToolFailure("relevance 排序需要提供 query。")
 
     start_ms: int | None = None
     end_ms: int | None = None
@@ -245,22 +244,22 @@ async def search_messages(  # noqa: C901
             start_ms = _parse_datetime_to_ms(start_date)
         if end_date:
             end_ms = _parse_datetime_to_ms(end_date, end_of_day=True)
-    except ValueError as exc:
-        return f"日期格式错误：{exc}"
+    except ValueError:
+        return ToolFailure("日期格式错误，请使用 YYYY-MM-DD 或 ISO 8601 格式。")
     if start_ms is not None and end_ms is not None and end_ms <= start_ms:
-        return "结束时间不能早于或等于开始时间。"
+        return ToolFailure("结束时间不能早于或等于开始时间。")
 
     current_user_id, group_id, context_error = _current_scope(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
     bot_user_id, context_error = _current_bot_id(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
 
     query_limit = max(1, min(limit, _MAX_PAGE_SIZE))
     query_offset = max(0, min(offset, _MAX_OFFSET))
     if query_offset >= _MAX_MEMORY_MESSAGES:
-        return f"单次记忆任务最多读取 {_MAX_MEMORY_MESSAGES} 条记录，请缩小查询范围。"
+        return ToolFailure(f"单次记忆任务最多读取 {_MAX_MEMORY_MESSAGES} 条记录，请缩小查询范围。")
     query_limit = min(query_limit, _MAX_MEMORY_MESSAGES - query_offset)
     max_chars = max(_MIN_CONTENT_CHARS, min(content_max_chars, _MAX_CONTENT_CHARS))
     resolved_sort = "relevance" if sort == "auto" and content_query else "time"
@@ -282,8 +281,7 @@ async def search_messages(  # noqa: C901
             **({"bot_user_id": bot_user_id} if bot_user_id is not None else {}),
         )
     except Exception as exc:
-        logger.error(f"消息搜索失败: {type(exc).__name__}: {exc}")
-        return "消息搜索失败，请稍后重试。"
+        return ToolFailure("消息搜索失败，请稍后重试。", cause=exc)
     if not messages:
         return "未找到匹配的聊天记录。"
     return _format_search_results(
@@ -310,10 +308,10 @@ async def get_history_messages(
     """
     user_id, group_id, context_error = _current_scope(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
     bot_user_id, context_error = _current_bot_id(config)
     if context_error:
-        return context_error
+        return ToolFailure(context_error)
     message_scene = "group" if group_id is not None else "friend"
     peer_id = group_id if group_id is not None else user_id
     try:
@@ -325,8 +323,7 @@ async def get_history_messages(
             limit=max(1, min(limit, 30)),
         )
     except Exception as exc:
-        logger.error(f"平台历史消息获取失败: {type(exc).__name__}: {exc}")
-        return "平台历史消息获取失败，请稍后重试。"
+        return ToolFailure("平台历史消息获取失败，请稍后重试。", cause=exc)
     if group_id is not None and str(getattr(bot, "self_id", "")).isdigit():
         sequences = [getattr(message, "message_seq", None) for message in messages]
         recalled = await message_db.qq_lifecycle.recalled(int(bot.self_id), group_id, sequences)

@@ -12,7 +12,7 @@ from utils.paint_service import ImageOptionError, ImageOptions, paint
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.paint_service import agent_paint_rate_limiter as paint_rate_limiter
 from utils.tool_helpers import ToolStateView
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 PaintMode = Literal["auto", "generate", "edit"]
 _DEFAULT_CONFIG = cast(ToolConfig, None)
@@ -49,9 +49,9 @@ async def get_paint(
     logger.info(f"🛠️ 调用工具: paint, 参数: mode={mode}, prompt_length={len(prompt)}")
 
     if EnvConfig.PAINT_MODULE_ENABLED is False:
-        return "绘画功能未启用", None
+        return ToolFailure("绘画功能未启用"), None
     if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return MEDIA_ACCESS_DENIED, None
+        return ToolFailure(MEDIA_ACCESS_DENIED), None
 
     state_view = ToolStateView(state)
     rate_limit = paint_rate_limiter.check(
@@ -61,7 +61,7 @@ async def get_paint(
         window_seconds=EnvConfig.PAINT_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
-        return f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧", None
+        return ToolFailure(f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None
 
     reference_images = []
     if mode != "generate":
@@ -69,16 +69,16 @@ async def get_paint(
             media.data for media in state_view.iter_media("image_url", "image_url", "data:image/")
         ]
     if mode == "edit" and not reference_images:
-        return "没有可编辑的图片，本次未生成图片。请在当前消息中附带图片或回复引用一张图片；不要用文生图替代改图。", None
+        return ToolFailure("没有可编辑的图片，本次未生成图片。请在当前消息中附带图片或回复引用一张图片；不要用文生图替代改图。"), None
 
     try:
         image = await paint(prompt, reference_images) if options is None else await paint(prompt, reference_images, options=options)
     except ImageOptionError as exc:
-        return str(exc), None
+        return ToolFailure(str(exc)), None
     end_time = time.time()
     if not image:
         logger.warning(f"⚠️ 工具执行失败: paint (耗时: {end_time - start_time:.2f}s)")
-        return "图片生成失败", None
+        return ToolFailure("图片生成失败"), None
 
     output_format = options.output_format if options else "png"
     if output_format == "svg":

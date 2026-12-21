@@ -15,7 +15,7 @@ from utils.milky_tools import (
     require_group_id,
     require_user_id,
 )
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
 _DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
@@ -64,7 +64,7 @@ async def upload_private_file(
     resolved_user_id = require_user_id(user_id, config)
     kwargs, resolved_file_name = _prepare_upload(file_uri, file_name, config)
     if not resolved_file_name:
-        return "请提供 file_name。"
+        return ToolFailure("请提供 file_name。")
     file_id = await get_bot().upload_private_file(user_id=resolved_user_id, **kwargs, file_name=resolved_file_name)
     return f"已上传私聊文件 {resolved_file_name}，file_id={file_id}"
 
@@ -88,7 +88,7 @@ async def upload_group_file(
     resolved_group_id = require_group_id(group_id, config)
     kwargs, resolved_file_name = _prepare_upload(file_uri, file_name, config)
     if not resolved_file_name:
-        return "请提供 file_name。"
+        return ToolFailure("请提供 file_name。")
     file_id = await get_bot().upload_group_file(
         group_id=resolved_group_id,
         **kwargs,

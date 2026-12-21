@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from utils.configs import EnvConfig, get_provider_profile
 from utils.http_client import HTTPError, get_http_client
+from utils.tool_registry import ToolHTTPError
 
 TOOL_NAMES = frozenset({"deepseek_web_search", "deepseek_web_fetch"})
 SEARCH_PROMPT_HINT = (
@@ -108,7 +109,20 @@ _HTTP_ERRORS = {
 }
 
 
-async def _request(operation: str, payload: dict) -> dict:
+def _response_data(response) -> dict:
+    status = response.status_code
+    if status == 200:
+        try:
+            data = response.json()
+        except ValueError, UnicodeError:
+            return _error("invalid_response", "搜索服务返回了无法解析的响应。")
+        return {"status": "ok", "data": data}
+    code, message = _HTTP_ERRORS.get(status, ("http_error", "搜索服务暂时不可用，有限重试已结束。"))
+    return _error(code, message, status=status, stop=status in {402, 429})
+
+
+async def _request(operation: str, payload: dict, *, managed: bool = False) -> dict:
+    """Agent calls share the tool budget. Standalone callers retain one local retry."""
     try:
         base, key = _credentials()
     except ValueError:
@@ -117,7 +131,7 @@ async def _request(operation: str, payload: dict) -> dict:
     client = get_http_client("deepseek_web", timeout=timeout)
     try:
         async with asyncio.timeout(timeout * 2 + 2):
-            for attempt in range(2):
+            for attempt in range(1 if managed else 2):
                 await _wait_for_slot(operation)
                 try:
                     response = await client.post(
@@ -128,23 +142,22 @@ async def _request(operation: str, payload: dict) -> dict:
                         follow_redirects=False,
                     )
                 except HTTPError, TimeoutError:
+                    if managed:
+                        raise
                     if attempt == 0:
                         await asyncio.sleep(0.5)
                         continue
                     return _error("network", "搜索服务连接失败或超时，有限重试已结束。")
                 status = response.status_code
-                if status == 200:
-                    try:
-                        data = response.json()
-                    except ValueError, UnicodeError:
-                        return _error("invalid_response", "搜索服务返回了无法解析的响应。")
-                    return {"status": "ok", "data": data}
                 if attempt == 0 and (status == 408 or status >= 500):
+                    if managed:
+                        raise ToolHTTPError(response)
                     await asyncio.sleep(0.5)
                     continue
-                code, message = _HTTP_ERRORS.get(status, ("http_error", "搜索服务暂时不可用，有限重试已结束。"))
-                return _error(code, message, status=status, stop=status in {402, 429})
+                return _response_data(response)
     except TimeoutError:
+        if managed:
+            raise
         return _error("timeout", "搜索等待或请求超时，已停止本次调用。")
     raise AssertionError("request attempts exhausted without a result")
 
@@ -232,6 +245,7 @@ async def search_web(
     need_content: bool = False,
     ori_question: str | None = None,
     workspace_dir: str | Path | None = None,
+    managed: bool = False,
 ) -> dict:
     if not isinstance(query, str) or not query.strip() or len(query) > 128:
         return _error("invalid_request", "query 必须包含 1～128 个字符，且不能全为空白。")
@@ -242,7 +256,7 @@ async def search_web(
     payload = {"query": query, "count": count, "need_content": need_content}
     if isinstance(ori_question, str) and ori_question.strip() and len(ori_question) <= 128:
         payload["ori_question"] = ori_question
-    response = await _request("search", payload)
+    response = await _request("search", payload, managed=managed)
     if response["status"] == "error":
         return response
     try:
@@ -264,12 +278,12 @@ async def search_web(
     return {"status": "ok" if results else "empty", "query": query, "count": len(results), "results": results}
 
 
-async def fetch_web(url: str, *, workspace_dir: str | Path | None = None) -> dict:
+async def fetch_web(url: str, *, workspace_dir: str | Path | None = None, managed: bool = False) -> dict:
     if not isinstance(url, str) or not _valid_url(url):
         return _error("invalid_request", "url 必须是含 host、没有账号密码的 HTTP(S) 地址，最长 8192 字符。")
     if not workspace_dir:
         return _error("workspace_required", "读取正文需要当前会话工作区，以便保存完整内容。")
-    response = await _request("fetch", {"url": url})
+    response = await _request("fetch", {"url": url}, managed=managed)
     if response["status"] == "error":
         return response
     try:

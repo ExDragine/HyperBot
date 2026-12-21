@@ -8,7 +8,7 @@
 
 from nonebot import logger
 
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 from ._iching_reader import (
     IChingReader,
@@ -81,11 +81,11 @@ async def iching_divination(
     try:
         index_data = load_iching_index()
         if not index_data:
-            return "❌ 周易索引数据加载失败,请检查数据文件"
+            return ToolFailure("❌ 周易索引数据加载失败,请检查数据文件")
 
         trigrams_data = load_trigrams_data()
         if not trigrams_data:
-            return "❌ 八卦数据加载失败,请检查数据文件"
+            return ToolFailure("❌ 八卦数据加载失败,请检查数据文件")
 
         reader = IChingReader(index_data, trigrams_data)
 
@@ -96,7 +96,7 @@ async def iching_divination(
         elif method == "number":
             result = reader.divine_by_numbers(num1, num2)
         else:
-            return (
+            return ToolFailure(
                 f"❌ 不支持的起卦方法: {method}\n\n"
                 f"✅ 支持的方法:\n"
                 f"   • coin - 三枚铜钱法(最传统)\n"
@@ -124,10 +124,10 @@ async def iching_divination(
 
     except ValueError as e:
         logger.error(f"周易占卜参数错误: {e}")
-        return f"❌ 参数错误: {str(e)}"
+        return ToolFailure(f"❌ 参数错误: {str(e)}", cause=e)
     except Exception as e:
         logger.error("周易占卜失败", exc_info=e)
-        return f"❌ 周易占卜失败: {str(e)}"
+        return ToolFailure(f"❌ 周易占卜失败: {str(e)}", cause=e)
 
 
 @tool(response_format="content")
@@ -146,7 +146,7 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:  # noqa: C901
     try:
         index_data = load_iching_index()
         if not index_data:
-            return "❌ 无法加载周易索引数据"
+            return ToolFailure("❌ 无法加载周易索引数据")
 
         hexagrams = index_data.get("hexagrams", [])
 
@@ -200,7 +200,7 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:  # noqa: C901
 
     except Exception as e:
         logger.error("列出卦象失败", exc_info=e)
-        return f"❌ 列出卦象失败: {str(e)}"
+        return ToolFailure(f"❌ 列出卦象失败: {str(e)}", cause=e)
 
 
 @tool(response_format="content")
@@ -216,7 +216,7 @@ async def get_hexagram_detail(hexagram_name: str) -> str:
     try:
         index_data = load_iching_index()
         if not index_data:
-            return "❌ 无法加载周易索引数据"
+            return ToolFailure("❌ 无法加载周易索引数据")
 
         hexagrams = index_data.get("hexagrams", [])
         hex_info = None
@@ -227,11 +227,11 @@ async def get_hexagram_detail(hexagram_name: str) -> str:
                 break
 
         if not hex_info:
-            return f"❌ 未找到卦象: {hexagram_name}"
+            return ToolFailure(f"❌ 未找到卦象: {hexagram_name}")
 
         hexagram = load_hexagram_detail(hex_info["file"])
         if not hexagram:
-            return f"❌ 无法加载卦象详情: {hexagram_name}"
+            return ToolFailure(f"❌ 无法加载卦象详情: {hexagram_name}")
 
         result = f"☯️ {hexagram['full_symbol']} 第{hexagram['number']}卦 - {hexagram['name']}卦\n\n"
         result += f"🎴 别名: {hexagram['nature']}\n"
@@ -271,4 +271,4 @@ async def get_hexagram_detail(hexagram_name: str) -> str:
 
     except Exception as e:
         logger.error(f"获取卦象详情失败: {hexagram_name}", exc_info=e)
-        return f"❌ 获取卦象详情失败: {str(e)}"
+        return ToolFailure(f"❌ 获取卦象详情失败: {str(e)}", cause=e)

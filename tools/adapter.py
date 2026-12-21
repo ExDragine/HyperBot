@@ -15,7 +15,7 @@ from utils.milky_tools import (
     resolve_virtual_path,
     validate_url,
 )
-from utils.tool_registry import ToolConfig, tool
+from utils.tool_registry import ToolConfig, ToolFailure, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
 _MEDIA_SOURCE_ERROR = (
@@ -62,7 +62,7 @@ async def send_image(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple
     """
     path, url = _resolve_message_source(source, config)
     if path is None and url is None:
-        return _MEDIA_SOURCE_ERROR, None
+        return ToolFailure(_MEDIA_SOURCE_ERROR), None
     return "构建了一个图片消息，将在本轮结束后自动发送", UniMessage.image(path=path, url=url)
 
 
@@ -75,7 +75,7 @@ async def send_audio(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple
     """
     path, url = _resolve_message_source(source, config)
     if path is None and url is None:
-        return _MEDIA_SOURCE_ERROR, None
+        return ToolFailure(_MEDIA_SOURCE_ERROR), None
     return "构建了一个音频消息，将在本轮结束后自动发送", UniMessage.audio(path=path, url=url)
 
 
@@ -88,7 +88,7 @@ async def send_voice(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple
     """
     path, url = _resolve_message_source(source, config)
     if path is None and url is None:
-        return _MEDIA_SOURCE_ERROR, None
+        return ToolFailure(_MEDIA_SOURCE_ERROR), None
     return "构建了一个语音消息，将在本轮结束后自动发送", UniMessage.voice(path=path, url=url)
 
 
@@ -103,7 +103,7 @@ async def send_video(source: str, config: ToolConfig = _DEFAULT_CONFIG) -> tuple
     """
     path, url = _resolve_message_source(source, config)
     if path is None and url is None:
-        return _MEDIA_SOURCE_ERROR, None
+        return ToolFailure(_MEDIA_SOURCE_ERROR), None
     return "构建了一个视频消息，将在本轮结束后自动发送", UniMessage.video(path=path, url=url)
 
 
@@ -155,7 +155,7 @@ async def send_file(
         try:
             validate_url(path_or_url)
         except ValueError:
-            return "文件发送失败：路径不存在、超出当前工作区，或不是有效的 HTTP(S) URL。"
+            return ToolFailure("文件发送失败：路径不存在、超出当前工作区，或不是有效的 HTTP(S) URL。")
         upload_kwargs = {"url": path_or_url}
 
     file_name = _safe_file_name(name, path_or_url, local_path)
@@ -180,7 +180,7 @@ async def send_file(
         return f"已发送私聊文件 {file_name}，file_id={file_id}"
     except Exception as exc:
         logger.warning("发送文件失败: {}", type(exc).__name__)
-        return "文件发送失败：平台上传未成功，请检查文件是否仍存在以及机器人权限。"
+        return ToolFailure("文件发送失败：平台上传未成功，请检查文件是否仍存在以及机器人权限。", cause=exc)
 
 
 def _message_seq(response) -> str:

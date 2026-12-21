@@ -10,7 +10,7 @@ from utils.browser_capture import screenshot
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports
 from utils.media import resolve_media, standard_media_block
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 
 @tool(response_format="content_and_artifact")
@@ -70,4 +70,4 @@ async def webpage_screenshot(
         return content, UniMessage.image(raw=image_bytes)
     except Exception as e:
         logger.error(f"网页截图失败 [{url}]: {e}")
-        return f"网页截图失败: {e}", None
+        return ToolFailure("网页截图失败，请稍后再试。"), None

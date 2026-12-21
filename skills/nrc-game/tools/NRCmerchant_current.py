@@ -12,7 +12,7 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 from utils.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
 from utils.tool_rendering import load_css, render_template
 
@@ -226,7 +226,7 @@ async def get_nrc_merchant_current() -> tuple[str, UniMessage | None]:
     """
     data, _source = await fetch_merchant_data_with_fallback()
     if data is None:
-        return "当前远行商人无有效商品数据，请稍后再试", None
+        return ToolFailure("当前远行商人无有效商品数据，请稍后再试"), None
 
     try:
         html = _render_html(data)

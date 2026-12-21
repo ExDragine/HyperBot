@@ -10,7 +10,7 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
 
 from ._nrc_common import (
@@ -115,7 +115,7 @@ def _load_css() -> str:
 
 async def _compare_pets(name1: str, name2: str) -> tuple[str, UniMessage | None]:
     if not name2:
-        return "比较模式需要提供两只精灵的名称，请补充第二只精灵名称", None
+        return ToolFailure("比较模式需要提供两只精灵的名称，请补充第二只精灵名称"), None
 
     pet1 = await _fetch_pet_by_name(name1)
     pet2 = await _fetch_pet_by_name(name2)

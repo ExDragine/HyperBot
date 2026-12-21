@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 
 from utils.alconna import Image, UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 httpx_client = get_http_client("space_weather")
 
@@ -201,7 +201,7 @@ async def solar_image(imageType) -> tuple[str, UniMessage | None]:
     }
 
     if imageType not in imagesURL:
-        return "查无此图\n数据来源: NOAA SWPC", None
+        return ToolFailure("查无此图\n数据来源: NOAA SWPC"), None
     return "获取成功", UniMessage.image(url=imagesURL[imageType])
 
 
@@ -219,7 +219,7 @@ async def goes_suvi(
         tuple[str, UniMessage | None]: 返回构建好的消息串
     """
     if type not in ["94", "131", "171", "195", "284", "304", "map"]:
-        return "查无此图\n数据来源: NOAA SWPC", None
+        return ToolFailure("查无此图\n数据来源: NOAA SWPC"), None
     url = f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{type}/latest.png"
     return "获取成功", UniMessage.image(url=url)
 
@@ -284,7 +284,7 @@ async def swpc_page() -> tuple[str, UniMessage | None]:
                 message = picture
             return "获取成功", UniMessage.image(raw=message)
         except Exception:
-            return "获取超时，请稍后再试", None
+            return ToolFailure("获取超时，请稍后再试"), None
         finally:
             if browser is not None:
                 await browser.close()

@@ -6,7 +6,7 @@ from typing import Annotated, cast
 from pydantic import Field
 
 from utils.milky_tools import configurable, resolve_virtual_path
-from utils.tool_registry import ToolConfig, tool
+from utils.tool_registry import ToolConfig, ToolFailure, tool
 
 from ..media import DeepSeekMediaError, ocr_file
 
@@ -28,14 +28,14 @@ async def deepseek_ocr(
     roots = settings.get("virtual_roots") or {}
     try:
         path = resolve_virtual_path(file_path, roots, blocked_paths=settings.get("blocked_virtual_paths", ()))
-    except (OSError, ValueError) as exc:
-        return json.dumps({"status": "error", "code": "invalid_file_path", "message": str(exc)}, ensure_ascii=False)
+    except (OSError, ValueError):
+        return ToolFailure(json.dumps({"status": "error", "code": "invalid_file_path"}, ensure_ascii=False))
     if path is None or not path.is_file():
-        return json.dumps({"status": "error", "code": "file_not_found"}, ensure_ascii=False)
+        return ToolFailure(json.dumps({"status": "error", "code": "file_not_found"}, ensure_ascii=False))
     try:
         result = await ocr_file(path.read_bytes(), path.name, purpose=purpose)
     except (OSError, DeepSeekMediaError) as exc:
-        return json.dumps({"status": "error", "code": getattr(exc, "code", "ocr_failed")}, ensure_ascii=False)
+        return ToolFailure(json.dumps({"status": "error", "code": getattr(exc, "code", "ocr_failed")}, ensure_ascii=False))
     return json.dumps({"status": "success", **result}, ensure_ascii=False, separators=(",", ":"))
 
 

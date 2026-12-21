@@ -16,7 +16,7 @@ from utils.milky_tools import (
     require_peer,
     require_user_id,
 )
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 
 _DEFAULT_CONFIG = cast(ToolConfig, None)
 _DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
@@ -206,7 +206,8 @@ async def _message_with_attachments(message_scene, message_seq, peer_id, attachm
         bot, MessageSource(str(bot.self_id), current_scene, current_peer), message_seq, MessageDatabase(),
         workspace_key=workspace_key, memory_dir=memory_dir, attachment_index=attachment_index,
     )
-    return json.dumps(result, ensure_ascii=False)
+    text = json.dumps(result, ensure_ascii=False)
+    return ToolFailure(text) if "error" in result else text
 
 
 @tool(response_format="content")

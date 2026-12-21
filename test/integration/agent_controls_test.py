@@ -39,6 +39,12 @@ async def web_search_exa() -> str:
     raise RuntimeError('429 secret-search-api-key')
 
 @tool
+async def search_messages() -> str:
+    """A retryable memory lookup that never succeeds."""
+    calls.append('timeout')
+    raise TimeoutError('secret-timeout')
+
+@tool
 async def change_file() -> str:
     """Change a synthetic file."""
     calls.append('write')
@@ -112,6 +118,22 @@ async def main():
     result = await run([message(tools=[tool_call('web_search_exa', 'one'), tool_call('web_search_exa', 'two')])], [web_search_exa])
     assert result['error_code'] == 'budget_exceeded', result
     assert len(calls) <= 1, calls
+    EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
+
+    # Leave room for the second call, even if the first call wants to retry.
+    for budget in (2, 3, 4):
+        calls.clear()
+        EnvConfig.AGENT_TOOL_CALL_LIMIT = budget
+        result = await run([message(tools=[tool_call('search_messages','slow'), tool_call('lookup','sibling')]),
+                            message('partial')], [search_messages, lookup])
+        assert result['status'] == 'success', result
+        assert calls == ['timeout'] * (budget-1) + ['lookup'], (budget, calls)
+        assert result['usage']['tool_calls'] == budget and result['usage']['tool_errors'] == budget-1, result
+    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    calls.clear()
+    result = await run([message(tools=[tool_call('search_messages','slow')]),
+                        message(tools=[tool_call('lookup','too-late')])], [search_messages, lookup])
+    assert result['error_code'] == 'budget_exceeded' and calls == ['timeout'], result
     EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
 
     delegate = {"name":"delegate_task","args":{"task":"read note","agent_name":"document-agent"},"id":"child"}

@@ -25,7 +25,7 @@ from utils.ens_common import (
 from utils.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
 from utils.ens_common import format_time_text as _format_time_text
 from utils.tool_helpers import tool_timer
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 _BAA_LEVEL_MEANING: dict[str, str] = {
     "无压力": "海温正常，未超过珊瑚耐热阈值，珊瑚健康无白化风险",
@@ -66,10 +66,14 @@ _COASTAL_SEA_COORDS: dict[str, tuple[float, float]] = _load_coords_table("coasta
 _GLOBAL_SEA_COORDS: dict[str, tuple[float, float]] = _load_coords_table("global_sea_coords.json")
 
 
+class _QueryInputError(ValueError):
+    """A local validation error safe to show to the caller."""
+
+
 def _resolve_coords(location: str) -> tuple[float, float]:
     """根据位置文本解析经纬度（纯字典查找，不需要外部 API）。"""
     if not location or not location.strip():
-        raise ValueError("位置不能为空")
+        raise _QueryInputError("位置不能为空")
 
     location = location.strip()
 
@@ -80,7 +84,7 @@ def _resolve_coords(location: str) -> tuple[float, float]:
     if match is not None:
         return match
 
-    raise ValueError(
+    raise _QueryInputError(
         f"未找到「{location}」的坐标。"
         f"国内城市请使用标准名称（如：北京、广州）。"
         f"国外地点请让 LLM 搜索经纬度后直接传入 lon/lat 参数。"
@@ -127,7 +131,7 @@ def _resolve_sea_coords(location: str) -> tuple[float, float]:
     5. Haversine 最近邻
     """
     if not location or not location.strip():
-        raise ValueError("位置不能为空")
+        raise _QueryInputError("位置不能为空")
     location = location.strip()
 
     if location in _COASTAL_SEA_COORDS:
@@ -146,7 +150,7 @@ def _resolve_sea_coords(location: str) -> tuple[float, float]:
         logger.info(f"「{location}」→ 最近海域「{name}」({lon}, {lat})")
         return (lon, lat)
 
-    raise ValueError(
+    raise _QueryInputError(
         f"未找到「{location}」的海域坐标。请搜索该地经纬度，用 lon/lat 参数直接传入；"
         f"或搜索附近哪个知名海域（如南海、日本海、波斯湾等），用海域名重试。"
     )
@@ -229,10 +233,10 @@ async def _execute_single_query(
     params = SCENARIO_MAP.get(scenario)
     if params is None:
         valid = "、".join(SCENARIO_MAP.keys())
-        raise ValueError(f"未知场景「{scenario}」。可用场景: {valid}")
+        raise _QueryInputError(f"未知场景「{scenario}」。可用场景: {valid}")
 
     if scenario.startswith("全球"):
-        raise ValueError(
+        raise _QueryInputError(
             f"不支持全球视角查询。请指定具体区域来查看{scenario.replace('全球', '')}数据。"
         )
 
@@ -276,11 +280,12 @@ def _build_batch_artifact(raw_parts: list[tuple[bytes, bool]]) -> UniMessage | N
 
 async def _execute_query_batch(queries: list[dict], time: str, no_video: bool) -> tuple[str, UniMessage | None]:
     if len(queries) > 3:
-        return f"最多支持同时查询 3 个地点，当前传入了 {len(queries)} 个。请精简后重试。", None
+        return ToolFailure(f"最多支持同时查询 3 个地点，当前传入了 {len(queries)} 个。请精简后重试。"), None
     if len(queries) == 0:
-        return "查询列表为空，请提供至少一个地点。", None
+        return ToolFailure("查询列表为空，请提供至少一个地点。"), None
 
     texts: list[str] = []
+    successes = 0
     raw_parts: list[tuple[bytes, bool]] = []
 
     for q in queries:
@@ -291,17 +296,20 @@ async def _execute_query_batch(queries: list[dict], time: str, no_video: bool) -
                 q_scenario, q_location, time, no_video=no_video,
             )
             texts.append(t)
+            successes += 1
             if raw:
                 raw_parts.append((raw, is_video))
-        except Exception as e:
-            logger.error(f"ens_normal 多地点失败 [{q_location}{q_scenario}]: {e}")
+        except _QueryInputError as e:
             texts.append(f"[{q_location}{q_scenario}获取失败: {e}]")
+        except Exception as e:
+            logger.error(f"ens_normal 多地点失败: {type(e).__name__}")
+            texts.append(f"[{q_location}{q_scenario}获取失败]")
 
     artifact = _build_batch_artifact(raw_parts)
 
     summary = "\n\n".join(texts)
     summary += "\n\n——以上为本次多地点查询的全部结果。"
-    return summary, artifact
+    return summary if successes else ToolFailure(summary), artifact
 
 
 async def run_ens_normal(
@@ -327,9 +335,11 @@ async def run_ens_normal(
             return text, None
         artifact = UniMessage.video(raw=raw_bytes) if is_video else UniMessage.image(raw=raw_bytes)
         return text, artifact
+    except _QueryInputError as e:
+        return ToolFailure(f"获取失败: {e}"), None
     except Exception as e:
-        logger.error(f"ens_normal 失败 [{scenario}/{location}]: {e}")
-        return f"获取失败: {e}", None
+        logger.error(f"ens_normal 失败: {type(e).__name__}")
+        return ToolFailure("获取失败，请稍后再试。"), None
 
 
 @tool(response_format="content_and_artifact")
@@ -387,9 +397,9 @@ async def ens_normal(
             try:
                 parsed_queries = json.loads(queries)
             except json.JSONDecodeError:
-                return f"queries 参数 JSON 解析失败: {queries}", None
+                return ToolFailure("queries 参数 JSON 解析失败，请检查格式。"), None
         else:
-            return f"queries 参数类型不支持（需要 JSON 字符串或数组），收到: {type(queries)}", None
+            return ToolFailure(f"queries 参数类型不支持（需要 JSON 字符串或数组），收到: {type(queries)}"), None
 
     async with tool_timer("ens_normal", {"scenario": scenario, "location": location, "queries": parsed_queries, "no_video": no_video, "time": time}):
         return await run_ens_normal(

@@ -47,9 +47,10 @@ def _messages(request, originals):
                 pending = []
             result.append(originals.get(msg.id) or pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
         elif msg.type == "tool":
+            retry = msg.additional_kwargs.get("tool_retry")
             pending.append(pai.ToolReturnPart(
                 tool_name=msg.name or "", tool_call_id=msg.tool_call_id, content=_content(msg),
-                outcome="failed" if msg.status == "error" else "success",
+                outcome="retried" if retry else "failed" if msg.status == "error" else "success", retry=retry,
             ))
         elif msg.type == "system":
             pending.append(pai.SystemPromptPart(msg.text))

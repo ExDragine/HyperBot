@@ -15,7 +15,7 @@ from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import TEMPLATES_DIR, _get_browser
 from utils.reverse_geocode import reverse_geocode
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 from utils.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
 
 IMAGES_DIR = TEMPLATES_DIR / "images"
@@ -444,7 +444,7 @@ async def get_typhoon_info(
 
     data = await _fetch_typhoon_data()
     if data is None:
-        return "获取台风数据失败，请稍后再试", None
+        return ToolFailure("获取台风数据失败，请稍后再试"), None
 
     active = [t for t in data if t.get("is_current") == 1]
     if not active:
@@ -462,7 +462,7 @@ async def get_typhoon_info(
     images, overlay_data = await _render_typhoon_images(targets, overlay)
 
     if not images:
-        return "台风信息渲染失败，请稍后再试", None
+        return ToolFailure("台风信息渲染失败，请稍后再试"), None
 
     summary = _build_typhoon_summary(active, targets, overlay_data)
 

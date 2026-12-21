@@ -21,7 +21,7 @@ from utils.ens_common import (
 from utils.ens_common import format_time_text as _format_time_text
 from utils.ens_gate import _ens_prefix
 from utils.tool_helpers import tool_timer
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 _ens_cache: dict = {}
 _ENS_CACHE_TTL = 1800
@@ -258,10 +258,10 @@ async def run_ens_professional(
         _ens_cache[url] = (text, artifact, _time.time())
         return text, artifact
     except _ProfessionalInputError as e:
-        return str(e), None
+        return ToolFailure(str(e)), None
     except Exception as e:
         logger.error(f"ens_professional 失败: {e}")
-        return f"获取失败: {e}", None
+        return ToolFailure("获取失败，请稍后再试。"), None
 
 
 @tool(response_format="content_and_artifact")

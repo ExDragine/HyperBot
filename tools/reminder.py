@@ -6,7 +6,7 @@ from typing import cast
 
 from tools.scheduled_task import create_scheduled_task_record
 from utils.milky_tools import configurable
-from utils.tool_registry import ToolConfig, tool
+from utils.tool_registry import ToolConfig, ToolFailure, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
@@ -41,11 +41,11 @@ async def create_reminder(
 
     dt = _parse_time(remind_time)
     if dt is None:
-        return "时间格式错误，请使用 YYYY-MM-DD HH:MM:SS 格式（北京时间）"
+        return ToolFailure("时间格式错误，请使用 YYYY-MM-DD HH:MM:SS 格式（北京时间）")
 
     now = datetime.datetime.now(tz=_SHANGHAI)
     if dt <= now:
-        return f"提醒时间必须是将来的时间。当前北京时间: {now.strftime('%Y-%m-%d %H:%M:%S')}"
+        return ToolFailure(f"提醒时间必须是将来的时间。当前北京时间: {now.strftime('%Y-%m-%d %H:%M:%S')}")
 
     target_type = "user" if private or not group_id else "group"
     target_id = cfg.get("user_id") if target_type == "user" else group_id

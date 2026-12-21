@@ -7,7 +7,7 @@ from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.browser_capture import PageLoadTimeoutError, record_video
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 
 @tool(response_format="content_and_artifact")
@@ -64,4 +64,4 @@ async def webpage_recording(
         return f"网站加载超时，以下是当前状态截图: {url}", UniMessage.image(raw=e.screenshot_bytes)
     except Exception as e:
         logger.error(f"网页录屏失败 [{url}]: {e}")
-        return f"网页录屏失败: {e}", None
+        return ToolFailure("网页录屏失败，请稍后再试。"), None

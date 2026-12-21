@@ -20,19 +20,18 @@ def _client(entry: dict) -> Client:
     return Client(transport, elicitation_handler=decline_elicitation)
 
 
-async def _invoke_once(ctx, call, name, arguments):
-    from utils.agents.tool_errors import WEB_SEARCH_TOOL_NAMES, tool_failure
+async def _invoke_tool(ctx, call, name, arguments):
+    from utils.agents.tool_errors import WEB_SEARCH_TOOL_NAMES, invoke_tool
 
-    try:
-        return await call(name, arguments)
-    except Exception as exc:
-        return tool_failure(exc, name, arguments, read_only=name in WEB_SEARCH_TOOL_NAMES)
+    return await invoke_tool(
+        ctx, name, arguments, lambda: call(name, arguments), read_only=name in WEB_SEARCH_TOOL_NAMES,
+    )
 
 
 def build_mcp_toolset(entry: dict, *, tools=None):
     from pydantic_ai.mcp import MCPToolset
 
     return MCPToolset(
-        _client(entry), tools=tools, process_tool_call=_invoke_once,
+        _client(entry), tools=tools, process_tool_call=_invoke_tool,
         prefer_tasks=False, tool_error_behavior="error", include_instructions=False,
     )

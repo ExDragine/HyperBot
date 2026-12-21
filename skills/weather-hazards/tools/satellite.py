@@ -5,7 +5,7 @@ from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 httpx_client = get_http_client("satellite")
 
@@ -37,7 +37,7 @@ async def get_fy4b_satellite_image(
     """
     selected = FY4B_STATIC_IMAGE_PRODUCTS.get(product)
     if selected is None:
-        return "不支持的FY4B卫星图像产品，可选值为 china、sandwich", None
+        return ToolFailure("不支持的FY4B卫星图像产品，可选值为 china、sandwich"), None
 
     description, url = selected
     return f"成功获取{description}", UniMessage.image(url=url)
@@ -98,7 +98,7 @@ async def get_fy4b_cloud_map(area: str, t: str) -> tuple[str, UniMessage | None]
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_fy4b_cloud_map - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return f"获取{area}地区云图失败: {str(e)}", None
+        return ToolFailure(f"获取{area}地区云图失败，请稍后再试。"), None
 
 
 @tool(response_format="content_and_artifact")
@@ -131,7 +131,7 @@ async def get_fy4b_geos_cloud_map(
         if video_bytes:
             return "成功获取FY4B卫星全地球视角云图视频", UniMessage.video(raw=video_bytes)
     except Exception:
-        return "获取FY4B卫星全地球视角云图视频失败", None
+        return ToolFailure("获取FY4B卫星全地球视角云图视频失败"), None
 
 
 @tool(response_format="content_and_artifact")
@@ -153,4 +153,4 @@ async def get_himawari_satellite_image() -> tuple[str, UniMessage | None]:
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_himawari_satellite_image - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return f"获取Himawari卫星图像失败: {str(e)}", None
+        return ToolFailure("获取Himawari卫星图像失败，请稍后再试。"), None

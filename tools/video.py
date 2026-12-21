@@ -10,7 +10,7 @@ from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import PaintRateLimiter
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.tool_helpers import ToolStateView
-from utils.tool_registry import ToolConfig, ToolContext, tool
+from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
 from utils.video_service import MediaReference as MediaReference
 from utils.video_service import VideoGenerationResult as VideoGenerationResult
 from utils.video_service import generate_video
@@ -55,9 +55,9 @@ async def get_video(
     logger.info(f"🛠️ 调用工具: video, 参数: prompt={prompt}")
 
     if EnvConfig.VIDEO_MODULE_ENABLED is False:
-        return "视频功能没开", None
+        return ToolFailure("视频功能没开"), None
     if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return MEDIA_ACCESS_DENIED, None
+        return ToolFailure(MEDIA_ACCESS_DENIED), None
 
     state_view = ToolStateView(state)
     rate_limit = video_rate_limiter.check(
@@ -67,7 +67,7 @@ async def get_video(
         window_seconds=EnvConfig.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
-        return f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧", None
+        return ToolFailure(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None
 
     image_input = None
     video_input = None
@@ -82,16 +82,16 @@ async def get_video(
             state_view.iter_media("video_url", "video_url", "data:video/", reverse=True), None
         )
     if input_type == "image" and image_input is None:
-        return "没有可用的图片，请在当前消息中附带图片", None
+        return ToolFailure("没有可用的图片，请在当前消息中附带图片"), None
     if input_type == "video" and video_input is None:
-        return "没有可用的视频，请在当前消息中附带视频", None
+        return ToolFailure("没有可用的视频，请在当前消息中附带视频"), None
 
     generated = await generate_video(prompt, image=image_input, video=video_input)
     result = _video_artifact(generated)
     end_time = time.time()
     if not result:
         logger.warning(f"⚠️ 工具执行失败: video (耗时: {end_time - start_time:.2f}s)")
-        return "视频生成失败了", None
+        return ToolFailure("视频生成失败了"), None
 
     logger.info(f"✅ 工具执行成功: video (耗时: {end_time - start_time:.2f}s)")
     return f"视频生成OK了，已加入本轮回复，将自动发送，无需再调用 send_video 或 send_file。提示词：{prompt}", result

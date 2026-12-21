@@ -1,6 +1,6 @@
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 httpx_client = get_http_client("heavens_above")
 
@@ -23,4 +23,4 @@ async def station_location(name) -> tuple[str, UniMessage | None]:
     content = (await httpx_client.get(ENDPOINT)).content
     if content:
         return "空间站位置获取成功", UniMessage.image(raw=content)
-    return "空间站位置获取失败", None
+    return ToolFailure("空间站位置获取失败"), None

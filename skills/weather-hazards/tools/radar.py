@@ -7,7 +7,7 @@ from nonebot import logger
 from playwright.async_api import async_playwright
 
 from utils.alconna import UniMessage
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 
 @tool(response_format="content")
@@ -56,7 +56,7 @@ async def get_static_china_radar(area: str) -> tuple[Any, UniMessage | None]:
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_static_china_radar - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return f"获取{area}雷达图失败: {str(e)}", None
+        return ToolFailure(f"获取{area}雷达图失败，请稍后再试。"), None
 
 
 async def china_static_radar(area: str):

@@ -10,7 +10,7 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
 
 from ._nrc_common import (
@@ -179,7 +179,7 @@ async def get_nrc_eggs_details(zj: str, zl: str) -> tuple[str, UniMessage | None
     """
     raw_data = await fetch_eggs_data(zj=zj, zl=zl)
     if raw_data is None:
-        return "获取孵蛋数据失败，请稍后重试", None
+        return ToolFailure("获取孵蛋数据失败，请稍后重试"), None
 
     if not raw_data:
         return f"直径 {zj}、重量 {zl} 的精灵蛋未找到匹配的孵化结果", None

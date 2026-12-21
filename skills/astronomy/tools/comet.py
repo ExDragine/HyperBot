@@ -1,7 +1,5 @@
-from nonebot import logger
-
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 _COMET_BASE = "https://cobs.si/api"
 httpx_client = get_http_client("comet")
@@ -18,12 +16,12 @@ async def comet_information(name: str) -> str:
     """
     try:
         resp = await httpx_client.get(f"{_COMET_BASE}/comet.api", params={"des": name})
+        resp.raise_for_status()
         data = resp.json()
         obj = data["object"]
         return f"彗星 {obj['fullname']} 亮度 {obj['current_mag']}"
     except Exception as e:
-        logger.error("Comet info error", exc_info=e)
-        return f"❌ 彗星信息失败: {e}"
+        return ToolFailure("❌ 彗星信息失败", cause=e)
 
 
 @tool(response_format="content")
@@ -37,8 +35,8 @@ async def comet_list(cur_mag: int = 15) -> str:
     """
     try:
         resp = await httpx_client.get(f"{_COMET_BASE}/comet_list.api", params={"cur-mag": cur_mag})
+        resp.raise_for_status()
         objs = resp.json().get("objects", [])
         return "\n".join(o["fullname"] for o in objs)
     except Exception as e:
-        logger.error("Comet list error", exc_info=e)
-        return f"❌ 彗星列表失败: {e}"
+        return ToolFailure("❌ 彗星列表失败", cause=e)

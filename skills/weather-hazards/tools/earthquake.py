@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from utils.http_client import get_http_client
-from utils.tool_registry import tool
+from utils.tool_registry import ToolFailure, tool
 
 CENC_EARTHQUAKE_CATALOG_URL = "https://www.cenc.ac.cn/prodlaunch-web-backend/open/data/catalogs"
 USGS_SIGNIFICANT_MONTH_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.geojson"
@@ -33,11 +33,11 @@ async def get_china_earthquake() -> str:
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict):
-        return "中国地震台网返回了无法识别的数据。"
+        return ToolFailure("中国地震台网返回了无法识别的数据。")
     if data.get("code") != 0:
-        return f"中国地震台网查询失败：{data.get('message') or '未知错误'}"
+        return ToolFailure("中国地震台网查询失败。")
     if not isinstance(data.get("data"), list):
-        return "中国地震台网返回了无法识别的数据。"
+        return ToolFailure("中国地震台网返回了无法识别的数据。")
 
     events = [event for event in data["data"] if isinstance(event, dict)][:7]
     if not events:
@@ -72,7 +72,7 @@ async def get_usgs_significant_earthquakes() -> str:
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict) or not isinstance(data.get("features"), list):
-        return "USGS 返回了无法识别的数据。"
+        return ToolFailure("USGS 返回了无法识别的数据。")
 
     events = [feature for feature in data["features"] if isinstance(feature, dict)]
     events.sort(
