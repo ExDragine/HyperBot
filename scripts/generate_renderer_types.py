@@ -85,9 +85,15 @@ root = Document("方案比较", _, _, [Grid(2, [left, right])])
 仅使用下列组件，不使用事件、函数和交互控件。
 
 """ + skill.content
+    # A2UI serializes custom metadata under "metadata", but Harness reads this top-level field.
+    skill_markdown = skill.to_markdown().replace(
+        "\ndescription:",
+        "\nwhen_to_use: 需要结构化展示多条记录、状态或字段对比时使用。单条确认和简短提示用纯文本。\ndescription:",
+        1,
+    )
     skill_path = PROJECT_ROOT / "skills" / skill.filename
     if args.check:
-        if not skill_path.exists() or skill_path.read_text(encoding="utf-8") != skill.to_markdown():
+        if not skill_path.exists() or skill_path.read_text(encoding="utf-8") != skill_markdown:
             raise SystemExit("QQ A2UI skill is stale. Run scripts/generate_renderer_types.py")
         if not catalog_path.exists() or catalog_path.read_text(encoding="utf-8") != catalog:
             raise SystemExit("A2UI catalog is stale. Run: uv run --locked python scripts/generate_renderer_types.py")
@@ -95,7 +101,7 @@ root = Document("方案比较", _, _, [Grid(2, [left, right])])
             raise SystemExit("Message types are stale. Run: uv run --locked python scripts/generate_renderer_types.py")
     else:
         skill_path.parent.mkdir(exist_ok=True)
-        skill_path.write_text(skill.to_markdown(), encoding="utf-8")
+        skill_path.write_text(skill_markdown, encoding="utf-8")
         OUTPUT.write_text(content, encoding="utf-8")
         catalog_path.parent.mkdir(exist_ok=True)
         catalog_path.write_text(catalog, encoding="utf-8")

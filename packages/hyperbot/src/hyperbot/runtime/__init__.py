@@ -6,6 +6,8 @@ from ..core import AccessContext, Conflict, Denied, Key, Model, Receipt, Stale, 
 from ..supervisor.models import Objective, Rule, Verdict
 from .background import Background
 
+ModelUsage = dict[str, int | str]
+
 
 class RunResult(Model):
     request_id: Key
@@ -17,7 +19,7 @@ class RunResult(Model):
     learning: str = "disabled"
     candidate: str | None = None
     receipt: Receipt | None = None
-    usage: dict[str, int]
+    usage: dict[str, int | ModelUsage | dict[str, ModelUsage]]
     questions: list[dict]
     reason: str = ""
 

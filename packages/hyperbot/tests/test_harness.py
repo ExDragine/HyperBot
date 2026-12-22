@@ -463,6 +463,8 @@ async def test_harness_learning_and_native_review(a, allow):
         assert [p["phase"] for p in judgments[1:]] == ["initial", "delta", "final"]
         assert "Chinese" in seen[0][1] and "Chinese" not in str(judgments[1:])
         assert result.usage["requests"] == 1
+        assert result.usage["model_roles"]["main"]["attempts"] == 1
+        assert result.usage["model_totals"]["attempts"] == 1
         await bot.learning.finish(a, result.task_id, result.candidate)
         await bot.learning.collect(a)
         state = await bot.learning.personal(a)
