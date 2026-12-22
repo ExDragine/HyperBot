@@ -180,9 +180,11 @@ async def main():
         private = PrivateRun("123", harness=harness, tools=(Tool(private_task_status),))
         with private_run.set(private):
             if not harness.task.answers:
-                result = await run(answer("", tool_calls=[
-                    call("ask_user", "ask", questions=[{"id": "focus", "question": "Which aspect?"}]),
-                ]))
+                result = await run(
+                    answer("", tool_calls=[call("ask_user", "check", questions=[{"id": "focus", "question": "Which aspect?"}])]),
+                    answer("", tool_calls=[call("ask_user", "ask", questions=[{"id": "focus", "question": "Which aspect?"}])]),
+                )
+                assert "尚未向用户提问" in str(calls[-1][1])
                 assert result["status"] == "silent" and not result["artifacts"], result
                 return None
             runtime._get_cognitive().document_subagent["model"] = checker
@@ -204,6 +206,35 @@ async def main():
         await agent.answer(access, "check", {"focus": "accuracy"})
         task = await agent.tick(access, "check")
         assert task.result == "checked" and task.history[0]["member"] == "critic", (task, [c[0] for c in calls])
+
+    async def resolve_gap(harness):
+        child = scripted_model(observe=observe, responses=[answer("缺少核对基准，请主代理补充。"), answer("基准吻合")])
+        runtime._get_cognitive().document_subagent["model"] = child
+        private = PrivateRun("123", harness=harness)
+        with private_run.set(private):
+            result = await run(
+                answer("", tool_calls=[call("delegate_task", "initial", agent_name="critic", task="核对基准")]),
+                answer("", tool_calls=[call("ask_user", "premature", questions=[{"id":"ref","question":"核对基准是什么？"}])]),
+                answer("", tool_calls=[call("read_file", "lookup", path="/note.txt")]),
+                answer("", tool_calls=[call("delegate_task", "supplement", agent_name="critic", task="核对基准，补充依据 sample-note")]),
+                answer("核对完成"),
+                prompt="核对附件 note.txt 的基准",
+            )
+        assert not harness.questions and not harness.pending and not harness.task.answers
+        assert "缺少核对基准" in str(calls[2][1]) and "尚未向用户提问" in str(calls[3][1])
+        assert "sample-note" in str(calls[4][1]) and "补充依据 sample-note" in str(calls[5][1])
+        assert all("只向主代理汇报" in str(calls[i][1]) and not calls[i][0] for i in [1, 5])
+        assert "基准吻合" in str(calls[6][1]) and private.tool_names == ["read_file"], (calls,private.tool_names)
+        # Only two delegations and the read reach the QQ executor. Atlas also budgets the review.
+        assert result["usage"]["tool_calls"] == 3, result["usage"]
+        return result["response"]["messages"][-1].text
+
+    async with create_agent(None, lambda *_: True, resolve_gap, lambda _: True) as agent:
+        await agent.submit(access, "gap", "核对附件")
+        task = await agent.tick(access, "gap")
+        assert task.status == "completed" and task.result == "核对完成", task
+        assert not task.answers and not task.questions and len(task.history) == 2
+        assert (await agent.trace(access,"gap"))["harness_usage"]["tools"] == 4
 
     async def approve_write(harness):
         data = PrivateRun("123", harness=harness, scopes=frozenset({"workspace"}))
@@ -379,16 +410,19 @@ async def main():
             data=GroupRun("123",456,cap,harness=harness)
             with group_run.set(data):
                 result=await run(answer("",tool_calls=[call("run_code","group-math",code="6 * 7")]),
-                                 answer("group done"), group_id=456)
+                                 answer("",tool_calls=[call("ask_user_question","platform",questions=[
+                                     {"header":"系统","question":"还有哪个平台？","options":[{"label":"Linux"},{"label":"macOS"}]}
+                                 ])]), answer("group done"), group_id=456)
             assert private_run.get() is None
             return result["response"]["messages"][-1].text
-        async with groups.runtime(harness=group_host,verifier=lambda _:True,advanced=AdvancedHarness()) as agent:
+        async with groups.runtime(harness=group_host,verifier=lambda _:True,advanced=AdvancedHarness(resolve_before_asking=True)) as agent:
             work=await groups.submit(room,agent,topic.id,msg.id,"calculate")
             done=await agent.tick(room,work.id)
             assert done.status=="completed", (done, calls[-1][0])
             assert {"run_code","run_workflow","delegate_task","advisor","ask_user"}<=calls[0][0]
             assert not {"propose_private_skill","private_task_status","write_file","write_memory"} & calls[0][0]
             assert "Friday-public" in str(calls[0][1]) and "also Linux" in str(calls[1][1])
+            assert "尚未向用户提问" in str(calls[2][1]) and not done.questions and not done.answers
             assert "42" in str(calls[1][1]) and "stable-preference" not in str(calls[0][1])
         async def group_write(harness):
             data=GroupRun("123",456,GroupContext(await groups.state(room),topic.id),harness=harness)
@@ -399,7 +433,7 @@ async def main():
                 await run(answer("authorized"),group_id=456)
                 return "authorized"
         prior=list(writes)
-        async with groups.runtime(harness=group_write,verifier=lambda _:True,advanced=AdvancedHarness(code=False)) as agent:
+        async with groups.runtime(harness=group_write,verifier=lambda _:True,advanced=AdvancedHarness(code=False,resolve_before_asking=True)) as agent:
             await agent.submit(room,"write","write")
             waiting=await agent.tick(room,"write")
             assert waiting.status=="waiting" and writes==prior and "run_code" not in calls[0][0], waiting

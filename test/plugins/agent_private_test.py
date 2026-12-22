@@ -316,6 +316,7 @@ async def test_waiting_resume_with_native_tools(qq):
         [
             ToolCallPart("write_plan", {"items": [{"content": "pick", "status": "in_progress"}]}),
             ToolCallPart("ask_user", {"questions": [{"id": "city", "question": "哪个城市？"}]}),
+            ToolCallPart("ask_user", {"questions": [{"id": "city", "question": "哪个城市？"}]}),
             ToolCallPart("write_plan", {"items": [{"content": "pick", "status": "completed"}]}),
             TextPart("ok"),
         ]
@@ -431,6 +432,25 @@ async def test_reminder_draft_confirmation_and_withdrawal(qq, worker):
     worker.send.assert_not_awaited()
 
 
+async def test_background_handles_format_default_without_waiting(qq, worker, monkeypatch):
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    async def answer(messages, info):
+        if "尚未向用户提问" in str(messages):
+            return ModelResponse(parts=[TextPart("简要归纳结果为42")])
+        return ModelResponse(
+            parts=[ToolCallPart("ask_user", {"questions": [{"id": "format", "question": "多长？"}]})]
+        )
+
+    monkeypatch.setattr(worker.jobs, "create_agent_model", lambda **_: FunctionModel(answer))
+    await qq.run("/atlas 后台 归纳42")
+    await worker.poll()
+    assert worker.send.await_count == 1
+    text = worker.send.await_args.kwargs["message"]
+    assert "简要归纳结果为42" in text and "/回答" not in text and "多长" not in text
+
+
 async def test_background_waits_for_owner_then_verifies_final_only(qq, worker, monkeypatch):
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
@@ -439,24 +459,24 @@ async def test_background_waits_for_owner_then_verifies_final_only(qq, worker, m
 
     async def answer(messages, info):
         prompts.append(str(messages))
-        if len(prompts) == 1:
+        if len(prompts) <= 2:
             return ModelResponse(
-                parts=[ToolCallPart("ask_user", {"questions": [{"id": "format", "question": "多长？"}]})]
+                parts=[ToolCallPart("ask_user", {"questions": [{"id": "topic", "question": "指定哪份资料？"}]})]
             )
         return ModelResponse(parts=[TextPart("这是归纳结果")])
 
     monkeypatch.setattr(worker.jobs, "create_agent_model", lambda **_: FunctionModel(answer))
-    await qq.run("/atlas 后台 归纳42")
+    await qq.run("/atlas 后台 归纳我指定的资料")
     key = qq.sent[-1].split()[1].split("，")[0]
     await worker.poll()
     assert f"/回答 {key}" in worker.send.await_args.kwargs["message"]
-    await qq.run(f"/回答 {key} 一句话", bot="43")
+    await qq.run(f"/回答 {key} 上周简报", bot="43")
     await worker.poll()
-    assert len(prompts) == 1
-    await qq.run(f"/回答 {key} 一句话")
+    assert len(prompts) == 2 and "尚未向用户提问" in prompts[-1]
+    await qq.run(f"/回答 {key} 上周简报")
     qq.review = False
     await worker.poll()
-    assert len(prompts) == 2 and "一句话" in prompts[-1]
+    assert len(prompts) == 3 and "上周简报" in prompts[-1]
     assert "待处理" in worker.send.await_args.kwargs["message"]
     assert "这是归纳结果" not in str(worker.send.await_args_list)
     await qq.run(f"/回答 {key} 再答")
@@ -1181,6 +1201,7 @@ async def test_scoped_parent_resumes_after_both_bot_mailboxes(qq, worker, monkey
     assert len(snapshots) == 1 and not qq.offline, qq.sent
     await worker.poll()
     assert len(qq.offline) == 2, qq.sent
+    assert all(not names.intersection({"ask_user", "ask_user_question"}) for names, _ in qq.offline)
     await worker.poll()
     assert len(snapshots) == 2, qq.sent
     results = next(iter(snapshots[-1]["team_replies"].values()))

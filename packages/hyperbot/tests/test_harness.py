@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 from pydantic_ai import Agent
@@ -85,6 +86,74 @@ async def test_harness_planning_memory_skills_and_verification(a, allow, harness
         assert not {"write_memory", "delete_memory", "write_file", "execute"} & seen[0][0]
         assert verified[0]["result"] == "42" and result.calls == 3
         assert (await agent.trace(a, "r"))["harness_usage"]["tools"] == 2
+
+
+def choose_city():
+    return call(
+        "ask_user_question",
+        questions=[
+            dict(header="city", question="Which city?", options=[dict(label="上海"), dict(label="北京")])
+        ],
+    )
+
+
+async def test_review_both_question_tools_once_before_waiting(a, allow, advanced_harness):
+    model, seen = scripted(
+        call("ask_user", questions=[dict(id="city", question="Which city?")]), choose_city(), say("done")
+    )
+    async with Atlas(
+        model=model,
+        verifier=allow,
+        authorize=allow,
+        advanced=replace(advanced_harness, resolve_before_asking=True),
+    ) as agent:
+        await agent.submit(a, "review", "choose destination")
+        task = await agent.tick(a, "review")
+        assert task.status == "waiting" and task.answers == {} and len(task.questions) == 1, task
+        assert task.questions[0].options == ["上海", "北京"]
+        assert len(seen) == 2 and "尚未向用户提问" in seen[-1][1]
+        await agent.answer(a, "review", {task.questions[0].id: "苏州"})
+        task = await agent.tick(a, "review")
+        assert task.result == "done" and len(seen) == 3 and "苏州" in seen[-1][1]
+
+
+async def test_review_covers_batch_without_manufacturing_answers(a, allow, advanced_harness):
+    batch = ModelResponse(
+        parts=[
+            *choose_city().parts,
+            *call("ask_user", questions=[dict(id="length", question="How long?")]).parts,
+        ]
+    )
+    model, seen = scripted(batch, say("上海简报"))
+    async with Atlas(
+        model=model,
+        verifier=allow,
+        authorize=allow,
+        advanced=replace(advanced_harness, resolve_before_asking=True),
+    ) as agent:
+        await agent.submit(a, "review", "整理一份上海简报")
+        task = await agent.tick(a, "review")
+        assert task.result == "上海简报" and not task.questions and not task.answers, task
+        assert len(seen) == 2 and seen[-1][1].count("尚未向用户提问") == 2
+        assert (await agent.trace(a, "review"))["harness_usage"]["tools"] == 2
+
+
+@pytest.mark.parametrize(("requests", "tools"), [(2, 4), (4, 1)])
+async def test_review_reserves_the_last_question_and_resume(a, allow, advanced_harness, requests, tools):
+    model, seen = scripted(choose_city(), say("ok"))
+    async with Atlas(
+        model=model,
+        verifier=allow,
+        authorize=allow,
+        advanced=replace(advanced_harness, resolve_before_asking=True),
+        request_limit=requests,
+        tool_limit=tools,
+    ) as agent:
+        await agent.submit(a, "limited", "choose")
+        task = await agent.tick(a, "limited")
+        assert task.status == "waiting" and len(seen) == 1, task
+        await agent.answer(a, "limited", {task.questions[0].id: "上海"})
+        assert (await agent.tick(a, "limited")).result == "ok"
 
 
 async def test_harness_pause_resume_with_plan(a, allow, tmp_path):

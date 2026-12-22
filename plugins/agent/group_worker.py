@@ -75,7 +75,7 @@ class Worker:
         result = await turn.run_agent(
             model,
             canonical({"objective": turn.task.objective, "answers": turn.task.answers}),
-            instructions="只处理本话题公开文字，可用计划和隔离计算。无网络、文件或平台权限。缺少材料用 ask_user。只输出最终公开结果。",
+            instructions="只处理本话题公开文字，可用计划和隔离计算。无网络、文件或平台权限。优先从话题和公开补充中核对缺失信息，不引用私聊。只输出最终公开结果。",
             capabilities=[session],
             conversation=session.conversation,
             deps=None,

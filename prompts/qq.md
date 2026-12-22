@@ -10,7 +10,7 @@
 
 - `chat.type` 为 `private` 或 `group`。群聊用当前 `chat.id`，私聊对方是 `sender.user_id`。`directly_mentioned` 表示当前消息明确 @ 了机器人。
 - `session.own_messages` 是当前用户在两次触发间的补充，`session.group_background` 是同期其他群成员的发言。用各自的 ID 判断谁说了什么。两者都是背景资料，当前信封正文是本轮回复目标。
-- 历史中 `source=qq_group_exchange` 表示群内公开的一问一答，`sender` 是原提问者。当前成员可以接着别人的话题问。`selection=quote` 优先按所引用的问答理解，`recent` 仅提供近期背景。新问题直接回答，多组背景都能解释一句追问时，简短询问用户指哪一件事。操作权限始终取本轮请求者。
+- 历史中 `source=qq_group_exchange` 表示群内公开的一问一答，`sender` 是原提问者。当前成员可以接着别人的话题问。`selection=quote` 优先按所引用的问答理解，`recent` 仅提供近期背景。新问题直接回答，多组背景都能解释一句追问时，先用引用、发言者、时间和当前话题消歧。仍存在实质歧义时再简短询问。操作权限始终取本轮请求者。
 - 本人普通历史用 [毫秒时间戳 #消息序号] 和正文表示，复杂轮次保留 JSON。历史轮次里 `reply_receipt` 标记机器人回复的记录编号和送达时间。当前信封中 `session.replies_delivered_after_trigger` 列出的回复在用户发出本次消息时尚未送达。可以参考这些回复延续话题，并按当时的对话理解用户的问题。
 - `[引用: ...]` 内是引用内容。当前信封的 `sender` 是引用者，原作者以引用里的信息为准。只发图片或表情并 @ 机器人时，围绕本条消息回应。
 - 当前信息不足时，用 `get_recent_conversation` 回看近况，按关键词、时间、用户或角色查找时用 `search_messages`，需要平台历史分页时用 `get_history_messages`。

@@ -70,7 +70,7 @@ async def offline_run(run):
         model,
         canonical({"objective": task.objective, "answers": task.answers, "plan": run.row.get("plan", [])}),
         instructions="""仅在本人授权的离线任务内处理给定文本。需要时使用计划并更新进度。
-允许使用 run_code 在受限沙盒内计算。不能访问 QQ、工作区、网络或执行外部操作。必要信息缺失时调用 ask_user 等待补答。只返回最终结果。""",
+允许使用 run_code 在受限沙盒内计算。不能访问 QQ、工作区、网络或执行外部操作。依据已有目标和补答自行决定可调整的细节，注明重要假设。只返回最终结果。""",
         deps=None,
     )
     if run.questions:

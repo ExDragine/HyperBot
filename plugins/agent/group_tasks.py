@@ -39,7 +39,7 @@ def engine(account, profile, harness, verify):
     return account.agent.runtime(
         harness=harness,
         verifier=verify,
-        advanced=AdvancedHarness(code="code" in profile.scopes),
+        advanced=AdvancedHarness(code="code" in profile.scopes, resolve_before_asking=True),
         members=dict.fromkeys(MEMBERS if "team" in profile.scopes else ()),
         request_limit=min(profile.request_limit, EnvConfig.AGENT_MODEL_CALL_LIMIT),
         tool_limit=min(profile.tool_limit, EnvConfig.AGENT_TOOL_CALL_LIMIT),

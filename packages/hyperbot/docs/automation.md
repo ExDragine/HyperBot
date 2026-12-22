@@ -74,6 +74,8 @@ Pass `scopes` to `agent.runs.schedule`, `Workflow` or `Routine`. The host suppli
 
 Both embedded and standalone agents use `HarnessTurn.run_agent`. The native `ask_user_question` tool offers choices and accepts a custom answer. The compatible `ask_user` tool accepts free text with stable question IDs. Return the entire question-to-answer mapping through `Atlas.answer` and tick the task again with fresh access.
 
+Set `AdvancedHarness(resolve_before_asking=True)` to have the main agent check available context before interrupting a person. The first ordinary question in each `Agent.run` gets an internal reminder when the request and tool budgets leave room to ask again and resume. Both question tools share this check. It consumes the normal tool budget and creates no user answer. A later question can still suspend the task. Mailbox children report gaps to the parent without either question tool. Host approvals and direct `turn.ask` calls remain independent.
+
 With `AdvancedHarness`, submit `context={"plan_first": True}` to request a plan before execution. Harness PlanMode returns a deferred proposal through `exit_plan_mode`. A text-only plan also requires confirmation. Approval of the plan leaves every action subject to its own authorization. Keep host tools behind the planning allowlist, including any custom tools with side effects.
 
 Planning hooks checkpoint each changed plan before the next model request. Reads skip the write. A host editing `turn.plan` directly should finish its changes before returning from the callback. The SDK compares the snapshot again at that boundary, including when waiting for an answer. Each workflow stage owns its own checkpoint. The plan limit is 64 items.

@@ -118,6 +118,7 @@ def create_agent(storage, authorize, harness, verifier):
         authorize=authorize,
         harness=harness,
         advanced=AdvancedHarness(
+            resolve_before_asking=True,
             token_limit=EnvConfig.PRIVATE_RUN_TOKEN_LIMIT or None,
             usd_limit=Decimal(str(EnvConfig.PRIVATE_RUN_USD_LIMIT)) if EnvConfig.PRIVATE_RUN_USD_LIMIT else None,
         ),
