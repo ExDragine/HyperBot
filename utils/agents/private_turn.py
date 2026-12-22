@@ -136,6 +136,18 @@ class HarnessRun:
                 if name and name == message.name:
                     self._receipt(name, message)
 
+        # A restored document finishes through answer_task. Only its authenticated
+        # result is evidence, never the parent answer or the control receipt.
+        if self.harness:
+            self._resumed_documents(self.harness.resumed_results)
+
+    def _resumed_documents(self, completed):
+        for member, summary in completed.values():
+            if member == "document-agent" and summary.strip():
+                self.attempted = True
+                self.tool_names.append("delegate_task")
+                self.observations.append(f"delegate_task {summary[:360]}")
+
     def _receipt(self, name: str, message: TurnMessage) -> None:
         if name == "delegate_task" and self.harness:
             summary = self.harness.delegated_results.get(message.tool_call_id)

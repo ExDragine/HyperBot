@@ -4,7 +4,7 @@ import json
 
 from ..core import canonical
 
-FIELDS = ("work_log", "action_results", "receipts")
+FIELDS = ("work_log", "action_results", "receipts", "mds")
 ALL = (*FIELDS, "library")
 
 

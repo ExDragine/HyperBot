@@ -182,7 +182,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到原有的 `/memory/{workspace_key}/SOUL.md`，用 `write_memory` 更新。独立笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
-| `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
+| `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。Atlas 托管的任务在等待用户补答时由 MDS 保留子任务历史。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
 

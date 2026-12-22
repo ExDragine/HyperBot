@@ -15,7 +15,9 @@ Use a single trusted `AccessContext` and `SQLiteStore` per host request. Compone
 
 ## Collaboration and approvals
 
-For local Atlas `Member` agents, `delegate_task` uses Harness `TaskControl`. A member can call `ask_parent` and wait with its history intact. The parent resolves missing information from authorized sources and calls `answer_task(task_id, answer)`. The original run receives the answer and continues within its remaining budget (four model requests and two tool calls per member). Only successful results enter assignment history. Waiting ends when the parent run closes. This mechanism is separate from the persistent project mailbox.
+For local Atlas `Member` agents, `delegate_task` uses Harness `TaskControl`. A member can call `ask_parent` and wait with its history intact. The parent resolves missing information from authorized sources and calls `answer_task(task_id, answer)`. Harness Managed Delegation Sessions (MDS) keep the same child ID and history across parent runs. If the parent needs user input, Atlas saves the pending question and releases the worker. After the user replies, the parent answers the original child. MDS starts a new run under the current grants, with the remaining budget of four model requests and two tool calls per assignment. Only successful results enter assignment history.
+
+For restart recovery, use `SQLiteStore` from the start or persist a waiting turn with `save_waiting` before closing the in-memory host. Keep the task database, step databases and adjacent `.delegates` directories together. Removing a task clears its delegation files. The persistent project mailbox continues to schedule independently authorized members.
 
 `ProjectTeam.assign(access, project, Role(name=..., brief=...))` defines a project role. `consult(access, project, topic, respond=...)` invokes a tool-free responder for each member in name order. It receives the last two discussions and the current handoff. Pass the result to `commit(access, discussion, receipt=...)` once the final response has been delivered. Storage retains eight discussions per project. A conflicting edit invalidates the discussion.
 

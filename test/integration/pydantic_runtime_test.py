@@ -292,6 +292,75 @@ async def main():
         assert task.status == "completed" and task.result == "已复核", task
         assert {entry["summary"] for entry in task.history} == {"文档比对完成", "独立参考值 73"}
 
+    from hyperbot import SQLiteStore
+
+    async def user_gap(harness):
+        private = PrivateRun("123", harness=harness)
+        if harness.task.answers and harness.task.id == "changed":
+            private.scopes = frozenset({"team", "workspace"})
+        with private_run.set(private):
+            if not harness.task.answers:
+                runtime._get_cognitive().document_subagent["model"] = scripted_model(
+                    observe=observe,
+                    responses=[
+                        answer("", tool_calls=[call("read_file", "before", path="/note.txt")]),
+                        answer("", tool_calls=[call("ask_parent", "need-unit", question="用户选择哪个单位？")]),
+                    ],
+                )
+                question = {"id": "unit", "question": "要使用哪种单位？"}
+                result = await run(
+                    answer(
+                        "",
+                        tool_calls=[call("delegate_task", "reader", agent_name="document-agent", task="核对文档单位")],
+                    ),
+                    answer("", tool_calls=[call("ask_user", "review-unit", questions=[question])]),
+                    answer("", tool_calls=[call("ask_user", "get-unit", questions=[question])]),
+                )
+                assert result["status"] == "silent" and "尚未向用户提问" in str(calls[-1][1])
+                return None
+
+            def supply_unit(messages, info):
+                text = str(messages)
+                question = re.search(r'<task_question task_id="([a-f0-9]+)"', text)
+                assert question and "用户选择哪个单位" in text and "千克" in text, text[-1000:]
+                return answer(
+                    "", tool_calls=[call("answer_task", "supply-unit", task_id=question[1], answer="采用千克")]
+                )
+
+            runtime._get_cognitive().document_subagent["model"] = scripted_model(
+                observe=observe,
+                responses=[
+                    answer("单位已核对"),
+                ],
+            )
+            result = await run(supply_unit, answer("完成核对"))
+            assert len(calls) == 3 and "ask_parent" in calls[1][0], [c[0] for c in calls]
+            text = str(calls[1][1])
+            assert "核对文档单位" in text and "采用千克" in text and "sample-note" in text, text[-1300:]
+            assert "write_file" not in calls[1][0] and "ask_user" not in calls[1][0]
+            assert "单位已核对" in str(calls[2][1])
+            assert private.observations == ["delegate_task 单位已核对"], private.observations
+            assert events.count("subagent_start") == 1
+            return result["response"]["messages"][-1].text
+
+    for job in ("unit", "changed"):
+        store = Path("mds-db")
+        async with SQLiteStore(store) as db, create_agent(None, lambda *_: True, user_gap, lambda _: True) as agent:
+            await agent.submit(access, job, "核对单位")
+            task = await agent.tick(access, job)
+            assert task.status == "waiting" and not task.history, task
+            await agent.save_waiting(access, job, db)
+        (directory / "note.txt").write_text("changed-after-question")
+        async with SQLiteStore(store) as db, create_agent(db, lambda *_: True, user_gap, lambda _: True) as agent:
+            await agent.answer(access, job, {"unit": "千克"})
+            task = await agent.tick(access, job)
+            if job == "changed":
+                assert task.status == "blocked" and not calls and not task.history, task
+            else:
+                assert task.status == "completed" and task.result == "完成核对", task
+                assert len(task.history) == 1 and task.history[0]["summary"] == "单位已核对", task.history
+        (directory / "note.txt").write_text("sample-note")
+
     async def approve_write(harness):
         data = PrivateRun("123", harness=harness, scopes=frozenset({"workspace"}))
         with private_run.set(data):

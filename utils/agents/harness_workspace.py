@@ -63,6 +63,11 @@ class HarnessWorkspace:
         self.blocked = tuple(normalize_virtual_path(p).casefold() for p in blocked)
         self.notebook = notebook
 
+    @property
+    def delegation_scope(self):
+        """Bind saved child histories to the same mounts and read restrictions."""
+        return str(self.root), str(self.memory), sorted(set(self.blocked))
+
     def memory_store(self):
         # Never let memory search enumerate attachments or recalled messages.
         # Keep the notebook outside both virtual roots, even for reserved-looking keys.

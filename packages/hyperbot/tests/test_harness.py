@@ -11,6 +11,7 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness import OutputBlocked
+from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from hyperbot import (
     Atlas,
@@ -258,6 +259,155 @@ async def test_member_question_keeps_one_live_delegation(a, allow, cancel):
         else:
             assert len(seen) == 2 and "check the table" in seen[1][1] and "use row 73" in seen[1][1]
             assert [entry["summary"] for entry in task.history] == ["matched baseline"]
+
+
+@pytest.mark.parametrize("promote", [False, True])
+async def test_mds_waits_for_user_then_reopens_same_member(a, allow, tmp_path, promote):
+    child, seen = scripted(call("ask_parent", question="Which baseline?"), say("matched baseline"))
+    steps = []
+    ids = []
+
+    async def parent(messages, info):
+        steps.append(str(messages))
+        owner = DelegationTasks.current()
+        ids.append(list(owner.records))
+        if len(steps) == 1:
+            return call("delegate_task", agent_name="checker", task="check the table")
+        if len(steps) == 2:
+            return call("ask_user", questions=[{"id": "baseline", "question": "Choose a baseline"}])
+        if len(steps) == 3:
+            return call("answer_task", task_id=ids[1][0], answer="row 83")
+        return say("done" if "matched baseline" in steps[-1] else "pending")
+
+    def create(storage):
+        return Atlas(
+            model=FunctionModel(parent),
+            mode="suggest",
+            verifier=allow,
+            authorize=allow,
+            storage=storage,
+            members={"checker": Member(child, "Check the table.")},
+        )
+
+    async with SQLiteStore(tmp_path) as db, create(None if promote else db) as agent:
+        await agent.submit(a, "r", "private parent input")
+        waiting = await agent.tick(a)
+        assert waiting.status == "waiting" and not waiting.history, (waiting.reason, ids)
+        if promote:
+            await agent.save_waiting(a, "r", db)
+    async with SQLiteStore(tmp_path) as db, create(db) as agent:
+        await agent.answer(a, "r", {"baseline": "row 83"})
+        task = await agent.tick(a)
+        assert task.status == "completed" and task.result == "done", (
+            task.reason,
+            ids,
+            [m[-390:] for m in steps],
+        )
+        assert "Which baseline?" in steps[2] and "row 83" in steps[2], steps[2][-1250:]
+        assert len(ids[1]) == 1 and all(x == ids[1] for x in ids[2:])
+        assert len(seen) == 2 and "check the table" in seen[1][1] and "row 83" in seen[1][1]
+        assert "private parent input" not in seen[1][1]
+        assert [(item["task"], item["summary"]) for item in task.history] == [
+            ("check the table", "matched baseline")
+        ]
+        await agent.remove(a, "r")
+        assert not list(tmp_path.glob("*.delegates"))
+
+
+async def test_mds_successive_questions_keep_original_brief_and_budget(a, allow, tmp_path):
+    task_ids = set()
+    seen = []
+
+    async def member(messages, info):
+        task_id = DelegationTasks.child_id()
+        task_ids.add(task_id)
+        seen.append(str(messages))
+        if len(seen) == 1:
+            return call("ask_parent", question="what size?")
+        if len(seen) == 2:
+            return call("ask_parent", question="what color?")
+        return say("large black shirt")
+
+    replies = iter(["delegate", "size", "large", "color", "black", "done"])
+
+    async def parent(messages, info):
+        action = next(replies)
+        if action == "delegate":
+            return call("delegate_task", agent_name="checker", task="select shirt")
+        if action in ("size", "color"):
+            assert f"what {action}?" in str(messages)
+            return call("ask_user", questions=[{"id": action, "question": f"choose {action}"}])
+        if action == "done":
+            assert "large black shirt" in str(messages)
+            return say("checked")
+        return call("answer_task", task_id=next(iter(task_ids)), answer=action)
+
+    for key, answer in [(None, None), ("size", "large"), ("color", "black")]:
+        async with (
+            SQLiteStore(tmp_path) as db,
+            Atlas(
+                storage=db,
+                model=FunctionModel(parent),
+                verifier=allow,
+                authorize=allow,
+                members={"checker": Member(FunctionModel(member), "Check")},
+            ) as agent,
+        ):
+            if key:
+                await agent.answer(a, "job", {key: answer})
+            else:
+                await agent.submit(a, "job", "choose")
+            item = await agent.tick(a)
+            if key != "color":
+                assert item.status == "waiting" and not item.history, (item, len(seen))
+            else:
+                assert item.status == "completed" and item.result == "checked", (item, len(seen))
+                assert [x["task"] for x in item.history] == ["select shirt"]
+                assert (await agent.trace(a, "job"))["harness_usage"]["tools"] == 5
+    assert len(task_ids) == 1 and len(seen) == 3
+    assert all(t in seen[-1] for t in ("select shirt", "large", "black"))
+
+
+@pytest.mark.parametrize("action", ["cancel", "revoke"])
+async def test_mds_restored_question_checks_access_and_cancellation(a, allow, tmp_path, action):
+    member, seen = scripted(call("ask_parent", question="Need input"))
+    steps = []
+
+    async def parent(messages, info):
+        steps.append(str(messages))
+        if len(steps) == 1:
+            return call("delegate_task", agent_name="checker", task="check")
+        if len(steps) == 2:
+            return call("ask_user", questions=[{"id": "input", "question": "Which value?"}])
+        if len(steps) == 3:
+            return call("cancel_task", task_id=next(iter(DelegationTasks.current().records)))
+        return say("stopped")
+
+    grant = True
+
+    def authorize(access, op, details):
+        return grant or op != "delegate"
+
+    async with (
+        SQLiteStore(tmp_path) as db,
+        Atlas(
+            storage=db,
+            model=FunctionModel(parent),
+            verifier=allow,
+            authorize=authorize,
+            members={"checker": Member(member, "Check")},
+        ) as agent,
+    ):
+        await agent.submit(a, "job", "check it")
+        assert (await agent.tick(a)).status == "waiting"
+        await agent.answer(a, "job", {"input": "some value"})
+        grant = action != "revoke"
+        result = await agent.tick(a)
+        if action == "revoke":
+            assert result.status == "blocked" and len(steps) == 2
+        else:
+            assert result.status == "completed" and result.result == "stopped"
+        assert not result.history and len(seen) == 1
 
 
 async def test_delegated_grant_cannot_acquire_tools(a, allow):

@@ -150,6 +150,7 @@ async def checkpoints(turn):
         if file
         else InMemoryStepStore(max_snapshots_per_run=4)
     )
+    turn.step_store = store
     parent = turn.row.get("step_run") if file else None
     run_id = uuid4().hex
     if parent:
@@ -182,7 +183,12 @@ async def checkpoints(turn):
 async def delete_checkpoints(storage, owner, task_id):
     file = step_file(storage, owner, task_id)
     if file:
+        import shutil
+
         await asyncio.to_thread(file.unlink, missing_ok=True)
+        directory = file.with_suffix(".delegates")
+        if directory.exists():
+            await asyncio.to_thread(shutil.rmtree, directory)
 
 
 class BufferedPeers(Peers):

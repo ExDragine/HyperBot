@@ -25,7 +25,14 @@ from ..learning.harness import learning_capabilities
 from ..sessions import _turn_limits
 from . import deferred
 from .advanced import PLAN_APPROVAL, PLAN_MUTATIONS, PLAN_TOOLS, components
-from .delegation import CONTROL_TOOLS, MEMBER_GUIDANCE, PARENT_GUIDANCE, BufferedModel, controlled_members
+from .delegation import (
+    CONTROL_TOOLS,
+    MEMBER_GUIDANCE,
+    PARENT_GUIDANCE,
+    BufferedModel,
+    ManagedDelegations,
+    controlled_members,
+)
 from .models import Ask, Question, Task
 
 
@@ -80,16 +87,21 @@ class _Policy(AbstractCapability):
     async def wrap_tool_execute(self, ctx, *, call, tool_def, args, handler):
         turn = self.turn
         name = call.tool_name
+        session = turn.managed
+        if session and name in {"answer_task", "message_task"} and args["task_id"] in session.waiting:
+            # MDS re-enters delegate_task, which charges the single durable tool slot.
+            check_payload(turn.a, call.args_as_dict())
+            return await session.answer(ctx, args["task_id"], args.get("answer", args.get("message")))
         pending = turn.row.get("deferred") or {}
         if not (ctx.tool_call_approved and pending.get("id") == call.tool_call_id):
             await turn.charge("tools", turn.host.tool_limit)
         if name == "delegate_task":
             return await turn.delegate(call.args_as_dict(), args, handler, call.tool_call_id)
-        if name in CONTROL_TOOLS:
+        if session and name in CONTROL_TOOLS:
             check_payload(turn.a, call.args_as_dict())
-            if owner := DelegationTasks.current():
-                if record := owner.records.get(args.get("task_id")):
-                    await turn.host.guard(turn.a, "delegate", task_id=turn.task.id, member=record.agent_name)
+            result = await session.control(name, args, handler)
+            await turn.check()
+            return result
         if name in deferred.QUESTION_TOOLS and turn.advanced and turn.advanced.resolve_before_asking:
             # Both question tools share one review per Agent.run. A sibling in the
             # same model response cannot bypass it. Never manufacture user answers.
@@ -111,7 +123,11 @@ class HarnessTurn:
         self.delegates = asyncio.Semaphore(4)
         self.delegate_locks: dict[str, asyncio.Lock] = {}
         self.delegated_results: dict[str, str] = {}
+        self.resumed_results: dict[str, tuple[str, str]] = {}
         self.pending_delegates: dict[str, tuple[str, DelegationTask]] = {}
+        self.step_store = None
+        self.managed: ManagedDelegations | None = None
+        self.saved_members = {}
         self.completion = None
         self.questions = []
         self.pending = None
@@ -364,7 +380,10 @@ class HarnessTurn:
             del self.pending_delegates[key]
             if record.outcome == "ok":
                 await self.host.guard(self.a, "delegate", task_id=self.task.id, member=record.agent_name)
-                await self.record_delegation(call_id, key, record.agent_name, record.prompt, record.output)
+                brief = self.managed.briefs.get(record.id, record.prompt) if self.managed else record.prompt
+                await self.record_delegation(call_id, key, record.agent_name, brief, record.output)
+                if record.generation > 1:
+                    self.resumed_results[record.id] = (record.agent_name, record.output)
 
     async def record_delegation(self, call_id, key, member, task, summary):
         await self.record(dict(member=member, key=key, task=task, status="completed", summary=summary))
@@ -372,17 +391,27 @@ class HarnessTurn:
 
     async def delegate(self, call, args, handler, call_id):
         member = call["agent_name"]
+        session = self.managed
+        resume = call.get("resume")
+        if resume and (
+            not session or resume not in session.waiting or session.owner.records[resume].agent_name != member
+        ):
+            raise Denied("unknown waiting delegation")
         if (
             (self.task.delegated and (not self.task.run or "team" not in self.task.run.scopes))
             or member not in self.host.members
             or call.get("background")
-            or call.get("resume")
             or call.get("model")
             or call.get("working_directory")
         ):
             raise Denied("delegation unavailable")
         check_payload(self.a, call)
-        key = digest("delegate", self.task.id, member, call["task"])
+        brief = session.briefs[resume] if session and resume else call["task"]
+        key = digest("delegate", self.task.id, member, brief)
+        if session and not resume:
+            for task_id, saved_task in session.waiting.items():
+                if saved_task["brief"] == brief and session.owner.records[task_id].agent_name == member:
+                    return f"Task {task_id} is waiting. Use answer_task to supply the missing information."
         # A repeated call in the same model response must not start another child.
         async with self.delegate_locks.setdefault(key, asyncio.Lock()), self.delegates:
             await self.host.guard(self.a, "delegate", task_id=self.task.id, member=member)
@@ -394,9 +423,16 @@ class HarnessTurn:
                 return f"Task {active[1].id} already exists. Use answer_task for a pending question or check_task for status."
             owner = DelegationTasks.current()
             before = set(owner.records) if owner else set()
+            generation = session.owner.records[resume].generation if session and resume else None
             result = await handler(args)
             await self.host.guard(self.a, "delegate", task_id=self.task.id, member=member)
-            if owner is None:
+            if session and resume:
+                record = session.owner.records[resume]
+                if record.generation == generation:
+                    return result  # Admission refused; keep the old question.
+                del session.waiting[resume]
+                self.pending_delegates[key] = (call_id, record)
+            elif owner is None:
                 # Custom hosts can supply a synchronous delegate_task.
                 await self.record_delegation(call_id, key, member, call["task"], str(result))
             else:
@@ -544,8 +580,18 @@ class HarnessTurn:
         internal = resolve_first and self.task.run and self.task.run.caller
         if resolve_first:
             instructions += "\n" + (deferred.REPORT_TO_PARENT if internal else deferred.RESOLVE_FIRST)
-        if any(isinstance(cap, SubAgents) for cap in capabilities):
+        if conversation is None:
+            conversation = Conversation(conversation_id=digest(self.a.owner, self.task.id))
+        if members := next(
+            (cap for cap in capabilities if isinstance(cap, SubAgents) and cap.task_control), None
+        ):
+            if not isinstance(model, BufferedModel):
+                model = BufferedModel(model)
+            self.managed = ManagedDelegations(self, members, conversation.conversation_id)
+            capabilities = [*capabilities, self.managed]
             instructions += "\n" + PARENT_GUIDANCE
+        elif self.row.get("mds"):
+            raise Denied("delegation unavailable")
         question_tools = [] if internal else [Tool(self.open_question, name="ask_user", sequential=True)]
         agent = Agent(
             model,
@@ -565,22 +611,24 @@ class HarnessTurn:
             **({"retries": retries} if retries else {}),
         )
         self.native = True
-        if conversation is None:
-            conversation = Conversation(conversation_id=digest(self.a.owner, self.task.id))
         conversation, restored = deferred.resume(self, prompt, conversation)
         prior = conversation.usage
         try:
-            result = await agent.run(
-                None if restored else prompt,
-                deferred_tool_results=restored,
-                deps=deps,
-                workspace=workspace,
-                conversation=conversation,
-                usage_limits=_turn_limits(self.remaining_limits(limits), prior),
-            )
-        except _Pause as pause:
-            self.questions = pause.questions
-            return None
+            async with AsyncExitStack() as stack:
+                if self.managed:
+                    await stack.enter_async_context(self.managed.session())
+                try:
+                    result = await agent.run(
+                        None if restored else prompt,
+                        deferred_tool_results=restored,
+                        deps=deps,
+                        workspace=workspace,
+                        conversation=conversation,
+                        usage_limits=_turn_limits(self.remaining_limits(limits), prior),
+                    )
+                except _Pause as pause:
+                    self.questions = pause.questions
+                    return None
         finally:
             self.native = False
         await self.check()
@@ -591,11 +639,15 @@ class HarnessTurn:
         def usage(s):
             row = self.active(s)
             row.pop("deferred", None)
+            if self.saved_members:
+                row["mds"] = self.saved_members
+            else:
+                row.pop("mds", None)
             counts = row.setdefault("harness_usage", {})
             for key in ("input_tokens", "output_tokens"):
                 counts[key] = counts.get(key, 0) + getattr(spent, key)
 
-        await self.host._db(self.a, usage)
+        await self.host._db(self.a, usage, item=self.task.id, fields=("mds",))
         if isinstance(result.output, DeferredToolRequests):
             deferred.suspend(self, result.output)
             return None
@@ -608,7 +660,9 @@ class HarnessTurn:
         """Use an isolated Agent.run per stage while sharing the outer lease and request budget."""
 
         async def stage(spec, role, results, acceptance):
-            row = self.active(await self.host._db(self.a, item=self.task.id, fields=("action_results",)))
+            row = self.active(
+                await self.host._db(self.a, item=self.task.id, fields=("action_results", "mds"))
+            )
             child = HarnessTurn(self.host, self.a, row, self.active, self.check)
             await child.plan.set_items([PlanItem.model_validate(x) for x in row.get("plan", [])])
             payload = dict(
@@ -629,6 +683,7 @@ class HarnessTurn:
                 )
                 output = result.output if result else None
             if child.questions:
+                self.saved_members = child.saved_members
                 self.pending = child.pending
                 self.children = child.children
                 self.questions = child.questions
@@ -678,6 +733,10 @@ class HarnessTurn:
         def waiting(s):
             row = self.active(s)
             row["deferred"] = self.pending
+            if self.saved_members:
+                row["mds"] = self.saved_members
+            else:
+                row.pop("mds", None)
             if self.children:
                 for item in self.children:
                     self.host.enqueue(s, item)
@@ -690,7 +749,7 @@ class HarnessTurn:
             self.host._transition(s, row, "waiting")
             return Task.model_validate(row["task"])
 
-        return await self.host._db(self.a, waiting)
+        return await self.host._db(self.a, waiting, item=self.task.id, fields=("mds",))
 
     async def run(self):
         await self.plan.set_items([PlanItem.model_validate(x) for x in self.row.get("plan", [])])
@@ -743,7 +802,7 @@ class HarnessTurn:
                             name=name,
                             description=member.description,
                             read_only=True,
-                            resumable=False,
+                            resumable=True,
                             can_ask_questions=True,
                             usage_limits=UsageLimits(request_limit=4, tool_calls_limit=2),
                         )

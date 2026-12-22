@@ -374,7 +374,7 @@ class Atlas(FollowUp, Coordinator):
                 lease.claim(r)
                 return r
 
-        row = await self._db(a, claim, item=task_id, fields=("action_results",))
+        row = await self._db(a, claim, item=task_id, fields=("action_results", "mds"))
         if not row:
             return None
         task = Task.model_validate(row["task"])
