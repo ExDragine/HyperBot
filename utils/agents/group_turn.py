@@ -37,12 +37,13 @@ _MEDIA = {"get_paint", "get_video", "get_speech", "webpage_screenshot", "webpage
 
 class GroupRun(HarnessRun):
     def __init__(
-        self, user_id, group_id, capability: GroupContext, *, harness=None, decision_factory=None, addressed=True
+        self, user_id, group_id, capability: GroupContext, *, memory_store=None, harness=None, decision_factory=None, addressed=True
     ):
         super().__init__(
             user_id, scopes=frozenset(capability.profile.scopes), harness=harness, decision_factory=decision_factory
         )
         self.managed = frozenset({"search_group_memory"})
+        self.memory_store = memory_store
         self.group_id = group_id
         self.capability = capability
         self.addressed = addressed

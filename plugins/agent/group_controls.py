@@ -8,7 +8,7 @@ STATES = {"静音": "muted", "恢复": "open", "结束": "closed"}
 HELP = """群助手
 /群助手 设置、记忆、话题
 /群助手 模式 点名|自动|常驻|每条任务
-/群助手 人设 内容、规则 内容、工具 web,skills,workspace,media,team,code,platform、预算 请求数 工具数
+/群助手 人设 内容、规则 内容、工具 web,skills,workspace,media,team,code,platform,memory、预算 请求数 工具数
 /群助手 记住 知识|惯例|决策 键 内容
 /群助手 记住 成员 自己的公开信息
 /群助手 忘记 类别 键

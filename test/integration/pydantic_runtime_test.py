@@ -96,13 +96,13 @@ async def main():
     soul = Path("cache/sandbox/memory/dm-123/SOUL.md")
     soul.parent.mkdir(parents=True, exist_ok=True)
     soul.write_text("remember-this")
-    async def run(*answers, prompt="question", **options):
+    async def run(*answers, prompt="question", user_id="123", **options):
         calls.clear()
         events.clear()
         model = scripted_model(observe=observe, responses=list(answers))
         cognitive.create_agent_model = lambda **kw: model
         result = await runtime.run(AgentRuntimeRequest(
-            prompt=prompt, user_id="123", group_member_role="member", **options,
+            prompt=prompt, user_id=user_id, group_member_role="member", **options,
         ), progress_reporter=report)
         assert result["status"] in ("success", "silent"), result
         return result
@@ -524,6 +524,50 @@ async def main():
                     "advisor", "ask_user", "guarded_write", "set_group_name", "write_file", "read_memory",
                     "search_group_memory", "write_memory", "private_task_status"} & names, names
         assert "一到三句" in str(parts) and str(parts).count(qa.text) == 1 and "stable-preference" not in str(parts)
+        # A real QQ account supplies the trusted room mount. No sharing via attachment paths.
+        from plugins.agent.group_channel import GroupAccount, withdraw
+        async def group_answer(bot, gid, actor, *answers):
+            account = GroupAccount(bot, gid, actor)
+            async with account.store:
+                agent = account.agent
+                access = account.access
+                question = GroupMessage(id="qa-"+actor, text="test", addressed=True)
+                t = await agent.begin(access, question, await agent.route(access, question))
+                cap = await agent.session(access, t.id, current=question)
+                with group_run.set(GroupRun(actor, gid, cap, memory_store=account.memory_store)):
+                    await run(*answers, group_id=gid, user_id=actor)
+            return calls[0]
+
+        names, parts = await group_answer("42", 456, "123",
+            answer("", tool_calls=[call("write_memory", "group-save", content="group-brief-style")]),
+            answer("saved"))
+        assert {"read_memory", "write_memory", "search_memory"} <= names, names
+        assert "write_file" not in names and "stable-preference" not in str(parts)
+        assert "group-brief-style" not in soul.read_text()
+        assert not Path("cache/sandbox/memory/group-456/SOUL.md").read_text()
+        for bot, gid, visible in [("42",456,True), ("43",456,False), ("42",457,False)]:
+            _, parts = await group_answer(bot, gid, "124", answer("read"))
+            assert ("group-brief-style" in str(parts)) == visible, parts
+        await run(answer("private"))
+        assert "group-brief-style" not in str(calls[0][1])
+        assert "stable-preference" in str(calls[0][1])
+        # A credential cannot enter the shared notebook. Disabling the scope also
+        # prevents injection of existing notes even if workspace reads remain enabled.
+        await group_answer("42", 456, "126",
+            answer("", tool_calls=[call("write_memory", "unsafe", content="password: example-test-value")]),
+            answer("declined"))
+        notebook = Path("cache/hyperbot/groups/notebooks") / room.scope / "SOUL.md"
+        assert "group-brief-style" in notebook.read_text() and "example-test-value" not in notebook.read_text()
+        admin = GroupAccount("42", 456, "123", "admin")
+        async with admin.store:
+            await admin.agent.configure(admin.access, GroupProfile(scopes=["workspace"]))
+        names, parts = await group_answer("42", 456, "127", answer("limited"))
+        assert "read_file" in names and not {"write_memory", "read_memory", "search_memory"} & names
+        assert "group-brief-style" not in str(parts)
+        await withdraw("42", 456, disband=True)
+        assert not notebook.exists()
+        _, parts = await group_answer("42", 456, "125", answer("rejoined"))
+        assert "group-brief-style" not in str(parts)
         await groups.remember(room, "decision", "date", "public-date", source="note")
         with group_run.set(GroupRun("123", 456, GroupContext(await groups.state(room), qa_topic.id))):
             await run(answer("", tool_calls=[call("search_group_memory", "lookup", query="date")]),
@@ -535,7 +579,7 @@ async def main():
         async def group_host(harness):
             additions=iter([[], [{"actor":"124","text":"also Linux"}]])
             cap=GroupContext(await groups.state(room),topic.id,updates=lambda: next(additions,[]))
-            data=GroupRun("123",456,cap,harness=harness)
+            data=GroupRun("123",456,cap,harness=harness, memory_store=GroupAccount("42", 456, "123").memory_store)
             with group_run.set(data):
                 result=await run(answer("",tool_calls=[call("run_code","group-math",code="6 * 7")]),
                                  answer("",tool_calls=[call("ask_user_question","platform",questions=[
@@ -548,7 +592,8 @@ async def main():
             done=await agent.tick(room,work.id)
             assert done.status=="completed", (done, calls[-1][0])
             assert {"run_code","run_workflow","delegate_task","answer_task","advisor","ask_user"}<=calls[0][0]
-            assert not {"propose_private_skill","private_task_status","write_file","write_memory"} & calls[0][0]
+            assert not {"propose_private_skill","private_task_status","write_file"} & calls[0][0]
+            assert "write_memory" in calls[0][0]
             assert "Friday-public" in str(calls[0][1]) and "also Linux" in str(calls[1][1])
             assert "尚未向用户提问" in str(calls[2][1]) and not done.questions and not done.answers
             assert "42" in str(calls[1][1]) and "stable-preference" not in str(calls[0][1])
@@ -570,7 +615,7 @@ async def main():
             assert completed.status=="completed" and writes==[*prior,("123","member","group-write")],(completed,writes)
             assert await agent.tick(room,"write") is None
         await groups.configure(room,GroupProfile(scopes=[]))
-        with group_run.set(GroupRun("123",456,GroupContext(await groups.state(room),topic.id))):
+        with group_run.set(GroupRun("123",456,GroupContext(await groups.state(room),topic.id), memory_store=GroupAccount("42",456,"123").memory_store)):
             await run(answer("restricted"),group_id=456)
             assert not {"guarded_write","read_file","delegate_task","write_memory","web_search"} & calls[0][0], calls[0][0]
     assert group_run.get() is None

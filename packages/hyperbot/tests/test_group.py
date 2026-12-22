@@ -307,3 +307,22 @@ async def test_two_queued_acceptances_cannot_start_the_same_invitation_twice():
         await g.begin(a, first, one)
         with pytest.raises(Conflict, match="invitation expired"):
             await g.begin(b, later, two)
+
+
+async def test_memory_scope_upgrades_only_the_previous_default(tmp_path):
+    a = access()
+    previous = ["web", "skills", "workspace", "platform", "media", "team", "code"]
+    async with SQLiteStore(tmp_path) as db:
+        g = GroupAgent(storage=db, authorize=allow)
+        assert "memory" in (await g.state(a)).profile.scopes
+        await db.apply(
+            "groups", a.scope, lambda s: s.update(profile={"scopes": previous, "mode": "mention_only"})
+        )
+        profile = (await g.state(a)).profile
+        assert profile.scopes == [*previous, "memory"] and profile.mode == "mention_only"
+        await db.apply("groups", a.scope, lambda s: s.update(profile={"scopes": ["web"]}))
+        assert (await g.state(a)).profile.scopes == ["web"]
+        await g.configure(a, GroupProfile(scopes=previous))
+        assert (await g.state(a)).profile.scopes == previous
+        await g.configure(a, GroupProfile(scopes=[*previous, "memory", "mcp"]))
+        assert "memory" in (await g.state(a)).profile.scopes

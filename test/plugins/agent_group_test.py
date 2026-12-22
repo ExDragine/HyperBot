@@ -125,6 +125,8 @@ async def test_profile_member_memory_gate_and_receipts(room, monkeypatch):
     await room.run("怎么测试", addressed=False)
     assert not room.calls
     await room.run("什么时候发版")
+    assert room.calls[-1].permits("memory")
+    assert room.calls[-1].memory_store.__self__.access == group_channel.identity("42", 100, "7")
     assert "周五发布" in str(room.calls[-1].capability.context)
     assert "我做测试" in str(room.calls[-1].capability.context)
     await room.run("为什么", user="9", addressed=False, reply=1005)

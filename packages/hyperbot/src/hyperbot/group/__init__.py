@@ -22,6 +22,7 @@ from .models import (
 from .participation import decide, related
 
 __all__ = [
+    "PUBLIC_SCANNER",
     "GroupAgent",
     "GroupProfile",
     "GroupMemory",
@@ -31,7 +32,7 @@ __all__ = [
     "Topic",
 ]
 
-_SCAN = ArtifactScanner(
+PUBLIC_SCANNER = ArtifactScanner(
     extra_patterns={
         "credential": r"sk-[\w-]{16,}|(?:password|api[_-]?key|token|密码|验证码|密钥)\s*[:=： ]|Bearer\s+\S+",
     }
@@ -40,7 +41,7 @@ _SCAN = ArtifactScanner(
 
 def _check(a, value):
     check_payload(a, value)
-    if _SCAN.scan(value).flagged:
+    if PUBLIC_SCANNER.scan(value).flagged:
         raise Denied("unsafe public data")
 
 
@@ -143,7 +144,7 @@ class GroupAgent(Component):
             and not decision.matched
             and decision.action == "answer"
             and topic_model
-            and not _SCAN.scan(message.text).flagged
+            and not PUBLIC_SCANNER.scan(message.text).flagged
         ):
             linked = await related(topic_model, message, state, self.clock())
             if linked:
@@ -161,7 +162,7 @@ class GroupAgent(Component):
         entry = Contribution(
             id=message.id,
             actor=actor,
-            text=message.text[:800] if not _SCAN.scan(message.text).flagged else "",
+            text=message.text[:800] if not PUBLIC_SCANNER.scan(message.text).flagged else "",
         )
         now = self.clock()
 
@@ -217,7 +218,7 @@ class GroupAgent(Component):
             if not entry or topic["state"] != "open":
                 raise Conflict("expired contribution")
             entry.update(
-                answer=text[:1000] if not _SCAN.scan(text).flagged else "",
+                answer=text[:1000] if not PUBLIC_SCANNER.scan(text).flagged else "",
                 replies=list(dict.fromkeys([*entry["replies"], *(str(v) for v in references)]))[-16:],
             )
             topic.update(offered=offered, updated=self.clock())

@@ -1,10 +1,13 @@
 """QQ ingress and public group state. Nothing in the model can mint a group identity."""
 
+import asyncio
 import re
 from contextvars import ContextVar
 from pathlib import Path
 
 from hyperbot import AccessContext, GroupAgent, GroupMessage, Identity, SQLiteStore
+
+from utils.agents.harness_workspace import HarnessWorkspace
 
 from .private_learning import authored_text, sensitive
 from .qq_conversation import decision_model
@@ -56,6 +59,8 @@ async def withdraw(bot, group, **kwargs):
     async with SQLiteStore(DIRECTORY) as store:
         agent = GroupAgent(storage=store, authorize=authorize)
         await agent.withdraw(actor, **kwargs)
+        if kwargs.get("disband"):
+            await asyncio.to_thread(HarnessWorkspace.clear_group_memory, DIRECTORY, actor.scope)
 
 
 class GroupAccount:
@@ -64,6 +69,9 @@ class GroupAccount:
         self.manager = role in {"owner", "admin"}
         self.store = SQLiteStore(DIRECTORY)
         self.agent = GroupAgent(storage=self.store, authorize=self.authorize)
+
+    def memory_store(self):
+        return HarnessWorkspace.group_memory_store(DIRECTORY, self.access.scope)
 
     async def authorize(self, access, action, details) -> bool:
         if access != self.access:

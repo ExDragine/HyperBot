@@ -220,6 +220,7 @@ class GroupConversation(QqConversation):
             self.context.user_id,
             self.context.group_id,
             capability,
+            memory_store=self.channel.memory_store,
             harness=turn,
             decision_factory=decision_model if turn else None,
             addressed=self.message.addressed,

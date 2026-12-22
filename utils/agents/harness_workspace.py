@@ -3,6 +3,7 @@
 import hashlib
 import os
 import posixpath
+import shutil
 import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -70,6 +71,26 @@ class HarnessWorkspace:
     def delegation_scope(self):
         """Bind saved child histories to the same mounts and read restrictions."""
         return str(self.root), str(self.memory), sorted(set(self.blocked))
+
+    @staticmethod
+    def _group_notebook(directory: Path, scope: str) -> Path:
+        if len(scope) != 64 or any(c not in "0123456789abcdef" for c in scope):
+            raise ValueError("Invalid group scope")
+        return _safe_child(directory.absolute(), ("notebooks", scope))
+
+    @classmethod
+    def clear_group_memory(cls, directory: Path, scope: str):
+        root = cls._group_notebook(directory, scope)
+        if root.exists():
+            shutil.rmtree(root)
+
+    @classmethod
+    def group_memory_store(cls, directory: Path, scope: str):
+        # The authenticated room includes the bot account. Never use the shared
+        # attachment mount, which is keyed by group number alone.
+        root = cls._group_notebook(directory, scope)
+        _safe_child(root, ("main",)).mkdir(parents=True, exist_ok=True)
+        return FileMemoryStore(".", workspace=cls(root, root, notebook=True))
 
     def memory_store(self):
         # Never let memory search enumerate attachments or recalled messages.

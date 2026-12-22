@@ -2,27 +2,31 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..core import Key, Model
 
 Mode = Literal["mention_only", "auto", "always_awake", "every_message_task"]
 Action = Literal["silent", "offer", "answer", "task", "supplement"]
 MemoryKind = Literal["knowledge", "convention", "decision", "member"]
-Scope = Literal["web", "skills", "workspace", "platform", "media", "team", "code", "mcp"]
+Scope = Literal["web", "skills", "workspace", "platform", "media", "team", "code", "mcp", "memory"]
+
+
+_V1_DEFAULTS: list[Scope] = ["web", "skills", "workspace", "platform", "media", "team", "code"]
 
 
 def _defaults() -> list[Scope]:
-    return ["web", "skills", "workspace", "platform", "media", "team", "code"]
+    return [*_V1_DEFAULTS, "memory"]
 
 
 class GroupProfile(Model):
+    scopes_version: Literal[2] = 2
     mode: Mode = "auto"
     persona: str = Field(default="", max_length=500)
     rules: str = Field(default="", max_length=1000)
     scopes: list[Scope] = Field(
         default_factory=_defaults,
-        max_length=8,
+        max_length=9,
     )
     request_limit: int = Field(default=64, ge=1, le=128)
     tool_limit: int = Field(default=64, ge=0, le=256)
@@ -89,6 +93,15 @@ class GroupState(Model):
     topics: list[Topic] = Field(default_factory=list)
     unattended: int = 0
     ignored: int = 0
+
+    @field_validator("profile", mode="before")
+    @classmethod
+    def upgrade_legacy_defaults(cls, value):
+        # The old UI also saved the default list on unrelated persona/mode edits.
+        # Never expand a custom allowlist or re-enable memory after an explicit opt-out.
+        if isinstance(value, dict) and "scopes_version" not in value and value.get("scopes") == _V1_DEFAULTS:
+            return {**value, "scopes": _defaults()}
+        return value
 
     def topic(self, topic_id: str) -> Topic:
         for t in self.topics:
