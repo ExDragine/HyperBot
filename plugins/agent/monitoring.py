@@ -33,7 +33,8 @@ class _RequestLog(SpanProcessor):
         if span.start_time is None or span.end_time is None:
             return
         logger.info(
-            "Logfire run_id={} provider={} model={} status={} duration_ms={:.1f} input_tokens={} output_tokens={}",
+            "Logfire run_id={} provider={} model={} status={} duration_ms={:.1f} input_tokens={} output_tokens={} "
+            "cache_read_tokens={} cache_write_tokens={}",
             attrs.get("hyperbot.run_id", "-"),
             attrs.get("gen_ai.provider.name", "-"),
             attrs["gen_ai.request.model"],
@@ -41,6 +42,8 @@ class _RequestLog(SpanProcessor):
             (span.end_time - span.start_time) / 1_000_000,
             attrs.get("gen_ai.usage.input_tokens", "-"),
             attrs.get("gen_ai.usage.output_tokens", "-"),
+            attrs.get("gen_ai.usage.cache_read.input_tokens", "-"),
+            attrs.get("gen_ai.usage.cache_creation.input_tokens", "-"),
         )
 
 

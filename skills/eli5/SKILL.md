@@ -1,5 +1,6 @@
 ---
 name: eli5
+when_to_use: 用户要求按指定年龄、基础或专业程度重新解释时使用。只提到 ELI5 数据集时跳过。
 description: Use when the user asks for ELI5, ELI10, ELI15, an expert version, a plain-language or “小白/说人话/通俗” explanation, or asks to make an explanation simpler or deeper. Do not use when ELI5 itself is merely the subject being discussed, such as the ELI5 dataset.
 ---
 

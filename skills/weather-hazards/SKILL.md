@@ -1,5 +1,6 @@
 ---
 name: weather-hazards
+when_to_use: 例如“台风到哪了”“刚才哪里地震”“看看天气雷达”。日常温度和降水预报用 ens-weather。
 description: 用于查询中国天气雷达、台风路径、风切变和涡旋图、风云四号和葵花卫星云图，以及国内外地震信息。
 metadata:
   include_tools: get_available_china_radar_areas get_static_china_radar get_typhoon_info get_wind_map get_china_earthquake get_usgs_significant_earthquakes get_fy4b_satellite_image get_fy4b_cloud_map get_fy4b_geos_cloud_map get_himawari_satellite_image

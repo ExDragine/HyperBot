@@ -1,5 +1,6 @@
 ---
 name: daily-news
+when_to_use: 例如“整理一份今日早报”或生成定时新闻简报。单一事件的事实核查用普通检索。
 description: Use when asked to compile a daily news briefing, a roundup of recent headlines, or a scheduled or preview edition of the HyperBot news report.
 ---
 

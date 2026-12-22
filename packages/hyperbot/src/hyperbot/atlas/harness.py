@@ -7,7 +7,7 @@ the agent from the authorized inputs and checkpoints, never a live client.
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
@@ -38,6 +38,7 @@ from .delegation import (
     TeamJobs,
     controlled_members,
 )
+from .meter import TaskMeter
 from .models import Ask, Question, Task
 
 
@@ -119,7 +120,12 @@ class _Policy(AbstractCapability):
             return await session.answer(ctx, args["task_id"], args.get("answer", args.get("message")))
         pending = turn.row.get("deferred") or {}
         if not (ctx.tool_call_approved and pending.get("id") == call.tool_call_id):
-            await turn.charge("tools", turn.host.tool_limit)
+            category = "direct"
+            if name == "run_code":
+                category = "sandbox"
+            elif turn.advanced and (name == "plan_snapshot" or name in turn.advanced.sandbox_reads):
+                category = "sandbox_read"
+            await turn.charge("tools", turn.host.tool_limit, category=category)
         if name == "delegate_task" and "project" in args and turn.team_screen:
             if turn.planning or not turn.single_call:
                 raise ModelRetry("Submit a single project batch without other calls.")
@@ -175,6 +181,7 @@ class HarnessTurn:
         self.team_screen = None
         self.started = False
         self.advanced = host.advanced
+        self.meter = TaskMeter()
         self.recovery = {}
         context = row.get("context")
         self.private_autopilot = bool(isinstance(context, dict) and context.get("private_autopilot"))
@@ -232,7 +239,7 @@ class HarnessTurn:
             else tools,
         )
 
-    async def charge(self, kind, limit):
+    async def charge(self, kind, limit, *, category=None):
         await self.check()
 
         def update(s):
@@ -241,6 +248,9 @@ class HarnessTurn:
             if counts.get(kind, 0) >= limit:
                 raise Denied("Harness budget exhausted")
             counts[kind] = counts.get(kind, 0) + 1
+            if kind == "tools" and category:
+                slots = counts.setdefault("tool_slots", {})
+                slots[category] = slots.get(category, 0) + 1
             if kind == "requests":
                 if self.task.delegated and self.host.daily_limit:
                     day = int((self.host.clock() + 28800) // 86400)
@@ -643,6 +653,8 @@ class HarnessTurn:
             raise Conflict("A task cannot execute its model loop twice")
         self.started = True
         await self.check()
+        if self.advanced and not self.advanced.input_window:
+            self.advanced = replace(self.advanced, input_window=getattr(model, "context_window", None))
         extra_tools, extra_caps = await self.extensions()
         if self.recovery:
             instructions += (
@@ -669,7 +681,7 @@ class HarnessTurn:
         if self.team_screen and not self.managed:
             question_tools.append(Tool(self.dispatch, name="delegate_task", sequential=True))
         agent = Agent(
-            model,
+            self.meter.model("main", model),
             instructions=instructions,
             deps_type=type(deps),
             output_type=[str, DeferredToolRequests],
@@ -694,6 +706,10 @@ class HarnessTurn:
             self.saved_members = self.row.get("mds", {})
             return None
         prior = conversation.usage
+
+        def save_meter(state):
+            self.meter.commit(self.active(state).setdefault("harness_usage", {}))
+
         self.native = True
         try:
             async with AsyncExitStack() as stack:
@@ -710,10 +726,18 @@ class HarnessTurn:
                     )
                 except _Pause as pause:
                     self.questions = pause.questions
-                    return None
+                    result = None
+        except BaseException:
+            # A cancelled or expired lease must never mask the original exception.
+            with suppress(Exception):
+                await self.host._db(self.a, save_meter, item=self.task.id)
+            raise
         finally:
             self.native = False
         await self.check()
+        if result is None:
+            await self.host._db(self.a, save_meter, item=self.task.id)
+            return None
 
         await self.collect_delegates()
         spent = result.usage - prior
@@ -723,6 +747,7 @@ class HarnessTurn:
             row.pop("deferred", None)
             self.save_members(row)
             counts = row.setdefault("harness_usage", {})
+            self.meter.commit(counts)
             for key in ("input_tokens", "output_tokens"):
                 counts[key] = counts.get(key, 0) + getattr(spent, key)
 
@@ -877,7 +902,7 @@ class HarnessTurn:
                 for name, member in self.host.members.items():
                     child = await stack.enter_async_context(as_model(member.model).open())
                     agent = Agent(
-                        BufferedModel(child),
+                        BufferedModel(self.meter.model("member", child)),
                         instructions=member.description + "\n" + MEMBER_GUIDANCE,
                         deps_type=TaskDeps,
                     )

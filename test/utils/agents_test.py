@@ -1445,7 +1445,7 @@ def test_deepseek_search_fallback_preserves_prompt_and_local_tools():
 
 
 @pytest.mark.parametrize("schema", ["hyperbot.qq_message.v1", "hyperbot.message_context.v1"])
-def test_deepseek_search_followup_uses_same_sender_topic_without_changing_history(schema):
+def test_deepseek_search_followup_preserves_history_and_user_text(schema):
     def context(user_id, text):
         envelope = {"schema": schema, "sender": {"user_id": user_id}}
         if schema == "hyperbot.qq_message.v1":
@@ -1462,24 +1462,13 @@ def test_deepseek_search_followup_uses_same_sender_topic_without_changing_histor
             return Request(**(vars(self) | changes))
 
     request = Request(tools=[], messages=[*previous, current, pinned], system_message=None)
-    middleware = DeepSeekWebSearch.for_turn(
-        user_text=current.content, user_id="123", bot_user_id="555",
-    )
+    middleware = DeepSeekWebSearch()
     updated = middleware.prepare_request(request)
 
     assert updated.tools == [{"type": item} for item in middleware.tool_types]
-    assert updated.messages[:-1] == [*previous, pinned]
-    assert updated.messages[-1].content.startswith("@555\n找一下")
-    assert topic in updated.messages[-1].content and "本轮可联网时" in updated.messages[-1].content
-    assert "附来源" not in updated.messages[-1].content
-    assert updated.messages[-1].content.count("@555") == 1
-    assert "另一个人的话题" not in updated.messages[-1].content
-    assert request.messages == [*previous, current, pinned] and current.content == "@555\n找一下"
-
-
-@pytest.mark.parametrize(("message", "expected"), [("@555\n找一下！", "找一下"), ("@5551 找一下", "@5551 找一下")])
-def test_lookup_text_strips_only_current_qq_bot_mention(message, expected):
-    assert deepseek_web._lookup_text(message, "555") == expected
+    assert updated.messages == [*previous, current, pinned]
+    assert current.content == "@555\n找一下"
+    assert "找一下" not in updated.system_message.text
 
 
 def test_skip_reply_updates_state_and_closes_model_loop():

@@ -88,28 +88,3 @@ async def offline_text(body):
         return " ".join((await page.locator("body").inner_text(timeout=3000)).split())[:12000]
     finally:
         await context.close()
-
-
-async def repair(text):
-    """One new evidence read from user-directed public targets only."""
-    if sensitive(text):
-        return None
-    url = re.search(r"https://[^\s<>，。；]+", text)
-    try:
-        async with asyncio.timeout(12):
-            if url:
-                target = public_url(url[0])
-                return target + " " + (await read_public(target))[:420]
-            match = re.search(
-                r"(?:联网(?:搜索|查证|核实)?|搜索一下|search the web)\s*[:：]?\s*(.{3,128})$", text, re.I
-            )
-            if not match or not re.sub(r"请|核实|查证|搜索|联网|一下|[，。？！\s]", "", match[1]):
-                return None
-            from utils.providers.deepseek.web import search_web
-
-            data = await search_web(match[1], count=3)
-            if data.get("status") == "ok":
-                return "\n".join(f"{r['url']} {r.get('summary', '')[:160]}" for r in data["results"])
-    except Exception:
-        return None
-    return None

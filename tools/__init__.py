@@ -8,7 +8,7 @@ from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
-from utils.tool_registry import NamedTool, ToolSpec
+from utils.tool_registry import PLATFORM_QUERIES, REVIEWED_TOOLS, NamedTool, ToolSpec
 
 _EXCLUDED_MODULES = {"__init__", "mcp_client"}
 
@@ -19,14 +19,6 @@ _RESTRICTED_TOOL_MODULES = frozenset({"webpage_screenshot", "webpage_recording"}
 _READ_ONLY_MODULES = {
     "comet", "deepseek_search", "earthquake", "iching", "radar",
     "mars_weather", "rocket", "space_weather", "tarot",
-}
-_READ_ONLY_PREFIXES = {
-    "milky_file": ("get_",),
-    "milky_friend": ("get_",),
-    "milky_group": ("get_",),
-    "milky_message": ("get_",),
-    "milky_system": ("get_",),
-    "scheduled_task": ("list_",),
 }
 
 _MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
@@ -86,6 +78,10 @@ def _discover_tools() -> tuple[
             continue
         group = "restricted" if mod_info.name in _RESTRICTED_TOOL_MODULES else "main"
         for tool in _module_tools(f".{mod_info.name}", __package__):
+            if (mod_info.name in _MODULE_REQUIRED_CAPABILITIES or mod_info.name in {"scheduled_task", "reminder"}) and (
+                tool.name not in PLATFORM_QUERIES.get(mod_info.name, ()) and tool.name not in REVIEWED_TOOLS
+            ):
+                raise ValueError(f"Missing QQ tool policy: {mod_info.name}.{tool.name}")
             grouped_tools[group].append(tool)
             tool_metadata[tool.name] = {
                 "module": mod_info.name,
@@ -192,7 +188,7 @@ class ModuleTools:
         return (
             metadata.get("read_only") is True
             or module in _READ_ONLY_MODULES
-            or tool.name.startswith(_READ_ONLY_PREFIXES.get(module, ()))
+            or tool.name in PLATFORM_QUERIES.get(module, ())
         )
 
 

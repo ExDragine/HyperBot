@@ -146,9 +146,7 @@ class Vendor(Protocol):
         """Return a schema strategy, or ``None`` to defer to the adapter."""
         ...
 
-    def web_search_middleware(
-        self, *, user_text: str, user_id: str, bot_user_id: str | None,
-    ) -> WebSearch | None:
+    def web_search_middleware(self) -> WebSearch | None:
         """Supply a vendor-specific middleware when generic hosted search is insufficient."""
         ...
 
@@ -203,9 +201,7 @@ class BaseVendor:
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str | None:
         return None
 
-    def web_search_middleware(
-        self, *, user_text: str, user_id: str, bot_user_id: str | None,
-    ) -> WebSearch | None:
+    def web_search_middleware(self) -> WebSearch | None:
         return None
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:

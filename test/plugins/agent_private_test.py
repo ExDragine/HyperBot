@@ -180,21 +180,16 @@ async def test_private_followup_history_is_context_not_outside_evidence(qq, tool
     assert not re.search(r"\b[0-9a-f]{16}\b", qq.sent[-1])
 
 
-async def test_private_history_cannot_satisfy_or_bypass_research(qq, monkeypatch):
-    from plugins.agent import private_sources
-
-    repair = AsyncMock(return_value=None)
-    monkeypatch.setattr(private_sources, "repair", repair)
+async def test_private_context_does_not_force_web_but_actual_reads_are_reviewed(qq):
     qq.observations = tool_pair()
     qq.observations[0].tool_calls[0]["name"] = qq.observations[1].name = "get_recent_conversation"
     qq.observations[1].content = "这是一段私聊历史"
     await qq.run("请联网核实")
-    repair.assert_awaited_once()
-    assert not qq.packets and not qq.saved and "缺少" in qq.sent[-1]
+    assert not qq.packets and qq.saved == ["ok"]
     qq.observations.extend(tool_pair())
     qq.review = False
     await qq.run("继续说")
-    assert len(qq.packets) == 1 and not qq.saved and "内容核验" in qq.sent[-1]
+    assert len(qq.packets) == 1 and qq.saved == ["ok"] and "内容核验" in qq.sent[-1]
     assert qq.packets[0]["facts"]["turn"]["summary"] == "count 42"
 
 
@@ -227,11 +222,7 @@ async def test_private_lookup_failure_and_unfinished_plan_have_distinct_outcomes
         ("/project/skills/notes.md", True),
     ],
 )
-async def test_private_evidence_uses_workspace_paths(qq, monkeypatch, path, usable):
-    from plugins.agent import private_sources
-
-    repair = AsyncMock(return_value=None)
-    monkeypatch.setattr(private_sources, "repair", repair)
+async def test_private_evidence_uses_workspace_paths(qq, path, usable):
     qq.observations = [
         TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": "read_file", "args": {"path": path}}]),
         TurnMessage(type="tool", name="read_file", tool_call_id="one", content="file body"),
@@ -239,27 +230,25 @@ async def test_private_evidence_uses_workspace_paths(qq, monkeypatch, path, usab
     await qq.run("请查证")
     assert qq.observations[0].tool_calls[0]["args"]["path"] == path
     if usable:
-        repair.assert_not_awaited()
         assert qq.calls[-1].observations == ["read_file file body"]
         assert qq.packets[0]["facts"]["turn"]["summary"] == "read_file file body"
     else:
-        repair.assert_awaited_once()
         assert not qq.calls[-1].observations and not qq.calls[-1].tool_names
-        assert not qq.saved and not qq.packets and "暂停" in qq.sent[-1]
+        assert qq.saved == ["ok"] and not qq.packets
 
 
 @pytest.mark.parametrize("name", ["deepseek_web_search", "fetch_page", "web_search_exa"])
 async def test_failed_web_read_does_not_trigger_another_query_during_review(qq, monkeypatch, name):
     from plugins.agent import private_sources
 
-    repair = AsyncMock(return_value=None)
-    monkeypatch.setattr(private_sources, "repair", repair)
+    read = AsyncMock()
+    monkeypatch.setattr(private_sources, "read_public", read)
     qq.observations = [
         TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": name, "args": {}}]),
         TurnMessage(type="tool", name=name, tool_call_id="one", status="error", content="stop"),
     ]
     await qq.run("请联网核实")
-    repair.assert_not_awaited()
+    read.assert_not_awaited()
     assert not qq.calls[-1].observations and not qq.packets and not qq.saved
 
 
@@ -280,7 +269,7 @@ async def test_evidence_review_binds_sanitized_answer_and_rejects_draft(qq, monk
 
 
 @pytest.mark.parametrize("case", ["missing", "error", "unpaired", "pending"])
-async def test_one_repair_and_no_unsafe_fallback(qq, case, monkeypatch):
+async def test_only_attempted_calls_or_unfinished_plans_block(qq, case, monkeypatch):
     read = qq.private.PrivateConversation.read_evidence
     reads = []
 
@@ -296,6 +285,9 @@ async def test_one_repair_and_no_unsafe_fallback(qq, case, monkeypatch):
         qq.observations = tool_pair()[1:]
     qq.unfinished = case == "pending"
     await qq.run("请联网核实")
+    if case in {"missing", "unpaired"}:
+        assert qq.saved == ["ok"] and not reads and not qq.packets
+        return
     assert len(qq.calls) == 1 and len(qq.sent) == 1 and "暂停" in qq.sent[0]
     assert not qq.saved and not qq.packets
     assert len(reads) == (0 if case == "pending" else 1)
@@ -1082,14 +1074,46 @@ async def test_granted_worker_and_library_revision(qq, worker, monkeypatch):
     assert qq.calls[-1] is None
 
 
-async def test_fresh_public_repair(qq, monkeypatch):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "请核实 https://example.org/report",
+        "联网搜索项目发布日期",
+        "能不能帮我联网核实项目发布日期？",
+        "不要联网，只根据刚才的聊天回答",
+        "联网是什么意思？",
+        "联网有什么用？",
+        "不需要核实",
+        "我想说的是‘搜索一下’这个词",
+        "解释这句话：“先等等，联网搜索这个项目”",
+        "Do not search the web for this.",
+    ],
+)
+async def test_private_research_mentions_do_not_trigger_review_or_repair(qq, monkeypatch, text):
     from plugins.agent import private_sources
+    from utils.providers.deepseek import web
 
-    read = AsyncMock(return_value="report 42")
+    read, search = AsyncMock(), AsyncMock()
     monkeypatch.setattr(private_sources, "read_public", read)
-    await qq.run("请核实 https://example.org/report")
-    read.assert_awaited_once()
-    assert "report 42" in qq.packets[0]["facts"]["turn"]["summary"]
+    monkeypatch.setattr(web, "search_web", search)
+    assert await qq.run(text)
+    assert qq.saved == ["ok"] and not qq.packets
+    read.assert_not_awaited()
+    search.assert_not_awaited()
+
+
+async def test_private_model_selected_web_read_is_reviewed_without_keywords(qq):
+    qq.observations = tool_pair()
+    qq.observations[0].tool_calls[0]["name"] = qq.observations[1].name = "deepseek_web_search"
+    await qq.run("结果呢？")
+    assert qq.packets[0]["facts"]["turn"]["summary"] == "deepseek_web_search 42"
+
+
+async def test_private_negation_does_not_exempt_actual_tool_receipts(qq):
+    qq.observations = tool_pair()
+    qq.review = False
+    await qq.run("不用联网，直接算一下")
+    assert len(qq.packets) == 1 and not qq.saved and "暂停" in qq.sent[-1]
 
 
 async def test_explicit_app_observation_and_revocation(qq, worker, monkeypatch):

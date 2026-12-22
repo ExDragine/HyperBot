@@ -1,5 +1,6 @@
 ---
 name: rich-markdown
+when_to_use: 适合分步教程、长文和图文排版。需要数据卡片或绑定列表时用 qq-a2ui。
 description: Compose longer QQ replies, comparisons, guides and data or media with Markdown and static components.
 ---
 

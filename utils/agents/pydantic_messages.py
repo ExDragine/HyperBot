@@ -39,7 +39,11 @@ def _content(message):
 
 def _messages(request, originals):
     result = []
-    pending = []
+    # Preserve the native compaction marker and its provenance. Providers send
+    # history from this marker onwards, so it must precede all retained turns.
+    pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
+    if getattr(request, "retained", None) is not None:
+        originals = request.retained
     for msg in request.messages:
         if msg.type == "ai":
             if pending:

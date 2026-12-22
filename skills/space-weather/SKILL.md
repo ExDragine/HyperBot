@@ -1,5 +1,6 @@
 ---
 name: space-weather
+when_to_use: 例如“今晚极光概率如何”“看看太阳风”。地面降水预报用 ens-weather。
 description: 用于极光、太阳活动、太阳风、地磁空间环境、太阳影像和行星天气。
 metadata:
   include_tools: aurora_live solar_flare realtime_solarwind soho_realtime_solarwind geospace noaa_enlil_predict solar_image goes_suvi sunspot swpc_page planets_weather mars_weather

@@ -360,6 +360,17 @@ class BufferedModel(WrapperModel):
     @asynccontextmanager
     async def request_stream(self, messages, model_settings, model_request_parameters, run_context=None):
         response = await self.request(messages, model_settings, model_request_parameters)
+        # Replaying a completed response skips the SDK's streaming parts manager.
+        # History needs typed calls paired with successful returns to activate skills.
+        definitions = model_request_parameters.tool_defs
+        parts = list(response.parts)
+        for index, part in enumerate(parts):
+            if isinstance(part, ToolCallPart) and (definition := definitions.get(part.tool_name)):
+                if part.ui_visibility is None and definition.ui_visibility is not None:
+                    part = replace(part, ui_visibility=definition.ui_visibility)
+                if part.tool_kind is None and definition.tool_kind is not None:
+                    part = ToolCallPart.narrow_type(part, tool_kind=definition.tool_kind)
+                parts[index] = part
         yield CompletedStreamedResponse(
-            response, model_request_parameters=model_request_parameters, replay_events=True
+            replace(response, parts=parts), model_request_parameters=model_request_parameters, replay_events=True
         )

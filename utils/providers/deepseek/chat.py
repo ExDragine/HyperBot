@@ -120,10 +120,10 @@ class DeepSeekVendor(BaseVendor):
     def structured_output_method(self, route: Route, capabilities: Mapping[str, Any]) -> str:
         return "text_json"
 
-    def web_search_middleware(self, *, user_text: str, user_id: str, bot_user_id: str | None):
-        from .agent_web import DeepSeekWebSearch as policy
+    def web_search_middleware(self):
+        from .agent_web import DeepSeekWebSearch
 
-        return policy.for_turn(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
+        return DeepSeekWebSearch()
 
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:
         from .web import SEARCH_PROMPT_HINT, TOOL_NAMES

@@ -138,25 +138,27 @@ async def get_message(
     config: ToolConfig = _DEFAULT_CONFIG,
     runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
 ) -> str:
-    """获取单条消息，可按需恢复当前会话历史图片和文件，再用 read_file 读取返回的路径。
+    """获取当前会话单条消息，可按需恢复历史图片和文件，再用 read_file 读取返回的路径。
 
     先通过历史查询确定消息及发送者；附件可来自同群其他成员，不限当前用户。
     不确定用户指哪一张时先澄清，不自动拿最近附件替代。每次最多加载 4 项。
 
     Args:
-        message_scene: 消息场景，friend、group 或 temp
+        message_scene: 当前会话场景，私聊用 friend，群聊用 group
         message_seq: 消息序列号
-        peer_id: 可选会话 ID，未传时按场景从当前上下文推断
+        peer_id: 可省略，仅允许当前会话 ID
         include_attachments: 是否恢复历史附件，默认只读消息文本和附件编号
         attachment_index: 可选原消息段的零基 segment_index；不是第几张成功下载的图片
     """
+    resolved_peer_id, account_id = _message_target(message_scene, peer_id, config, runtime)
+    if message_seq < 0 or (attachment_index is not None and attachment_index < 0):
+        raise ToolInputError("消息序列号和 attachment_index 不能为负数。")
     if include_attachments:
-        return await _message_with_attachments(message_scene, message_seq, peer_id, attachment_index, config, runtime)
+        return await _message_with_attachments(
+            message_scene, message_seq, resolved_peer_id, attachment_index, config, account_id,
+        )
     if attachment_index is not None:
         raise ToolInputError("指定 attachment_index 时需设置 include_attachments=true。")
-    resolved_peer_id = require_peer(message_scene, peer_id, config)
-    conversation = getattr(getattr(runtime, "context", None), "conversation", None)
-    account_id = conversation.account_id if conversation is not None else configurable(config).get("bot_user_id")
     bot = get_bot(str(account_id)) if account_id is not None else get_bot()
     if message_scene == "group" and str(getattr(bot, "self_id", "")).isdigit():
         from utils.database import get_engine
@@ -172,11 +174,8 @@ async def get_message(
     return format_message(message)
 
 
-async def _message_with_attachments(message_scene, message_seq, peer_id, attachment_index, config, runtime):
-    from plugins.agent.historical_attachments import load_historical_attachments
-    from plugins.agent.reply_context import MessageSource
-    from utils.database import MessageDatabase
-
+def _message_target(message_scene, peer_id, config, runtime):
+    """Bind text and attachment reads to the same trusted QQ peer before calling the adapter."""
     cfg = configurable(config)
     context = getattr(runtime, "context", None)
     identity = (
@@ -187,13 +186,7 @@ async def _message_with_attachments(message_scene, message_seq, peer_id, attachm
     current_scene = "group" if group_id not in (None, "", 0, "0") else "friend"
     current_peer = require_peer(current_scene, None, identity)
     if message_scene != current_scene or (peer_id is not None and peer_id != current_peer):
-        raise ToolInputError("历史附件只能在当前会话内读取，请使用当前群聊或私聊。")
-    if message_seq < 0 or (attachment_index is not None and attachment_index < 0):
-        raise ToolInputError("消息序列号和 attachment_index 不能为负数。")
-    workspace_key = conversation_workspace_key(current_peer, current_peer if current_scene == "group" else None)
-    memory_dir = (cfg.get("virtual_roots") or {}).get(f"/memory/{workspace_key}/")
-    if not memory_dir:
-        raise ToolInputError("当前会话未挂载附件目录，无法读取历史附件。")
+        raise ToolInputError("历史消息只能在当前会话内读取，请使用当前群聊或私聊。")
     conversation = getattr(context, "conversation", None)
     if conversation is not None and (
         conversation.platform != "qq" or conversation.conversation_id != str(current_peer)
@@ -201,6 +194,19 @@ async def _message_with_attachments(message_scene, message_seq, peer_id, attachm
     ):
         raise ToolInputError("当前运行时会话与 QQ 目标不匹配。")
     account_id = conversation.account_id if conversation is not None else cfg.get("bot_user_id")
+    return current_peer, account_id
+
+
+async def _message_with_attachments(current_scene, message_seq, current_peer, attachment_index, config, account_id):
+    from plugins.agent.historical_attachments import load_historical_attachments
+    from plugins.agent.reply_context import MessageSource
+    from utils.database import MessageDatabase
+
+    cfg = configurable(config)
+    workspace_key = conversation_workspace_key(current_peer, current_peer if current_scene == "group" else None)
+    memory_dir = (cfg.get("virtual_roots") or {}).get(f"/memory/{workspace_key}/")
+    if not memory_dir:
+        raise ToolInputError("当前会话未挂载附件目录，无法读取历史附件。")
     bot = get_bot(str(account_id)) if account_id is not None else get_bot()
     result = await load_historical_attachments(
         bot, MessageSource(str(bot.self_id), current_scene, current_peer), message_seq, MessageDatabase(),

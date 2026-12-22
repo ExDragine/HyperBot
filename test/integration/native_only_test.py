@@ -104,7 +104,8 @@ async def exercise():
     assert not executions and len(calls) == 1
     result, calls = await turn(*([call(i, 1)] for i in range(5)))
     assert result.get("error_code") == "repeated_tool_calls", result
-    assert len(calls) == 5 and executions == [(1, "123")] * 5
+    # Unclassified tools stop after three identical receipts. The parallel guard above runs before dispatch.
+    assert len(calls) == 3 and executions == [(1, "123")] * 3
 
     class Decision(BaseModel):
         accepted: bool

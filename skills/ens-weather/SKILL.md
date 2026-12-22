@@ -1,5 +1,6 @@
 ---
 name: ens-weather
+when_to_use: 例如“周末苏州会下雨吗”“对比两地未来一周天气”。实时雷达和台风路径用 weather-hazards。
 description: 用于 ENS 气象、海洋、珊瑚白化、BAA、多地点预报和气象视频，也处理 vep 专业模式。
 metadata:
   include_tools: ens_normal ens_professional

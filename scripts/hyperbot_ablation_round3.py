@@ -13,7 +13,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from pydantic_ai import Agent, ConcurrencyLimiter
 from pydantic_ai.capabilities import Capability, Hooks
@@ -323,7 +323,6 @@ async def resumed_budget(root, native, advanced):
 
 
 async def compare_paths(workspace, transcript):
-    from plugins.agent import private_sources
     from plugins.agent.private_conversation import PrivateConversation
     from utils.agents.private_turn import PrivateRun
 
@@ -340,13 +339,10 @@ async def compare_paths(workspace, transcript):
                 one = PrivateRun("7")
                 one.observe([action, result_part])
                 fake = SimpleNamespace(task_id="fixture", objective="查证", run_data=one)
-                fallback = AsyncMock(return_value=None)
-                with patch.object(private_sources, "repair", fallback):
-                    rule = {"source": "qq-run", "version": "1", "range": "fixture"}
-                    evidence = await PrivateConversation.read_evidence(fake, rule)
+                rule = {"source": "qq-run", "version": "1", "range": "fixture"}
+                evidence = await PrivateConversation.read_evidence(fake, rule)
                 sources.setdefault(path, {})["canonical" if normalized else "current"] = {
                     "status": evidence["status"],
-                    "repair_attempts": fallback.await_count,
                 }
             run.observe([action, result_part])
         sources.setdefault("accepted_tools", {})["canonical" if normalized else "current"] = run.tool_names

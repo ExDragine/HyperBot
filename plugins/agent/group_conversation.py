@@ -232,7 +232,6 @@ class GroupConversation:
         with group_run.set(scope):
             result = await self.core.run(self.scoped_request(state), tools=self.tools, progress_reporter=self.reporter)
         if turn and self.review:
-            self.review.allow_repair = scope.addressed and scope.permits("web")
             self.review.attempted = scope.attempted
             self.review.observations.extend(scope.observations)
         return result

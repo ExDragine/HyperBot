@@ -89,6 +89,7 @@ class HarnessRun:
         return self.permits("platform")
 
     harness: Any = None
+    file_verifier: Any = None
     session_key: SessionKey | None = None
     decision_factory: Any = None
     tools: tuple = ()

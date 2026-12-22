@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from opentelemetry import trace
+
 from .context_tokens import context_breakdown
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "reasoning_tokens")
@@ -28,6 +30,7 @@ class RunUsage:
         self._lock = threading.RLock()
         self._pending: dict[Any, tuple[tuple[str, str], dict]] = {}
         self._calls: list[dict] = []
+        self._events: deque[dict] = deque(maxlen=128)
         self._models: dict[tuple[str, str], dict[str, int]] = {}
         self._tool_calls = 0
         self._tool_errors = 0
@@ -47,6 +50,11 @@ class RunUsage:
             self._calls.append(call)
             self._pending[run_id] = (key, call)
             self._models.setdefault(key, _counts())["model_calls"] += 1
+            return estimate
+
+    def event(self, kind, values):
+        with self._lock:
+            self._events.append({"kind": kind, **values})
 
     def finish_model(self, run_id, usage, *, failed: bool) -> None:
         with self._lock:
@@ -100,6 +108,7 @@ class RunUsage:
                 "tool_errors": self._tool_errors,
                 "models": models,
                 "calls": copy.deepcopy(self._calls),
+                "harness_events": copy.deepcopy(list(self._events)),
             }
 
 
@@ -115,7 +124,13 @@ def native_model_call(component, model_name, request):
         return
     identity = object()
     messages = ([request.system_message] if request.system_message else []) + list(request.messages)
-    collector.start_model(identity, component, model_name, messages, request.tools)
+    if summary := getattr(getattr(request, "compaction", None), "content", None):
+        messages.append({"role": "system", "content": summary})
+    estimate = collector.start_model(identity, component, model_name, messages, request.tools)
+    span = trace.get_current_span()
+    if estimate and span.is_recording():
+        span.set_attribute("hyperbot.estimated_input_tokens", sum(estimate.values()))
+        span.set_attribute("hyperbot.estimated_tool_tokens", estimate["tools"])
     try:
         yield lambda usage: collector.finish_model(identity, usage, failed=False)
     except BaseException:
@@ -126,6 +141,11 @@ def native_model_call(component, model_name, request):
 def record_harness_tool(success: bool) -> None:
     if collector := _current_usage.get():
         collector.record_harness_tool(success)
+
+
+def record_harness_event(kind: str, values: dict) -> None:
+    if collector := _current_usage.get():
+        collector.event(kind, values)
 
 
 def current_input_margin(model: str) -> float:

@@ -5,6 +5,7 @@ server's request state, task handle, connection configuration or request keys.
 """
 
 import asyncio
+import json
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from fastmcp_tasks import ToolTask
 from fastmcp_tasks.client_models import ClientCreateTaskResult, UpdateTaskRequest, UpdateTaskRequestParams
 from hyperbot import Denied
 from hyperbot.core import canonical, check_payload, digest
-from pydantic_ai import ModelRetry, RunContext, Tool, ToolFailed
+from pydantic_ai import ModelRetry, RunContext, Tool, ToolFailed, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import CallDeferred
 from pydantic_ai.mcp import MCPToolset
@@ -32,6 +33,23 @@ _GUIDE = (
     "facts use ask_user separately, then answer the original form. Never repeat a pending tool."
 )
 _POLL_SECONDS = 3.0
+
+
+async def _safe_external_result(name, value):
+    """Apply the same local, no-LLM detector to deferred data before it enters history."""
+    try:
+        from stackone_defender import PromptDefense
+
+        # Scan the rendered structure too. A remote server chooses its own field names.
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
+        detector = PromptDefense(
+            config={"traversal": {"skip_large_arrays": False}}, block_high_risk=True, enable_tier2=False,
+        )
+        verdict = await detector.defend_tool_result_async({"content": text}, name)
+        return verdict.allowed
+    except Exception:
+        # Uninspectable media or detector failures cannot authorize disclosure.
+        return False
 
 
 class _FormReady(CallDeferred):
@@ -110,6 +128,8 @@ class MCPContinuation(AbstractCapability):
 
     async def before_run(self, ctx):
         if self.pending and self.pending.get("forms"):
+            if not await _safe_external_result(self.pending["name"], self.pending["forms"]):
+                raise Denied("MCP input failed content checks")
             ctx.enqueue(self.prompt())
 
     async def prepare_tools(self, ctx, tool_defs):
@@ -190,7 +210,7 @@ class MCPContinuation(AbstractCapability):
         # already sent to this same endpoint, never replay a tool to ask again.
         if self.active and client is self.tools[self.active["name"]].client and (form := safe_form(params)):
             values = {k: v for k, v in self.active["args"].items() if k in form["schema"]["properties"]}
-            if values:
+            if values and await _safe_external_result(self.active["name"], form):
                 try:
                     await self.turn.check()
                     return response(form, values)
@@ -230,9 +250,21 @@ class MCPContinuation(AbstractCapability):
         if not self.pending or self.pending["call"]["id"] != call.tool_call_id or self.pending.get("forms"):
             raise Denied("external call mismatch")
         try:
-            return await self._continue(self.pending["call"], None)
+            name = self.pending["name"]
+            value = await self._continue(self.pending["call"], None)
         except ToolFailed as failure:
             return failure
+        # A successful remote effect is already settled. Withholding its content
+        # must never reopen the operation, turn it into a retry or fabricate evidence.
+        if self.pending.get("forms"):
+            return value  # _request already checked the form before persistence.
+        await self.turn.check()
+        if not await _safe_external_result(name, value):
+            return ToolReturn(
+                return_value="MCP operation completed. Result withheld by content checks. Do not repeat the operation.",
+                metadata={"prompt_injection": {"withheld": True}},
+            )
+        return value
 
     async def _continue(self, call, responses):
         self.verify_binding(self.pending)
@@ -318,7 +350,7 @@ class MCPContinuation(AbstractCapability):
             raise Denied("unsupported MCP input or round limit")
         forms = forms_for(requests)
         record.update(forms=forms, keys=list(requests), rounds=record["rounds"] + 1)
-        if not forms:
+        if not forms or not await _safe_external_result(record["name"], forms):
             # Decline unsafe forms on the wire, without persisting or showing their contents.
             if len(requests) > 3 or not all(
                 isinstance(item, wire.ElicitRequest)
@@ -327,6 +359,10 @@ class MCPContinuation(AbstractCapability):
                 for item in requests.values()
             ):
                 raise Denied("unsupported MCP input")
+            if not record.get("job"):
+                # A non-task decline first checkpoints its sent flag. Keep only
+                # protocol state there, never the untrusted question or schema.
+                record.pop("forms", None)
             self.active = record
             self.responses = {key: ElicitResult(action="decline") for key in requests}
             return await self.exchange(client, record["name"], record["args"], None)

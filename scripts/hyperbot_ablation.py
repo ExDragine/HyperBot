@@ -199,6 +199,8 @@ async def interrupted_write(directory, remove_reservation):
                 else:
                     await agent.submit(OWNER, "job", "send")
                 task = await agent.tick(OWNER, "job")
+                if task is None:
+                    raise RuntimeError("missing write task")
                 states.append(task.status)
                 if task.status != "blocked":
                     raise RuntimeError(f"unexpected write result {task.status}")
@@ -248,6 +250,9 @@ async def logs(directory):
             host=SimpleNamespace(_db=lambda a, fn=None, **kw: db.task_state(a.owner, fn, **kw)),
             a=OWNER,
             task=SimpleNamespace(id="job"),
+            row={},
+            advanced=advanced.AdvancedHarness(),
+            check=lambda: asyncio.sleep(0),
             active=lambda state: state.setdefault("tasks", {}).setdefault("job", {}),
         )
         host = await probe(advanced.TaskLog(turn, 4))
@@ -433,7 +438,7 @@ async def holdouts():
                 )
             )
         flow = await agent.runs.draft(OWNER, spec)
-        lab = Experiments(storage=agent.storage, authorize=allow)
+        lab = Experiments(storage=agent.storage, authorize=agent.authorize)
         rows = await lab.replay(OWNER, flow["id"], keys, generate=generate, judge=judge)
         report = await Dataset(name="holdouts", cases=cases, evaluators=[Check()]).evaluate(
             generate, max_concurrency=1, progress=False

@@ -542,11 +542,7 @@ class ChatEngine:
         )
         search_middleware = None
         if allow_native_web_search and supported:
-            bot_user_id = conversation.account_id if conversation and conversation.platform == "qq" else None
-            search_middleware = native_web_search_middleware(
-                EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER,
-                user_text=user_text or "", user_id=str(user_id), bot_user_id=bot_user_id,
-            )
+            search_middleware = native_web_search_middleware(EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER)
             logger.info("主 Agent 已挂载服务端联网工具: %s", search_reason)
         else:
             system_prompt += standalone_web_search_hint({tool.name for tool in effective_tools})

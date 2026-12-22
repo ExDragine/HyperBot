@@ -1,5 +1,6 @@
 ---
 name: nrc-game
+when_to_use: 用户问洛克王国的商人、活动或配种时使用。现实动物养殖问题跳过。
 description: 用于洛克王国 NRC 的活动日历、当前商人、精灵蛋组、孵蛋搭配和孵化详情。
 metadata:
   include_tools: get_nrc_event_calendar get_nrc_merchant_current get_nrc_eggs_groups get_nrc_eggs_details

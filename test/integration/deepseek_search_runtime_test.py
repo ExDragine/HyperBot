@@ -368,8 +368,7 @@ async def check(case):
         try:
             result = await run_pydantic(
                 model=model, tools=[local_action, deepseek_web_search, deepseek_web_fetch], skill_tools=[],
-                system_prompt="Original system prompt", middleware=[native_web_search_middleware(
-                    MODEL, PROVIDER, user_text="Complete the task", user_id="test-user", bot_user_id=None)],
+                system_prompt="Original system prompt", middleware=[native_web_search_middleware(MODEL, PROVIDER)],
                 state={"messages":[{"role":"user","content":"Complete the task"}]},
                 context=AgentContext("test-user", None, None, workspace), config={}, document=None,
                 memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,

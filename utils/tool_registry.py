@@ -7,6 +7,39 @@ from typing import Any, Literal, Protocol
 
 type ToolConfig = dict[str, Any]
 
+# Only registered objects from the declared module may receive query privileges.
+# Tool names supplied by a provider, skill or MCP server cannot grant themselves access.
+PLATFORM_QUERIES = {
+    "milky_file": frozenset({"get_private_file_download_url", "get_group_file_download_url", "get_group_files"}),
+    "milky_friend": frozenset({"get_friend_requests"}),
+    "milky_group": frozenset({"get_group_announcements", "get_group_essence_messages", "get_group_notifications"}),
+    "milky_message": frozenset({"get_message", "get_resource_temp_url", "get_forwarded_messages"}),
+    "milky_system": frozenset({
+        "get_login_info", "get_impl_info", "get_user_profile", "get_friend_list", "get_friend_info",
+        "get_group_list", "get_group_info", "get_group_member_list", "get_group_member_info",
+        "get_peer_pins", "get_custom_face_url_list",
+    }),
+    "scheduled_task": frozenset({"list_my_scheduled_tasks"}),
+}
+SENSITIVE_READS = frozenset({"get_cookies", "get_csrf_token"})
+PLATFORM_WRITES = frozenset({
+    "send_plain_text", "send_private_message", "send_group_message", "send_image", "send_audio", "send_voice",
+    "send_video", "send_emoji", "send_file", "send_at", "send_at_all", "send_text_with_at",
+    "recall_private_message", "recall_group_message", "mark_message_as_read",
+    "send_friend_nudge", "send_profile_like", "delete_friend", "accept_friend_request", "reject_friend_request",
+    "set_peer_pin", "set_avatar", "set_nickname", "set_bio",
+    "set_group_name", "set_group_avatar", "set_group_member_card", "set_group_member_special_title",
+    "set_group_member_admin", "set_group_member_mute", "set_group_whole_mute", "kick_group_member",
+    "send_group_announcement", "delete_group_announcement", "set_group_essence_message", "quit_group",
+    "send_group_message_reaction", "send_group_nudge", "accept_group_request", "reject_group_request",
+    "accept_group_invitation", "reject_group_invitation",
+    "upload_private_file", "upload_group_file", "persist_group_file", "move_group_file", "rename_group_file",
+    "delete_group_file", "create_group_folder", "rename_group_folder", "delete_group_folder",
+    "create_reminder", "create_scheduled_task", "pause_my_scheduled_task", "resume_my_scheduled_task",
+    "cancel_my_scheduled_task",
+})
+REVIEWED_TOOLS = PLATFORM_WRITES | SENSITIVE_READS
+
 
 class ToolHTTPError(Exception):
     """Keep the response for status and Retry-After, without copying its body into the error."""

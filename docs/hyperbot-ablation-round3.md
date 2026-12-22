@@ -17,7 +17,7 @@
 
 [私聊证据过滤](../utils/agents/private_turn.py#L50) 按工具调用编号、名称和状态匹配实际回执，再排除内部工具与技能说明。旧逻辑只检查参数字符串是否以 `/skills/` 开头。[HarnessWorkspace](../utils/agents/harness_workspace.py#L106) 解析文件时则接受相对路径。现在两处都使用同一虚拟路径规范化函数，分类不修改原始参数或工具回执。
 
-[实验](../scripts/hyperbot_ablation_round3.py#L325) 通过原生 FileSystem 读取临时工作区，再把每次读取分别作为一条查证请求的唯一回执，调用真实 [read_evidence](../plugins/agent/private_conversation.py#L254)。补证函数替换为无结果的计数器。改动后的脚本仍在对照组调用工作区的 `realpath`，用于核对实际私聊判定。
+[实验](../scripts/hyperbot_ablation_round3.py#L325) 通过原生 FileSystem 读取临时工作区，再把每次读取分别作为一条查证请求的唯一回执，调用真实 [read_evidence](../plugins/agent/private_conversation.py#L235)。下表保留当时用计数器替代补证函数得到的历史数据。当前核验阶段已移除联网补证，脚本只记录证据状态。改动后的脚本仍在对照组调用工作区的 `realpath`，用于核对实际私聊判定。
 
 | 文件参数 | 修复前状态 | 修复前补证次数 | 路径统一后的状态 | 补证次数 |
 |---|---|---:|---|---:|
@@ -26,7 +26,7 @@
 | `./skills/name/SKILL.md` | verified | 0 | missing | 1 |
 | `/notes.md` | verified | 0 | verified | 0 |
 
-这里的 `verified` 是证据读取器给出的状态，最终模型审查和投递许可仍然独立。[私聊回归测试](../test/plugins/agent_private_test.py) 覆盖相对路径、重复分隔符、无效参数、普通笔记和相似目录名。解析失败的文件参数不贡献证据。查证任务在证据不足时仍按原流程尝试一次授权补证。
+这里的 `verified` 是证据读取器给出的状态，最终模型审查和投递许可仍然独立。[私聊回归测试](../test/plugins/agent_private_test.py) 覆盖相对路径、重复分隔符、无效参数、普通笔记和相似目录名。解析失败的文件参数不贡献证据。
 
 [WorkLog](https://pydantic.dev/docs/ai/harness/work-log/) 在 8 次调用中记录了 8 条成功结果，包括 2 次计划操作、1 次内部报告、3 次读取技能、1 次读取笔记和 1 次业务查询。修复前私聊采纳 4 条，统一路径后采纳 2 条。4 次文件读取都带相同的 `file_system.read_file` 类型。计划工具能从定义的 `capability_id` 识别，但内部报告和业务查询均没有来源标记。原生元数据能帮助分类，单靠成功状态或工具类型无法确定哪些内容能支持答案。
 

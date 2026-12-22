@@ -1,5 +1,6 @@
 ---
 name: qq-operation-safety
+when_to_use: 在执行有外部影响的 QQ 操作前核对对象和授权。单纯解释操作步骤时跳过。
 description: Use before QQ platform writes, moderation, announcements, file operations, reminders, scheduled tasks, or sending generated media.
 ---
 

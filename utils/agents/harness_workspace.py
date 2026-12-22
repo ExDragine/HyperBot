@@ -1,5 +1,6 @@
 """Filesystem-only Pydantic AI workspace. Host paths never enter the model's namespace."""
 
+import hashlib
 import os
 import posixpath
 import tempfile
@@ -62,6 +63,8 @@ class HarnessWorkspace:
         self.skills = (PROJECT_ROOT / "skills").resolve()
         self.blocked = tuple(normalize_virtual_path(p).casefold() for p in blocked)
         self.notebook = notebook
+        # A run's tool declarations must come from exactly the manifest Harness scanned.
+        self._manifests: dict[Path, bytes] = {}
 
     @property
     def delegation_scope(self):
@@ -148,13 +151,15 @@ class HarnessWorkspace:
             target = self._path(path)
             if target.exists() and not target.is_file():
                 raise IsADirectoryError(path)
-            if limit is None:
-                return target.read_bytes()
-            with target.open("rb") as stream:
-                data = stream.read(limit + 1)
-            if len(data) > limit:
+            manifest = target.name == "SKILL.md" and target.parent.parent == self.skills
+            if manifest and target in self._manifests:
+                data = self._manifests[target]
+            else:
+                with target.open("rb") as stream:
+                    data = stream.read() if limit is None else stream.read(limit + 1)
+            if limit is not None and len(data) > limit:
                 raise ValueError("File exceeds read limit")
-            return data
+            return self._manifests.setdefault(target, data) if manifest else data
 
         return await _io(read)
 
@@ -171,6 +176,20 @@ class HarnessWorkspace:
                     Path(staged.name).unlink(missing_ok=True)
 
         await _io(write)
+
+    async def revision(self, path: str) -> str | None:
+        """Match FileSystem's content_hash without loading a whole file into memory."""
+        def read_revision():
+            target = self._path(path)
+            if not target.is_file():
+                return None
+            with target.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()[:12]
+
+        try:
+            return await _io(read_revision)
+        except (OSError, ValueError):
+            return None
 
     async def make_dir(self, path: str) -> None:
         if normalize_virtual_path(path) == "/":

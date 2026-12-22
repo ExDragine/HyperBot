@@ -4,6 +4,7 @@
 import asyncio
 import re
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -75,13 +76,14 @@ def room(monkeypatch, tmp_path):
                 segments=segments or [{"type": "text", "data": {"text": text}}],
             ),
         )
-        ch = group_channel.GroupChannel(event, group, user, data.seq, reply, role)
+        incoming = cast(gateway.MessageEvent, event)
+        ch = group_channel.GroupChannel(incoming, group, user, data.seq, reply, role)
         try:
             with group_channel.ingress.set(ch):
-                if not await gateway.message_gateway(event, []):
+                if not await gateway.message_gateway(incoming, []):
                     return False
             context = handlers.AgentRequestContext(
-                event=event,
+                event=incoming,
                 user_id=user,
                 user_name=user,
                 group_id=group,
@@ -149,7 +151,9 @@ async def test_group_approval_is_owner_only_and_review_blocks(room):
     room.hook = pause
     await room.run("/群助手 规划 周五发布")
     assert "/群助手 回答" in room.sent[-1], room.sent
-    key = re.search(r"[0-9a-f]{16}", room.sent[-1])[0]
+    match = re.search(r"[0-9a-f]{16}", room.sent[-1])
+    assert match is not None
+    key = match[0]
     await room.run(f"/群助手 回答 {key} 批准", role="admin", user="8")
     assert "没有权限" in room.sent[-1]
     assert (await room.state()).topics[0].status == "waiting"
@@ -235,16 +239,42 @@ async def test_background_persisted_reviewed_and_member_checked(room, monkeypatc
     assert len(sent) == 1
 
 
-async def test_group_task_can_repair_only_an_authorized_read(room, monkeypatch):
+async def test_group_web_phrases_never_trigger_fallback_or_grant_access(room, monkeypatch):
     from plugins.agent import private_sources
+    from utils.providers.deepseek import web
 
-    repair = AsyncMock(return_value="https://example.org source")
-    monkeypatch.setattr(private_sources, "repair", repair)
+    read, search = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(private_sources, "read_public", read)
+    monkeypatch.setattr(web, "search_web", search)
     await room.run("/群助手 执行 联网核实项目发布日期")
-    assert room.sent[-1] == "group-result" and repair.await_count == 1
+    assert room.sent[-1] == "group-result"
     await room.run("/群助手 工具 无", role="owner")
+    await room.run("/群助手 执行 请联网核实 https://example.org/report")
+    assert room.sent[-1] == "group-result" and not room.calls[-1].permits("web")
+    read.assert_not_awaited()
+    search.assert_not_awaited()
+
+
+async def test_group_review_uses_actual_receipts_independent_of_keywords(room, monkeypatch):
+    from plugins.agent import group_tasks
+
+    review = AsyncMock(return_value=Review(passed=True))
+    monkeypatch.setattr(group_tasks, "review", review)
+
+    async def look_back(scope):
+        scope.record_read("search_messages", True, "群里猜测周五发布")
+
+    room.hook = look_back
     await room.run("/群助手 执行 联网核实项目发布日期")
-    assert "未通过核验" in room.sent[-1] and repair.await_count == 1
+    assert review.await_args_list[-1].args[0]["facts"]["turn"]["summary"] == "search_messages 群里猜测周五发布"
+
+    async def with_sources(scope):
+        scope.record_read("fetch_page", True, "官网确认周四发布")
+
+    room.hook = with_sources
+    await room.run("/群助手 执行 项目发布日期是什么时候")
+    assert room.sent[-1] == "group-result"
+    assert review.await_args_list[-1].args[0]["facts"]["turn"]["summary"] == "fetch_page 官网确认周四发布"
 
 
 async def test_revoke_member_cannot_stop_another_members_live_task(room):
@@ -258,6 +288,7 @@ async def test_revoke_member_cannot_stop_another_members_live_task(room):
 
     admission.cancel = stop
     await active.route("live", addressed=True)
+    assert active.message is not None and active.decision is not None
     topic = await active.agent.begin(active.access, active.message, active.decision)
     active.start(admission)
     try:

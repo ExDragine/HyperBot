@@ -206,6 +206,47 @@ async def test_message_query_tools_use_context_and_format_results(load_tool_modu
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group_id,scene,peer", [(None, "friend", 456), (123, "group", 123)])
+async def test_history_text_is_bound_to_runtime_peer_and_account(load_tool_module, monkeypatch, group_id, scene, peer):
+    from unittest.mock import AsyncMock
+
+    from utils.agent_context import AgentContext
+    from utils.agent_protocol import ConversationRef
+
+    mod = load_tool_module("milky_message")
+    bot = types.SimpleNamespace(get_message=AsyncMock(side_effect=lambda **kw: _echoed_message(kw)))
+    accounts = []
+
+    def get_bot(account):
+        accounts.append(account)
+        return bot
+
+    monkeypatch.setattr(mod, "get_bot", get_bot)
+    kind = "group" if group_id else "private"
+    runtime = types.SimpleNamespace(context=AgentContext(
+        "456", group_id, None, "unused", conversation=ConversationRef("qq", "999", kind, str(peer)),
+    ))
+    config = _config(888, "777")
+    for other, wrong_peer in [(scene, 777), ("temp", peer), ("friend" if group_id else "group", None)]:
+        rejected = await mod.get_message(other, 77, peer_id=wrong_peer, config=config, runtime=runtime)
+        assert "当前会话" in rejected
+    assert not accounts
+    result = await mod.get_message(scene, 77, config=config, runtime=runtime)
+    assert "hello" in result and accounts == ["999"]
+    bot.get_message.assert_awaited_once_with(message_scene=scene, message_seq=77, peer_id=peer)
+
+
+@pytest.mark.asyncio
+async def test_history_text_cannot_override_config_or_supply_missing_identity(load_tool_module, install_milky_bot):
+    mod = load_tool_module("milky_message")
+    bot = install_milky_bot(mod, {"get_message": _echoed_message})
+    for config in ({}, _config(None, "456"), _config(123)):
+        result = await mod.get_message("friend", 77, peer_id=777, config=config)
+        assert result and not bot.calls
+    assert "hello" in await mod.get_message("friend", 77, peer_id=456, config=_config(None, "456"))
+
+
+@pytest.mark.asyncio
 async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_tool_module, monkeypatch, tmp_path):
     from plugins.agent import historical_attachments
     from utils.agent_context import AgentContext

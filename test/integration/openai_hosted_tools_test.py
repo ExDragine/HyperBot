@@ -88,7 +88,7 @@ def handle(request):
 async def main():
     middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
     layers = [
-        native_web_search_middleware(name, provider, user_text="", user_id="u1", bot_user_id=None),
+        native_web_search_middleware(name, provider),
         middleware,
     ]
     from utils.agents.pydantic_runtime import run_pydantic

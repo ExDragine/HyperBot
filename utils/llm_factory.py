@@ -220,15 +220,13 @@ def native_web_search_tools(model: str, provider: str | None = None) -> tuple[st
     return vendor.native_search_tools if vendor else ("web_search",)
 
 
-def native_web_search_middleware(
-    model: str, provider: str | None, *, user_text: str, user_id: str, bot_user_id: str | None,
-) -> WebSearch:
+def native_web_search_middleware(model: str, provider: str | None) -> WebSearch:
     """Build the middleware for a route whose native search is enabled."""
     from utils.providers.web_search import WebSearch
 
     vendor = vendor_for(_route(model, provider))
     if vendor is not None:
-        middleware = vendor.web_search_middleware(user_text=user_text, user_id=user_id, bot_user_id=bot_user_id)
+        middleware = vendor.web_search_middleware()
         if middleware is not None:
             return middleware
     types = vendor.native_search_tools if vendor else ("web_search",)

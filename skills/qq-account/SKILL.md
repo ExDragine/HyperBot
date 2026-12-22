@@ -1,5 +1,6 @@
 ---
 name: qq-account
+when_to_use: 例如“查群成员资料”“处理好友申请”。群禁言、群公告和入群审批用 qq-group。
 description: 好友申请与管理、账号资料、在线状态、群和成员信息查询。
 metadata:
   include_tools: send_friend_nudge send_profile_like delete_friend get_friend_requests accept_friend_request reject_friend_request get_login_info get_impl_info get_user_profile get_friend_list get_friend_info get_group_list get_group_info get_group_member_list get_group_member_info get_peer_pins set_peer_pin set_avatar set_nickname set_bio get_custom_face_url_list get_cookies get_csrf_token

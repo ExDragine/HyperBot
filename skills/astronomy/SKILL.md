@@ -1,5 +1,6 @@
 ---
 name: astronomy
+when_to_use: 例如“今晚能看见空间站吗”“最近有哪些火箭发射”。查极光和地磁活动用 space-weather。
 description: 用于观测彗星、查询近期火箭发射计划或查看国际空间站和天宫的位置。
 metadata:
   include_tools: comet_information comet_list get_launches station_location

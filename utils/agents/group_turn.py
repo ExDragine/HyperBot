@@ -4,6 +4,8 @@ from contextvars import ContextVar
 
 from hyperbot import GroupContext
 
+from utils.tool_registry import REVIEWED_TOOLS
+
 from .private_turn import HarnessRun
 
 _ACCOUNT_TOOLS = {
@@ -54,6 +56,8 @@ class GroupRun(HarnessRun):
             return True
         if name in {"webpage_screenshot", "webpage_recording"}:
             return self.addressed and self.permits("web") and self.permits("media")
+        if self.harness is None and name in REVIEWED_TOOLS:
+            return False
         if self.harness is None and name.startswith(
             (
                 "send_",

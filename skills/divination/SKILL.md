@@ -1,5 +1,6 @@
 ---
 name: divination
+when_to_use: 用户主动要求起卦或抽牌解读时使用。一般决策咨询和学术讨论跳过。
 description: 用于用户明确要求的易经起卦、卦象查询、塔罗牌阵和解读。
 metadata:
   include_tools: iching_divination list_iching_hexagrams get_hexagram_detail tarot_reading list_tarot_spreads

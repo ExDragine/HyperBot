@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
+from hyperbot import Denied
 from hyperbot.atlas.advanced import ADVANCED_TOOLS, PLANNING_TOOLS
 from hyperbot.atlas.delegation import CONTROL_TOOLS, BufferedModel, controlled_members
 from hyperbot.sessions import split_history
@@ -33,8 +34,10 @@ from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard
 from utils.progress_messages import subagent_message, tool_message
 from utils.providers.web_search import HostedTools
+from utils.tool_registry import REVIEWED_TOOLS, SENSITIVE_READS
 
 from .group_turn import GroupRun, group_run
+from .harness_controls import VerifyWorkspace, monitoring, report_skipped_skills, stale_files
 from .harness_workspace import HarnessWorkspace
 from .private_turn import private_run
 from .progress import ProgressEvent, emit_progress
@@ -81,6 +84,8 @@ class _ModelInput:
     system_message: TurnMessage
     tools: list
     context: AgentContext
+    compaction: pai.CompactionPart | None = None
+    retained: dict[str, pai.ModelResponse] | None = None
 
     def override(self, **changes):
         return replace(self, **changes)
@@ -98,6 +103,7 @@ class _Turn:
         self.instructions = ""
         self.pending_input = True
         self.private_harness = None
+        self.file_verifier: VerifyWorkspace | None = None
         self.mcp = None
         self.sandbox_sources: dict[str, str] = {}
         self.scoped = None
@@ -122,6 +128,7 @@ class _Turn:
 
     async def load_skills(self, skills, workspace):
         catalog = await skills.load(workspace)
+        report_skipped_skills(catalog)
         for skill in catalog.skills:
             if skill.name in self.pins:
                 self.state["messages"].append(TurnMessage(
@@ -214,21 +221,53 @@ class _Turn:
         self.state["messages"].extend(additions)
         return "\n\n".join(instructions)
 
+    def _compacted_view(self, messages):
+        """Replay the retained parts by position. Tool IDs can be reused across requests."""
+        projected = self.state["messages"][:self.initial_size]
+        retained = {}
+        for item in messages:
+            if isinstance(item, pai.ModelResponse):
+                # Use the exact native response for reasoning signatures and provider IDs.
+                answer = _project(item, self.model.system)
+                retained[answer.id] = item
+                projected.append(answer)
+                continue
+            additions = []
+            for part in item.parts:
+                if isinstance(part, pai.ToolReturnPart):
+                    # Never replay observation hooks, artifacts or the original LocalResult body.
+                    # The compactor may have replaced just one result in a parallel batch.
+                    if isinstance(part.metadata, LocalResult):
+                        original = part.metadata.message
+                        if part.content != original.text:
+                            part = replace(part, metadata=None)
+                    additions.extend(_feedback(part))
+                elif isinstance(part, pai.UserPromptPart):
+                    if not retained and part.content == self.user_prompt:
+                        continue  # The original QQ input includes media, IDs and pinned skills.
+                    additions.append(_prompt_message(part.content, "harness"))
+            projected.extend(sorted(additions, key=lambda m: m.type != "tool"))
+        return projected, retained
+
     def prepare_attempt(self, messages, definitions):
         history, messages = split_history(messages) if self.history else ([], messages)
         if self.pending_input:
             self.instructions = self._receive(messages)
             self.pending_input = False
         projected = self.state["messages"]
-        if self.private_harness:
-            # Retain the full receipt transcript, compact only the view sent to the provider.
-            count = sum(isinstance(m, pai.ModelResponse) for m in messages)
-            indexes = [i for i in range(self.initial_size, len(projected)) if projected[i].type == "ai"]
-            if 0 < count < len(indexes):
-                projected = projected[:self.initial_size] + projected[indexes[-count]:]
+        note = next((part for item in reversed(messages) if isinstance(item, pai.ModelRequest)
+                     for part in reversed(item.parts) if isinstance(part, pai.CompactionPart)), None)
+        retained = None
+        if note is not None:
+            projected, retained = self._compacted_view(messages)
+        instructions = self.instructions or self.prompt
+        if self.file_verifier and self.file_verifier.conflicts:
+            # QQ suppresses arbitrary retry text. Forward only the host's own fixed guidance.
+            instructions += "\n\n" + self.file_verifier.retry_hint
         request = _ModelInput(
             self.model, [_redact(item) for item in projected],
-            TurnMessage(type="system", content=self.instructions or self.prompt), list(definitions), self.context,
+            TurnMessage(type="system", content=instructions), list(definitions), self.context,
+            compaction=note, retained=retained,
         )
         self.answer = None
         if history and self.history:
@@ -441,8 +480,8 @@ class _MemberAgent(Agent[AgentContext, str]):
         capabilities: list[Any] = list(kwargs.get("capabilities") or ())
         if self.document_workspace is not None:
             kwargs["workspace"] = ReadOnlyWorkspace(Workspace(self.document_workspace))
-            capabilities.append(FileSystem(read_only=True, tools=_READ_TOOLS))
-        kwargs["capabilities"] = [*capabilities, _TurnPolicy(child), repetition_guard()]
+            capabilities.extend([FileSystem(read_only=True, tools=_READ_TOOLS), stale_files()])
+        kwargs["capabilities"] = [*capabilities, _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring()]
         name = self.name or "子代理"
         info = {"name": name}
         await emit_progress(child.reporter, ProgressEvent("subagent_start", subagent_message(name), info))
@@ -454,6 +493,8 @@ class _MemberAgent(Agent[AgentContext, str]):
 
 def _members(document, workspace, context, config, reporter, model, hosted):
     options = {"model": document["model"] if document else model, "context": context, "config": config, "reporter": reporter}
+    if hosted:
+        options["model"] = hosted.meter.model("member", options["model"])
     children = []
     if document:
         agent = _MemberAgent(
@@ -507,14 +548,14 @@ def _advanced_context(turn, private, hosted, document, model):
         security["scanner"] = ArtifactScanner()
         turn.private_harness = hosted
         basic = document["model"] if document else model
-        judged = tuple(name for name in turn.registry if name.startswith((
-            "send_", "delete_", "set_", "quit_", "kick_", "accept_", "reject_",
-            "pause_", "resume_", "recall_", "upload_", "move_", "create_", "cancel_", "persist_", "rename_", "mark_message_",
-        )))
+        judged = tuple(name for name in turn.registry if name in REVIEWED_TOOLS)
         hosted.advanced = replace(
             hosted.advanced, basic=basic if not isinstance(private, GroupRun) or private.permits("team") else None, expert=model,
             decision=private.decision_factory() if private.decision_factory else basic,
             judged_tools=judged, sandbox_reads=(),
+            input_window=(turn.history.window.input_window if turn.history else None) or model.context_window,
+            compact_reads=tuple(sorted(turn.registry.keys() & turn.read_only_tools)),
+            omit_log_content=SENSITIVE_READS,
         )
     return extra_names, security
 
@@ -543,13 +584,23 @@ def _scope_tools(profile, context, tools, skill_tools, document, mcp_loader, rea
 
 
 async def _harness_features(turn, workspace, scoped, capabilities, allow_local_tools, security, hosted, plan, profile, document, context, config, reporter, model):
+    if hosted and hosted.row.get("file_versions") and (
+        not allow_local_tools or not scoped.permits("workspace") or isinstance(scoped, GroupRun)
+    ):
+        raise Denied("workspace verification unavailable")
     if allow_local_tools or turn.pins:
         skills = Skills("/skills", include=None if allow_local_tools else turn.pins, **security)
         await turn.load_skills(skills, workspace)
         if allow_local_tools:
             capabilities.append(skills)
             if not scoped or scoped.permits("workspace"):
-                capabilities.append(FileSystem(read_only=isinstance(scoped, GroupRun)))
+                capabilities.extend([FileSystem(read_only=isinstance(scoped, GroupRun)), stale_files()])
+                if not isinstance(scoped, GroupRun):
+                    verifier = VerifyWorkspace(workspace, hosted)
+                    turn.file_verifier = verifier
+                    capabilities.append(verifier)
+                    if scoped:
+                        scoped.file_verifier = verifier
             if not isinstance(scoped, GroupRun):
                 capabilities.extend(_planning(hosted, plan))
             if profile != "daily-news" and (not scoped or scoped.permits("memory")):
@@ -563,6 +614,7 @@ async def run_pydantic(
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
     session_window=None,
 ):
+    read_only_tools = frozenset(read_only_tools) - REVIEWED_TOOLS
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
     )
@@ -588,7 +640,11 @@ async def run_pydantic(
     hosted = private.harness if private else None
     plan = hosted.plan if hosted else InMemoryPlanStore() if private and not group else None
     extra_names, security = _advanced_context(turn, private, hosted, document, model)
-    capabilities: list[Any] = [RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn), repetition_guard()]
+    window = session_window.input_window if session_window else None
+    capabilities: list[Any] = [
+        RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn),
+        repetition_guard((*read_only_tools, *_READ_TOOLS)), *monitoring(window),
+    ]
     if group:
         extra_names.add("search_group_memory")
         capabilities.append(group.capability)

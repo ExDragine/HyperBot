@@ -141,7 +141,7 @@ async def _retry(ctx, name, attempt, delay):
     ctx.usage.incr(RunUsage(tool_calls=1))
     scoped = private_run.get() if getattr(ctx.deps, "group_id", None) is None else group_run.get()
     if scoped and (harness := scoped.harness):
-        await harness.charge("tools", harness.host.tool_limit)
+        await harness.charge("tools", harness.host.tool_limit, category="read_retry")
     record_harness_tool(False)
     return True
 

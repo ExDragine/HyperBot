@@ -8,7 +8,7 @@ from hyperbot.core import digest
 from pydantic_ai import Conversation
 from pydantic_ai import messages as pai
 
-from .context_tokens import message_tokens, tool_tokens
+from .context_tokens import message_tokens, text_tokens, tool_tokens
 from .group_turn import GroupRun
 from .transcript import TurnMessage
 from .usage import current_input_margin
@@ -66,6 +66,8 @@ class QqHistory:
             for part in parts
         ]
         reserved = sum(message_tokens(item, self.model) for item in request.messages)
+        if summary := getattr(getattr(request, "compaction", None), "content", None):
+            reserved += text_tokens(summary, self.model)
         reserved += message_tokens(request.system_message, self.model) + tool_tokens(request.tools, self.model)
         margin = current_input_margin(self.model)
         history = self.window.select(

@@ -34,7 +34,7 @@
 - `structured_output_method(route, capabilities)`：返回 `None` 表示交给适配器决定。
 - `native_search_tools` 声明启用托管搜索后可注入的工具类型。
 - `hosted_tools_middleware(...)` 根据官方路由和工作区授权提供托管工具。DeepSeek 的三种协议由原生模型适配层保留联网工具调用、思考内容和读链签名。
-- `web_search_middleware(...)` 可为官方路由提供专属联网中间件。DeepSeek 在这里处理同名工具、短追问和同一轮内的降级。
+- `web_search_middleware()` 为官方路由提供专属联网中间件。DeepSeek 在这里处理同名工具和同一轮内的降级。中间件不改写短追问，主模型根据会话上下文决定是否搜索。
 - `standalone_web_search_hint(tool_names)` 根据实际暴露的独立工具提供提示。
 - `decision_backend(route, ...)` 提供已启用的官方原生决策接口。OpenAI Decisions 的 SDK 调用和负载转换位于 `openai/decisions.py`。
 - `profile_fields`：只有本厂商 API 理解的 profile 字段（值必须是 table），例如 DeepSeek 的 `safety_check` 和 `title`。

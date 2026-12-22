@@ -1,5 +1,6 @@
 ---
 name: qq-a2ui
+when_to_use: 需要结构化展示多条记录、状态或字段对比时使用。单条确认和简短提示用纯文本。
 description: Compose QQ cards, comparisons and bound lists with A2UI Express.
 ---
 
