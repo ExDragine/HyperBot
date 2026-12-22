@@ -372,5 +372,7 @@ class BufferedModel(WrapperModel):
                     part = ToolCallPart.narrow_type(part, tool_kind=definition.tool_kind)
                 parts[index] = part
         yield CompletedStreamedResponse(
-            replace(response, parts=parts), model_request_parameters=model_request_parameters, replay_events=True
+            replace(response, parts=parts),
+            model_request_parameters=model_request_parameters,
+            replay_events=True,
         )
