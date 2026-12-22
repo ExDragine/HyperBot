@@ -158,9 +158,19 @@ class Component:
             raise ValueError("interval")
 
         async def run():
+            from pydantic_ai_harness.timers import TimerRegistry
+
+            wake = asyncio.Event()
+            registry = TimerRegistry(on_wakeup=lambda _: wake.set())
+            # Only the in-process wakeup is transient. Read due work from the
+            # host store on each pass, with no overlapping or catch-up calls.
             while True:
                 await fn()
-                await asyncio.sleep(interval)
+                async with registry.opened():
+                    timer = registry.schedule(prompt="poll", delay_seconds=interval)
+                    await wake.wait()
+                    registry.cancel(timer.id)
+                    wake.clear()
 
         task = asyncio.create_task(run())
         self._loops.add(task)

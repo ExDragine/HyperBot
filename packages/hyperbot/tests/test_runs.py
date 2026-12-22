@@ -242,36 +242,89 @@ async def test_authorized_snapshot_frozen_and_revocation_stops_resume(a, allow, 
         assert len(await agent.runs.artifacts(a)) == 1
 
 
-async def test_mailbox_fanout_wakeup_and_role_context(a, allow):
-    from pydantic_ai.messages import ToolCallPart
+@pytest.mark.parametrize("with_members", [False, True])
+async def test_mailbox_fanout_wakeup_and_role_context(a, allow, with_members):
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+    from pydantic_ai_harness import SubAgent
+
+    from hyperbot.atlas.delegation import BufferedModel, controlled_members
 
     seen = []
 
     async def hosted(turn):
+        turn.enable_project_delegation(sensitive=lambda _: False)
         if turn.task.run.caller:
+            assert turn.project_parent() is None
             seen.append(turn.task.run.bot)
             return "checked " + turn.task.run.bot
 
-        async def ask_bot():
-            return await turn.dispatch("team", {"a": "check a", "b": "check b"})
+        capabilities = []
+        if with_members:
+
+            async def local(messages, info):
+                return ModelResponse(parts=[TextPart("brief ready")])
+
+            analyst = Agent(BufferedModel(FunctionModel(local)), name="analyst")
+            capabilities.append(
+                controlled_members([SubAgent(analyst, name="analyst", description="draft", read_only=True)])
+            )
+
+        attempted_mixed = False
 
         async def model(messages, info):
+            nonlocal attempted_mixed
+            tools = [t for t in info.function_tools if t.name == "delegate_task"]
+            assert len(tools) == 1
+            assert all(t.name != "ask_bot" for t in info.function_tools)
+            props = tools[0].parameters_json_schema["properties"]
+            assert {"project", "jobs"} <= set(props)
+            assert ("agent_name" in props) == with_members
             if not turn.row.get("replies"):
-                return ModelResponse(parts=[ToolCallPart("ask_bot", {})])
+                if not attempted_mixed:
+                    attempted_mixed = True
+                    mixed = {
+                        "agent_name": "analyst",
+                        "task": "draft",
+                        "project": "team",
+                        "jobs": {"a": "bad"},
+                    }
+                    return ModelResponse(parts=[ToolCallPart("delegate_task", mixed)])
+                assert any(
+                    isinstance(part, ToolReturnPart) and part.retry and part.retry.cause == "validation_error"
+                    for m in messages
+                    for part in m.parts
+                )
+                if with_members and "brief ready" not in str(messages):
+                    return ModelResponse(
+                        parts=[ToolCallPart("delegate_task", {"agent_name": "analyst", "task": "draft"})]
+                    )
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            "delegate_task", {"project": "team", "jobs": {"a": "check a", "b": "check b"}}
+                        )
+                    ]
+                )
             return ModelResponse(parts=[TextPart("complete")])
 
         result = await turn.run_agent(
-            FunctionModel(model), "test", instructions="test", deps=None, tools=[ask_bot]
+            FunctionModel(model), "test", instructions="test", deps=None, capabilities=capabilities
         )
         return result.output if result else None
 
-    async with Atlas(authorize=allow, harness=hosted, verifier=allow) as agent:
+    async with Atlas(authorize=allow, harness=hosted, verifier=allow, members={"analyst": None}) as agent:
         team = ProjectTeam(storage=agent.storage, authorize=allow)
         for member in ("a", "b"):
             await team.assign(a, "team", Role(name=member, brief="verify"))
         await agent.runs.schedule(a, "root", "test", origin="background", scopes=["team"])
-        assert (await agent.tick(a, "root")).status == "paused"
+        parent = await agent.tick(a, "root")
+        assert parent.status == "paused", parent.reason
+        assert parent.questions == []
+        if with_members:
+            assert [x["summary"] for x in parent.history] == ["brief ready"]
         for member in ("a", "b"):
+            assert (await agent.get(a, "root")).status == "paused"
             (item,) = await agent.runs.mailbox(a, "team", member)
             await agent.tick(a, item.id)
         assert sorted(seen) == ["a", "b"]

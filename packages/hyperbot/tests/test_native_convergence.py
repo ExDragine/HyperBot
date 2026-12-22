@@ -117,6 +117,7 @@ async def test_workflow_stage_owns_its_checkpoint(a, allow):
         await agent.answer(a, "job", {"q": "yes"})
         task = await agent.tick(a, "job")
         assert task.result == "second", task
+        assert task.steps == task.notes == []
         assert seen == [("first", []), ("first", ["pending"]), ("second", [])]
         assert not (await agent.trace(a, "job"))["plan"]
 
@@ -291,3 +292,61 @@ def test_shared_sample_scanner(value):
     clean("按月合计")
     with pytest.raises(Denied):
         clean(value)
+
+
+async def test_plan_dependencies_survive_a_question(a, allow, tmp_path):
+    replies = iter(
+        [
+            call("write_plan", items=[{"id": "a", "content": "read"}, {"id": "b", "content": "write"}]),
+            call("set_dependency", task_id="b", depends_on_id="a"),
+            call("add_subtask", parent_id="a", content="collect"),
+            call("ask_user", questions=[{"id": "q", "question": "Which item?"}]),
+            call("get_available_tasks"),
+            call("write_plan", items=[]),
+            say(),
+        ]
+    )
+
+    async def model(messages, info):
+        return next(replies)
+
+    async def hosted(turn):
+        if turn.task.answers:
+            items = await turn.plan.get_items()
+            by_id = {item.id: item for item in items}
+            assert by_id["b"].depends_on == ["a"] and by_id["b"].status == "blocked"
+            assert any(item.parent_id == "a" for item in items)
+        result = await turn.run_agent(FunctionModel(model), "go", instructions="test", deps=None)
+        return result.output if result else None
+
+    async with SQLiteStore(tmp_path) as store:
+        agent = Atlas(storage=store, harness=hosted, authorize=allow, verifier=allow)
+        await agent.submit(a, "plan", "go")
+        task = await agent.tick(a, "plan")
+        assert task.status == "waiting", task
+        assert sorted(task.steps) == ["collect", "read", "write"]
+    async with SQLiteStore(tmp_path) as store:
+        agent = Atlas(storage=store, harness=hosted, authorize=allow, verifier=allow)
+        await agent.answer(a, "plan", {"q": "item"})
+        task = await agent.tick(a, "plan")
+        assert task.result == "done", task
+        assert (await agent.trace(a, "plan"))["harness_usage"]["tools"] == 6
+
+
+async def test_native_poll_serial_and_cancellable(allow):
+    import asyncio
+
+    count = 0
+    ready = asyncio.Event()
+
+    async def callback():
+        nonlocal count
+        count += 1
+        if count == 2:
+            ready.set()
+
+    async with Atlas(authorize=allow, verifier=allow) as agent:
+        task = agent.poll(callback, interval=0.01)
+        await asyncio.wait_for(ready.wait(), timeout=2)
+        await agent.stop_polling()
+        assert task.cancelled() and count == 2

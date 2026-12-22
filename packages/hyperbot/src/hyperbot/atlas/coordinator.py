@@ -22,10 +22,9 @@ class Coordinator(TaskComponent):
 
     async def report(self, a, task_id, conversation_id, text="", *, decision=None):
         await self.guard(a, "assess", task_id=task_id)
-        fingerprint = digest(
-            conversation_id, text, decision.model_dump() if isinstance(decision, Decision) else decision
-        )
-        check_payload(a, [text, decision.model_dump() if isinstance(decision, Decision) else decision])
+        supplied = decision.model_dump() if isinstance(decision, Decision) else decision
+        fingerprint = digest(conversation_id, text, supplied)
+        check_payload(a, [text, supplied])
         prior = (await self._db(a)).get("reports", {}).get(task_id)
         if prior:
             if prior["input"] != fingerprint:
@@ -38,8 +37,6 @@ class Coordinator(TaskComponent):
         )
         d = Decision.model_validate(raw)
         check_payload(a, d.model_dump())
-        if d.decision == "run" and not d.action:
-            raise Conflict("missing action")
         action = d.action if d.decision == "run" and self.mode == "suggest" else None
         key = digest(a.owner, task_id, fingerprint)
         if action:

@@ -18,7 +18,16 @@ from ..sessions import split_history
 from .deferred import REPORT_TO_PARENT
 
 PLAN_APPROVAL = "hyperbot_plan_approval"
-PLAN_MUTATIONS = ("write_plan", "add_task", "remove_task", "update_task_status", "update_task_statuses")
+PLAN_MUTATIONS = (
+    "write_plan",
+    "add_task",
+    "remove_task",
+    "update_task_status",
+    "update_task_statuses",
+    "add_subtask",
+    "set_dependency",
+)
+PLANNING_TOOLS = frozenset((*PLAN_MUTATIONS, "read_plan", "get_available_tasks"))
 PLAN_TOOLS = frozenset(
     {
         "ask_user",
@@ -26,8 +35,7 @@ PLAN_TOOLS = frozenset(
         "exit_plan_mode",
         "sandbox_status",
         "sandbox_transform",
-        *PLAN_MUTATIONS,
-        "read_plan",
+        *PLANNING_TOOLS,
         "read_memory",
         "search_memory",
         "read_file",
@@ -167,6 +175,11 @@ async def checkpoints(turn):
             if snapshot
             else [],
             "uncertain_calls": [item.tool_name for item in pending],
+            "unresolved_effects": [
+                {"tool": item.tool_name, "call_id": item.tool_call_id, "receipt": item.idempotency_key}
+                for item in pending
+                if item.idempotency_key
+            ],
             "work_log_entries": turn.row.get("log_entries", 0),
         }
 

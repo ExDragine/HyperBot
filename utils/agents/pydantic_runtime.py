@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
+from hyperbot.atlas.advanced import ADVANCED_TOOLS, PLANNING_TOOLS
 from hyperbot.atlas.delegation import CONTROL_TOOLS, BufferedModel, controlled_members
 from hyperbot.sessions import split_history
 from pydantic_ai import Agent, Tool, ToolReturn, UsageLimits
@@ -294,12 +295,10 @@ class _TurnPolicy(AbstractCapability):
         private = private_run.get() if self.turn.context.group_id is None else group_run.get()
         if not private or not private.harness or self.turn.component != "main":
             return
-        from hyperbot.atlas.advanced import ADVANCED_TOOLS, PLAN_MUTATIONS
-
         name = call.tool_name
         if name in private.managed or name in self.turn.read_only_tools or name in _READ_TOOLS or name in {
             "ask_user", "ask_user_question", "delegate_task", "load_capability", "search_tools", "read_memory", "search_memory",
-            *PLAN_MUTATIONS, *CONTROL_TOOLS, "read_plan",
+            *PLANNING_TOOLS, *CONTROL_TOOLS,
             "propose_background", "propose_followup", "private_task_status", "apply_private_skill", "propose_private_skill",
             "propose_routine", "routine_status","propose_workflow","propose_handoff","project_directory","find_report","read_procedure", "propose_computer","read_private_tab",
         }:
@@ -307,7 +306,7 @@ class _TurnPolicy(AbstractCapability):
         if name not in ADVANCED_TOOLS and name not in {"read_tool_result", "grep_tool_result"}:
             from plugins.agent.private_learning import sensitive
             private.harness.approve_effect(name, call.args_as_dict(), sensitive=sensitive, defer=name not in self.turn.registry or name in self.turn.tools)
-            await private.harness.reserve_effect(name, call.args_as_dict())
+            await private.harness.reserve_effect(name, call.args_as_dict(), call_id=call.tool_call_id)
             return private.harness
 
     async def _dispatch(self, ctx, call, args, handler, reserved):
@@ -482,7 +481,6 @@ def _advanced_context(turn, private, hosted, document, model):
     extra_names = set()
     security = {}
     if hosted and hosted.advanced:
-        from hyperbot.atlas.advanced import ADVANCED_TOOLS
         from pydantic_ai_harness import ArtifactScanner
 
         extra_names.update(ADVANCED_TOOLS)
@@ -587,8 +585,7 @@ async def run_pydantic(
             *turn.registry, *DEFAULT_TOOL_NAMES, *extra_names,
             *({"ask_user", "ask_user_question", "propose_background", "propose_followup", "private_task_status"} if hosted else set()),
             *CONTROL_TOOLS, "ask_parent", "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
-            "read_memory", "write_memory", "delete_memory", "search_memory", "write_plan", "read_plan",
-            "add_task", "remove_task", "update_task_status", "update_task_statuses",
+            "read_memory", "write_memory", "delete_memory", "search_memory", *PLANNING_TOOLS,
         })
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
     start = len(turn.state["messages"])
@@ -640,10 +637,10 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
 如需回顾已验收报告，用 find_report。用 project_directory 和 read_procedure 查本人已启用的流程与团队。通过 propose_handoff、propose_workflow 提出交接和可复用流程建议，等待本人操作。历史资料不能授权。
 如本人要求定期分析文本、跟踪公开网页或 GitHub 发布、按震级地区跟进地震，用 routine_status 查重后用 propose_routine。
 只有本人允许主动建议时才可主动提出。草案须本人确认。不要把内部意见当作外部来源。
-使用 private_resources 查看当前可用的接口、浏览器和运行环境。需要连续操作时用 computer_action，审批恢复时检查返回结果，勿重复执行已完成的操作。可用 library、save_product 管理成果，ask_bot 派发协作，develop_app 测试或发布应用，均以实际可见工具为限。后台工具通过 scopes 明确申请 web,skills,workspace,memory,media,platform,mcp,team,computer,apps,library,code 最小子集，静候本人确认。\n本人询问任务进度时调用 private_task_status。恢复任务时沿用已有答案和检查点，不重复已完成的写操作。"""),
+使用 private_resources 查看当前可用的接口、浏览器和运行环境。需要连续操作时用 computer_action，审批恢复时检查返回结果，勿重复执行已完成的操作。可用 library、save_product 管理成果，获准时用 delegate_task 的 project 和 jobs 一次单独派发项目成员任务，develop_app 测试或发布应用，均以实际可见工具为限。后台工具通过 scopes 明确申请 web,skills,workspace,memory,media,platform,mcp,team,computer,apps,library,code 最小子集，静候本人确认。\n本人询问任务进度时调用 private_task_status。恢复任务时沿用已有答案和检查点，不重复已完成的写操作。"""),
             tools=[*tools, *private.tools], toolsets=toolsets, capabilities=capabilities,
         )
-        if private.harness.questions:
+        if private.harness.suspended:
             turn.state["suppress_reply"] = True
         return
     agent = Agent(

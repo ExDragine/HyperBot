@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, model_validator
 
 from ..core import Key, Model, Text
 
@@ -63,6 +63,12 @@ class Decision(Model):
     decision: Literal["ignore", "needs_person", "run"]
     reason: Text
     action: Read | None = None
+
+    @model_validator(mode="after")
+    def require_read(self):
+        if self.decision == "run" and self.action is None:
+            raise ValueError("missing action")
+        return self
 
 
 class ToolReceipt(Model):

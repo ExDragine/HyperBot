@@ -74,11 +74,6 @@ async def execute(program, text):
 
 
 async def evaluate(program, challenge):
-    from pydantic_evals import Case
-    from pydantic_evals.evaluators import EqualsExpected
-
-    from .evaluation import evaluate_cases
-
     clean(challenge.model_dump())
     cases = challenge.cases
     if (
@@ -87,6 +82,15 @@ async def evaluate(program, challenge):
         or len({x.expected for x in cases}) < 2
     ):
         raise Conflict("need independent test cases")
+
+    return await evaluate_examples(program, cases, "skill evaluation failed")
+
+
+async def evaluate_examples(program, cases, failure):
+    from pydantic_evals import Case
+    from pydantic_evals.evaluators import EqualsExpected
+
+    from .evaluation import evaluate_cases
 
     async def solve(text: str) -> str:
         return await execute(program, text)
@@ -99,7 +103,7 @@ async def evaluate(program, challenge):
         time_limit=6,
     )
     if not all(ok for _, ok in results):
-        raise Denied("skill evaluation failed")
+        raise Denied(failure)
     return len(cases)
 
 
@@ -149,10 +153,8 @@ class SkillLab(Component):
             samples = [Example.model_validate(x) for x in parent.get("examples", [])] + samples
         if len(samples) > 8:
             raise Conflict("too many demonstrations")
-        for sample in samples:
-            if await execute(program, sample.text) != sample.expected:
-                raise Denied("demonstration failed")
-            passed += 1
+        if samples:
+            passed += await evaluate_examples(program, samples, "demonstration failed")
         packet = {
             "goal": requirement,
             "parent": replace,

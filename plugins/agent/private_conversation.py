@@ -530,7 +530,7 @@ class PrivateConversation:
         await self.memory.validate()
         with private_run.set(self.run_data):
             self.response = await self.core.run(self.request, tools=self.tools, progress_reporter=self.reporter)
-        if harness.questions:
+        if harness.suspended:
             if self.run_data.observations:
                 await harness.record({"receipts": self.run_data.observations[-8:]})
             return None

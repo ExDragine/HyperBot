@@ -1065,7 +1065,8 @@ async def test_explicit_app_observation_and_revocation(qq, worker, monkeypatch):
     assert read.await_count == 1
 
 
-async def test_desktop_takeover_pauses_without_credentials(qq, monkeypatch):
+@pytest.mark.parametrize("changed", [False, True])
+async def test_desktop_takeover_pauses_without_credentials(qq, monkeypatch, changed):
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
 
@@ -1078,7 +1079,7 @@ async def test_desktop_takeover_pauses_without_credentials(qq, monkeypatch):
 
     async def model(messages, info):
         seen.append(str(messages))
-        if len(seen) <= 2:
+        if len(seen) == 1:
             return ModelResponse(
                 parts=[
                     ToolCallPart(
@@ -1096,8 +1097,15 @@ async def test_desktop_takeover_pauses_without_credentials(qq, monkeypatch):
     await qq.run("由我登录")
     assert "接管专属浏览器" in qq.sent[-1], qq.sent
     key = qq.sent[-1].split()[1]
+    if changed:
+        monkeypatch.setattr(
+            private_desktop, "profile", lambda _: {"cdp": "wss://example.org/other", "origins": ["https://example.org"]}
+        )
     await qq.run(f"/回答 {key} 完成")
-    assert "本人已完成接管" in seen[-1]
+    if changed:
+        assert len(seen) == 1
+    else:
+        assert len(seen) == 2 and "本人已完成接管" in seen[-1]
 
 
 async def test_private_clockwork_claim_is_idempotent_and_owner_only(qq, worker, monkeypatch):
@@ -1181,10 +1189,11 @@ async def test_scoped_parent_resumes_after_both_bot_mailboxes(qq, worker, monkey
         snapshots.append(packet)
 
         async def answer(messages, info):
-            assert "ask_bot" in {t.name for t in info.function_tools}
+            assert "ask_bot" not in {t.name for t in info.function_tools}
+            assert [t.name for t in info.function_tools].count("delegate_task") == 1
             if not packet["team_replies"]:
                 return ModelResponse(
-                    parts=[ToolCallPart("ask_bot", {"project": "科研", "jobs": {"小甲": "查42", "小乙": "验42"}})]
+                    parts=[ToolCallPart("delegate_task", {"project": "科研", "jobs": {"小甲": "查42", "小乙": "验42"}})]
                 )
             return ModelResponse(parts=[TextPart("两位都确认了42")])
 
@@ -1261,6 +1270,8 @@ async def test_native_resource_binds_owner_and_arguments(qq, monkeypatch, servic
 
     async def read(item: str) -> str:
         calls.append(item)
+        if service == "github" and len(calls) == 1:
+            raise TimeoutError
         return "ok"
 
     def connect(self, auth):
@@ -1295,7 +1306,8 @@ async def test_native_resource_binds_owner_and_arguments(qq, monkeypatch, servic
     await qq.run("/审批 原生授权 inbox")
     await qq.run("read")
     assert results == ["ok", "denied", "denied", "denied"]
-    assert calls == ["first"]
+    assert calls == (["first", "first"] if service == "github" else ["first"])
+    assert ctx.usage.tool_calls == int(service == "github")
 
 
 async def test_display_preserves_approved_keys_and_refuses_others(qq):

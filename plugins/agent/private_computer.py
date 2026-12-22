@@ -20,6 +20,7 @@ from hyperbot.core import digest
 from nonebot import logger
 from pydantic_ai import Tool
 
+from utils.agents.tool_errors import ReadFailure, invoke_tool
 from utils.configs import EnvConfig
 
 from . import private_desktop
@@ -124,15 +125,26 @@ class PrivateComputer:
                 ):
                     raise Denied("native grant withdrawn")
 
-            async with asyncio.timeout(25):
+            deadline = asyncio.get_running_loop().time() + 25
+            async with asyncio.timeout_at(deadline):
                 await check()
                 async with private_desktop.AsyncClient(timeout=12, trust_env=False) as client:
                     token = await private_desktop.credential(client, entry)
-                text = await spec.read(ctx, token, check=check)
-                if sensitive(text):
-                    raise Denied("sensitive output")
-                return text
         except Exception:
+            raise Denied("native resource unavailable or not authorized") from None
+
+        async def read():
+            # The native toolset calls check before discovery, before dispatch
+            # and after the result, including on each retry.
+            text = await spec.read(ctx, token, check=check)
+            if sensitive(text):
+                raise Denied("sensitive output")
+            return text
+
+        try:
+            async with asyncio.timeout_at(deadline):
+                return await invoke_tool(ctx, "read_native_app", {"alias": alias}, read, read_only=True)
+        except (TimeoutError, ReadFailure):
             raise Denied("native resource unavailable or not authorized") from None
 
     async def prepare(self):
@@ -233,10 +245,22 @@ class PrivateComputer:
             raise Denied("sensitive output")
         return result
 
-    async def takeover(self, turn, url, runtime):
+    async def resume_takeover(self, turn, args, answers):
+        # Validate the current browser binding without replaying a computer action.
+        if args.get("kind") != "desktop":
+            raise Denied("invalid takeover")
+        action = private_desktop.Desktop.model_validate_json(args["payload"])
+        if action.action != "takeover":
+            raise Denied("invalid takeover")
+        runtime, _ = await private_desktop.settings(self.a, "desktop", args["payload"])
+        return await self.takeover(turn, action.url, runtime, answers=answers)
+
+    async def takeover(self, turn, url, runtime, *, answers=None):
         from hyperbot.atlas.models import Question
 
         key = "login_" + digest(self.a.owner, turn.task.id, url, runtime)[:16]
+        if answers is not None and key not in answers:
+            raise Denied("browser binding changed")
         if key not in turn.task.answers:
             await turn.ask(
                 [
@@ -293,7 +317,8 @@ class PrivateComputer:
             raise Denied("unsafe action")
         op = Operation(kind=kind, payload=payload, runtime=runtime)
         base = await self.service.files(self.a) if kind in {"files", "terminal"} else {}
-        args = {**op.model_dump(), "revision": digest(base)}
+        revision = digest(base)
+        args = {**op.model_dump(), "revision": revision}
 
         if read and not await self.service.permits_read(self.a, payload, runtime):
             turn.approve_effect(kind, args, sensitive=sensitive, task_read=True, defer=True)
@@ -301,7 +326,7 @@ class PrivateComputer:
         async def execute():
             if kind not in {"files", "terminal"}:
                 return await self.handle(op)
-            return await self.service.apply_files(self.a, op, digest(base), self.handle)
+            return await self.service.apply_files(self.a, op, revision, self.handle)
 
         return await turn.perform(
             ActionPolicy(scope=scope, risk="read" if read else "external"), kind, args, execute, sensitive=sensitive

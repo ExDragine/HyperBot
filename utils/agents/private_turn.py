@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hyperbot import SessionKey
+from hyperbot.atlas.advanced import PLANNING_TOOLS
 from hyperbot.atlas.delegation import CONTROL_TOOLS
 
 from .citations import cited_message
@@ -43,12 +44,7 @@ _INTERNAL = frozenset(
         "search_tools",
         "read_memory",
         "search_memory",
-        "write_plan",
-        "read_plan",
-        "add_task",
-        "remove_task",
-        "update_task_status",
-        "update_task_statuses",
+        *PLANNING_TOOLS,
     }
 )
 

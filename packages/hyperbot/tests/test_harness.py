@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import replace
 
 import pytest
@@ -232,13 +231,13 @@ async def test_member_question_keeps_one_live_delegation(a, allow, cancel):
             return call("delegate_task", agent_name="checker", task="check the table")
         if len(steps) == 2:
             assert "Which baseline?" in steps[-1]
-            task_id = re.search(r'<task_question task_id="([a-f0-9]+)"', steps[-1])[1]
+            task_id = next(iter(DelegationTasks.current().records))
             if cancel:
                 return call("cancel_task", task_id=task_id)
             return say("premature final")
         if not cancel and len(steps) == 3:
             assert "answer_task or cancel it" in steps[-1]
-            task_id = re.search(r'<task_question task_id="([a-f0-9]+)"', steps[-1])[1]
+            task_id = next(iter(DelegationTasks.current().records))
             return call("answer_task", task_id=task_id, answer="use row 73")
         return say("done" if cancel or "matched baseline" in steps[-1] else "waiting")
 

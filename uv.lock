@@ -1130,15 +1130,15 @@ apps = [
 [package.metadata]
 requires-dist = [
     { name = "hyperbot", extras = ["openai", "postgres", "advanced", "apps"], marker = "extra == 'all'" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.69.1,<4" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.70.0,<4" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.10,<3" },
-    { name = "pydantic-ai-harness", extras = ["code-mode", "dynamic-workflow", "prompt-injection-defender"], marker = "extra == 'advanced'", specifier = ">=0.82,<0.83" },
-    { name = "pydantic-ai-harness", extras = ["github", "google-workspace"], marker = "extra == 'apps'", specifier = ">=0.82,<0.83" },
-    { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.82,<0.83" },
-    { name = "pydantic-ai-slim", specifier = ">=2.82,<3" },
-    { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'openai'", specifier = ">=2.82,<3" },
-    { name = "pydantic-evals", specifier = ">=2.82,<3" },
+    { name = "pydantic-ai-harness", extras = ["code-mode", "dynamic-workflow", "prompt-injection-defender"], marker = "extra == 'advanced'", specifier = ">=0.83,<0.84" },
+    { name = "pydantic-ai-harness", extras = ["github", "google-workspace"], marker = "extra == 'apps'", specifier = ">=0.83,<0.84" },
+    { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.83,<0.84" },
+    { name = "pydantic-ai-slim", specifier = ">=2.83,<3" },
+    { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'openai'", specifier = ">=2.83,<3" },
+    { name = "pydantic-evals", specifier = ">=2.83,<3" },
 ]
 provides-extras = ["openai", "postgres", "apps", "advanced", "all"]
 
@@ -1219,12 +1219,12 @@ requires-dist = [
     { name = "nonebot-plugin-alconna" },
     { name = "nonebot-plugin-apscheduler" },
     { name = "nonebot2", extras = ["fastapi"] },
-    { name = "openai", specifier = ">=3.69.1,<4" },
+    { name = "openai", specifier = ">=3.70.0,<4" },
     { name = "pillow" },
     { name = "playwright" },
     { name = "psutil", specifier = ">=7.2.2" },
-    { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.82,<0.83" },
-    { name = "pydantic-ai-slim", extras = ["anthropic", "google", "mcp", "openai"], specifier = ">=2.82,<3" },
+    { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.83,<0.84" },
+    { name = "pydantic-ai-slim", extras = ["anthropic", "google", "mcp", "openai"], specifier = ">=2.83,<3" },
     { name = "python-dotenv" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "silk-python", specifier = "==0.2.8" },
@@ -1890,7 +1890,7 @@ wheels = [
 
 [[package]]
 name = "openai"
-version = "3.69.1"
+version = "3.74.1"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 dependencies = [
     { name = "anyio" },
@@ -1900,9 +1900,9 @@ dependencies = [
     { name = "sniffio" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/fb/af/c45ce404495eeafa106e624a36a2b5cc5cbf546c03199120aae7ae342c5a/openai-3.69.1.tar.gz", hash = "sha256:9ce03e0e959ea49749fc39a83320a37d1aac6ea944bdce38f09390eaa4355c2d" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/a8/82/f4d18754e319b8624270c2203045458900114e8f5c552339c3bb86ed9b88/openai-3.74.1.tar.gz", hash = "sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba" }
 wheels = [
-    { url = "https://mirrors.cloud.tencent.com/pypi/packages/1e/fc/5edac2d21a132f036a1147082bd341e9b7ed855f17d1079dc012123f5f14/openai-3.69.1-py3-none-any.whl", hash = "sha256:ce440cf60d8b0725c9cfa0ca086c65eb76faeb98844a6d7a230bf22dfafb728f" },
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/b3/a5/1769fc64d784b4678f0d7b385aad5fd2789edcfa3cd4423bdfb2ee64c579/openai-3.74.1-py3-none-any.whl", hash = "sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a" },
 ]
 
 [[package]]
@@ -2228,16 +2228,16 @@ email = [
 
 [[package]]
 name = "pydantic-ai-harness"
-version = "0.82.0"
+version = "0.83.0"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 dependencies = [
     { name = "genai-prices" },
     { name = "httpx2" },
     { name = "pydantic-ai-slim" },
 ]
-sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/c3/7c/86551bb5601aa29ed7cabe2fd4f955967cb30d952b80c956c6b6f64fc0af/pydantic_ai_harness-0.82.0.tar.gz", hash = "sha256:e13acbb58d58815fcc78e3745f8864f703780e20a6428ef02026451ab4577944" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/75/25/5debeee831913869ed4a9056642760281c30a0bccdce6f136009015b6700/pydantic_ai_harness-0.83.0.tar.gz", hash = "sha256:bcb628d0c54148dcdb9090bac24b8b1e54722018026d005d97651ffe6bac29f2" }
 wheels = [
-    { url = "https://mirrors.cloud.tencent.com/pypi/packages/ca/66/28660a33e61c041d5b97c8474ce9fad6bcf2767449882412056cd747b2f6/pydantic_ai_harness-0.82.0-py3-none-any.whl", hash = "sha256:5f6d157b5fa68e22214e40f77965c217d235efd05209ecd174a74cd51c0f08da" },
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/e1/3a/be6006a0319c1d9f64b2d09306bb19f64141d33c61f9aad4ff31798fcbf4/pydantic_ai_harness-0.83.0-py3-none-any.whl", hash = "sha256:5bcab7429e7191526394779c1bddaaba6a2090c7e0ea59772a26b07c7f549ee0" },
 ]
 
 [package.optional-dependencies]
@@ -2263,7 +2263,7 @@ skills = [
 
 [[package]]
 name = "pydantic-ai-slim"
-version = "2.82.0"
+version = "2.83.0"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 dependencies = [
     { name = "anyio" },
@@ -2277,9 +2277,9 @@ dependencies = [
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/c7/7e/dd7b065fd90fd1bf3c2a5a3be1657dfdddadc7dc7822f7ca6eeddff49d09/pydantic_ai_slim-2.82.0.tar.gz", hash = "sha256:be9bc7c12e41fdd7c80e3f2fe97de7a6c808c6d9e8bb4550635f933d1e80a878" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/18/5e/d84f990932f17de1b48cdcd7e1b4d566716c93ed76f15e02cf09e898fd47/pydantic_ai_slim-2.83.0.tar.gz", hash = "sha256:1ac106db75a500866026c955f901ea35bf7991dedb3b19b2569ea52f87afa45a" }
 wheels = [
-    { url = "https://mirrors.cloud.tencent.com/pypi/packages/8b/40/b17e5823ecb6cdc96c40794b5fa6b5f68a0b299c6bfd27db288f0e3c9545/pydantic_ai_slim-2.82.0-py3-none-any.whl", hash = "sha256:7da52411bdeca2100e89c7e2fe2606c34157e3b96ff60eec320f998051b4d6c4" },
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/aa/88/9233a61984cd91c33de930d1cd1cc7b52f8f522c2333e46a0c3fa6e9f0aa/pydantic_ai_slim-2.83.0-py3-none-any.whl", hash = "sha256:eed91e7a3efc14ca4a47ad26aa6b25f7b6eab0da61af93612b74e725f37061e2" },
 ]
 
 [package.optional-dependencies]
@@ -2374,7 +2374,7 @@ wheels = [
 
 [[package]]
 name = "pydantic-evals"
-version = "2.82.0"
+version = "2.83.0"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 dependencies = [
     { name = "anyio" },
@@ -2385,14 +2385,14 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
 ]
-sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/c6/55/3f6e6478d56e266f9462feee63f901ef6fe592c4cc342e879f47e06c2a77/pydantic_evals-2.82.0.tar.gz", hash = "sha256:cc36a1516965fc6c183f3c392b4a08934eac3d641187cf185af0304ab010f6de" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/63/66/fcf1aa8ce419a9bcfde4ed8fe301115a5c061585b1c861943850dee481bd/pydantic_evals-2.83.0.tar.gz", hash = "sha256:d68716f0afa376ca2377580b2402ad1624d8e8bfb85f5e77063c9a1d931f6432" }
 wheels = [
-    { url = "https://mirrors.cloud.tencent.com/pypi/packages/ea/2e/45d0cac2ce9bb0f9efbf051f274827a335c885c2f487f8dd13205274ed19/pydantic_evals-2.82.0-py3-none-any.whl", hash = "sha256:0a90c63a7d29d8a59032d80eb8970bde36dfbf8914bc79eb0d03310a24905ffc" },
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/1c/d5/683f31ff2a4cf508b9b94b2fdc7238d523832bfd85a37b37d0b64e4785fd/pydantic_evals-2.83.0-py3-none-any.whl", hash = "sha256:8684130b1949af053cd2b5ce82ca3e3268acf7364fc77f296dd49e26fd449f86" },
 ]
 
 [[package]]
 name = "pydantic-graph"
-version = "2.82.0"
+version = "2.83.0"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 dependencies = [
     { name = "anyio" },
@@ -2400,9 +2400,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/2b/47/8d7d966bf91a081040929e628d4d81738eba392c3ee036ec668d5829ba2f/pydantic_graph-2.82.0.tar.gz", hash = "sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/e4/2a/8cf86abc1920beab7cec62523e15f497f9670c3cff16f12f3b1e1422f78f/pydantic_graph-2.83.0.tar.gz", hash = "sha256:0c1fa816466010dd34088fcc3cb9196b57ee4b4ce30812acf70a189a82eeb316" }
 wheels = [
-    { url = "https://mirrors.cloud.tencent.com/pypi/packages/a4/3f/c04882f1f0d4198259d9226225d89ae498837ae1ef53092fab095aa6bd4a/pydantic_graph-2.82.0-py3-none-any.whl", hash = "sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b" },
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/a5/94/323e17867f5db2c06ceb65674897cbae43eb84e7b903eb6b2d58671e9384/pydantic_graph-2.83.0-py3-none-any.whl", hash = "sha256:0aad286bf8acb926683ae4b66dd0b2a4ea689e9de43bf713a30c5d6df22910d3" },
 ]
 
 [[package]]

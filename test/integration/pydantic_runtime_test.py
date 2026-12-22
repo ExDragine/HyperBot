@@ -209,7 +209,7 @@ async def main():
         assert task.result == "checked" and task.history[0]["member"] == "critic", (task, [c[0] for c in calls])
 
     def supply_baseline(messages, info):
-        question = re.search(r'<task_question task_id="([a-f0-9]+)"', str(messages))
+        question = re.search(r'<pyai:data kind="subagents.task_question" task_id="([a-f0-9]+)"', str(messages))
         assert question and "缺少核对基准" in str(messages), str(messages)[-1500:]
         assert "sample-note" in str(messages)
         return answer("", tool_calls=[call("answer_task", "supplement", task_id=question[1], answer="依据 sample-note")])
@@ -263,7 +263,7 @@ async def main():
             text = str(messages)
             assert "独立参考值 73" in text and "比较目标是什么" in text
             assert "answer_task or cancel it" in text, text[-630:]
-            question = re.search(r'<task_question task_id="([a-f0-9]+)"', text)
+            question = re.search(r'<pyai:data kind="subagents.task_question" task_id="([a-f0-9]+)"', text)
             return answer("", tool_calls=[call("answer_task", "ref", task_id=question[1], answer="目标为 73")])
 
         def finish(messages, info):
@@ -321,7 +321,7 @@ async def main():
 
             def supply_unit(messages, info):
                 text = str(messages)
-                question = re.search(r'<task_question task_id="([a-f0-9]+)"', text)
+                question = re.search(r'<pyai:data kind="subagents.task_question" task_id="([a-f0-9]+)"', text)
                 assert question and "用户选择哪个单位" in text and "千克" in text, text[-1000:]
                 return answer(
                     "", tool_calls=[call("answer_task", "supply-unit", task_id=question[1], answer="采用千克")]

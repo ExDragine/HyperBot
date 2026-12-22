@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import Annotated, Any
 
-from pydantic import TypeAdapter
+from pydantic import ConfigDict, Field, TypeAdapter, with_config
 from pydantic_ai import ModelRetry
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelResponse, ModelSource, ToolCallPart, ToolReturnPart
 from pydantic_ai.models import CompletedStreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.toolsets import WrapperToolset
 from pydantic_ai_harness import SubAgents
 from pydantic_ai_harness.step_persistence import SqliteStepStore
 from pydantic_ai_harness.sub_agents import (
@@ -22,8 +25,9 @@ from pydantic_ai_harness.sub_agents import (
     TaskControl,
     TaskQuestionPart,
 )
+from typing_extensions import TypedDict
 
-from ..core import Denied, check_payload, digest
+from ..core import Denied, Key, Text, check_payload, digest
 from .advanced import step_file
 
 CONTROL_TOOLS = frozenset({"list_tasks", "check_task", "answer_task", "message_task", "cancel_task"})
@@ -42,6 +46,75 @@ MEMBER_GUIDANCE = (
 
 
 _TASK = TypeAdapter(DelegationTask)
+
+
+TeamJobs = Annotated[dict[Key, Text], Field(min_length=1, max_length=4)]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class _ProjectBatch(TypedDict):
+    project: Key
+    jobs: TeamJobs
+
+
+_PROJECT = TypeAdapter(_ProjectBatch)
+_PROJECT_FIELDS = _PROJECT.json_schema()["properties"]
+_ARGUMENTS = TypeAdapter(dict[str, Any])
+
+
+@dataclass
+class _DelegationArgs:
+    """Retain the native validator, including private MDS resume parameters."""
+
+    local: Any
+
+    def validate_python(self, input, **kwargs):
+        if isinstance(input, dict) and ("project" in input or "jobs" in input):
+            return _PROJECT.validator.validate_python(input, **kwargs)
+        return self.local.validate_python(input, **kwargs)
+
+    def validate_json(self, input, **kwargs):
+        return self.validate_python(_ARGUMENTS.validator.validate_json(input, **kwargs), **kwargs)
+
+
+@dataclass
+class ProjectDelegationTools(WrapperToolset):
+    """Extend the one native tool only on a host-authorized team run.
+
+    Providers require a single object at the root. Validate the two mutually
+    exclusive shapes with Pydantic while keeping the native local tool handler.
+    """
+
+    dispatch: Callable
+
+    async def call_tool(self, name, tool_args, ctx, tool):
+        if name == "delegate_task" and "project" in tool_args:
+            return await self.dispatch(**tool_args)
+        return await super().call_tool(name, tool_args, ctx, tool)
+
+    async def get_tools(self, ctx):
+        tools = await super().get_tools(ctx)
+        if tool := tools.get("delegate_task"):
+            definition = tool.tool_def
+            schema = definition.parameters_json_schema
+            combined = replace(
+                definition,
+                description=(definition.description or "")
+                + " Supply either agent_name and task, or project and jobs (one to four member names mapped to instructions). Send a project batch on its own. The parent wakes after all jobs settle.",
+                parameters_json_schema={
+                    **schema,
+                    "properties": {**schema["properties"], **_PROJECT_FIELDS},
+                    "required": [],
+                },
+                sequential=True,
+            )
+            tools = {
+                **tools,
+                "delegate_task": replace(
+                    tool, tool_def=combined, args_validator=_DelegationArgs(tool.args_validator)
+                ),
+            }
+        return tools
 
 
 class ManagedDelegations(DelegationReports):
@@ -86,7 +159,7 @@ class ManagedDelegations(DelegationReports):
                     content=saved["question"],
                     task_id=task_id,
                     agent_name=record.agent_name,
-                    question_id=record.run_id,
+                    question_id=saved.get("question_id", record.run_id),
                     source=ModelSource(f"sub-agent {record.agent_name}"),
                 )
             )
@@ -108,7 +181,9 @@ class ManagedDelegations(DelegationReports):
                     # Capture the question before opened() drains parked workers.
                     for task in self.owner.records.values():
                         if task.pending_question and not task.user_stopped:
+                            pending = self.owner.pending_question(task.id)
                             self.waiting[task.id] = {
+                                "question_id": pending[0] if pending else task.run_id,
                                 "question": task.pending_question,
                                 "brief": self.briefs.get(task.id, task.prompt),
                                 "scope": self.scope,
@@ -163,6 +238,7 @@ class ManagedDelegations(DelegationReports):
                     for call in last.tool_calls:
                         if call.tool_name == "ask_parent" and call.tool_call_id not in answered:
                             self.waiting[task.id] = {
+                                "question_id": call.tool_call_id,
                                 "question": call.args_as_dict()["question"],
                                 "brief": task.prompt,
                                 "scope": self.scope,

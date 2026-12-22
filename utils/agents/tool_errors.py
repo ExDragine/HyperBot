@@ -3,12 +3,12 @@
 import asyncio
 import logging
 import math
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx2
 from pydantic_ai import ModelRetry, ToolFailed
-from pydantic_ai._tool_call_reservations import reserved_tool_calls
 from pydantic_ai.exceptions import ApprovalRequired, CallDeferred, RunCancelled, SkipToolExecution, UsageLimitExceeded
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.detect_loops import LoopDetectedError
@@ -109,11 +109,21 @@ def retry_delay(exc: Exception, attempt: int) -> float | None:
 
 
 def _has_slot(ctx):
+    # Pydantic AI 2.83 keeps in-flight calls out of RunUsage until completion.
+    # Isolate the SDK's reservation accessor here until it has a public export.
+    from pydantic_ai._usage_reservations import reserved_tool_calls
+
     limits = getattr(ctx, "usage_limits", None)
-    # Include the current attempt and its in-flight siblings, as Harness SubAgents does.
-    return not limits or limits.tool_calls_limit is None or (
-        ctx.usage.tool_calls + max(1, reserved_tool_calls(ctx.usage)) < limits.tool_calls_limit
-    )
+    if not limits or limits.tool_calls_limit is None:
+        return True
+    # Project one retry on top of the in-flight batch. Do not mutate shared usage to check it.
+    calls = ctx.usage.tool_calls + max(1, reserved_tool_calls(ctx.usage)) + 1
+    try:
+        limits.check_before_tool_call(replace(ctx.usage, tool_calls=calls))
+    except UsageLimitExceeded:
+        return False
+    return True
+
 
 
 async def _retry(ctx, name, attempt, delay):

@@ -487,7 +487,7 @@ class RunEngine(TaskComponent):
                     return None
                 role = profile(state, workflow.project, stage.member)
                 value = await invoke(execute, stage, role, results, workflow.acceptance)
-                if turn.questions:
+                if turn.suspended:
                     return None
                 if not isinstance(value, str) or not value.strip() or len(value) > 8192:
                     raise Denied("invalid stage output")
@@ -497,7 +497,9 @@ class RunEngine(TaskComponent):
 
             def save(s, results=results):
                 row = turn.active(s)
+                validate_run(s, a.owner, run, self.clock())
                 row.update(stages=results, plan=[])
+                row["task"].update(steps=[], notes=[])
 
             await self._db(a, save)
         return next(x["result"] for x in reversed(results) if x["result"])

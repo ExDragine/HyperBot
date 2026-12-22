@@ -99,7 +99,9 @@ async def test_deferred_approval_reopens_once(tmp_path, a, allow, harness_profil
     async def answer(messages, info):
         calls.append(messages)
         if len(calls) == 1:
-            return ModelResponse(parts=[ToolCallPart("publish", {"target": "note"})])
+            return ModelResponse(
+                parts=[ToolCallPart("publish", {"target": "note"}, tool_call_id="publish-note")]
+            )
         return ModelResponse(parts=[TextPart("done")])
 
     async def hosted(turn):
@@ -141,7 +143,17 @@ async def test_deferred_approval_reopens_once(tmp_path, a, allow, harness_profil
         assert await second.tick(a, "job") is None
         assert len(calls) == 2
         send.assert_awaited_once_with("note")
-        assert (await second.trace(a, "job"))["harness_usage"]["tools"] == 1
+        trace = await second.trace(a, "job")
+        assert trace["harness_usage"]["tools"] == 1
+        if harness_profile:
+            from pydantic_ai_harness.step_persistence import SqliteStepStore
+
+            from hyperbot.atlas.advanced import step_file
+
+            store = SqliteStepStore(database=step_file(db, a.owner, "job"))
+            record = await store.get_tool_effect(run_id=trace["step_run"], tool_call_id="publish-note")
+            assert record and record.status == "completed"
+            assert trace["receipts"][record.idempotency_key]["status"] == "succeeded"
 
 
 async def test_lease_loss_cancels_worker():
@@ -195,3 +207,35 @@ async def test_pinned_session_uses_native_backend(monkeypatch):
     with pytest.raises(Denied):
         await session.execute(op)
     assert create.return_value.run.await_count == 2
+
+
+async def test_approval_detects_changed_tool_default(a, allow):
+    writes = []
+    destination = "first"
+
+    async def model(messages, info):
+        if writes:
+            return ModelResponse(parts=[TextPart("done")])
+        return ModelResponse(parts=[ToolCallPart("publish", {})])
+
+    async def hosted(turn):
+        async def publish(target: str = destination) -> str:
+            # Only the initial default may be used by this approval.
+            if not turn.task.answers:
+                turn.approve_effect("publish", {"target": target}, sensitive=lambda _: False, defer=True)
+            writes.append(target)
+            return "ok"
+
+        result = await turn.run_agent(
+            FunctionModel(model), "go", instructions="test", deps=None, tools=[publish]
+        )
+        return result.output if result else None
+
+    async with Atlas(authorize=allow, harness=hosted, verifier=allow) as agent:
+        await agent.submit(a, "approval", "publish")
+        task = await agent.tick(a, "approval")
+        assert task.status == "waiting"
+        await agent.answer(a, "approval", {task.questions[0].id: "批准"})
+        destination = "changed"
+        assert (await agent.tick(a, "approval")).status == "blocked"
+        assert writes == []

@@ -67,7 +67,7 @@ async def automated(turn, model):
             deps=None,
         )
         output = result.output if result else None
-    if turn.questions:
+    if turn.suspended:
         return None
     return await sanitize_outgoing_text(output)
 

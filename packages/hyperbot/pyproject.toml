@@ -6,17 +6,17 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.10,<3",
-    "pydantic-evals>=2.82,<3",
-    "pydantic-ai-slim>=2.82,<3",
-    "pydantic-ai-harness[skills]>=0.82,<0.83",
+    "pydantic-evals>=2.83,<3",
+    "pydantic-ai-slim>=2.83,<3",
+    "pydantic-ai-harness[skills]>=0.83,<0.84",
 ]
 
 [project.optional-dependencies]
-openai = ["pydantic-ai-slim[openai]>=2.82,<3", "openai>=3.69.1,<4"]
+openai = ["pydantic-ai-slim[openai]>=2.83,<3", "openai>=3.70.0,<4"]
 postgres = ["psycopg[binary]>=3.2,<4"]
-apps = ["pydantic-ai-harness[github,google-workspace]>=0.82,<0.83"]
+apps = ["pydantic-ai-harness[github,google-workspace]>=0.83,<0.84"]
 advanced = [
-    "pydantic-ai-harness[code-mode,dynamic-workflow,prompt-injection-defender]>=0.82,<0.83",
+    "pydantic-ai-harness[code-mode,dynamic-workflow,prompt-injection-defender]>=0.83,<0.84",
 ]
 all = ["hyperbot[openai,postgres,advanced,apps]"]
 

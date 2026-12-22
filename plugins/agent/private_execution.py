@@ -62,8 +62,10 @@ class PrivateExecution:
             "computer": [self.computer_action],
             "apps": [self.use_app, self.read_native_app],
         }
-        if self.turn.task.delegated and not self.turn.task.run.caller:
-            methods["team"] = [self.ask_bot]
+        if "computer" in self.scopes:
+            self.turn.question_handlers["computer_action"] = self.pc.resume_takeover
+        if "team" in self.scopes:
+            self.turn.enable_project_delegation(sensitive=sensitive)
         tools = tuple(
             Tool(f, sequential=True) for scope, functions in methods.items() if scope in self.scopes for f in functions
         )
@@ -128,12 +130,6 @@ class PrivateExecution:
         """Use an operator-provisioned connector by alias. Never pass credentials. POST requires exact approval."""
         return await self.pc.act(self.turn, "connector", alias + (" " + body if body else ""))
 
-    async def ask_bot(self, project: str, jobs: dict[str, str]) -> str:
-        """Dispatch up to four independent jobs to named team members. Keys are role names. Results wake this run."""
-        if sensitive(canonical(jobs)):
-            raise Denied("sensitive job")
-        return await self.turn.dispatch(project, jobs)
-
     async def develop_app(self, key: str, version: int, action: Literal["test", "preview", "publish"]) -> str:
         """Test Python code, preview a static HTML app offline, or publish the reviewed revision to a configured service."""
         from .private_desktop import deploy, preview, settings
@@ -141,6 +137,7 @@ class PrivateExecution:
         row = await self.store.get(self.a, key, version)
         if row["version"] != version or version <= 0:
             raise Conflict("pin a revision")
+        revision = {"key": key, "version": version, "name": row["name"], "hash": row["hash"]}
         if action == "test" and row["kind"] == "code":
             runtime = self.pc.runtime()
 
@@ -150,14 +147,19 @@ class PrivateExecution:
             return await self.turn.perform(
                 ActionPolicy(scope="code", risk="external"),
                 "test_python",
-                {"key": key, "version": version, "name": row["name"], "hash": row["hash"], "runtime": runtime.image},
+                {**revision, "runtime": runtime.image},
                 test,
                 sensitive=sensitive,
             )
         if row["kind"] != "app":
             raise Denied("expected app")
         if action == "preview":
-            return await preview(row["content"])
+            async def render():
+                return await preview(row["content"])
+
+            return await self.turn.perform(
+                ActionPolicy(scope="code", risk="read"), "preview", revision, render, sensitive=sensitive
+            )
         if action != "publish":
             raise Denied("unknown operation")
         signature, _ = await settings(self.a, "publish", key)
@@ -168,7 +170,7 @@ class PrivateExecution:
         return await self.turn.perform(
             ActionPolicy(scope="code", risk="external"),
             "publish",
-            {"key": key, "version": version, "name": row["name"], "hash": row["hash"], "endpoint": signature},
+            {**revision, "endpoint": signature},
             publish,
             sensitive=sensitive,
         )
@@ -254,7 +256,7 @@ async def drive(turn, payload):
         if sensitive(canonical(evidence)):
             raise Denied("unsafe receipt")
         await turn.record({"evidence": evidence[-12:]})
-    if turn.questions:
+    if turn.suspended:
         return None
     await turn.check()
     await memory.validate()
