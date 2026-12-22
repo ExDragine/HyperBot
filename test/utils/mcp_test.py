@@ -113,3 +113,17 @@ def test_exa_example_uses_direct_streamable_http():
     assert config["exa"]["url"] == "https://mcp.exa.ai/mcp?tools=web_search_exa,web_search_advanced_exa"
     assert config["exa"]["startup_timeout_seconds"] == 60
     assert "command" not in config["exa"]
+
+
+def test_native_mcp_continuation(tmp_path):
+    isolated = tmp_path / "standalone"
+    isolated.mkdir()
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(  # noqa: S603 - local fixture with loopback-only MCP server
+        [sys.executable, str(root / "test/integration/mcp_continuation_case.py"), str(root)],
+        cwd=isolated,
+        capture_output=True,
+        text=True,
+        timeout=75,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

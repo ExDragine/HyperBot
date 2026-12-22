@@ -216,7 +216,10 @@ class Atlas(FollowUp, Coordinator):
         """Promote a paused, otherwise transient dialog to a durable owner partition."""
         await self.guard(a, "submit", task_id=task_id)
         row = (await self.storage.apply("tasks", a.owner))["tasks"][task_id]
-        if row["task"]["status"] != ("blocked" if blocked else "waiting") or row["lease"]:
+        expected = "blocked" if blocked else "waiting"
+        if not blocked and (row.get("deferred") or {}).get("external"):
+            expected = "paused"
+        if row["task"]["status"] != expected or row["lease"]:
             raise Conflict("not waiting")
 
         def save(state):

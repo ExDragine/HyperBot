@@ -67,6 +67,17 @@ def suspend(turn, result: DeferredToolRequests):
         # A project batch is consumed by the durable queue. The next authorized
         # run reads the verified replies, never a synthetic user answer.
         return
+    if kind == "external" and turn.external_delay is not None and turn.external_result:
+        turn.pending = dict(
+            name=call.tool_name,
+            args=call.args_as_dict(),
+            id=call.tool_call_id,
+            keys=[],
+            approval=False,
+            external=True,
+        )
+        check_payload(turn.a, turn.pending)
+        return
     if plans := plan_approval_requests(result):
         if not turn.planning or call.tool_name != "exit_plan_mode":
             raise Denied("unexpected plan approval")
@@ -126,7 +137,14 @@ async def resume(turn, prompt, conversation: Conversation) -> tuple[Conversation
     pending = (
         DeferredToolRequests(approvals=[call]) if row["approval"] else DeferredToolRequests(calls=[call])
     )
-    if row["approval"]:
+    if row.get("external"):
+        if not turn.external_result:
+            raise Denied("external tool no longer available")
+        await turn.check()
+        value = await turn.external_result(call)
+        await turn.check()
+        results = pending.build_results(calls={call.tool_call_id: value})
+    elif row["approval"]:
         (key,) = answers
         if key not in turn.row.get("approved_actions", {}) or answers[key] != "批准":
             raise Denied("missing owner approval")

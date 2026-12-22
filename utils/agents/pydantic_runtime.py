@@ -97,6 +97,7 @@ class _Turn:
         self.instructions = ""
         self.pending_input = True
         self.private_harness = None
+        self.mcp = None
         self.history = None
         self.failure_hints: dict[tuple[str, str], str] = {}
         self.initial_size = 0
@@ -305,8 +306,13 @@ class _TurnPolicy(AbstractCapability):
             return
         if name not in ADVANCED_TOOLS and name not in {"read_tool_result", "grep_tool_result"}:
             from plugins.agent.private_learning import sensitive
-            private.harness.approve_effect(name, call.args_as_dict(), sensitive=sensitive, defer=name not in self.turn.registry or name in self.turn.tools)
+            preview = call.args_as_dict()
+            if self.turn.mcp and name in self.turn.mcp.tools:
+                preview = {"arguments": preview, "mcp_binding": self.turn.mcp.binding(name)}
+            private.harness.approve_effect(name, preview, sensitive=sensitive, defer=name not in self.turn.registry or name in self.turn.tools)
             await private.harness.reserve_effect(name, call.args_as_dict(), call_id=call.tool_call_id)
+            if self.turn.mcp and name in self.turn.mcp.tools:
+                self.turn.mcp.writes.add(call.tool_call_id)
             return private.harness
 
     async def _dispatch(self, ctx, call, args, handler, reserved):
@@ -342,17 +348,27 @@ class _TurnPolicy(AbstractCapability):
             success = True
             if isinstance(result, ToolReturn) and isinstance(result.metadata, LocalResult):
                 success = result.metadata.message.status != "error"
-            if reserved:
-                await reserved.confirm_effect(name,call.args_as_dict(),success)
+            if reserved and not (self.turn.mcp and call.tool_call_id in self.turn.mcp.incomplete):
+                await reserved.confirm_effect(name, call.args_as_dict(), success)
             return result
         except EndTurn:
             success = True
             raise
         finally:
+            await self._report_tool(call, success)
+
+    async def _report_tool(self, call, success):
+        name = call.tool_name
+        mcp = self.turn.mcp
+        if mcp and call.tool_call_id in mcp.incomplete:
+            status = "等待补充信息" if mcp.pending.get("forms") else "远端执行中"
+            record_harness_tool(True)
+            details = {"tool_name": name, "pending": True}
+        else:
+            status = "已完成" if success else "执行失败"
             record_harness_tool(success)
-            await emit_progress(reporter, ProgressEvent(
-                "tool_result", f"{name} {'已完成' if success else '执行失败'}", {"tool_name": name, "success": success},
-            ))
+            details = {"tool_name": name, "success": success}
+        await emit_progress(self.turn.reporter, ProgressEvent("tool_result", f"{name} {status}", details))
 
 
 class _NativeProvider(BufferedModel):
@@ -584,7 +600,7 @@ async def run_pydantic(
         toolsets = await mcp_loader({
             *turn.registry, *DEFAULT_TOOL_NAMES, *extra_names,
             *({"ask_user", "ask_user_question", "propose_background", "propose_followup", "private_task_status"} if hosted else set()),
-            *CONTROL_TOOLS, "ask_parent", "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
+            *CONTROL_TOOLS, "answer_mcp", "ask_parent", "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
             "read_memory", "write_memory", "delete_memory", "search_memory", *PLANNING_TOOLS,
         })
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
@@ -612,6 +628,13 @@ async def _drive(turn, private, context, workspace, toolsets, capabilities):
         limits = private.capability.limits(EnvConfig.AGENT_MODEL_CALL_LIMIT, EnvConfig.AGENT_TOOL_CALL_LIMIT)
     capabilities.append(turn.read_failure_reporter())
     if private and private.harness:
+        if toolsets or private.harness.row.get("mcp"):
+            from .mcp_continuation import attach_mcp
+
+            turn.mcp = attach_mcp(private.harness, toolsets, tools, capabilities)
+            if turn.mcp:
+                private.managed = private.managed | {"answer_mcp"}
+                private.mcp_incomplete = turn.mcp.incomplete
         if pending := private.harness.row.get("deferred"):
             turn.visible = set(turn.tools)
             turn.state["messages"].append(TurnMessage(type="ai", content="", tool_calls=[

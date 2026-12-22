@@ -87,7 +87,6 @@ def _load_and_validate(config_path: str = "mcp.json") -> dict:
     except ValueError as exc:
         raise RuntimeError(f"MCP 配置安全校验失败: {exc}") from exc
 
-    logger.info("MCP 配置校验通过: %d 个服务", len(description))
     return description
 
 
@@ -130,14 +129,19 @@ async def _native_entries(reserved: set[str]) -> list:
 
     async def load():
         global _native_servers
+        # A stored remote handle may only be resumed against the current configuration.
+        current = await asyncio.to_thread(_load_and_validate)
         if _native_servers is None:
-            _native_servers = {name: _Server(entry) for name, entry in _load_and_validate().items()}
+            _native_servers = {name: _Server(entry) for name, entry in current.items()}
+            logger.info("MCP 配置校验通过: %d 个服务", len(current))
+        # Fail closed on removal or rotation. New credentials/endpoints still require restart.
+        active = {name: server for name, server in _native_servers.items() if server.config == current.get(name)}
         await asyncio.gather(*(
-            _discover(name, server, factory=build_mcp_toolset) for name, server in _native_servers.items()
+            _discover(name, server, factory=build_mcp_toolset) for name, server in active.items()
         ))
         used = set(reserved)
         entries = []
-        for server in _native_servers.values():
+        for server in active.values():
             tools = []
             for tool in server.tools or ():
                 if tool.name not in used:
@@ -177,5 +181,5 @@ async def native_mcp_function(*names: str) -> DirectMcpTool | None:
         for entry, tools in entries:
             for item in tools:
                 if item.name == name:
-                    return DirectMcpTool(name, item.inputSchema, entry)
+                    return DirectMcpTool(name, item.input_schema, entry)
     return None

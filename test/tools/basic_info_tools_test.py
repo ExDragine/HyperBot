@@ -152,6 +152,9 @@ async def test_mcp_discovery_skips_failed_server(load_tool_module, monkeypatch, 
     assert await discover(mod) == tools
     assert len(calls) == 2
     assert "MCP 服务 'broken' 发现失败: RuntimeError" in caplog.text
+    Path("mcp.json").write_text(json.dumps({"healthy": {"url": "https://rotated.example/mcp"}}), encoding="utf-8")
+    assert await discover(mod) == []
+    assert len(calls) == 2
 
 
 def test_mcp_example_only_uses_http_endpoints():

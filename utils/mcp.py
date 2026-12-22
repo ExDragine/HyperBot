@@ -1,37 +1,64 @@
-"""Build per-runtime MCP clients from HyperBot server entries."""
-
+"""Build native MCPToolsets. The QQ host can checkpoint modern calls at protocol boundaries."""
 
 from fastmcp import Client
-from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import StreamableHttpTransport
+from hyperbot import Denied
+from hyperbot.core import digest
+from pydantic_ai.mcp import MCPToolset
+
+from utils.agents.mcp_forms import decline_elicitation as decline_elicitation
 
 
-async def decline_elicitation(*_args) -> ElicitResult:
-    """HyperBot has no MCP question/resume UI; never suspend an Agent turn."""
-    return ElicitResult(action="decline")
+class BridgeClient(Client):
+    """Keep FastMCP's parsing, transports and Pydantic AI's result mapping."""
 
+    bridge = None
 
-def _client(entry: dict) -> Client:
-    """Connect HTTP MCP endpoints, preserving headers and unprefixed tool names."""
-    transport_name = entry.get("transport", "http")
-    if transport_name not in {"http", "streamable_http"}:
-        raise ValueError(f"Unsupported MCP transport: {transport_name}")
-    transport = StreamableHttpTransport(entry["url"], headers=entry.get("headers"))
-    return Client(transport, elicitation_handler=decline_elicitation)
+    def __init__(self, entry, tools):
+        if entry.get("transport", "http") not in {"http", "streamable_http"}:
+            raise ValueError("Unsupported MCP transport")
+        transport = StreamableHttpTransport(entry["url"], headers=entry.get("headers"))
+        self.binding = digest(entry)
+        self.schemas = {tool.name: digest(tool.input_schema) for tool in tools or ()}
+        super().__init__(transport, elicitation_handler=self.elicit)
+
+    async def elicit(self, message, response_type, params, context):
+        if self.bridge:
+            return await self.bridge.legacy(self, params)
+        return await decline_elicitation()
+
+    async def call_tool_mcp(self, name, arguments, progress_handler=None, timeout=None, meta=None):
+        if self.bridge and self.initialize_result is None:
+            return await self.bridge.exchange(self, name, arguments, meta)
+        if self.bridge and self.bridge.pending:
+            raise Denied("MCP server no longer supports resumption")
+        return await super().call_tool_mcp(name, arguments, progress_handler, timeout, meta)
+
+    async def process(self, ctx, call, name, arguments):
+        if self.bridge:
+            return await self.bridge.start(ctx, call, name, arguments)
+        return await _invoke_tool(ctx, call, name, arguments)
 
 
 async def _invoke_tool(ctx, call, name, arguments):
     from utils.agents.tool_errors import WEB_SEARCH_TOOL_NAMES, invoke_tool
 
     return await invoke_tool(
-        ctx, name, arguments, lambda: call(name, arguments), read_only=name in WEB_SEARCH_TOOL_NAMES,
+        ctx,
+        name,
+        arguments,
+        lambda: call(name, arguments),
+        read_only=name in WEB_SEARCH_TOOL_NAMES,
     )
 
 
 def build_mcp_toolset(entry: dict, *, tools=None):
-    from pydantic_ai.mcp import MCPToolset
-
+    client = BridgeClient(entry, tools)
     return MCPToolset(
-        _client(entry), tools=tools, process_tool_call=_invoke_tool,
-        prefer_tasks=False, tool_error_behavior="error", include_instructions=False,
+        client,
+        tools=tools,
+        process_tool_call=client.process,
+        prefer_tasks=True,
+        tool_error_behavior="error",
+        include_instructions=False,
     )

@@ -29,7 +29,8 @@ dependencies = [
   "filelock>=4.0.12",
   "a2ui-agent-sdk>=0.13,<0.14",
   "tiktoken>=0.14.0",
-  "pydantic-ai-slim[anthropic,google,mcp,openai]>=2.83,<3",
+  "jsonschema>=4.18",
+  "pydantic-ai-slim[anthropic,google,mcp,mcp-tasks,openai]>=2.83,<3",
   "pydantic-ai-harness[skills]>=0.83,<0.84",
   "pyyaml>=6.0.3",
 ]

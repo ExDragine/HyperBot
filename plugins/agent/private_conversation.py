@@ -380,10 +380,14 @@ class PrivateConversation:
                 )
                 task = await agent.tick(self.access, self.task_id)
                 task = await self._tick_with_private_automation(agent, task)
-                if task and task.status in {"waiting", "blocked"} and not sensitive(self.objective):
+                if task and (task.status in {"waiting", "blocked"} or task.reason == "waiting for external tool") and not sensitive(self.objective):
                     await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
         if task and task.status == "waiting":
             return await self._notice(questions(task))
+        if task and task.status == "paused" and task.reason == "waiting for external tool":
+            if not self.tasks.durable and sensitive(self.objective):
+                return await self._notice("外部任务仍在执行，敏感内容未保存。请勿重复提交。")
+            return await self._notice(f"MCP 任务仍在执行。稍后发送 /atlas 继续 {task.id} 获取结果，无需重新提交。")
         if self.response and (self.response.status != "success" or not self.response.should_reply):
             return self.response
         if task is None or task.status != "completed" or not self.permit:

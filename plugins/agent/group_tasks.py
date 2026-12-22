@@ -131,6 +131,8 @@ async def settle(account, topic, task):
     await account.agent.status(account.access, topic.id, task.id, task.status)
     if task.status == "waiting":
         return prompt(task)
+    if task.status == "paused" and task.reason == "waiting for external tool":
+        return f"MCP 任务仍在执行，发起人可稍后发送 /群助手 继续 {task.id} 获取结果。"
     if task.status == "completed":
         return None
     return f"群任务 {task.id} 未通过核验或执行中断（{task.status}）。可用 /群助手 查看 {task.id} 查询。"

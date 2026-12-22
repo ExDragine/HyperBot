@@ -73,12 +73,10 @@ QQ 入口另有 `delivery:` 队列保证生成、发送和落库顺序；锁顺�
 
 ## 初始化和配置
 
-导入 MCP 加载模块不会读取 mcp.json 或连接服务器。首轮在当前事件循环内异步发现工具，
-各服务独立超时；单服务故障不使全部工具失效。只保留 `mcp_get_tools_async()` 一个异步加载入口，
-读取工具属性不会触发网络访问，也不会创建临时事件循环。
-每个服务仅保存配置、已发现工具和下次重试时间。成功结果缓存至重启；失败后至少间隔 60 秒，
-在后续请求中重试，不运行后台轮询。注册器将本地工具与 MCP 工具分开存放，按需组合；
-主 Agent 每轮读取最新工具快照，无需 revision 同步，也不因 MCP 恢复而重建文档子代理。
+导入 MCP 加载模块不会读取 `mcp.json` 或连接服务器。`native_mcp_toolsets()` 按需发现工具，缓存工具清单，每轮建立独立的 Pydantic AI `MCPToolset`。各服务独立超时，发现失败后至少间隔 60 秒再按需重试。配置移除或变更的服务停止提供旧工具，新增配置在重启后生效。
+
+托管调用通过 FastMCP 的会话接口接收表单和任务句柄。Atlas 在当前任务的租约内保存续接状态，通过 Harness 原生提问、审批和 Pydantic AI 的延后工具结果恢复模型流程。远端任务用 `ToolTask` 查询和取消，在 `input_required` 时核对原问题再提交 `tasks/update`。详见 [MCP 补答与远端任务](atlas.md#mcp-补答与远端任务)。
+
 发现日志包含服务名、工具数量或错误类型／HTTP 状态，不输出远端异常中的 URL 和凭据。
 MCP 接入统一为 Streamable HTTP：每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，
 也接受 `streamable_http`；不再接受旧的 stdio/SSE 接入或 `command`、`args`、`env` 字段。

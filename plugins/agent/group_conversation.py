@@ -94,6 +94,17 @@ class GroupConversation:
                 return await self.notice("此话题已有任务或内容不适合保存。请检查目标后再试。")
             return await self.execute(runtime, topic, task)
 
+    async def _stop(self, runtime, t, key, op):
+        from .private_tasks import TASK_STATES
+
+        task = await (runtime.pause(self.a, key) if op == "暂停" else runtime.cancel(self.a, key))
+        await self.agent.status(self.a, t.id, key, task.status)
+        notice = f"群任务 {key} · {TASK_STATES[task.status]}"
+        if task.status == "cancelled":
+            from utils.agents.mcp_continuation import cancel_remote
+            notice += await cancel_remote(runtime, self.a, key)
+        return await self.notice(notice)
+
     async def control(self, state, op, key="", value=""):
         from .group_tasks import prompt
         from .private_tasks import TASK_STATES
@@ -114,9 +125,7 @@ class GroupConversation:
                     else f"群任务 {key} · {TASK_STATES[task.status]} · {task.objective[:100]}"
                 )
             if op in {"暂停", "取消"} or op == "回答" and value == "拒绝":
-                task = await (runtime.pause(self.a, key) if op == "暂停" else runtime.cancel(self.a, key))
-                await self.agent.status(self.a, t.id, key, task.status)
-                return await self.notice(f"群任务 {key} · {TASK_STATES[task.status]}")
+                return await self._stop(runtime, t, key, op)
             if t.state != "open":
                 raise Denied("muted")
             if op == "回答":
@@ -160,7 +169,7 @@ class GroupConversation:
             raise Denied("no active foreground task")
         await self.agent.status(self.a, self.topic.id, turn.task.id, "running")
         result = await self.invoke(self.topic.id, turn)
-        if turn.questions:
+        if turn.suspended:
             return None
         if result.status != "success" or not result.should_reply:
             raise Denied("no candidate")

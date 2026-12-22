@@ -89,6 +89,7 @@ class HarnessRun:
     decision_factory: Any = None
     tools: tuple = ()
     unfinished: bool = False
+    mcp_incomplete: set[str] = field(default_factory=set)
     attempted: bool = False
     failed_web_read: bool = False
     tool_names: list[str] = field(default_factory=list)
@@ -129,7 +130,7 @@ class HarnessRun:
                 self._sources(message)
             elif message.type == "tool" and message.tool_call_id:
                 name = calls.pop(message.tool_call_id, None)
-                if name and name == message.name:
+                if name and name == message.name and message.tool_call_id not in self.mcp_incomplete:
                     self._receipt(name, message)
 
         # A restored document finishes through answer_task. Only its authenticated

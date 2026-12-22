@@ -336,7 +336,10 @@ class PrivateTasks:
         if task.questions[0].id == PLAN_APPROVAL or task.questions[0].id.startswith(("action_", "step_")):
             if values == ["拒绝"]:
                 await self.agent.cancel(self.a, task.id)
-                return "已拒绝计划并取消任务。" if task.questions[0].id == PLAN_APPROVAL else "已拒绝操作并取消任务。"
+                from utils.agents.mcp_continuation import cancel_remote
+
+                notice = "已拒绝计划并取消任务。" if task.questions[0].id == PLAN_APPROVAL else "已拒绝操作并取消任务。"
+                return notice + await cancel_remote(self.agent, self.a, task.id)
             if values != ["批准"]:
                 return questions(task)
         return await self.agent.answer(self.a, task.id, dict(zip((q.id for q in task.questions), values, strict=True)))
@@ -400,11 +403,18 @@ class PrivateTasks:
         if op == "继续":
             return await self._resume(task)
         if op in {"暂停", "取消", "删除"}:
-            await {"暂停": self.agent.pause, "取消": self.agent.cancel, "删除": self.agent.remove}[op](self.a, task.id)
-            return f"已{op}任务 {task.id}。"
+            return await self._control(op, task)
         if op == "查看":
             return self._details(task)
         return HELP
+
+    async def _control(self, op, task):
+        await {"暂停": self.agent.pause, "取消": self.agent.cancel, "删除": self.agent.remove}[op](self.a, task.id)
+        notice = f"已{op}任务 {task.id}。"
+        if op == "取消":
+            from utils.agents.mcp_continuation import cancel_remote
+            notice += await cancel_remote(self.agent, self.a, task.id)
+        return notice
 
     @staticmethod
     def _details(task):

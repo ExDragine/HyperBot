@@ -167,6 +167,8 @@ class HarnessTurn:
         self.questions = []
         self.pending = None
         self.question_handlers = {}
+        self.external_result = None
+        self.external_delay = None
         self.native = self.single_call = False
         self.children = []
         self.team_batch = None
@@ -184,7 +186,7 @@ class HarnessTurn:
 
     @property
     def suspended(self) -> bool:
-        return bool(self.questions or self.children)
+        return bool(self.questions or self.children or self.external_delay is not None)
 
     async def restore_plan(self):
         await self.plan.set_items([PlanItem.model_validate(x) for x in self.row.get("plan", [])])
@@ -683,7 +685,14 @@ class HarnessTurn:
             toolsets=toolsets,
             **({"retries": retries} if retries else {}),
         )
-        conversation, restored = await deferred.resume(self, prompt, conversation)
+        try:
+            conversation, restored = await deferred.resume(self, prompt, conversation)
+        except CallDeferred:
+            if self.external_delay is None or not (self.row.get("deferred") or {}).get("external"):
+                raise
+            self.pending = self.row["deferred"]
+            self.saved_members = self.row.get("mds", {})
+            return None
         prior = conversation.usage
         self.native = True
         try:
@@ -753,6 +762,7 @@ class HarnessTurn:
                 )
                 output = result.output if result else None
             if child.suspended:
+                self.external_delay = child.external_delay
                 self.team_batch = child.team_batch
                 self.saved_members = child.saved_members
                 self.pending = child.pending
@@ -804,6 +814,14 @@ class HarnessTurn:
             row = self.active(s)
             row["deferred"] = self.pending
             self.save_members(row)
+            if self.external_delay is not None:
+                # A remote worker owns the operation. Release the lease without
+                # obtaining a background grant on behalf of a foreground chat.
+                if self.task.delegated:
+                    row["task"]["due"] = self.host.clock() + self.external_delay
+                status = "queued" if self.task.delegated else "paused"
+                self.host._transition(s, row, status, "waiting for external tool")
+                return Task.model_validate(row["task"])
             if self.children:
                 for item in self.children:
                     self.host.enqueue(s, item)
