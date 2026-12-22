@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hyperbot import SessionKey
+from hyperbot.atlas.delegation import CONTROL_TOOLS
 
 from .citations import cited_message
 from .harness_workspace import normalize_virtual_path
@@ -13,6 +14,8 @@ from .transcript import TurnMessage
 
 _INTERNAL = frozenset(
     {
+        *CONTROL_TOOLS,
+        "ask_parent",
         "load_capability",
         "advisor",
         "run_workflow",
@@ -134,6 +137,11 @@ class HarnessRun:
                     self._receipt(name, message)
 
     def _receipt(self, name: str, message: TurnMessage) -> None:
+        if name == "delegate_task" and self.harness:
+            summary = self.harness.delegated_results.get(message.tool_call_id)
+            if summary is None:
+                return
+            message = message.model_copy(update={"content": summary})
         if message.status == "error":
             if name in WEB_SEARCH_TOOL_NAMES or name == "fetch_page":
                 self.failed_web_read = True

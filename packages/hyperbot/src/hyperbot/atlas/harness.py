@@ -17,6 +17,7 @@ from pydantic_ai.exceptions import ApprovalRequired, CallDeferred
 from pydantic_ai_harness import Goal, Planning, SubAgent, SubAgents
 from pydantic_ai_harness.ask_user import AskUser
 from pydantic_ai_harness.planning import InMemoryPlanStore, PlanItem, TaskStatus
+from pydantic_ai_harness.sub_agents import DelegationTask, DelegationTasks
 
 from ..adapters.pydantic_ai import as_model
 from ..core import AccessContext, Conflict, Denied, Unconfirmed, canonical, check_payload, digest, invoke
@@ -24,12 +25,13 @@ from ..learning.harness import learning_capabilities
 from ..sessions import _turn_limits
 from . import deferred
 from .advanced import PLAN_APPROVAL, PLAN_MUTATIONS, PLAN_TOOLS, components
+from .delegation import CONTROL_TOOLS, MEMBER_GUIDANCE, PARENT_GUIDANCE, BufferedModel, controlled_members
 from .models import Ask, Question, Task
 
 
 @dataclass(frozen=True)
 class Member:
-    """An independent, tool-free Harness subagent."""
+    """An independent Harness subagent with only the parent question tool."""
 
     model: Any
     description: str
@@ -55,6 +57,7 @@ class _Policy(AbstractCapability):
         self.review_step: int | None = None
 
     async def before_model_request(self, ctx, request_context):
+        await self.turn.collect_delegates()
         await self.turn.charge("requests", self.turn.host.request_limit)
         return request_context
 
@@ -81,7 +84,12 @@ class _Policy(AbstractCapability):
         if not (ctx.tool_call_approved and pending.get("id") == call.tool_call_id):
             await turn.charge("tools", turn.host.tool_limit)
         if name == "delegate_task":
-            return await turn.delegate(call.args_as_dict(), args, handler)
+            return await turn.delegate(call.args_as_dict(), args, handler, call.tool_call_id)
+        if name in CONTROL_TOOLS:
+            check_payload(turn.a, call.args_as_dict())
+            if owner := DelegationTasks.current():
+                if record := owner.records.get(args.get("task_id")):
+                    await turn.host.guard(turn.a, "delegate", task_id=turn.task.id, member=record.agent_name)
         if name in deferred.QUESTION_TOOLS and turn.advanced and turn.advanced.resolve_before_asking:
             # Both question tools share one review per Agent.run. A sibling in the
             # same model response cannot bypass it. Never manufacture user answers.
@@ -101,6 +109,9 @@ class HarnessTurn:
         self.plan = InMemoryPlanStore()
         self._saved_plan = row.get("plan", [])
         self.delegates = asyncio.Semaphore(4)
+        self.delegate_locks: dict[str, asyncio.Lock] = {}
+        self.delegated_results: dict[str, str] = {}
+        self.pending_delegates: dict[str, tuple[str, DelegationTask]] = {}
         self.completion = None
         self.questions = []
         self.pending = None
@@ -345,7 +356,21 @@ class HarnessTurn:
 
         await self.host._db(self.a, log)
 
-    async def delegate(self, call, args, handler):
+    async def collect_delegates(self):
+        """A question releases delegate_task with a receipt. Only checkpoint actual results."""
+        for key, (call_id, record) in list(self.pending_delegates.items()):
+            if record.status != "finished":
+                continue
+            del self.pending_delegates[key]
+            if record.outcome == "ok":
+                await self.host.guard(self.a, "delegate", task_id=self.task.id, member=record.agent_name)
+                await self.record_delegation(call_id, key, record.agent_name, record.prompt, record.output)
+
+    async def record_delegation(self, call_id, key, member, task, summary):
+        await self.record(dict(member=member, key=key, task=task, status="completed", summary=summary))
+        self.delegated_results[call_id] = summary
+
+    async def delegate(self, call, args, handler, call_id):
         member = call["agent_name"]
         if (
             (self.task.delegated and (not self.task.run or "team" not in self.task.run.scopes))
@@ -358,16 +383,31 @@ class HarnessTurn:
             raise Denied("delegation unavailable")
         check_payload(self.a, call)
         key = digest("delegate", self.task.id, member, call["task"])
-        async with self.delegates:
+        # A repeated call in the same model response must not start another child.
+        async with self.delegate_locks.setdefault(key, asyncio.Lock()), self.delegates:
             await self.host.guard(self.a, "delegate", task_id=self.task.id, member=member)
             saved = self.active(await self.host._db(self.a))["assignments"].get(key)
             if saved:
+                self.delegated_results[call_id] = saved["summary"]
                 return saved["summary"]
+            if active := self.pending_delegates.get(key):
+                return f"Task {active[1].id} already exists. Use answer_task for a pending question or check_task for status."
+            owner = DelegationTasks.current()
+            before = set(owner.records) if owner else set()
             result = await handler(args)
             await self.host.guard(self.a, "delegate", task_id=self.task.id, member=member)
-            await self.record(
-                dict(member=member, key=key, task=call["task"], status="completed", summary=str(result))
-            )
+            if owner is None:
+                # Custom hosts can supply a synchronous delegate_task.
+                await self.record_delegation(call_id, key, member, call["task"], str(result))
+            else:
+                for task_id, record in owner.records.items():
+                    if (
+                        task_id not in before
+                        and record.agent_name == member
+                        and record.prompt == call["task"]
+                    ):
+                        self.pending_delegates[key] = (call_id, record)
+                        break
             return result
 
     async def dispatch(self, project, jobs):
@@ -504,6 +544,8 @@ class HarnessTurn:
         internal = resolve_first and self.task.run and self.task.run.caller
         if resolve_first:
             instructions += "\n" + (deferred.REPORT_TO_PARENT if internal else deferred.RESOLVE_FIRST)
+        if any(isinstance(cap, SubAgents) for cap in capabilities):
+            instructions += "\n" + PARENT_GUIDANCE
         question_tools = [] if internal else [Tool(self.open_question, name="ask_user", sequential=True)]
         agent = Agent(
             model,
@@ -543,6 +585,7 @@ class HarnessTurn:
             self.native = False
         await self.check()
 
+        await self.collect_delegates()
         spent = result.usage - prior
 
         def usage(s):
@@ -690,8 +733,8 @@ class HarnessTurn:
                 for name, member in self.host.members.items():
                     child = await stack.enter_async_context(as_model(member.model).open())
                     agent = Agent(
-                        child,
-                        instructions=member.description + "\n" + deferred.REPORT_TO_PARENT,
+                        BufferedModel(child),
+                        instructions=member.description + "\n" + MEMBER_GUIDANCE,
                         deps_type=TaskDeps,
                     )
                     children.append(
@@ -701,19 +744,11 @@ class HarnessTurn:
                             description=member.description,
                             read_only=True,
                             resumable=False,
-                            can_ask_questions=False,
-                            usage_limits=UsageLimits(request_limit=4, tool_calls_limit=0),
+                            can_ask_questions=True,
+                            usage_limits=UsageLimits(request_limit=4, tool_calls_limit=2),
                         )
                     )
-                capabilities.append(
-                    SubAgents(
-                        agents=children,
-                        forward_usage=False,
-                        inherit_tools=False,
-                        contain_errors=False,
-                        max_depth=2,
-                    )
-                )
+                capabilities.append(controlled_members(children))
             result = await self.run_agent(
                 model,
                 canonical(data),

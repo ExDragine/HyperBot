@@ -24,7 +24,7 @@ def scripted_model(responses, *, observe=None):
         reply = next(replies, None)
         if reply is None:
             raise AssertionError("Unexpected extra model call")
-        return reply
+        return reply(messages, info) if callable(reply) else reply
 
     return FunctionModel(respond, model_name="contract-model")
 

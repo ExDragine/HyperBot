@@ -22,8 +22,8 @@ RESOLVE_FIRST = (
     "Check the objective, previous answers, conversation, attachments and existing results first. "
     "Use relevant permitted read-only tools if necessary. Make low-risk, reversible choices and state "
     "material assumptions. Never infer consent, identity, secrets, private facts or consequential targets. "
-    "Give delegates the minimum relevant context. If they report a gap, fill it yourself and finish the work "
-    "or delegate again with the new context. Do not forward their question verbatim. "
+    "Give delegates the minimum relevant context. If they report a gap, fill it yourself and respond "
+    "with answer_task for a pending task_question, or finish the work yourself. Do not forward their question verbatim. "
     "Only if an essential user-only decision or input remains, ask one focused question on its own. "
     "Use ask_user for text or ask_user_question for choices. Required approvals are separate."
 )
@@ -34,7 +34,7 @@ REPORT_TO_PARENT = (
 )
 REVIEW_QUESTION = (
     "尚未向用户提问，没有收到用户答复。请先核对目标、已有补答和材料，必要时用已授权的只读工具查证。"
-    "低风险细节可合理推断并说明假设。子任务缺少资料时，补齐后自行完成或带着补充资料重新委派。"
+    "低风险细节可合理推断并说明假设。子任务缺少资料时，先查证并用 answer_task 答复等待中的子代理，或自行完成。"
     "不得推断授权或编造事实。仅当关键输入仍须用户提供时，单独调用提问工具，只问决定下一步的内容。"
 )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 
 import pytest
@@ -214,6 +215,49 @@ async def test_native_reads_and_delegation(a, allow):
         assert "read_data" not in child_seen[0][0]
         assert "independent check" in seen[-1][1]
         assert len(t.history) == 2
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_member_question_keeps_one_live_delegation(a, allow, cancel):
+    child, seen = scripted(call("ask_parent", question="Which baseline?"), say("matched baseline"))
+    steps = []
+
+    async def parent(messages, info):
+        steps.append(str(messages))
+        if len(steps) == 1:
+            assert {"answer_task", "cancel_task", "check_task"} <= {t.name for t in info.function_tools}
+            delegate = next(t for t in info.function_tools if t.name == "delegate_task")
+            assert not {"background", "resume"} & delegate.parameters_json_schema["properties"].keys()
+            return call("delegate_task", agent_name="checker", task="check the table")
+        if len(steps) == 2:
+            assert "Which baseline?" in steps[-1]
+            task_id = re.search(r'<task_question task_id="([a-f0-9]+)"', steps[-1])[1]
+            if cancel:
+                return call("cancel_task", task_id=task_id)
+            return say("premature final")
+        if not cancel and len(steps) == 3:
+            assert "answer_task or cancel it" in steps[-1]
+            task_id = re.search(r'<task_question task_id="([a-f0-9]+)"', steps[-1])[1]
+            return call("answer_task", task_id=task_id, answer="use row 73")
+        return say("done" if cancel or "matched baseline" in steps[-1] else "waiting")
+
+    async with Atlas(
+        model=FunctionModel(parent),
+        mode="suggest",
+        verifier=allow,
+        authorize=allow,
+        members={"checker": Member(child, "Check the table.")},
+    ) as agent:
+        await agent.submit(a, "r", "private parent input")
+        task = await agent.tick(a)
+        assert task.status == "completed" and task.result == "done", (task, [step[-540:] for step in steps])
+        assert seen[0][0] == {"ask_parent"}
+        assert all("private parent input" not in step[1] for step in seen)
+        if cancel:
+            assert not task.history and len(seen) == 1
+        else:
+            assert len(seen) == 2 and "check the table" in seen[1][1] and "use row 73" in seen[1][1]
+            assert [entry["summary"] for entry in task.history] == ["matched baseline"]
 
 
 async def test_delegated_grant_cannot_acquire_tools(a, allow):

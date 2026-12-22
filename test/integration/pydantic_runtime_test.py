@@ -16,6 +16,7 @@ def test_pydantic_runtime_boundaries(tmp_path):
     )
     script = r'''
 import asyncio
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,7 +139,7 @@ async def main():
         call("delegate_task", "delegate", task="read note", agent_name="document-agent"),
     ]), answer("finished"))
     assert len(calls) == 4, calls
-    assert calls[1][0] == {"read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
+    assert calls[1][0] == {"ask_parent", "read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
     assert "sample-note" in str(calls[2][1][-1].content) and "document result" in str(calls[3][1][-1].content)
     assert "subagent_start" in events and "subagent_done" in events
     assert result["usage"]["model_calls"] == 4, result["usage"]
@@ -197,7 +198,7 @@ async def main():
             assert normal_tools <= calls[0][0] and "ask_user" in calls[0][0]
             assert {"run_code","run_workflow","list_peers","advisor","search_work_log"} <= calls[0][0]
             assert not {"run_code","run_workflow","list_peers","advisor","search_work_log"} & normal_tools
-            assert not calls[1][0] and "independent finding" in str(calls[2][1])
+            assert calls[1][0] == {"ask_parent"} and "independent finding" in str(calls[2][1])
             return result["response"]["messages"][-1].text
     async with create_agent(None, lambda *_: True, host, lambda _: True) as agent:
         await agent.submit(access, "check", "check")
@@ -207,34 +208,89 @@ async def main():
         task = await agent.tick(access, "check")
         assert task.result == "checked" and task.history[0]["member"] == "critic", (task, [c[0] for c in calls])
 
+    def supply_baseline(messages, info):
+        question = re.search(r'<task_question task_id="([a-f0-9]+)"', str(messages))
+        assert question and "缺少核对基准" in str(messages), str(messages)[-1500:]
+        assert "sample-note" in str(messages)
+        return answer("", tool_calls=[call("answer_task", "supplement", task_id=question[1], answer="依据 sample-note")])
+
+    def finish_check(messages, info):
+        return answer("核对完成" if "基准吻合" in str(messages) else "等待结果")
+
     async def resolve_gap(harness):
-        child = scripted_model(observe=observe, responses=[answer("缺少核对基准，请主代理补充。"), answer("基准吻合")])
+        child = scripted_model(observe=observe, responses=[
+            answer("", tool_calls=[call("ask_parent", "gap", question="缺少核对基准，请补充。")]), answer("基准吻合"),
+        ])
         runtime._get_cognitive().document_subagent["model"] = child
         private = PrivateRun("123", harness=harness)
         with private_run.set(private):
             result = await run(
                 answer("", tool_calls=[call("delegate_task", "initial", agent_name="critic", task="核对基准")]),
-                answer("", tool_calls=[call("ask_user", "premature", questions=[{"id":"ref","question":"核对基准是什么？"}])]),
                 answer("", tool_calls=[call("read_file", "lookup", path="/note.txt")]),
-                answer("", tool_calls=[call("delegate_task", "supplement", agent_name="critic", task="核对基准，补充依据 sample-note")]),
-                answer("核对完成"),
+                supply_baseline, finish_check, finish_check,
                 prompt="核对附件 note.txt 的基准",
             )
         assert not harness.questions and not harness.pending and not harness.task.answers
-        assert "缺少核对基准" in str(calls[2][1]) and "尚未向用户提问" in str(calls[3][1])
-        assert "sample-note" in str(calls[4][1]) and "补充依据 sample-note" in str(calls[5][1])
-        assert all("只向主代理汇报" in str(calls[i][1]) and not calls[i][0] for i in [1, 5])
-        assert "基准吻合" in str(calls[6][1]) and private.tool_names == ["read_file"], (calls,private.tool_names)
-        # Only two delegations and the read reach the QQ executor. Atlas also budgets the review.
-        assert result["usage"]["tool_calls"] == 3, result["usage"]
+        members = [parts for names, parts in calls if names == {"ask_parent"}]
+        assert len(members) == 2 and "只向主代理汇报" in str(members[0]), [c[0] for c in calls]
+        assert "核对基准" in str(members[1]) and "依据 sample-note" in str(members[1])
+        assert "note.txt" not in str(members[1]) and "缺少核对基准" in str(calls[2][1])
+        assert "基准吻合" in str(calls[-1][1]) and private.tool_names == ["read_file"], private.tool_names
+        assert events.count("subagent_start") == events.count("subagent_done") == 1
+        # The child question uses its own budget. Only three tools run in the parent.
+        assert result["usage"]["tool_calls"] == 4, result["usage"]
         return result["response"]["messages"][-1].text
 
     async with create_agent(None, lambda *_: True, resolve_gap, lambda _: True) as agent:
         await agent.submit(access, "gap", "核对附件")
         task = await agent.tick(access, "gap")
         assert task.status == "completed" and task.result == "核对完成", task
-        assert not task.answers and not task.questions and len(task.history) == 2
-        assert (await agent.trace(access,"gap"))["harness_usage"]["tools"] == 4
+        assert not task.answers and not task.questions and len(task.history) == 1
+        assert task.history[0]["summary"] == "基准吻合", task.history
+        assert (await agent.trace(access,"gap"))["harness_usage"]["tools"] == 3
+
+    async def interleaved_documents(harness):
+        child = scripted_model(observe=observe, responses=[
+            answer("", tool_calls=[call("read_file", "read-original", path="/note.txt")]),
+            answer("", tool_calls=[call("ask_parent", "need-ref", question="比较目标是什么？")]),
+            answer("独立参考值 73"),
+            answer("文档比对完成"),
+        ])
+        runtime._get_cognitive().document_subagent["model"] = child
+        private = PrivateRun("123", harness=harness, scopes=frozenset({"workspace", "team"}))
+
+        def respond(messages, info):
+            text = str(messages)
+            assert "独立参考值 73" in text and "比较目标是什么" in text
+            assert "answer_task or cancel it" in text, text[-630:]
+            question = re.search(r'<task_question task_id="([a-f0-9]+)"', text)
+            return answer("", tool_calls=[call("answer_task", "ref", task_id=question[1], answer="目标为 73")])
+
+        def finish(messages, info):
+            return answer("已复核" if "文档比对完成" in str(messages) else "等待文档")
+
+        with private_run.set(private):
+            result = await run(
+                answer("", tool_calls=[call("delegate_task", "doc1", agent_name="document-agent", task="原始材料")]),
+                answer("", tool_calls=[call("delegate_task", "doc2", agent_name="document-agent", task="独立材料")]),
+                answer("提前结束"), respond, finish, finish,
+            )
+        children = [(names, str(parts)) for names, parts in calls if "ask_parent" in names]
+        assert len(children) == 4, [names for names, parts in calls]
+        assert all(names == {"ask_parent","read_file","list_directory","search_files","find_files"} for names, _ in children)
+        assert "独立材料" in children[2][1] and "sample-note" not in children[2][1]
+        assert "原始材料" in children[3][1] and "独立材料" not in children[3][1]
+        assert "目标为 73" in children[3][1] and "sample-note" in children[3][1]
+        assert private.tool_names == ["delegate_task", "delegate_task"]
+        assert private.observations == ["delegate_task 文档比对完成", "delegate_task 独立参考值 73"], private.observations
+        assert events.count("subagent_start") == events.count("subagent_done") == 2
+        return result["response"]["messages"][-1].text
+
+    async with create_agent(None, lambda *_: True, interleaved_documents, lambda _: True) as agent:
+        await agent.submit(access, "docs", "比对文档")
+        task = await agent.tick(access, "docs")
+        assert task.status == "completed" and task.result == "已复核", task
+        assert {entry["summary"] for entry in task.history} == {"文档比对完成", "独立参考值 73"}
 
     async def approve_write(harness):
         data = PrivateRun("123", harness=harness, scopes=frozenset({"workspace"}))
@@ -392,7 +448,7 @@ async def main():
         assert len(calls) == result["usage"]["model_calls"] == 1
         names, parts = calls[0]
         assert {"load_capability", "read_file", "web_search"} <= names, names
-        assert not {"add_task", "write_plan", "read_plan", "delegate_task", "run_code", "run_workflow",
+        assert not {"add_task", "write_plan", "read_plan", "delegate_task", "answer_task", "run_code", "run_workflow",
                     "advisor", "ask_user", "guarded_write", "set_group_name", "write_file", "read_memory",
                     "search_group_memory", "write_memory", "private_task_status"} & names, names
         assert "一到三句" in str(parts) and str(parts).count(qa.text) == 1 and "stable-preference" not in str(parts)
@@ -419,7 +475,7 @@ async def main():
             work=await groups.submit(room,agent,topic.id,msg.id,"calculate")
             done=await agent.tick(room,work.id)
             assert done.status=="completed", (done, calls[-1][0])
-            assert {"run_code","run_workflow","delegate_task","advisor","ask_user"}<=calls[0][0]
+            assert {"run_code","run_workflow","delegate_task","answer_task","advisor","ask_user"}<=calls[0][0]
             assert not {"propose_private_skill","private_task_status","write_file","write_memory"} & calls[0][0]
             assert "Friday-public" in str(calls[0][1]) and "also Linux" in str(calls[1][1])
             assert "尚未向用户提问" in str(calls[2][1]) and not done.questions and not done.answers

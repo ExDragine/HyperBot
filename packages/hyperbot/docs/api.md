@@ -29,7 +29,7 @@ Hosts with a delivery ledger can build a fresh `Conversation` with `chat.key.pro
 
 ## Native Harness runs
 
-`Atlas(model=..., review_model=..., authorize=...)` accepts a Pydantic AI Model instance, a provider-qualified model name with its dependencies installed, or a `PydanticAIModel` adapter. A trusted `verifier` function can replace `review_model`. Use a model that supports function tools. Pass `members={"checker": Member(model, "Check calculations")}` to enable native delegation. Members get the delegated text and independent limits. Keep sensitive data out of task descriptions.
+`Atlas(model=..., review_model=..., authorize=...)` accepts a Pydantic AI Model instance, a provider-qualified model name with its dependencies installed, or a `PydanticAIModel` adapter. A trusted `verifier` function can replace `review_model`. Use a model that supports function tools. Pass `members={"checker": Member(model, "Check calculations")}` to enable native delegation. Members get the delegated text and independent limits. They can [ask the parent for missing input](automation.md#collaboration-and-approvals) during the same run. Keep sensitive data out of task descriptions and answers.
 
 One tick runs `Agent.run` until completion, a user question, interruption or budget exhaustion. Use `answer` with all requested IDs and tick again. `trace` exposes the plan and `harness_usage`. Request and tool counts cover the main agent across restarts. Token counts describe the last completed main run. Independent reviews and delegated runs have separate budgets. Configure `request_limit` and `tool_limit` on Atlas. Changes to model identity or limits invalidate queued work. Bump `model_version` when the same name points to different logic.
 

@@ -13,6 +13,7 @@ def build_document_spec() -> dict[str, Any]:
     model = create_agent_model(
         model=EnvConfig.BASIC_MODEL,
         provider=EnvConfig.BASIC_MODEL_PROVIDER,
+        hosted_web=False,
         streaming=False,
         max_retries=2,
         timeout=300,
@@ -31,7 +32,7 @@ def build_document_spec() -> dict[str, Any]:
         "system_prompt": """你是当前会话的只读文档分析专员。
 
 按固定循环工作：定位文件、查看目录或搜索关键词、分段读取相关内容、核对上下文、压缩为结论。
-- 只使用本轮提供的只读文件工具，最多进行 8 次工具调用。
+- 只使用本轮提供的只读文件工具和 ask_parent，合计最多调用 8 次。
 - 搜索关键词后用 read_file(limit=120) 读取命中附近的片段，再按需分页。除非任务需要全文概览，避免从头读取大型文件。
 - 用户没有指定文件时，先在当前 workspace 和对应 /memory 路径中定位候选文件。
 - 返回简洁结论、关键依据和虚拟文件路径；能确定时附带行号或片段位置。
