@@ -437,3 +437,99 @@ async def test_qq_orchestrator_honors_configured_history_limit(agent, monkeypatc
     history = [{"role": "user", "content": str(index)} for index in range(100)]
     assert await agent._run_qq_neutral(_context(agent), history)
     assert seen == [str(index) for index in range(100)]
+
+
+@pytest.mark.asyncio
+async def test_parallel_qq_policies_isolate_inherited_context(agent, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from hyperbot.atlas.inline import InlineChatStore
+
+    from utils.agents.group_turn import group_run
+    from utils.agents.private_turn import PrivateRun, private_run
+
+    ready = asyncio.Barrier(2)
+    seen = set()
+
+    class Core:
+        async def run(self, request, *, tools):
+            await asyncio.wait_for(ready.wait(), timeout=5)
+            private, group = private_run.get(), group_run.get()
+            if request.current.conversation.kind == "private":
+                assert group is None and private is not None
+                assert isinstance(private.harness.host.storage, InlineChatStore)
+                assert request.workspace_key == "dm-7"
+            else:
+                assert private is None and group is not None
+                assert group.group_id == 100 and group.harness is None
+                assert request.workspace_key == "group-100"
+            seen.add(request.workspace_key)
+            return AgentResponse(text="ok")
+
+    sent = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
+    monkeypatch.setattr(agent, "HyperBotCore", lambda *_: Core())
+    monkeypatch.setattr(agent, "send_messages", sent)
+    monkeypatch.setattr(agent, "messages_db", SimpleNamespace(insert=AsyncMock()))
+    outer = PrivateRun("88", hints="another conversation")
+    with private_run.set(outer):
+        outcomes = await asyncio.gather(
+            agent._run_qq_neutral(_context(agent, group_id=None), []),
+            agent._run_qq_neutral(_context(agent), []),
+        )
+        assert private_run.get() is outer and group_run.get() is None
+    assert outcomes == [True, True] and seen == {"dm-7", "group-100"}
+    assert sent.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group_id", [None, 100])
+@pytest.mark.parametrize("mismatch", ["bot", "sender", "workspace"])
+async def test_shared_qq_boundary_rejects_mismatches_before_routing(agent, group_id, mismatch):
+    from unittest.mock import AsyncMock
+
+    from hyperbot import Denied
+
+    from plugins.agent.qq_conversation import conversation_for
+    from utils.agent_protocol import ConversationRef
+    from utils.agents.runtime import conversation_workspace_key
+
+    context = _context(agent, group_id=group_id)
+    target = ConversationRef("qq", "86" if mismatch == "bot" else "42",
+                             "group" if group_id else "private", str(group_id or "7"))
+    core = AsyncMock()
+    session = conversation_for(context, target, core, AsyncMock())
+    request = SimpleNamespace(
+        current=SimpleNamespace(conversation=target, sender=SimpleNamespace(id="8" if mismatch == "sender" else "7")),
+        workspace_key="dm-8" if mismatch == "workspace" else conversation_workspace_key("7", group_id),
+    )
+    try:
+        with pytest.raises(Denied):
+            await session.run(request)
+        core.run.assert_not_awaited()
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_task_entry_never_auto_approves_group_or_user_questions(agent):
+    from unittest.mock import AsyncMock
+
+    from hyperbot import Denied
+
+    from plugins.agent import group_channel, private_tasks
+    from plugins.agent.qq_conversation import advance
+
+    runtime = AsyncMock()
+    group = group_channel.identity("42", 100, "7")
+    with pytest.raises(Denied):
+        await advance(runtime, group, "task", auto_plan=True)
+    with pytest.raises(Denied):
+        await advance(runtime, group, "task", inline_objective="do work")
+    runtime.tick.assert_not_awaited()
+    runtime.run_chat.assert_not_awaited()
+    user = private_tasks.identity("42", "7")
+    task = SimpleNamespace(status="waiting", delegated=False, questions=[SimpleNamespace(id="action_1")])
+    runtime.tick.return_value = task
+    assert await advance(runtime, user, "task", auto_plan=True) is task
+    runtime.answer.assert_not_awaited()

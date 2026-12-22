@@ -339,6 +339,24 @@ class Atlas(FollowUp, Coordinator):
         await delete_checkpoints(self.storage, a.owner, id)
         return result
 
+    async def run_chat(self, a: AccessContext, request_id: str, objective: str, *, context=None) -> Task:
+        """Start a fresh foreground chat without enqueueing or claiming a scheduled job."""
+        from ..core.lease import Lease
+        from .inline import InlineChatStore
+        from .models import AgentRun
+
+        if not isinstance(self.storage, InlineChatStore) or self.harness is None:
+            raise Conflict("inline chat requires a dedicated store and hosted Harness")
+        row = await self.prepare(
+            a, request_id, objective, notify="none", run=AgentRun(origin="chat"), context=context
+        )
+        await self.guard(a, "claim", task_id=request_id)
+        lease = Lease(self.clock, self.lease)
+        self._transition({}, row, "running")
+        lease.claim(row)
+        self.storage.start(a.owner, row)
+        return await self._run_claimed(a, row, lease)
+
     async def tick(self, a: AccessContext, task_id: str | None = None) -> Task | None:
         await self.guard(a, "claim", task_id=task_id)
         from ..core.lease import Lease
@@ -380,6 +398,9 @@ class Atlas(FollowUp, Coordinator):
         row = await self._db(a, claim, item=task_id, fields=("action_results", "mds"))
         if not row:
             return None
+        return await self._run_claimed(a, row, lease)
+
+    async def _run_claimed(self, a, row, lease):
         task = Task.model_validate(row["task"])
         if row["lease"] != lease.token:
             return task

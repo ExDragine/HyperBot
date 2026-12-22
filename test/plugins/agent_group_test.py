@@ -326,12 +326,12 @@ async def test_group_tool_scope_does_not_authorize_private_or_other_targets(room
 async def test_ordinary_questions_and_controls_do_not_initialize_task_components(room, monkeypatch):
     from hyperbot import GroupAgent
 
-    from plugins.agent import group_channel, group_tasks
+    from plugins.agent import group_channel, group_tasks, qq_review
 
     def unexpected(*args, **kwargs):
         pytest.fail("ordinary QA must not construct the task, review or decision model")
 
-    monkeypatch.setattr(group_tasks, "ResearchSupervisor", unexpected)
+    monkeypatch.setattr(qq_review, "ResearchSupervisor", unexpected)
     monkeypatch.setattr(group_tasks, "AdvancedHarness", unexpected)
     monkeypatch.setattr(GroupAgent, "runtime", unexpected)
     monkeypatch.setattr(group_channel, "decision_model", unexpected)
@@ -407,25 +407,24 @@ async def test_explicit_advanced_entry_and_receipt_bound_offer(room):
     assert room.calls[-1].harness.task.objective == "翻译 Hello"
 
 
-async def test_gateway_only_queries_activity_for_weak_questions(room, monkeypatch):
+async def test_auto_mode_sends_short_implicit_request_to_decision(room, monkeypatch):
     from plugins.agent import gateway
 
-    busy = AsyncMock(return_value=True)
-    monkeypatch.setattr(gateway, "_reply_check_group_is_active", busy)
-    assert not await gateway._reply_check_candidate(100, "今天开会挺顺利")
-    assert await gateway._reply_check_candidate(100, "求助，这个报错怎么办？")
-    busy.assert_not_awaited()
-    assert not await gateway._reply_check_candidate(100, "这个配置项为什么不起作用？")
-    busy.assert_awaited_once()
+    decide = AsyncMock(return_value=True)
+    monkeypatch.setattr(gateway, "_reply_check_should_reply", decide)
+    await room.run("没网了", addressed=False)
+    decide.assert_awaited_once()
+    assert decide.await_args.args[:2] == (100, "没网了")
+    assert len(room.calls) == 1
 
 
 async def test_task_status_and_background_submission_skip_foreground_review(room, monkeypatch):
-    from plugins.agent import group_tasks
+    from plugins.agent import qq_review
 
     def unexpected(*args, **kwargs):
         pytest.fail("no foreground candidate to review")
 
-    monkeypatch.setattr(group_tasks, "ResearchSupervisor", unexpected)
+    monkeypatch.setattr(qq_review, "ResearchSupervisor", unexpected)
     await room.run("/群助手 后台 汇总本周消息")
     key = (await room.state()).topics[0].task_id
     await room.run(f"/群助手 查看 {key}")

@@ -243,6 +243,8 @@ async def _cancel_qq_request(key: QqSessionKey, sequence: int | None) -> None:
     if pending is None:
         await common.finish("这条消息没有可取消的本人请求。")
     platform_key = platform_message_key(msg_id=sequence, user_id=key.user_id, group_id=key.group_id, bot_user_id=key.bot_id)
+    if platform_key is None:
+        await common.finish("无法确认请求所属会话。")
     await messages_db.qq_lifecycle.cancel_ingress(platform_key)
     pending.cancel()
     await common.finish("已请求停止处理这条消息。")
@@ -447,14 +449,9 @@ async def _run_qq_neutral(
     delivery = _QqNeutralDelivery(context=context, trigger_id=trigger_id, text_sender=send_text)
     core = _QqNeutralCore(HyperBotCore(HyperBotRuntime(cognitive=chat_engine)))
     async with AsyncExitStack() as scope:
-        if context.group_id is None:
-            from .private_conversation import PrivateConversation
+        from .qq_conversation import conversation_for
 
-            session = PrivateConversation(context, conversation, core, delivery)
-        else:
-            from .group_conversation import GroupConversation
-
-            session = GroupConversation(context, conversation, core, delivery)
+        session = conversation_for(context, conversation, core, delivery)
         scope.push_async_callback(session.close)
         outcome = await ConversationOrchestrator(
             session,

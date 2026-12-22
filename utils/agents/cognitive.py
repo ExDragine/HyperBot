@@ -430,15 +430,16 @@ class ChatEngine:
         allow_native_web_search: bool = True,
         job_prompt: JobPrompt | None = None,
     ):
-        from .group_turn import group_run
-        group = group_run.get() if group_id is not None and job_prompt is None else None
-        if group:
-            if (group.group_id, group.user_id) != (group_id, str(user_id)):
-                raise ValueError("group turn identity mismatch")
-            allow_native_web_search = allow_native_web_search and group.permits("web")
-        capture = allow_local_tools and (not group or group.allow_business("webpage_screenshot", False))
+        from .group_turn import GroupRun
+        from .qq_turn import current_turn
+
+        qq = job_prompt is None and (conversation is None or conversation.platform == "qq")
+        scoped = current_turn(user_id, group_id) if qq else None
+        if scoped:
+            allow_native_web_search = allow_native_web_search and scoped.permits("web")
+        capture = allow_local_tools and (not scoped or scoped.allow_business("webpage_screenshot", False))
         allowed_capture_tools = await detect_browser_capture_intent(user_text) if capture else set()
-        group_qa = group is not None and group.harness is None
+        group_qa = isinstance(scoped, GroupRun) and scoped.harness is None
         if allow_local_tools:
             await self._prepare_components(with_document=not group_qa)
         selected_tools = self._tools_for_capabilities(capabilities) if allow_local_tools else []
@@ -571,8 +572,7 @@ class ChatEngine:
         )
         current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
         has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
-        from .private_turn import CHAT_HISTORY_TOOLS, private_run
-        scoped = private_run.get() if profile == "qq" and group_id is None else group
+        from .private_turn import CHAT_HISTORY_TOOLS
         session_window = None
         if has_qq_history or scoped:
             model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", "")) or {}

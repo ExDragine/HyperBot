@@ -3,13 +3,15 @@
 import asyncio
 import difflib
 import re
+from collections.abc import Callable
 from typing import Literal
 
 from hyperbot import SCOPES, ActionPolicy, Conflict, Denied, Library, Product
 from hyperbot.core import canonical, digest
 from pydantic_ai import RunContext, Tool
 
-from utils.agents.private_turn import PrivateRun, private_run
+from utils.agents.private_turn import PrivateRun
+from utils.agents.qq_turn import bind_turn
 from utils.agents.runtime import conversation_workspace_key
 from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.agents.tool_errors import invoke_tool
@@ -55,7 +57,7 @@ class PrivateExecution:
     def install(self, data):
         if data.scopes is not None:
             self.scopes = self.scopes.intersection(data.scopes)
-        methods = {
+        methods: dict[str, list[Callable]] = {
             "library": [self.library, self.save_product],
             "code": [self.develop_app],
             "web": [self.fetch_page],
@@ -199,7 +201,7 @@ async def capture_media(turn, artifacts):
 
 
 async def drive(turn, payload):
-    from .private_conversation import decision_model
+    from .qq_conversation import decision_model
 
     agent, a = turn.host, turn.a
     task = turn.task
@@ -249,7 +251,7 @@ async def drive(turn, payload):
         allow_native_web_search="web" in scopes,
     )
     await turn.check()
-    with private_run.set(data):
+    with bind_turn(data):
         result = await HyperBotRuntime().prompt(request)
     evidence = [*data.observations, *(f"{c.title} {c.url}" for c in result.citations)]
     if evidence:

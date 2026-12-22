@@ -1,17 +1,16 @@
 """Shared foreground and background group task budget, verification and delivery."""
 
-from hyperbot import AdvancedHarness, Denied, ResearchSupervisor, Unconfirmed
+from hyperbot import AdvancedHarness
 from hyperbot.core import canonical, digest
 from hyperbot.supervisor.models import Review
 from hyperbot.supervisor.pool import ReviewPool
 
-from utils.agents.context_tokens import text_tokens
 from utils.configs import EnvConfig
 from utils.decision_llm import DecisionLLM
 
 from .private_learning import sensitive
 from .private_tasks import MEMBERS, questions
-from .qq_review import ApprovedChannel, envelope
+from .qq_review import ReviewGate, envelope, evidence
 
 _POOL = ReviewPool()
 
@@ -59,31 +58,16 @@ class GroupReview:
     def __init__(self, account, target):
         self.account = account
         self.target = target
-        self.response = self.session = self.permit = None
+        self.response = None
         self.observations = []
         self.attempted = False
-        self.supervisor = ResearchSupervisor(
-            authorize=account.authorize,
-            reviewer=review,
-            readers={"turn": self.evidence},
-            wait=15,
-            total_wait=20,
-            pool=_POOL,
-            count_tokens=lambda text: text_tokens(text, EnvConfig.DECISION_MODEL),
-        )
+        self.gate = ReviewGate(account.access, target, account.authorize, review, self.evidence, _POOL)
 
     async def evidence(self, rule):
-        rows = list(dict.fromkeys(self.observations))
-        summary = " ".join(" | ".join(rows).split())[:512]
-        return {
-            **{k: rule[k] for k in ("source", "range", "version")},
-            "status": "verified" if summary else "missing",
-            "complete": bool(summary),
-            "summary": summary,
-            "ref": digest(self.task_id, rows),
-        }
+        return evidence(rule, self.task_id, self.observations)
 
     async def verify(self, task):
+        self.gate.reset()
         if not self.response or task["result"] != envelope(self.target, self.response) or sensitive(task["result"]):
             return False
         self.task_id = task["id"]
@@ -92,30 +76,12 @@ class GroupReview:
         evidence = self.attempted or bool(self.observations)
         if not evidence:
             self.observations.append("本话题发起人提供的原始输入，未使用外部来源。" + self.objective)
-        rules = [
-            {"id": "turn", "source": "group-run" if evidence else "group-input", "version": "1", "range": self.task_id}
-        ]
-        self.session = await self.supervisor.open(
-            self.account.access,
-            {"id": self.task_id, "text": self.objective, "requires": [r["id"] for r in rules]},
-            rules,
-        )
-        verdict = await self.session.review_candidate(task["result"])
-        self.permit = verdict.permit
+        source = "group-run" if evidence else "group-input"
+        verdict = await self.gate.check(self.task_id, self.objective, task["result"], source)
         return verdict.allowed
 
     async def send(self, delivery, target, response):
-        if self.session is None or not self.permit or target != self.target:
-            raise Denied("no group permit")
-        channel = ApprovedChannel(delivery, target, response)
-        try:
-            await self.session.commit(envelope(target, response), self.permit, self.task_id, channel)
-        except Unconfirmed:
-            if channel.receipt is None:
-                raise
-        if not channel.receipt:
-            raise Denied("missing delivery receipt")
-        return channel.receipt
+        return await self.gate.send(delivery, target, response)
 
 
 async def settle(account, topic, task):

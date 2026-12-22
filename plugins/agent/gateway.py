@@ -14,53 +14,10 @@ from utils.decision import LLMDecisionProvider, score_reply_gate
 messages_db = MessageDatabase()
 
 
-REPLY_CHECK_MIN_TEXT_LENGTH = 8
-
-
+REPLY_CHECK_INTERVAL_SECONDS = 15
 REPLY_CHECK_GROUP_COOLDOWN_SECONDS = 120
-
-
 REPLY_CHECK_ACTIVE_GROUP_WINDOW_SECONDS = 60
-
-
 REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT = 20
-
-
-REPLY_CHECK_STRONG_KEYWORDS = (
-    "求助",
-    "救命",
-    "帮忙",
-    "帮我",
-    "谁知道",
-    "有没有人知道",
-    "报错",
-    "失败",
-    "崩了",
-    "卡住",
-    "不会",
-    "不懂",
-    "问一下ai",
-    "问一下 ai",
-    "机器人看看",
-    "有没有bot",
-    "有没有 bot",
-)
-
-
-REPLY_CHECK_QUESTION_KEYWORDS = (
-    "?",
-    "？",
-    "怎么",
-    "为什么",
-    "为啥",
-    "哪里",
-    "如何",
-    "能不能",
-    "有没有",
-    "什么",
-    "哪个",
-    "咋",
-)
 
 
 ACTIVE_TRIGGER_STOP_KEYWORDS = (
@@ -104,7 +61,7 @@ ACTIVE_TRIGGER_LOW_INFO_PHRASES = {
 ACTIVE_TRIGGER_STRIP_CHARS = " \t\r\n:：,，.。!！?？~～…、/\\|[]()（）【】"
 
 
-_reply_check_last_checked_at: dict[int, float] = {}
+_reply_check_next_at: dict[int, float] = {}
 
 
 def _reply_check_content_text(content: Any) -> str:
@@ -131,16 +88,6 @@ def _reply_check_content_text(content: Any) -> str:
             }
             parts.append(f"[{labels.get(item_type, item_type)}]")
     return "\n".join(part for part in parts if part)
-
-
-async def _reply_check_candidate(group_id: int, text: str) -> bool:
-    # Only weak questions need a database query about the activity of this group.
-    compact = "".join(text.lower().split())
-    if any(keyword in compact for keyword in REPLY_CHECK_STRONG_KEYWORDS):
-        return True
-    if len(compact) < REPLY_CHECK_MIN_TEXT_LENGTH or not any(k in compact for k in REPLY_CHECK_QUESTION_KEYWORDS):
-        return False
-    return not await _reply_check_group_is_active(group_id, int(time.time() * 1000))
 
 
 def _active_trigger_content(plaintext: str, wake_words: list[str]) -> str:
@@ -176,35 +123,35 @@ async def _reply_check_group_is_active(group_id: int, now_ms: int) -> bool:
 
 
 async def _reply_check_should_reply(group_id: int, plaintext: str, messages: list) -> bool:
-    now = time.monotonic()
-    last_checked_at = _reply_check_last_checked_at.get(group_id)
-    if last_checked_at is not None and now - last_checked_at < REPLY_CHECK_GROUP_COOLDOWN_SECONDS:
+    if not plaintext.strip() or time.monotonic() < _reply_check_next_at.get(group_id, 0):
         return False
 
-    if not await _reply_check_candidate(group_id, plaintext):
-        return False
-    now = time.monotonic()
-    last_checked_at = _reply_check_last_checked_at.get(group_id)
-    if last_checked_at is not None and now - last_checked_at < REPLY_CHECK_GROUP_COOLDOWN_SECONDS:
-        return False
-    _reply_check_last_checked_at[group_id] = now
-
-    history = [
-        {"role": conv.get("role", "user"), "content": _reply_check_content_text(conv.get("content", ""))}
-        for conv in messages[-4:]
-    ]
-    with open(Path(__file__).resolve().parent / "prompts" / "reply_check.md", encoding="utf-8") as f:
-        instructions = f.read().format(name=EnvConfig.BOT_NAME)
+    # Reserve before the first await so concurrent messages cannot both enter.
+    _reply_check_next_at[group_id] = float("inf")
+    interval = REPLY_CHECK_INTERVAL_SECONDS
     try:
+        if await _reply_check_group_is_active(group_id, int(time.time() * 1000)):
+            return False
+        history = [
+            {"role": conv.get("role", "user"), "content": _reply_check_content_text(conv.get("content", ""))}
+            for conv in messages[-4:]
+        ]
+        prompt = Path(__file__).resolve().parent / "prompts" / "reply_check.md"
+        with open(prompt, encoding="utf-8") as f:
+            instructions = f.read().format(name=EnvConfig.BOT_NAME)
         score = await score_reply_gate(
             LLMDecisionProvider(), plaintext, history, instructions=instructions,
         )
+        if score.should_reply:
+            interval = REPLY_CHECK_GROUP_COOLDOWN_SECONDS
+        return score.should_reply
     except Exception as error:  # noqa: BLE001 - unsolicited replies must fail closed
         from nonebot import logger
 
         logger.warning("Reply decision failed, staying silent: {}", type(error).__name__)
         return False
-    return score.should_reply
+    finally:
+        _reply_check_next_at[group_id] = time.monotonic() + interval
 
 
 async def _active_trigger_should_reply(plaintext: str, wake_words: list[str]) -> bool:
@@ -212,8 +159,6 @@ async def _active_trigger_should_reply(plaintext: str, wake_words: list[str]) ->
     compact_text = re.sub(r"[\W_]+", "", trigger_text.lower())
     if not compact_text:
         return True
-    if any(keyword in compact_text for keyword in ACTIVE_TRIGGER_STOP_KEYWORDS):
-        return False
     return compact_text not in ACTIVE_TRIGGER_LOW_INFO_PHRASES
 
 
@@ -237,15 +182,18 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
     if group_id != 0:
         from .group_channel import ingress
 
-        channel = ingress.get()
-        if channel and channel.event is not event:
-            channel = None
+        current = ingress.get()
+        channel = current if current and current.event is event else None
         if channel and channel.command is not None:
             # The command body may itself describe when to stay silent.
             return await channel.route(plaintext, addressed=True)
+        # Honor explicit requests for silence even without a mention.
+        compact = re.sub(r"[\W_]+", "", _active_trigger_content(plaintext, wake_words))
+        if any(keyword in compact for keyword in ACTIVE_TRIGGER_STOP_KEYWORDS):
+            return False
         # A quoted acceptance is checked against the actual invitation in the SDK.
         quoted_yes = channel and channel.reply and plaintext.strip(ACTIVE_TRIGGER_STRIP_CHARS) in {"好", "好的"}
-        if (active_triggered or channel) and not quoted_yes and not await _active_trigger_should_reply(plaintext, wake_words):
+        if active_triggered and not quoted_yes and not await _active_trigger_should_reply(plaintext, wake_words):
             return False
     auto_reply_allowed = group_id not in EnvConfig.AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST and (
         not EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE or group_id in EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST

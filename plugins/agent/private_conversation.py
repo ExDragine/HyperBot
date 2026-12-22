@@ -4,19 +4,16 @@ import hashlib
 import re
 from dataclasses import replace
 
-from hyperbot import AgentRun, Denied, ResearchSupervisor, Unconfirmed
-from hyperbot.atlas.advanced import PLAN_APPROVAL
+from hyperbot import Denied
+from hyperbot.atlas.inline import InlineChatStore
 from hyperbot.core import canonical, digest
 from hyperbot.supervisor.models import Review
 from hyperbot.supervisor.pool import ReviewPool
 from nonebot import logger
 
-from utils.agent_protocol import AgentResponse, DeliveryReceipt, DeliveryStatus
-from utils.agents.context_tokens import text_tokens
-from utils.agents.private_turn import CHAT_HISTORY_TOOLS, PrivateChatRun, private_run
-from utils.configs import EnvConfig
+from utils.agent_protocol import AgentResponse
+from utils.agents.private_turn import CHAT_HISTORY_TOOLS, PrivateChatRun
 from utils.decision_llm import DecisionLLM
-from utils.llm_factory import create_agent_model
 from utils.message import sanitize_outgoing_text
 
 from .private_computer import CONTROL as COMPUTER_CONTROL
@@ -31,8 +28,8 @@ from .private_skills import PrivateSkills
 from .private_tasks import CONTROL, MEMBERS, PrivateTasks, create_agent, identity, questions, task_store
 from .private_team import CONTROL as TEAM_CONTROL
 from .private_team import PrivateTeam
-from .qq_review import ApprovedChannel as _Channel
-from .qq_review import envelope
+from .qq_conversation import QqConversation, advance, decision_model
+from .qq_review import ReviewGate, envelope, evidence
 
 _ACTIONS = frozenset(
     {
@@ -120,23 +117,11 @@ async def review(packet):
     )
 
 
-def decision_model():
-    return create_agent_model(
-        model=EnvConfig.DECISION_MODEL,
-        provider=EnvConfig.DECISION_MODEL_PROVIDER,
-        max_retries=0,
-        timeout=EnvConfig.AGENT_LLM_TIMEOUT_SECONDS,
-        hosted_web=False,
-    )
-
-
-class PrivateConversation:
+class PrivateConversation(QqConversation):
     """Per-turn core and delivery port. Ordinary turns become durable only when paused for answers."""
 
     def __init__(self, context, target, core, delivery):
-        self.context, self.target = context, target
-        self.core, self.delivery = core, delivery
-        self.access = identity(target.account_id, context.user_id)
+        super().__init__(context, target, core, delivery, identity(target.account_id, context.user_id))
         self.task_id = digest(self.access.owner, context.event_id, context.msg_time)[:16]
         self.storage = task_store()
         self.agent = create_agent(self.storage, self.authorize, self.run_harness, self.verify)
@@ -150,23 +135,15 @@ class PrivateConversation:
         self.run_data = PrivateChatRun(
             context.user_id, decision_factory=decision_model, session_key=self.agent.session(self.access).key,
         )
-        self.supervisor = ResearchSupervisor(
-            authorize=self.authorize,
-            reviewer=review,
-            readers={"turn": self.read_evidence},
-            wait=15,
-            total_wait=20,
-            pool=_POOL,
-            count_tokens=lambda text: text_tokens(text, EnvConfig.DECISION_MODEL),
-        )
-        self.session = self.permit = self.response = None
+        self.gate = ReviewGate(self.access, target, self.authorize, review, self.read_evidence, _POOL)
+        self.resources.push_async_callback(self.gate.supervisor.close)
+        self.resources.push_async_callback(self.storage.close)
+        self.resources.push_async_callback(self.agent.close)
+        self.response = None
         self.block_code = None
         self.delivered = None
         self.objective = context.text.strip() or "处理本轮私聊的媒体或引用"
         self.notice = None
-        self.request = None
-        self.tools = ()
-        self.reporter = None
         self.controlling = False
         self.auto_plan = False
         self.awaiting_reply = None
@@ -233,22 +210,17 @@ class PrivateConversation:
         return False
 
     async def read_evidence(self, rule):
-        # Verification only consumes recorded observations. It never initiates a search.
-        rows = list(dict.fromkeys(self.run_data.observations))
-        summary = " ".join(" | ".join(rows).split())[:512]
-        return {
-            "source": rule["source"],
-            "version": rule["version"],
-            "range": rule["range"],
-            "status": "verified" if summary else "missing",
-            "complete": bool(summary),
-            "ref": digest(self.task_id, rows),
-            "summary": summary,
-        }
+        return evidence(rule, self.task_id, self.run_data.observations)
+
+    async def validate_resources(self):
+        await self.skills.validate(self.objective)
+        await self.computer.validate()
+        await self.team.validate()
+        await self.memory.validate()
 
     async def verify(self, task):
         response = self.response
-        self.permit = None
+        self.gate.reset()
         if not response or task["result"] != envelope(self.target, response):
             self.block_code = "PAYLOAD_CHANGED"
             return False
@@ -259,38 +231,15 @@ class PrivateConversation:
         if self.run_data.file_verifier and not await self.run_data.file_verifier.current():
             self.block_code = "FILE_CHANGED"
             return False
-        await self.skills.validate(self.objective)
-        await self.computer.validate()
-        await self.team.validate()
-        await self.memory.validate()
+        await self.validate_resources()
         self.block_code = "REVIEW_ERROR"
         self.run_data.observations.extend(f"{s.title} {s.url}" for s in response.citations)
         research = not self.notice and (self.run_data.attempted or bool(self.run_data.observations))
-        rules = [{"id": "turn", "source": "qq-run", "version": "1", "range": self.task_id}] if research else []
-        self.session = await self.supervisor.open(
-            self.access,
-            {
-                "id": self.task_id,
-                "text": self.objective,
-                "simple": not research,
-                "requires": [r["id"] for r in rules],
-            },
-            rules,
-        )
-        verdict = await self.session.review_candidate(task["result"])
-        self.permit = verdict.permit
+        verdict = await self.gate.check(self.task_id, self.objective, task["result"], "qq-run" if research else None)
         self.block_code = None if verdict.allowed else verdict.code
         return verdict.allowed
 
-    async def run(self, request, *, tools=(), progress_reporter=None):
-        if (
-            self.target.kind != "private"
-            or self.target.conversation_id != self.access.identity.actor_id
-            or request.current.conversation != self.target
-            or request.current.sender.id != self.access.identity.actor_id
-        ):
-            raise Denied("private identity mismatch")
-        self.request, self.tools, self.reporter = request, tools, progress_reporter
+    async def route(self):
         text = authored_text(self.context.event)
         self.controlling = True
         try:
@@ -355,38 +304,17 @@ class PrivateConversation:
         self.auto_plan = True
         return await self._execute()
 
-    async def _tick_with_private_automation(self, agent, task):
-        # A normal private turn may ask the Harness to produce a plan first.
-        # Accept that internal plan automatically, then let the next run
-        # execute it. User-facing approvals remain deferred by the Harness.
-        for _ in range(3):
-            if not task or task.status != "waiting":
-                return task
-            if not self.auto_plan or len(task.questions) != 1 or task.questions[0].id != PLAN_APPROVAL:
-                return task
-            await agent.answer(self.access, task.id, {PLAN_APPROVAL: "批准"})
-            task = await agent.tick(self.access, self.task_id)
-        return task
-
     async def _execute(self):
         if self.tasks.durable:
-            task = await self.agent.tick(self.access, self.task_id)
+            task = await advance(self.agent, self.access, self.task_id, auto_plan=self.auto_plan)
             if task is None:
                 return await self._notice(f"任务尚未就绪，稍后再发送 /atlas 继续 {self.task_id}。")
-            task = await self._tick_with_private_automation(self.agent, task)
         else:
-            # No separate copy of normal conversation history in the task database.
-            async with create_agent(None, self.authorize, self.run_harness, self.verify) as agent:
-                await agent.submit(
-                    self.access,
-                    self.task_id,
-                    self.objective,
-                    notify="none",
-                    run=AgentRun(origin="chat"),
-                    context={"private_autopilot": True, "auto_plan": True},
+            store = InlineChatStore(self.access.owner)
+            async with create_agent(store, self.authorize, self.run_harness, self.verify) as agent:
+                task = await advance(
+                    agent, self.access, self.task_id, auto_plan=self.auto_plan, inline_objective=self.objective,
                 )
-                task = await agent.tick(self.access, self.task_id)
-                task = await self._tick_with_private_automation(agent, task)
                 if task and (task.status in {"waiting", "blocked"} or task.reason == "waiting for external tool") and not sensitive(self.objective):
                     await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
         if task and task.status == "waiting":
@@ -400,7 +328,7 @@ class PrivateConversation:
             return await self._notice(f"MCP 任务仍在执行。稍后发送 /atlas 继续 {task.id} 获取结果，无需重新提交。")
         if self.response and (self.response.status != "success" or not self.response.should_reply):
             return self.response
-        if task is None or task.status != "completed" or not self.permit:
+        if task is None or task.status != "completed" or not self.gate.permit:
             return self._paused_response(task)
         return self.response
 
@@ -532,11 +460,11 @@ class PrivateConversation:
                 )
         self.run_data.hints = "\n".join(hints)
 
-    async def run_harness(self, harness):
-        task = harness.task
-        if task.delegated:
-            raise Denied("offline work requires a separate grant")
-        self.run_data.harness = harness
+    def suspended_receipts(self):
+        return self.run_data.observations
+
+    async def run_task(self, turn):
+        self.run_data.harness = turn
         self.run_data.tools = (
             self.tasks.tools()
             + await self.skills.prepare(self.objective)
@@ -546,60 +474,38 @@ class PrivateConversation:
         )
         from .private_execution import PrivateExecution
 
-        PrivateExecution(self.tasks, self.computer, harness).install(self.run_data)
-        self._hints(harness)
+        PrivateExecution(self.tasks, self.computer, turn).install(self.run_data)
+        self._hints(turn)
         if procedures := await self.agent.runs.procedures(self.access, self.objective):
             self.run_data.hints += "\n已批准的只读方法，仅供参考，不授权操作。" + canonical(procedures)
-        await self.skills.validate(self.objective)
-        await self.computer.validate()
-        await self.team.validate()
-        await self.memory.validate()
-        with private_run.set(self.run_data):
-            self.response = await self.core.run(self.request, tools=self.tools, progress_reporter=self.reporter)
-        if harness.suspended:
-            if self.run_data.observations:
-                await harness.record({"receipts": self.run_data.observations[-8:]})
-            return None
-        if self.response.status != "success" or not self.response.should_reply:
-            raise Denied("no candidate")
+        await self.validate_resources()
+        self.response = await self.invoke_core(self.run_data, self.request)
+        return self.response
+
+    async def candidate(self, result):
         if self.skills.proposal:
             self.tasks.confirmations.append(self.skills.proposal)
         if self.tasks.confirmations:
-            text = await sanitize_outgoing_text("\n\n".join([self.response.text, *self.tasks.confirmations]))
-            self.response = replace(self.response, text=text or "")
-        return envelope(self.target, self.response)
+            text = await sanitize_outgoing_text("\n\n".join([result.text, *self.tasks.confirmations]))
+            self.response = replace(result, text=text or "")
+        return self.response
 
-    async def send(self, target, response) -> DeliveryReceipt:
-        if self.session is None or not self.permit or target != self.target:
+    async def before_send(self):
+        if self.gate.task_id != self.task_id:
             raise Denied("missing private permit")
         if self.run_data.file_verifier and not await self.run_data.file_verifier.current():
             raise Denied("workspace changed after verification")
-        await self.skills.validate(self.objective)
-        await self.computer.validate()
-        await self.team.validate()
-        await self.memory.validate()
-        channel = _Channel(self.delivery, target, response)
-        try:
-            await self.session.commit(envelope(target, response), self.permit, self.task_id, channel)
-        except Unconfirmed:
-            if channel.receipt is None:
-                raise
-        if channel.receipt is None:
-            raise Denied("missing QQ receipt")
-        if channel.receipt.status == DeliveryStatus.DELIVERED:
-            self.delivered = channel.receipt.delivered_text
-            if self.awaiting_reply and self.delivered == self.notice:
-                remember_question(self.access.owner, self.awaiting_reply)
-        return channel.receipt
+        await self.validate_resources()
+        return self.gate
 
-    async def close(self):
-        try:
-            if self.delivered and not self.notice:
-                await self.routines.record(authored_text(self.context.event))
-                await self.team.finish(self.task_id)
-                await self.skills.finish(self.task_id, self.run_data.tool_names)
-            await self.memory.finish(self.delivered)
-        finally:
-            await self.agent.close()
-            await self.storage.close()
-            await self.supervisor.close()
+    async def delivered_receipt(self, receipt):
+        self.delivered = receipt.delivered_text
+        if self.awaiting_reply and self.delivered == self.notice:
+            remember_question(self.access.owner, self.awaiting_reply)
+
+    async def finish(self):
+        if self.delivered and not self.notice:
+            await self.routines.record(authored_text(self.context.event))
+            await self.team.finish(self.task_id)
+            await self.skills.finish(self.task_id, self.run_data.tool_names)
+        await self.memory.finish(self.delivered)

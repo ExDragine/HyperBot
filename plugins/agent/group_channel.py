@@ -7,6 +7,7 @@ from pathlib import Path
 from hyperbot import AccessContext, GroupAgent, GroupMessage, Identity, SQLiteStore
 
 from .private_learning import authored_text, sensitive
+from .qq_conversation import decision_model
 
 DIRECTORY = Path("cache/hyperbot/groups")
 CONTROL = re.compile(r"^/群助手(?:\s+([\s\S]*))?$")
@@ -40,12 +41,6 @@ PUBLIC = frozenset(
 )
 ingress: ContextVar[GroupChannel | None] = ContextVar("group_ingress", default=None)
 _live = {}
-
-
-def decision_model():
-    from .private_conversation import decision_model as create_decision_model
-
-    return create_decision_model()
 
 
 def identity(bot, group, actor):

@@ -28,6 +28,7 @@ from .gateway import _message_gateway_blocked_by_access_policy
 from .private_learning import sensitive
 from .private_sources import read_public
 from .private_tasks import INDEX, create_agent, identity, task_store
+from .qq_conversation import advance, offline_text
 
 
 def allowed(bot, user):
@@ -66,16 +67,11 @@ async def offline_run(run):
         from .private_runs import automated
 
         return await automated(run, model)
-    result = await run.run_agent(
-        model,
-        canonical({"objective": task.objective, "answers": task.answers, "plan": run.row.get("plan", [])}),
+    return await offline_text(
+        run, model,
         instructions="""仅在本人授权的离线任务内处理给定文本。需要时使用计划并更新进度。
 允许使用 run_code 在受限沙盒内计算。不能访问 QQ、工作区、网络或执行外部操作。依据已有目标和补答自行决定可调整的细节，注明重要假设。只返回最终结果。""",
-        deps=None,
     )
-    if run.questions:
-        return None
-    return await sanitize_outgoing_text(result.output)
 
 
 async def verify_offline(task):
@@ -244,7 +240,7 @@ class PrivateWorker:
         t = row["task"]
         self.claim = (t["id"], row["signature"], t["deadline"])
         try:
-            result = await self.agent.tick(self.a, t["id"])
+            result = await advance(self.agent, self.a, t["id"])
             if result and result.status == "completed" and practice:
                 from .private_experience import learn
 

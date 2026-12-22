@@ -379,7 +379,7 @@ async def receipts(mode):
     )
     caps = [WorkLog(log, record_text=False)]
     if mode != "group":
-        bridge.private_harness = True
+        bridge.task_harness = True
         caps.append(bridge.read_failure_reporter())
     answer = call("lookup")
     request = answer.parts[0]

@@ -4,7 +4,7 @@ import time
 from datetime import UTC, datetime
 
 from hyperbot import Denied, SQLiteStore, Unconfirmed
-from hyperbot.core import canonical, digest
+from hyperbot.core import digest
 from nonebot import get_bot, logger
 
 from utils.agent_protocol import AgentResponse, ChatMessage, DeliveryReceipt, DeliveryStatus, MessageRef
@@ -18,6 +18,7 @@ from .adapters.qq import QqHistoryStore, QqMessageAdapter
 from .gateway import _message_gateway_blocked_by_access_policy
 from .group_channel import GroupAccount
 from .group_tasks import GroupReview, engine, settle
+from .qq_conversation import advance, offline_text
 from .qq_review import envelope
 
 INDEX = digest("qq.group.background.v1")
@@ -72,19 +73,13 @@ class Worker:
             max_retries=0,
             timeout=EnvConfig.AGENT_LLM_TIMEOUT_SECONDS,
         )
-        result = await turn.run_agent(
-            model,
-            canonical({"objective": turn.task.objective, "answers": turn.task.answers}),
+        text = await offline_text(
+            turn, model,
             instructions="只处理本话题公开文字，可用计划和隔离计算。无网络、文件或平台权限。优先从话题和公开补充中核对缺失信息，不引用私聊。只输出最终公开结果。",
-            capabilities=[session],
-            conversation=session.conversation,
-            deps=None,
+            session=session,
         )
-        if turn.questions:
+        if text is None:
             return None
-        text = await sanitize_outgoing_text(result.output)
-        if not text:
-            raise Denied("empty candidate")
         self.review.response = AgentResponse(text=f"群任务 {self.id}\n{text}")
         return envelope(self.target, self.review.response)
 
@@ -135,7 +130,7 @@ class Worker:
             await self.account.agent.status(self.a, topic.id, self.id, "cancelled")
             return True
         async with engine(self.account, state.profile, self.run_harness, self.review.verify) as runtime:
-            task = await runtime.tick(self.a, self.id)
+            task = await advance(runtime, self.a, self.id)
         if not task:
             current = await self.account.agent.state(self.a)
             return not current.topic(topic.id).active
@@ -163,7 +158,7 @@ async def poll_groups(database):
                 bot = get_bot(row["bot"])
                 account = GroupAccount(row["bot"], row["group"], row["user"])
                 worker = Worker(account, key, row, database, bot)
-                async with account.store, worker.review.supervisor:
+                async with account.store, worker.review.gate.supervisor:
                     done = await worker.run()
                 if done:
                     await store.apply(

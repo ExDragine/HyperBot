@@ -75,6 +75,12 @@ class HarnessRun:
     def permits(self, scope):
         return self.scopes is None or scope in self.scopes
 
+    def conversational(self, name, reads, domain):
+        return True
+
+    def allow_tool(self, name, reads, domain):
+        return self.conversational(name, reads, domain) and self.allow_business(name, domain)
+
     def allow_business(self, name, domain):
         if self.scopes is None:
             return True

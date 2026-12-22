@@ -1,5 +1,6 @@
 # ruff: noqa: S101
 
+import asyncio
 import importlib
 import types
 from typing import Any, cast
@@ -156,9 +157,9 @@ def clear_reply_check_state(monkeypatch, memory_engine):
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
-    gateway_module._reply_check_last_checked_at.clear()
+    gateway_module._reply_check_next_at.clear()
     yield
-    gateway_module._reply_check_last_checked_at.clear()
+    gateway_module._reply_check_next_at.clear()
 
 
 @pytest.fixture
@@ -946,7 +947,7 @@ async def test_message_gateway_test_group_reply_check_strips_image_data(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_message_gateway_test_group_skips_casual_messages(monkeypatch):
+async def test_message_gateway_test_group_respects_decision_on_casual_messages(monkeypatch):
     calls = 0
 
     async def fake_signal_structured(*_args, **_kwargs):
@@ -963,7 +964,7 @@ async def test_message_gateway_test_group_skips_casual_messages(monkeypatch):
     result = await _message_gateway(DummyTestGroupEvent("哈哈确实"), [])
 
     assert result is False
-    assert calls == 0
+    assert calls == 1
 
 
 @pytest.mark.asyncio
@@ -972,10 +973,10 @@ async def test_message_gateway_test_group_skips_casual_messages(monkeypatch):
 @pytest.mark.parametrize(
     ("text", "mentioned", "active_group", "decision_calls", "should_reply"),
     [
-        pytest.param("今天大家都在讨论新的项目", False, False, 0, False, id="casual-chat"),
+        pytest.param("今天大家都在讨论新的项目", False, False, 1, True, id="casual-chat"),
         pytest.param("这个配置项为什么不起作用？", False, False, 1, True, id="quiet-group-question"),
         pytest.param("这个配置项为什么不起作用？", False, True, 0, False, id="busy-group-question"),
-        pytest.param("求助，这个报错怎么解决？", False, True, 1, True, id="busy-group-help-request"),
+        pytest.param("求助，这个报错怎么解决？", False, True, 0, False, id="busy-group-help-request"),
         pytest.param("不要回复，我正在测试", True, False, 0, False, id="explicit-stop"),
         pytest.param("帮我解释这个配置项", True, False, 0, True, id="explicit-request"),
     ],
@@ -1000,16 +1001,55 @@ async def test_qq_reply_gate_agent_eval(monkeypatch, text, mentioned, active_gro
 
 
 @pytest.mark.asyncio
-async def test_reply_check_skips_long_messages_without_candidate_signals(monkeypatch):
-    async def unexpected_decision(*_args, **_kwargs):
-        pytest.fail("a message without candidate signals should bypass the Decision LLM")
+async def test_reply_check_serializes_concurrent_messages_per_group(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
 
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", unexpected_decision)
-    patch_reply_check_prompt(monkeypatch, "{name}")
+    async def decide(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+        return DummyReplyCheckTrue()
 
-    result = await gateway_module._reply_check_should_reply(5, "今天大家一起讨论了几个新的项目", [])
+    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    check = gateway_module._reply_check_should_reply
+    async with asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(check(5, "没网了", []))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            assert not await check(5, "换了网线也不行", [])
+            assert await check(6, "掉线了", [])
+        finally:
+            release.set()
+    assert first.result()
+    assert calls == 2
 
-    assert result is False
+
+@pytest.mark.asyncio
+async def test_reply_check_intervals_are_per_group_and_depend_on_decision(monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(gateway_module.time, "monotonic", lambda: now)
+    results = iter([DummyReplyCheckFalse(), DummyReplyCheckTrue(), DummyReplyCheckTrue(), DummyReplyCheckTrue()])
+
+    async def decide(*args):
+        return next(results)
+
+    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    check = gateway_module._reply_check_should_reply
+    assert not await check(5, "  ", [])
+    assert not await check(5, "今天大家一起讨论了几个新的项目", [])
+    assert await check(6, "没网了", [])
+    now += 14
+    assert not await check(5, "没网了", [])
+    now += 1
+    assert await check(5, "没网了", [])
+    now += 119
+    assert not await check(5, "救命", [])
+    now += 1
+    assert await check(5, "救命", [])
 
 
 @pytest.mark.asyncio
@@ -1037,7 +1077,7 @@ async def test_message_gateway_test_group_reply_check_has_group_cooldown(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_message_gateway_test_group_active_group_requires_strong_signal(monkeypatch):
+async def test_message_gateway_test_group_active_group_suppresses_all_unsolicited_checks(monkeypatch):
     calls = 0
 
     async def fake_signal_structured(*_args, **_kwargs):
@@ -1061,7 +1101,7 @@ async def test_message_gateway_test_group_active_group_requires_strong_signal(mo
 
     assert normal_question is False
     assert strong_question is False
-    assert calls == 1
+    assert calls == 0
 
 
 @pytest.mark.asyncio

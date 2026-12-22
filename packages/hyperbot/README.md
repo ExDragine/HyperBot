@@ -16,6 +16,10 @@ See [persistent automation](docs/automation.md#persistent-runs) and the [offline
 
 [GroupAgent](docs/groups.md) routes questions to your existing Pydantic AI agent with a public channel profile, memory and topic context. Opt into owner-bound Atlas tasks for explicit work. Try the [offline two-member example](examples/group_agent.py).
 
+## Inline foreground chat
+
+For a hosted Harness, give each turn a fresh `InlineChatStore(access.owner)` from `hyperbot.atlas.inline` and call `await atlas.run_chat(access, request_id, objective)`. This skips the scheduled task queue while retaining execution guards, budgets and candidate verification. The snapshot is local to one event loop. Call `save_waiting` before discarding the store if a suspended turn needs to survive a restart. Use the same runtime configuration to resume it from durable storage.
+
 ## Run an offline task
 
 ```python
