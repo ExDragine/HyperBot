@@ -4,7 +4,7 @@ HyperBot QQ 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器
 
 [HyperBot SDK](packages/hyperbot/README.md) 提供两种对话入口。它们分别管理上下文和授权。
 
-- 私聊由 [Atlas](docs/atlas.md) 处理，直接发消息即可。发送 `/atlas 帮助` 查看规划、委托和后台任务的用法。
+- 私聊由 [Atlas](docs/atlas.md) 处理，可以直接问“我还有哪些任务”，或说“明天下午三点提醒我开会”生成待确认草案。发送 `/atlas 帮助` 查看规划、委托和后台任务的用法。
 - 群聊由 [GroupAgent](docs/group-agent.md) 处理，默认直接问答，引用回复可跨成员追问。发送 `/群助手` 查看设置，单独发送 `/群助手 执行 目标` 让 Atlas 执行指定任务。
 
 已有部署请在重启前核对[环境变量和存储挂载](docs/configuration.md#升级已有部署)。
@@ -160,9 +160,11 @@ Compose 服务名为 `hyperbot-qq`，默认把容器 `8080` 映射到宿主 `300
 
 | 文件 | 用途 |
 | --- | --- |
-| `.env` | NoneBot 环境变量；`NICKNAME` 管理机器人全局名称和别名 |
+| `.env` | NoneBot 启动参数、全局名称和别名（`NICKNAME`）、[Logfire 请求监控](docs/configuration.md#logfire-请求监控) |
 | `env.toml` | HyperBot QQ 应用配置：system prompt、模型与供应商、功能开关、策略、限额和 Dashboard |
 | `mcp.json` | MCP 外部工具服务器定义 |
+
+Logfire 默认开启。每次 Pydantic AI 模型请求结束后，本地日志会显示耗时、状态和 Token 用量。要在 Logfire 项目中查看调用链，在 `.env` 中设置 `LOGFIRE_TOKEN` 并重启。设置 `HYPERBOT_LOGFIRE_ENABLED=false` 可关闭监控。
 
 `env.toml` 的要点：
 

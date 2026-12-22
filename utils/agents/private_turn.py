@@ -151,12 +151,16 @@ class HarnessRun:
             if summary is None:
                 return
             message = message.model_copy(update={"content": summary})
-        if message.status == "error":
+        self.record_read(name, message.status != "error", message.text)
+
+    def record_read(self, name: str, success: bool, text: str) -> None:
+        self.attempted = True
+        if not success:
             if name in WEB_SEARCH_TOOL_NAMES or name == "fetch_page":
                 self.failed_web_read = True
-        elif message.text.strip():
+        elif text.strip():
             self.tool_names.append(name)
-            self.observations.append(f"{name} {message.text[:360]}")
+            self.observations.append(f"{name} {text[:360]}")
 
 
 class PrivateRun(HarnessRun):

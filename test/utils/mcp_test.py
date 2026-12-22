@@ -26,7 +26,7 @@ from utils.mcp import build_mcp_toolset, decline_elicitation
 from tools import mcp_client
 
 mcp = FastMCP("http-contract-test")
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint":True})
 def echo(value: str) -> dict:
     return {"value": value, "marker": get_http_headers()["x-test-marker"]}
 
@@ -41,6 +41,7 @@ try:
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert server.started, "HTTP MCP server did not start"
+    load_config = mcp_client._load_and_validate
     for name in [None, "http", "streamable_http"]:
         entry = {"url": f"http://127.0.0.1:{port}/mcp",
                  "headers": {"x-test-marker": "preserved"}}
@@ -81,6 +82,11 @@ try:
 
     first = asyncio.run(native_session())
     assert asyncio.run(native_session()) is not first
+    assert not first.client.sandbox_reads
+    Path("env.toml").write_text("config_version=2" + chr(10))
+    mcp_client._load_and_validate = load_config
+    from test.integration.sandbox_reads_case import exercise_sandbox
+    asyncio.run(exercise_sandbox(entry))
     for name in ["stdio", "sse"]:
         try:
             build_mcp_toolset({"transport": name, "url": "http://127.0.0.1/mcp"})

@@ -48,13 +48,45 @@ volumes:
 
 | 文件 | 职责 | 生效方式 |
 | --- | --- | --- |
-| `.env` | NoneBot 环境变量：`HOST`、`PORT`、`DRIVER`、`SUPERUSERS`、`NICKNAME` 等 | 进程启动时读取，修改后重启 |
+| `.env` | NoneBot 启动参数、[Logfire 请求监控](#logfire-请求监控) | 进程启动时读取，修改后重启 |
 | `env.toml` | HyperBot QQ 应用配置：人设、模型、供应商、密钥、功能开关、策略、限额、存储和 Dashboard | 启动时校验；Dashboard 保存后原子重载，后续请求/任务读取新值；手工编辑需重启 |
 | `mcp.json` | MCP 外部工具服务器定义 | 修改后重启 |
 
 `env.toml` 的路径可由环境变量 `HYPERBOT_CONFIG` 覆盖，默认是工作目录下的 `env.toml`。机器人名称只来自 `.env` 的 `NICKNAME`：数组第一项是非空项中的默认显示名，全部非空项都作为全局唤醒词；某个群在数据库中配置了自定义唤醒词后，以该群配置为准。
 
 `mcp.json` 每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，也接受 `streamable_http`；支持 5–300 秒的 `startup_timeout_seconds` 和字符串 `headers`。旧的 stdio/SSE 接入以及 `command`、`args`、`env` 字段不再接受。
+
+### 沙盒只读 MCP
+
+默认没有 MCP 工具可在 Monty 中直接调用。在 `mcp.json` 的目标服务内添加 `sandbox_reads`，仅列出你信任且已核实只读的工具名。此配置会允许该服务的已授权私聊前台用户在沙盒中批量查询。示例中的地址和工具名需要替换为实际值。
+
+```json
+{
+  "catalog": {
+    "url": "https://example.org/mcp",
+    "sandbox_reads": ["lookup"]
+  }
+}
+```
+
+每个服务最多列出 32 个名称，使用字母、数字和下划线，首字符不能是数字，长度上限为 51。服务端还需声明 `readOnlyHint: true`，不得声明破坏性操作或支持异步任务。只有同时满足条件的工具会生成 `sandbox_mcp_工具名`。普通 MCP 工具、表单和审批流程保持原样。每次读取前会重新检查当前配置、凭据绑定与服务端工具定义。移除授权后旧调用被拒绝，新增或轮换配置后请重启。
+
+## Logfire 请求监控
+
+HyperBot QQ 启动时默认启用 Logfire，旧部署无需补配置。它追踪 Pydantic AI 的 Agent 运行、模型请求和工具调用，包括经 Pydantic AI 调用的辅助模型和决策模型。直连供应商的独立接口（如 OpenAI Decisions、绘图和视频）以及底层 HTTP 重试不单独追踪。
+
+每次模型请求结束后，NoneBot 以 `INFO` 级别输出一条摘要，包含供应商、模型、状态、毫秒耗时和输入输出 Token 数。缺失值显示为 `-`。主对话轮次内的调用可用 `hyperbot.run_id` 对照 [Dashboard 用量记录](agent-execution-controls.md#用量统计)中的 `run_id`。
+
+在 `.env` 或进程环境中设置以下变量，重启后生效。
+
+| 变量 | 默认行为 |
+| --- | --- |
+| `HYPERBOT_LOGFIRE_ENABLED` | 默认 `true`。设为 `false` 可关闭 Logfire 追踪和请求摘要，原有 Dashboard 统计保持运行。 |
+| `LOGFIRE_TOKEN` | 可选的 Logfire 项目写入令牌。未配置时 SDK 也能使用本机 `.logfire/` 项目凭据或有写入权限的 `LOGFIRE_API_KEY`。没有凭据时不会向 Logfire 上报。 |
+| `LOGFIRE_SERVICE_NAME` | 默认为 `hyperbot-qq`，用于在 Logfire 中筛选服务。 |
+| `LOGFIRE_SEND_TO_LOGFIRE` | 默认为 `if-token-present`。设为 `false` 可保留本地摘要并关闭 Logfire 云端上报。独立配置的 OpenTelemetry 导出端点仍由其环境变量控制。 |
+
+追踪关闭了提示词、回复正文、工具实参和返回内容、二进制附件的采集。调用链仍可包含模型名称、工具名称和定义、运行和会话标识、用量及错误类型。请勿把写入令牌放入 `env.toml`、代码或版本库。
 
 ## 配置版本与校验
 

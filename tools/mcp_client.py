@@ -20,6 +20,12 @@ _MCP_JSON_SCHEMA = {
             "headers": {"type": "object", "additionalProperties": {"type": "string"}},
             "url": {"type": "string", "minLength": 1},
             "transport": {"type": "string", "enum": ["streamable_http", "http"]},
+            "sandbox_reads": {
+                "type": "array",
+                "items": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,50}$"},
+                "maxItems": 32,
+                "uniqueItems": True,
+            },
             "startup_timeout_seconds": {
                 "type": "number",
                 "minimum": 5,

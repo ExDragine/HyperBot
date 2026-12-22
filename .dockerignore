@@ -31,6 +31,7 @@ cache
 *.sqlite
 *.sqlite3
 .env
+.logfire
 .env.*
 !.env.example
 env.toml

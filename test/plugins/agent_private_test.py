@@ -308,7 +308,8 @@ def worker(qq, monkeypatch):
     return SimpleNamespace(poll=lambda: jobs.poll_private(db), send=send, db=db, jobs=jobs, bots=bots)
 
 
-async def test_waiting_resume_with_native_tools(qq):
+@pytest.mark.parametrize("natural", [False, True])
+async def test_waiting_resume_with_native_tools(qq, natural):
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
 
@@ -335,12 +336,15 @@ async def test_waiting_resume_with_native_tools(qq):
     key = qq.sent[-1].split()[1]
     await qq.run(f"/回答 {key} 北京", user="8")
     assert len(qq.calls) == 1
-    await qq.run(f"/atlas 暂停 {key}")
-    await qq.run(f"/atlas 继续 {key}")
-    assert "哪个城市" in qq.sent[-1]
-    await qq.run(f"/回答 {key} 北京")
+    if natural:
+        await qq.run("苏州")
+    else:
+        await qq.run(f"/atlas 暂停 {key}")
+        await qq.run(f"/atlas 继续 {key}")
+        assert "哪个城市" in qq.sent[-1]
+        await qq.run(f"/回答 {key} 北京")
     assert qq.sent[-1] == "ok", qq.sent
-    assert "北京" in qq.calls[-1].hints and "pick" in qq.calls[-1].hints
+    assert ("苏州" if natural else "北京") in qq.calls[-1].hints and "pick" in qq.calls[-1].hints
     await qq.run(f"/atlas 查看 {key}")
     assert "已完成" in qq.sent[-1] and "pick" in qq.sent[-1]
     await qq.run(f"/atlas 删除 {key}")
@@ -1327,3 +1331,83 @@ async def test_display_preserves_approved_keys_and_refuses_others(qq):
     with pytest.raises(Denied):
         await desktop(page, Desktop(action="key", value="Delete", url=url), {})
     assert page.keyboard.press.await_count == 6
+
+
+async def test_private_shortcuts_use_existing_routes(qq):
+    for text, command in (
+        ("我还有哪些任务？", "/atlas"),
+        ("最近有什么通知", "/通知"),
+        ("你学会了哪些技能", "/私有技能"),
+        ("帮我找之前的报告", "/成果"),
+        ("找一下之前的周报报告", "/成果 搜索 周报"),
+    ):
+        await qq.run(text)
+        await qq.run(command)
+        assert qq.sent[-2] == qq.sent[-1]
+    await qq.run("明天下午三点提醒我开会")
+    assert "15:00" in qq.sent[-1] and "开会" in qq.sent[-1] and "/跟进 确认" in qq.sent[-1]
+    await qq.run("提醒我后天早上八点半打卡")
+    assert "08:30" in qq.sent[-1] and "打卡" in qq.sent[-1]
+    await qq.run("我有哪些提醒")
+    assert qq.sent[-1].count("待确认") == 2
+    assert not qq.calls
+
+
+async def test_private_ambiguous_and_destructive_shortcuts_never_guess(qq):
+    await qq.run("/atlas 后台 任务一")
+    first = qq.sent[-1].split()[1].split("，")[0]
+    await qq.run(f"/atlas 暂停 {first}")
+    await qq.run("继续刚才任务")
+    assert "已重新排队" in qq.sent[-1]
+    await qq.run("取消刚才的任务")
+    assert f"/atlas 取消 {first}" in qq.sent[-1]
+    await qq.run("我还有哪些任务", user="9")
+    assert first not in qq.sent[-1]
+    await qq.run("/atlas 后台 任务二")
+    await qq.run("取消刚才任务")
+    assert "多个" in qq.sent[-1] and first in qq.sent[-1]
+    await qq.run("我还有哪些任务")
+    assert qq.sent[-1].count("排队") == 2 and not qq.calls
+
+
+async def test_private_shortcuts_require_direct_text(qq):
+    for text in ("苏州", "批准", "确认", "他说取消刚才任务", "告诉我怎么查看我的任务", "帮我写一个明天三点提醒我开会的程序"):
+        await qq.run(text)
+        assert qq.sent[-1] == "ok"
+    await qq.run("最近有什么通知", segments=[{"type": "reply"}, {"type": "text", "data": {"text": "最近有什么通知"}}])
+    assert qq.sent[-1] == "ok"
+
+
+async def test_standalone_reminder_does_not_absorb_an_unfinished_command(qq):
+    await qq.run("/跟进 提醒我读书")
+    await qq.run("后天下午三点一刻提醒我开会")
+    assert "15:15" in qq.sent[-1] and "开会" in qq.sent[-1] and "读书" not in qq.sent[-1]
+    await qq.run("/跟进 明天上午9点")
+    assert "读书" in qq.sent[-1] and "开会" not in qq.sent[-1]
+
+
+async def test_private_reply_shortcut_never_authorizes_or_crosses_turns(qq, monkeypatch):
+    from hyperbot.atlas.advanced import PLAN_APPROVAL
+
+    from plugins.agent import private_intent
+
+    clock = SimpleNamespace(monotonic=lambda: 1)
+    monkeypatch.setattr(private_intent, "time", clock)
+    tasks = SimpleNamespace(a=SimpleNamespace(owner="example"), agent=AsyncMock())
+    question = SimpleNamespace(id="city", question="哪个城市？", options=[])
+    task = SimpleNamespace(id="1234567890abcdef", revision=1, status="waiting", delegated=False, questions=[question])
+    tasks.agent.list.return_value = [task]
+    for key, text in [(PLAN_APPROVAL, "批准"), ("step_1", "我的回答是批准"), ("action_1", "批准"), ("login_1", "完成")]:
+        question.id = key
+        private_intent.remember_question("example", task)
+        assert await private_intent.resolve_intent(tasks, text) == ("", "")
+    question.id = "city"
+    private_intent.remember_question("example", task)
+    assert await private_intent.resolve_intent(tasks, "晚安") == ("", "")
+    assert await private_intent.resolve_intent(tasks, "苏州") == ("", "")
+    private_intent.remember_question("example", task)
+    clock.monotonic = lambda: 301
+    assert await private_intent.resolve_intent(tasks, "苏州") == ("", "")
+    private_intent.remember_question("example", task)
+    task.revision += 1
+    assert await private_intent.resolve_intent(tasks, "苏州") == ("", "")

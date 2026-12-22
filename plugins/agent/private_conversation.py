@@ -21,6 +21,7 @@ from utils.message import sanitize_outgoing_text
 
 from .private_computer import CONTROL as COMPUTER_CONTROL
 from .private_computer import PrivateComputer
+from .private_intent import remember_question, resolve_intent
 from .private_learning import LearningTurn, authored_text, sensitive
 from .private_routines import CONTROL as ROUTINE_CONTROL
 from .private_routines import PrivateRoutines
@@ -156,6 +157,7 @@ class PrivateConversation:
         self.reporter = None
         self.controlling = False
         self.auto_plan = False
+        self.awaiting_reply = None
 
     async def authorize(self, access, action, details):
         if access != self.access or action not in _ACTIONS:
@@ -292,7 +294,15 @@ class PrivateConversation:
         ):
             raise Denied("private identity mismatch")
         self.request, self.tools, self.reporter = request, tools, progress_reporter
-        return await self._route(authored_text(self.context.event))
+        text = authored_text(self.context.event)
+        self.controlling = True
+        try:
+            command, notice = await resolve_intent(self.tasks, text)
+        finally:
+            self.controlling = False
+        if notice:
+            return await self._notice(notice)
+        return await self._route(command or text)
 
     async def _route(self, text):
         if match := re.fullmatch(r"/私有技能(?:\s+([\s\S]*))?", text):
@@ -383,6 +393,9 @@ class PrivateConversation:
                 if task and (task.status in {"waiting", "blocked"} or task.reason == "waiting for external tool") and not sensitive(self.objective):
                     await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
         if task and task.status == "waiting":
+            pending = getattr(self.run_data.harness, "pending", None)
+            if pending and pending["name"] in {"ask_user", "ask_user_question"}:
+                self.awaiting_reply = task
             return await self._notice(questions(task))
         if task and task.status == "paused" and task.reason == "waiting for external tool":
             if not self.tasks.durable and sensitive(self.objective):
@@ -564,6 +577,8 @@ class PrivateConversation:
             raise Denied("missing QQ receipt")
         if channel.receipt.status == DeliveryStatus.DELIVERED:
             self.delivered = channel.receipt.delivered_text
+            if self.awaiting_reply and self.delivered == self.notice:
+                remember_question(self.access.owner, self.awaiting_reply)
         return channel.receipt
 
     async def close(self):

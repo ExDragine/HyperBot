@@ -71,6 +71,7 @@ from .attachments import PendingAttachments, cleanup_staged_message_files, extra
 from .document_parsing import parse_staged_files
 from .gateway import message_gateway
 from .message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
+from .monitoring import start_monitoring, stop_monitoring
 from .reply_context import (
     build_reply_context,
     hydrate_recent_media_context,
@@ -649,12 +650,16 @@ async def on_shutdown():
     from utils.browser_capture import close_browser
     from utils.http_client import aclose_all
 
-    await close_browser()
-    await aclose_all()
+    try:
+        await close_browser()
+        await aclose_all()
+    finally:
+        await stop_monitoring()
 
 
 @driver.on_startup
 async def on_startup():
+    start_monitoring()
     await messages_db.qq_sessions.interrupt()
     if EnvConfig.IMAGE_AUTO_CLEANUP:
         try:

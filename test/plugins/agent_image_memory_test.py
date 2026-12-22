@@ -1939,12 +1939,14 @@ async def test_agent_startup_cleans_cached_files_and_schedules_daily_job(monkeyp
             calls.append((func, trigger, kwargs))
 
     database = DummyMessagesDb()
+    monkeypatch.setattr(agent, "start_monitoring", lambda: calls.append("monitoring"))
     monkeypatch.setattr(agent, "messages_db", database)
     monkeypatch.setattr(agent, "scheduler", DummyScheduler())
     monkeypatch.setattr(agent.EnvConfig, "IMAGE_AUTO_CLEANUP", True)
     await agent.on_startup()
 
     database.qq_sessions.interrupt.assert_awaited_once()
+    assert calls.pop(0) == "monitoring"
     assert calls[0] == "attachments"
     func, trigger, kwargs = calls[1]
     assert func is agent.run_daily_cache_cleanup

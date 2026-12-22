@@ -143,12 +143,18 @@ class HarnessWorkspace:
     async def list_dir(self, path: str) -> list[FileEntry]:
         return await _io(self._list, normalize_virtual_path(path))
 
-    async def read_bytes(self, path: str) -> bytes:
+    async def read_bytes(self, path: str, *, limit: int | None = None) -> bytes:
         def read():
             target = self._path(path)
             if target.exists() and not target.is_file():
                 raise IsADirectoryError(path)
-            return target.read_bytes()
+            if limit is None:
+                return target.read_bytes()
+            with target.open("rb") as stream:
+                data = stream.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("File exceeds read limit")
+            return data
 
         return await _io(read)
 

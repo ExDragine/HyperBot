@@ -92,6 +92,7 @@ async def main():
     directory = Path("cache/sandbox/workspaces/dm-123")
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "note.txt").write_text("sample-note")
+    (directory / "numbers.json").write_text("[12,30]")
     soul = Path("cache/sandbox/memory/dm-123/SOUL.md")
     soul.parent.mkdir(parents=True, exist_ok=True)
     soul.write_text("remember-this")
@@ -191,10 +192,12 @@ async def main():
             runtime._get_cognitive().document_subagent["model"] = checker
             result = await run(
                 answer("", tool_calls=[call("delegate_task", "child", agent_name="critic", task="cross-check")]),
-                answer("", tool_calls=[call("run_code", "math", code="(await sandbox_status()) + str(6 * 7)")]),
+                answer("", tool_calls=[call("run_code", "math", code="(await sandbox_status()) + str(sum(await sandbox_read(path='/numbers.json', as_json=True)))")]),
                 answer("checked"),
             )
             assert any("owner-verified42" in str(x) for x in calls[-1][1]), str(calls[-1][1])[-1200:]
+            assert any(row.startswith("read_file ") and "30" in row for row in private.observations), private.observations
+            assert "sandbox_read" not in calls[0][0]
             assert normal_tools <= calls[0][0] and "ask_user" in calls[0][0]
             assert {"run_code","run_workflow","list_peers","advisor","search_work_log"} <= calls[0][0]
             assert not {"run_code","run_workflow","list_peers","advisor","search_work_log"} & normal_tools

@@ -141,6 +141,7 @@ class PrivateTasks:
     def __init__(self, access, storage, agent, request_id):
         self.a, self.db, self.agent, self.id = access, storage, agent, request_id
         self.durable = False
+        self.reply_to = None
         self.grant = None
         self.confirmations = []
 
@@ -435,7 +436,10 @@ class PrivateTasks:
                 return await self._inbox(args)
             if kind == "回答":
                 key, _, answers = args.partition(" ")
-                return await self._resume(await self.agent.get(self.a, key), answers)
+                task = await self.agent.get(self.a, key)
+                if self.reply_to and self.reply_to != task:
+                    return "问题已变更，请查看任务后再补答。"
+                return await self._resume(task, answers)
             return await self._manage(args)
         except KeyError, ValueError, Conflict, Denied, IndexError:
             return "任务编号、参数或当前状态不支持此操作。发送 /atlas 查看自己的任务。"

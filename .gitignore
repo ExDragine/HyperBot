@@ -79,6 +79,7 @@ web_modules/
 
 # dotenv environment variable files
 .env
+.logfire/
 .env.dev
 .env.prod
 .env.development.local
