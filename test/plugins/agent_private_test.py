@@ -157,6 +157,61 @@ def tool_pair():
 
 
 @pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("get_recent_conversation", {}),
+        ("search_messages", {"content_query": "刚才"}),
+        ("get_history_messages", {}),
+        ("get_message", {"message_scene": "friend", "peer_id": 7, "message_seq": 1}),
+        ("read_file", {"path": "/memory/7/SOUL.md"}),
+    ],
+)
+async def test_private_followup_history_is_context_not_outside_evidence(qq, tool, args):
+    qq.review = False
+    qq.response = AgentResponse(text="你指的是上一条吗？")
+    qq.observations = tool_pair()
+    qq.observations[0].tool_calls[0].update(name=tool, args=args)
+    qq.observations[1].name = tool
+    for text in ("是被锁定了，还是不够隐晦？", "……", "内容还看样子还不够隐晦。"):
+        assert await qq.run(text)
+    assert qq.sent == qq.saved == [qq.response.text] * 3
+    assert not qq.packets and not any(turn.attempted or turn.observations for turn in qq.calls)
+    await qq.run("/atlas")
+    assert not re.search(r"\b[0-9a-f]{16}\b", qq.sent[-1])
+
+
+async def test_private_history_cannot_satisfy_or_bypass_research(qq, monkeypatch):
+    from plugins.agent import private_sources
+
+    repair = AsyncMock(return_value=None)
+    monkeypatch.setattr(private_sources, "repair", repair)
+    qq.observations = tool_pair()
+    qq.observations[0].tool_calls[0]["name"] = qq.observations[1].name = "get_recent_conversation"
+    qq.observations[1].content = "这是一段私聊历史"
+    await qq.run("请联网核实")
+    repair.assert_awaited_once()
+    assert not qq.packets and not qq.saved and "缺少" in qq.sent[-1]
+    qq.observations.extend(tool_pair())
+    qq.review = False
+    await qq.run("继续说")
+    assert len(qq.packets) == 1 and not qq.saved and "内容核验" in qq.sent[-1]
+    assert qq.packets[0]["facts"]["turn"]["summary"] == "count 42"
+
+
+async def test_private_lookup_failure_and_unfinished_plan_have_distinct_outcomes(qq):
+    qq.observations = tool_pair()
+    qq.observations[0].tool_calls[0]["name"] = qq.observations[1].name = "search_messages"
+    qq.observations[1].status = "error"
+    qq.response = AgentResponse(text="没查到前文，能再说一遍吗？")
+    await qq.run("……")
+    assert qq.saved == [qq.response.text] and not qq.packets
+    qq.unfinished = True
+    await qq.run("继续")
+    assert "未完成" in qq.sent[-1] and "补充" not in qq.sent[-1]
+    assert len(qq.saved) == 1
+
+
+@pytest.mark.parametrize(
     ("path", "usable"),
     [
         ("/skills/name/SKILL.md", False),

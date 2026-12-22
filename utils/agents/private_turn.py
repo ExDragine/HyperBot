@@ -13,6 +13,10 @@ from .harness_workspace import normalize_virtual_path
 from .tool_errors import WEB_SEARCH_TOOL_NAMES
 from .transcript import TurnMessage
 
+# These tools can only look back in the current QQ conversation. Their text is
+# context for the next reply, never independent evidence for an external claim.
+CHAT_HISTORY_TOOLS = frozenset({"get_recent_conversation", "search_messages", "get_history_messages"})
+
 _INTERNAL = frozenset(
     {
         *CONTROL_TOOLS,
@@ -121,7 +125,7 @@ class HarnessRun:
                     name = call.get("name")
                     if name == "delegate_task" and call.get("args", {}).get("agent_name") in {"analyst", "critic"}:
                         continue
-                    if name in _INTERNAL or not call.get("id"):
+                    if name in _INTERNAL or not call.get("id") or self.context_lookup(name, call.get("args")):
                         continue
                     if name == "read_file" and not _is_evidence_file(call.get("args")):
                         continue
@@ -137,6 +141,9 @@ class HarnessRun:
         # result is evidence, never the parent answer or the control receipt.
         if self.harness:
             self._resumed_documents(self.harness.resumed_results)
+
+    def context_lookup(self, name, args):
+        return False
 
     def _resumed_documents(self, completed):
         for member, summary in completed.values():
@@ -165,6 +172,30 @@ class HarnessRun:
 
 class PrivateRun(HarnessRun):
     """Private execution scope. Never installed for a group."""
+
+
+class PrivateChatRun(PrivateRun):
+    """Only the live QQ chat treats fetching its own conversation as context assembly."""
+
+    def context_lookup(self, name, args):
+        if name in CHAT_HISTORY_TOOLS:
+            return True
+        if not isinstance(args, dict):
+            return False
+        if name == "get_message":
+            return (
+                args.get("message_scene") == "friend"
+                and (args.get("peer_id") is None or str(args["peer_id"]) == str(self.user_id))
+                and not args.get("include_attachments")
+                and args.get("attachment_index") is None
+            )
+        if name == "read_file" and isinstance(path := args.get("path"), str):
+            try:
+                parts = normalize_virtual_path(path).split("/")
+            except PermissionError:
+                return False
+            return len(parts) == 4 and parts[1] == "memory" and parts[-1] == "SOUL.md"
+        return False
 
 
 private_run: ContextVar[PrivateRun | None] = ContextVar("qq_private_run", default=None)

@@ -13,7 +13,7 @@ from nonebot import logger
 
 from utils.agent_protocol import AgentResponse, DeliveryReceipt, DeliveryStatus
 from utils.agents.context_tokens import text_tokens
-from utils.agents.private_turn import PrivateRun, private_run
+from utils.agents.private_turn import CHAT_HISTORY_TOOLS, PrivateChatRun, private_run
 from utils.configs import EnvConfig
 from utils.decision_llm import DecisionLLM
 from utils.llm_factory import create_agent_model
@@ -88,7 +88,20 @@ _RESEARCH = re.compile(
     r"联网|上网查|搜索一下|查证|核实|查一下最新|标注来源|检索资料|引用来源|\b(?:search the web|verify sources|fact.check)\b",
     re.I,
 )
-_PAUSED = "这次的结果未通过核验，已暂停发送。请补充可核实的资料或调整问题后重试。"
+_PAUSE_REASONS = {
+    "EVIDENCE_MISSING": "缺少本次查证所需的资料，可以补充来源或缩小查证范围。",
+    "REVIEW_DENIED": "这次的回复未通过内容核验。",
+    "REVIEW_TIMEOUT": "核验服务超时，请稍后再试。",
+    "REVIEW_UNAVAILABLE": "核验服务暂时不可用，请稍后再试。",
+    "INPUT_LIMIT": "待核验的内容过长，请缩小处理范围。",
+    "OUTPUT_LIMIT": "核验结果超出长度限制。",
+    "BUDGET_EXHAUSTED": "本轮核验次数已用完。",
+    "STALE_REVIEW": "核验期间资料发生了变化，需要重新核对。",
+    "PLAN_UNFINISHED": "任务计划还有未完成的步骤。",
+    "PAYLOAD_CHANGED": "待发送内容与核验内容不一致。",
+    "RESOURCE_CHECK": "无法确认本轮所用资源仍然可用。",
+    "REVIEW_ERROR": "核验过程发生异常，请稍后再试。",
+}
 _POOL = ReviewPool()
 
 
@@ -136,7 +149,7 @@ class PrivateConversation:
         self.routines = PrivateRoutines(self.tasks, self.authorize)
         self.skills = PrivateSkills(self.access, self.storage, self.authorize)
         self.memory = LearningTurn(self.access, self.task_id, self.storage, self.authorize)
-        self.run_data = PrivateRun(
+        self.run_data = PrivateChatRun(
             context.user_id, decision_factory=decision_model, session_key=self.agent.session(self.access).key,
         )
         self.supervisor = ResearchSupervisor(
@@ -149,6 +162,7 @@ class PrivateConversation:
             count_tokens=lambda text: text_tokens(text, EnvConfig.DECISION_MODEL),
         )
         self.session = self.permit = self.response = None
+        self.block_code = None
         self.delivered = None
         self.objective = context.text.strip() or "处理本轮私聊的媒体或引用"
         self.notice = None
@@ -258,12 +272,19 @@ class PrivateConversation:
 
     async def verify(self, task):
         response = self.response
-        if not response or task["result"] != envelope(self.target, response) or self.run_data.unfinished:
+        self.permit = None
+        if not response or task["result"] != envelope(self.target, response):
+            self.block_code = "PAYLOAD_CHANGED"
             return False
+        if self.run_data.unfinished:
+            self.block_code = "PLAN_UNFINISHED"
+            return False
+        self.block_code = "RESOURCE_CHECK"
         await self.skills.validate(self.objective)
         await self.computer.validate()
         await self.team.validate()
         await self.memory.validate()
+        self.block_code = "REVIEW_ERROR"
         self.run_data.observations.extend(f"{s.title} {s.url}" for s in response.citations)
         research = not self.notice and (
             self.run_data.attempted or self.run_data.observations or _RESEARCH.search(self.objective)
@@ -281,8 +302,7 @@ class PrivateConversation:
         )
         verdict = await self.session.review_candidate(task["result"])
         self.permit = verdict.permit
-        if not verdict.allowed:
-            logger.warning("私聊审查暂停投递: {}", verdict.code)
+        self.block_code = None if verdict.allowed else verdict.code
         return verdict.allowed
 
     async def run(self, request, *, tools=(), progress_reporter=None):
@@ -404,15 +424,23 @@ class PrivateConversation:
         if self.response and (self.response.status != "success" or not self.response.should_reply):
             return self.response
         if task is None or task.status != "completed" or not self.permit:
-            return AgentResponse(
-                status="failed",
-                text=(_PAUSED + f" 可发送 /atlas 继续 {self.task_id}。")
-                if self.response and task and task.status == "blocked" and not sensitive(self.objective)
-                else _PAUSED
-                if self.response
-                else "",
-            )
+            return self._paused_response(task)
         return self.response
+
+    def _paused_response(self, task):
+        # The SDK can stop before calling verify(), including for unfinished plans.
+        # Never interpolate model text, exception details or tool results into the notice.
+        code = self.block_code or ("PLAN_UNFINISHED" if self.run_data.unfinished else "TASK_INTERRUPTED")
+        logger.warning(
+            "私聊投递暂停 task_id={} run_id={} status={} code={} attempted={} evidence_count={}",
+            self.task_id, getattr(self.response, "run_id", None), getattr(task, "status", None),
+            code, self.run_data.attempted, len(self.run_data.observations),
+        )
+        detail = _PAUSE_REASONS.get(code, "任务执行中断，未能确认结果。")
+        message = f"已暂停发送。{detail}"
+        if task and task.status == "blocked" and not sensitive(self.objective):
+            message += f" 可发送 /atlas 继续 {self.task_id}。"
+        return AgentResponse(status="failed", text=message)
 
     async def _product_file(self, text):
         from hyperbot import Library
@@ -520,7 +548,11 @@ class PrivateConversation:
                 )
             )
             for entry in task.history:
-                self.run_data.observations.extend(entry.get("receipts", []))
+                # Older paused turns may have saved conversation lookups as evidence.
+                self.run_data.observations.extend(
+                    row for row in entry.get("receipts", [])
+                    if isinstance(row, str) and row.partition(" ")[0] not in CHAT_HISTORY_TOOLS
+                )
         self.run_data.hints = "\n".join(hints)
 
     async def run_harness(self, harness):

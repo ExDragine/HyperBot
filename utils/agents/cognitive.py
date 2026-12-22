@@ -575,7 +575,7 @@ class ChatEngine:
         )
         current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
         has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
-        from .private_turn import private_run
+        from .private_turn import CHAT_HISTORY_TOOLS, private_run
         scoped = private_run.get() if profile == "qq" and group_id is None else group
         session_window = None
         if has_qq_history or scoped:
@@ -596,9 +596,7 @@ class ChatEngine:
             blocked_virtual_paths = ["/conversation_history/", "/.qq-turn/", *recalled_paths]
         available_tools = [*effective_tools, *skill_tools]
         is_read_only_tool = getattr(agent_tools, "is_read_only_tool", None) if available_tools else None
-        read_only_tools = [
-            *WEB_SEARCH_TOOL_NAMES, "get_recent_conversation", "search_messages", "get_history_messages",
-        ]
+        read_only_tools = [*WEB_SEARCH_TOOL_NAMES, *CHAT_HISTORY_TOOLS]
         read_only_tools.extend(
             tool.name for tool in available_tools
             if callable(is_read_only_tool) and is_read_only_tool(tool)
