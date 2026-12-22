@@ -31,7 +31,7 @@ class NoGraphImports:
     def find_spec(self, fullname, path, target=None):
         if fullname.startswith(("deepagents", "langchain", "langgraph", "langsmith")):
             raise ModuleNotFoundError(fullname)
-        return None
+        return
 
 
 async def exercise():
@@ -50,11 +50,12 @@ async def exercise():
     from pydantic_ai.models.function import FunctionModel
 
     from tools import agent_tools
+    from utils.agent_context import AgentContext
     from utils.agents import cognitive
     from utils.agents.assistant import assistant_agent
     from utils.agents.transcript import TurnMessage
     from utils.signal_llm import DecisionLLM
-    from utils.tool_registry import ToolContext, ToolSpec, tool
+    from utils.tool_registry import ToolSpec, tool
 
     assert {"get_paint", "get_login_info", "get_china_earthquake"} <= agent_tools.tool_metadata.keys()
     assert all(isinstance(t, ToolSpec) for group in agent_tools.subagent_tools.values() for t in group)
@@ -62,9 +63,9 @@ async def exercise():
     executions = []
 
     @tool
-    async def lookup(value: int, runtime: ToolContext) -> str:
+    async def lookup(value: int, context: AgentContext) -> str:
         """Read a value with an injected identity."""
-        executions.append((value, runtime.context.user_id))
+        executions.append((value, context.user_id))
         return f"observed-{value}"
 
     async def turn(*responses):

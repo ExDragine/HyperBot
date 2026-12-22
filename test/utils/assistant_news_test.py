@@ -4,18 +4,19 @@ import types
 
 import pytest
 
+from utils.agent_context import AgentContext
 from utils.agents import assistant as assistant_mod
 
 
 @pytest.mark.asyncio
 async def test_assistant_agent_respects_explicit_route_and_preserves_tool_results(monkeypatch):
     captured = {}
-    result = {"messages": [types.SimpleNamespace(type="tool", content="evidence")]}
-    invocation = {"configurable": {"workspace_dir": "/news"}}
+    result = {"messages": [types.SimpleNamespace(role="tool", content="evidence")]}
+    invocation = AgentContext(workspace_dir='/news')
 
-    async def run(params, instructions, content, *, config, return_result, **kwargs):
+    async def run(params, instructions, content, *, context, return_result, **kwargs):
         captured.update(params)
-        assert content == "research" and config == invocation and return_result
+        assert content == "research" and context == invocation and return_result
         return result
 
     monkeypatch.setattr("utils.agents.pydantic_auxiliary.run_auxiliary", run)
@@ -23,7 +24,7 @@ async def test_assistant_agent_respects_explicit_route_and_preserves_tool_result
         user_prompt="research", use_model="news-model", model_role="daily_news",
         model_provider="news-provider", model_timeout=45,
         model_extra_body={"thinking": {"type": "disabled"}},
-        invoke_config=invocation, return_result=True,
+        context=invocation, return_result=True,
     )
 
     assert returned is result

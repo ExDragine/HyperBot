@@ -31,7 +31,7 @@ def downloaded_files(monkeypatch):
     async def download(url):
         return SimpleNamespace(content=url.rsplit("/", 1)[-1].encode())
 
-    monkeypatch.setattr(message.httpx_client, "get", download)
+    monkeypatch.setattr(message.get_http_client("message"), "get", download)
 
 
 @pytest.mark.asyncio

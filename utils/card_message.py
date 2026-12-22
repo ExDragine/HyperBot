@@ -1,5 +1,6 @@
 """Bounded local extraction of display metadata from Milky JSON/XML cards."""
 
+import contextlib
 import json
 import re
 from collections.abc import Mapping
@@ -97,10 +98,8 @@ def card_message_text(kind: str, data: Mapping) -> str:
     payload = data.get("json_payload" if kind == "light_app" else "xml_payload")
     fields = {}
     if isinstance(payload, str) and 0 < len(payload) <= MAX_CARD_PAYLOAD:
-        try:
+        with contextlib.suppress(ValueError, RecursionError, ElementTree.ParseError):
             fields = _json_fields(payload) if kind == "light_app" else _xml_fields(payload)
-        except (ValueError, RecursionError, ElementTree.ParseError):
-            pass
     fields = {key: value for key, value in fields.items() if value}
     if not any(fields.get(key) for key in ("标题", "摘要", "链接")):
         return marker + "\n[卡片内容未解析]"

@@ -102,7 +102,7 @@ def test_author_aliases_are_explicit_and_model_punctuation_is_not_guessed(provid
 
 @pytest.mark.usefixtures("name_overlays")
 def test_lobehub_and_raw_ids_still_work_without_openrouter_snapshot(monkeypatch) -> None:
-    monkeypatch.setattr(catalog_module, "_load_openrouter_names", lambda: {})
+    monkeypatch.setattr(catalog_module, "_load_openrouter_names", dict)
     assert get_model_display_name("openai", "gateway/legacy/fallback") == "Legacy Name"
     assert get_model_display_name("private", "fallback") == "Legacy Name"
     assert get_model_display_name("private", "custom-model") == "custom-model"

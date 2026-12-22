@@ -5,9 +5,7 @@ from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
-
-httpx_client = get_http_client("satellite")
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 FY4B_STATIC_IMAGE_PRODUCTS = {
     "china": (
@@ -21,10 +19,10 @@ FY4B_STATIC_IMAGE_PRODUCTS = {
 }
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_fy4b_satellite_image(
     product: Literal["china", "sandwich"],
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """获取风云四号 B 星最新静态卫星图像。
 
     Args:
@@ -33,18 +31,18 @@ async def get_fy4b_satellite_image(
             - "sandwich": 全盘三明治云图
 
     Returns:
-        tuple[str, UniMessage | None]: 描述信息和图片消息段
+        ToolResult: 描述信息和图片消息段
     """
     selected = FY4B_STATIC_IMAGE_PRODUCTS.get(product)
     if selected is None:
-        return ToolFailure("不支持的FY4B卫星图像产品，可选值为 china、sandwich"), None
+        return ToolResult(ToolFailure("不支持的FY4B卫星图像产品，可选值为 china、sandwich"), None)
 
     description, url = selected
-    return f"成功获取{description}", UniMessage.image(url=url)
+    return ToolResult(f"成功获取{description}", UniMessage.image(url=url))
 
 
-@tool(response_format="content_and_artifact")
-async def get_fy4b_cloud_map(area: str, t: str) -> tuple[str, UniMessage | None]:
+@tool
+async def get_fy4b_cloud_map(area: str, t: str) -> ToolResult:
     """获取卫星云图
 
     Args:
@@ -81,31 +79,32 @@ async def get_fy4b_cloud_map(area: str, t: str) -> tuple[str, UniMessage | None]
             - "72h": 72小时
 
     Returns:
-        tuple[str, Optional[MessageSegment]]: 返回一个元组，包含描述信息和视频消息段
+        ToolResult: 描述信息和视频工件
     """
     start_time = time.time()
     logger.info(f"🛠️ 调用工具: get_fy4b_cloud_map, 参数: area={area}")
 
     try:
         url = f"https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/GCLR/VIDEO/FY4B.{area}.{t}.mp4"
-        response = await httpx_client.get(url)
+        response = await get_http_client("satellite").get(url)
         response.raise_for_status()
-        file = response.content
-        result = UniMessage.video(raw=file)
+        if not response.content:
+            return ToolResult(ToolFailure("FY4B卫星云图视频内容为空"))
+        result = UniMessage.video(raw=response.content)
         end_time = time.time()
         logger.info(f"✅ 工具执行成功: get_fy4b_cloud_map (耗时: {end_time - start_time:.2f}s)")
-        return f"成功获取{area}地区的卫星云图动画（最近{t.removesuffix('h')}小时）", result
+        return ToolResult(f"成功获取{area}地区的卫星云图动画（最近{t.removesuffix('h')}小时）", result)
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_fy4b_cloud_map - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return ToolFailure(f"获取{area}地区云图失败，请稍后再试。"), None
+        return ToolResult(ToolFailure(f"获取{area}地区云图失败，请稍后再试。"), None)
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_fy4b_geos_cloud_map(
     fn: Literal["MOS", "COL", "GRA", "WVX"] | str,
     t: Literal["24h", "48h", "72h", "168h"] | str,
-):
+) -> ToolResult:
     """获取FY4B卫星全地球视角云图视频
 
     Args:
@@ -113,7 +112,7 @@ async def get_fy4b_geos_cloud_map(
         t (Literal["24h", "48h", "72h", "168h"]): 云图时长: 24h, 48h, 72h, 168h
 
     Returns:
-        tuple[str, Optional[MessageSegment]]: 返回一个元组，包含描述信息和视频消息段
+        ToolResult: 描述信息和视频工件
     """
     url: dict[str, str] = {
         "MOS": f"https://img.nsmc.org.cn/CLOUDIMAGE/GEOS/MOS/IRX/VIDEO/GEOS.MOS.IRX.GBAL.{t}.mp4",
@@ -123,23 +122,23 @@ async def get_fy4b_geos_cloud_map(
     }
     fn2url: str | None = url.get(fn)
     if fn2url is None:
-        return None
+        return ToolResult(ToolFailure("不支持的卫星云图产品"))
     try:
-        response = await httpx_client.get(fn2url)
+        response = await get_http_client("satellite").get(fn2url)
         response.raise_for_status()
-        video_bytes: bytes = response.content
-        if video_bytes:
-            return "成功获取FY4B卫星全地球视角云图视频", UniMessage.video(raw=video_bytes)
+        if not response.content:
+            return ToolResult(ToolFailure("FY4B卫星云图视频内容为空"))
+        return ToolResult("成功获取FY4B卫星全地球视角云图视频", UniMessage.video(raw=response.content))
     except Exception:
-        return ToolFailure("获取FY4B卫星全地球视角云图视频失败"), None
+        return ToolResult(ToolFailure("获取FY4B卫星全地球视角云图视频失败"), None)
 
 
-@tool(response_format="content_and_artifact")
-async def get_himawari_satellite_image() -> tuple[str, UniMessage | None]:
+@tool
+async def get_himawari_satellite_image() -> ToolResult:
     """获取Himawari静止气象卫星最新可见光合成图像
 
     Returns:
-        tuple[str, Optional[MessageSegment]]: (描述信息, 图片消息段)
+        ToolResult: (描述信息, 图片消息段)
     """
     start_time = time.time()
     logger.info("🛠️ 调用工具: get_himawari_satellite_image")
@@ -149,8 +148,8 @@ async def get_himawari_satellite_image() -> tuple[str, UniMessage | None]:
         )
         end_time = time.time()
         logger.info(f"✅ 工具执行成功: get_himawari_satellite_image (耗时: {end_time - start_time:.2f}s)")
-        return "成功获取Himawari静止气象卫星最新可见光合成图像", result
+        return ToolResult("成功获取Himawari静止气象卫星最新可见光合成图像", result)
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_himawari_satellite_image - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return ToolFailure("获取Himawari卫星图像失败，请稍后再试。"), None
+        return ToolResult(ToolFailure("获取Himawari卫星图像失败，请稍后再试。"), None)

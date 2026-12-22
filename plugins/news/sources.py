@@ -22,7 +22,7 @@ def publication_time(value, default_timezone=None):
     if not isinstance(value, str):
         return None
     try:
-        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = dt.datetime.fromisoformat(value)
     except ValueError:
         try:
             parsed = parsedate_to_datetime(value)
@@ -87,7 +87,7 @@ def _mcp_text_items(value):
     ]
 
 
-def _mcp_result_items(value):  # noqa: C901
+def _mcp_result_items(value) -> list[dict]:
     """Extract article-like result dictionaries from an MCP response."""
     value = _mcp_value(value)
     if isinstance(value, str):
@@ -99,12 +99,13 @@ def _mcp_result_items(value):  # noqa: C901
             return _mcp_result_items(decoded)
         return _mcp_text_items(value)
     if isinstance(value, list):
-        items = []
-        for item in value:
-            items.extend(_mcp_result_items(item))
-        return items
-    if not isinstance(value, dict):
-        return []
+        return [article for item in value for article in _mcp_result_items(item)]
+    if isinstance(value, dict):
+        return _mcp_article_items(value)
+    return []
+
+
+def _mcp_article_items(value: dict) -> list[dict]:
     for key in ("results", "items", "data", "articles"):
         nested = value.get(key)
         if isinstance(nested, (list, dict, str)):

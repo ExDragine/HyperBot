@@ -23,12 +23,12 @@ class HostedTools:
         if not hint:
             return request.override(tools=tools)
         system = request.system_message or self._empty_system()
-        content = [*system.content_blocks, {"type": "text", "text": hint}]
+        content = [*system.blocks, {"type": "text", "text": hint}]
         return request.override(tools=tools, system_message=system.model_copy(update={"content": content}))
 
     @staticmethod
     def _empty_system():
-        return TurnMessage(type="system", content="")
+        return TurnMessage(role="system", content="")
 
     def _local_tools(self, request):
         return request.tools

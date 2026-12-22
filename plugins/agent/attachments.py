@@ -14,8 +14,6 @@ from nonebot import logger
 from utils.http_client import get_http_client
 from utils.media import detect_mime_type
 
-httpx_client = get_http_client("message")
-
 FILE_URL_FIELDS = ("temp_url", "url", "download_url", "download_uri")
 
 
@@ -103,7 +101,7 @@ async def _message_file_download_url(
 
 async def _download_file_bytes(url: str, file_name: str) -> bytes | None:
     try:
-        response = await httpx_client.get(url)
+        response = await get_http_client("message").get(url)
         raise_for_status = getattr(response, "raise_for_status", None)
         if callable(raise_for_status):
             raise_for_status()

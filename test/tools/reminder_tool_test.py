@@ -10,6 +10,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
+
 
 def _make_clockwork_task_manager_stub():
     mgr = MagicMock()
@@ -44,8 +47,9 @@ def reminder_mod(load_tool_module, monkeypatch):
     return mod
 
 
-def _cfg(user_id: str, group_id=None) -> dict:
-    return {"configurable": {"user_id": user_id, "group_id": group_id}}
+def _cfg(user_id: str, group_id=None) -> AgentContext:
+    ref = ConversationRef("qq", "99", "group" if group_id else "private", str(group_id or user_id))
+    return AgentContext(user_id, group_id, conversation=ref)
 
 
 @pytest.mark.asyncio
@@ -55,7 +59,7 @@ async def test_create_reminder_group_context(reminder_mod, future_time):
         reminder_text="开会",
         remind_time=future_time,
         private=False,
-        config=_cfg("12345", 100),
+        context=_cfg("12345", 100),
     )
 
     assert "开会" in result
@@ -76,7 +80,7 @@ async def test_create_reminder_dm_context(reminder_mod, future_time):
         reminder_text="取快递",
         remind_time=future_time,
         private=False,
-        config=_cfg("99999", None),
+        context=_cfg("99999", None),
     )
 
     assert "取快递" in result
@@ -92,7 +96,7 @@ async def test_create_reminder_past_time_rejected(reminder_mod):
     result = await reminder_mod.create_reminder(
         reminder_text="做梦",
         remind_time="2020-01-01 00:00:00",
-        config=_cfg("1"),
+        context=_cfg("1"),
     )
 
     assert "将来" in result or "错误" in result
@@ -105,7 +109,7 @@ async def test_create_reminder_invalid_format(reminder_mod):
     result = await reminder_mod.create_reminder(
         reminder_text="测试",
         remind_time="明天下午三点",
-        config=_cfg("1"),
+        context=_cfg("1"),
     )
 
     assert "格式" in result
@@ -119,7 +123,7 @@ async def test_create_reminder_job_id_format(reminder_mod, future_time):
     await reminder_mod.create_reminder(
         reminder_text="喝水",
         remind_time=future_time,
-        config=_cfg("42"),
+        context=_cfg("42"),
     )
     after_ms = int(time.time() * 1000)
 

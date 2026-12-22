@@ -60,7 +60,7 @@ def room(monkeypatch, tmp_path):
     monkeypatch.setattr(gateway, "_reply_check_should_reply", decide)
     monkeypatch.setattr(handlers, "HyperBotCore", lambda _: Core())
     data.db = SimpleNamespace(insert=AsyncMock(return_value=None))
-    monkeypatch.setattr(handlers, "messages_db", data.db)
+    monkeypatch.setattr(handlers.storage, "messages_db", data.db)
 
     async def run(text, *, user="7", bot="42", group=100, role="member", addressed=True, reply=None, segments=None):
         data.seq += 1

@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.llm_factory import chat_reasoning_kwargs, model_supports
 from utils.message import extract_message_text
@@ -51,7 +52,7 @@ def json_document_candidates(text: str, *, prefer_object: bool = False) -> list[
 
 def parse_structured_response_from_messages(messages: list, response_format):
     for message in reversed(messages):
-        if getattr(message, "type", None) != "ai":
+        if getattr(message, "role", None) != "assistant":
             continue
         text = extract_message_text(message).strip()
         if not text:
@@ -69,7 +70,7 @@ def parse_structured_response_from_messages(messages: list, response_format):
     raise KeyError("structured_response")
 
 
-async def assistant_agent(  # noqa: C901
+async def assistant_agent(
     system_prompt: str = "",
     user_prompt: str = "",
     use_model: str | None = None,
@@ -81,7 +82,7 @@ async def assistant_agent(  # noqa: C901
     reasoning_effort: str | None = None,
     temperature: float | None = None,
     model_kwargs: dict | None = None,
-    invoke_config: dict | None = None,
+    context: AgentContext | None = None,
     return_result: bool = False,
     model_provider: str | None = None,
     model_timeout: int = 300,
@@ -120,5 +121,5 @@ async def assistant_agent(  # noqa: C901
     from .pydantic_auxiliary import run_auxiliary
     return await run_auxiliary(
         llm_kwargs, system_prompt, content, schema=response_format, tools=tools, capabilities=middleware,
-        config=invoke_config, return_result=return_result,
+        context=context, return_result=return_result,
     )

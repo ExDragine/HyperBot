@@ -33,7 +33,7 @@ def database(tmp_path, monkeypatch):
 def agent(database, monkeypatch):
     from plugins.agent import handlers
 
-    monkeypatch.setattr(handlers, "messages_db", database)
+    monkeypatch.setattr(handlers.storage, "messages_db", database)
     monkeypatch.setattr(handlers, "QqToolProvider", lambda: SimpleNamespace(tools=lambda _capabilities: ()))
     return handlers
 
@@ -75,7 +75,7 @@ async def _run(agent, key, trigger_id, sequence, text, *, when=1000, quote=None)
     from plugins.agent.session_admission import reserve
 
     admission = reserve(key)
-    assert await agent.messages_db.qq_sessions.enqueue(key, trigger_id)
+    assert await agent.storage.get_database().qq_sessions.enqueue(key, trigger_id)
     context = agent.AgentRequestContext(
         event=SimpleNamespace(self_id=str(key.bot_id)),
         user_id=str(key.user_id), user_name=str(key.user_id), group_id=key.group_id,
@@ -85,7 +85,7 @@ async def _run(agent, key, trigger_id, sequence, text, *, when=1000, quote=None)
     try:
         return await agent._process_agent_request(context)
     finally:
-        await agent.messages_db.qq_sessions.interrupt(trigger_id)
+        await agent.storage.get_database().qq_sessions.interrupt(trigger_id)
         admission.release()
 
 
@@ -96,7 +96,7 @@ async def test_personal_turns_bundle_the_interval_and_mark_replies_delivered_aft
     class Cognitive:
         async def chat_agent(self, messages, **kwargs):
             seen[kwargs["user_text"]] = messages
-            return {"response": {"messages": [TurnMessage(type="ai", content="答复 " + kwargs["user_text"])]}}
+            return {"response": {"messages": [TurnMessage(role="assistant", content="答复 " + kwargs["user_text"])]}}
 
     async def send(*_args):
         return DeliveryResult(attempted=1, sent=1, message_ids=(5_000 + len(seen),))
@@ -146,7 +146,7 @@ async def test_group_history_reaches_qq_agent_by_default_and_keeps_the_requestin
 
     async def chat(messages, **kwargs):
         seen.append((messages, kwargs))
-        return {"response": {"messages": [TurnMessage(type="ai", content="确认安排")]}}
+        return {"response": {"messages": [TurnMessage(role="assistant", content="确认安排")]}}
 
     alice, bob = QqSessionKey(99, 20, 10), QqSessionKey(99, 20, 11)
     monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
@@ -181,7 +181,7 @@ async def test_recall_of_shared_source_while_generating_stops_delivery(agent, da
         assert json.loads(messages[0]["content"])["reply"]["content"] == "周日"
         started.set()
         await release.wait()
-        return {"response": {"messages": [TurnMessage(type="ai", content="继续")]}}
+        return {"response": {"messages": [TurnMessage(role="assistant", content="继续")]}}
 
     send = AsyncMock()
     monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
@@ -241,7 +241,7 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
+            return {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
 
@@ -283,7 +283,7 @@ async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_r
         await asyncio.Future()
 
     mock_send = AsyncMock(side_effect=send)
-    response = {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
+    response = {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
     monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=AsyncMock(return_value=response)))
     monkeypatch.setattr(agent, "send_messages", mock_send)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 1)
@@ -332,10 +332,10 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
     class Cognitive:
         async def chat_agent(self, _messages, **kwargs):
             called.append(kwargs["user_text"])
-            return {"response": {"messages": [TurnMessage(type="ai", content="回复")]}}
+            return {"response": {"messages": [TurnMessage(role="assistant", content="回复")]}}
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
-    monkeypatch.setattr(agent, "get_bot", lambda _self_id: SimpleNamespace(send_group_message_reaction=AsyncMock()))
+    bot = SimpleNamespace(self_id="99", send_group_message_reaction=AsyncMock())
     monkeypatch.setattr(agent, "message_extract", extract)
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
     monkeypatch.setattr(agent, "normalize_segments", normalize)
@@ -353,11 +353,11 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
         )
 
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
-        tasks.create_task(agent.handle_common(event(1, "first")))
+        tasks.create_task(agent.handle_common(bot, event(1, "first")))
         await first_preparing.wait()
-        tasks.create_task(agent.handle_common(event(2, "second")))
+        tasks.create_task(agent.handle_common(bot, event(2, "second")))
         await second_prepared.wait()
-        await agent.handle_common(event(3, "another user", user=11))
+        await agent.handle_common(bot, event(3, "another user", user=11))
         assert called == ["another user"]
         release_first.set()
 
@@ -467,7 +467,6 @@ async def test_cancel_only_stops_request_owned_by_command_sender(agent, database
             entry.release()
 
     monkeypatch.setattr(agent.common, "finish", finish)
-    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
     monkeypatch.setattr(agent, "sender_names_from_milky_message", lambda _message: ("user", None, None))
 
     async def send_cancel(user_id, command_sequence):
@@ -479,7 +478,7 @@ async def test_cancel_only_stops_request_owned_by_command_sender(agent, database
                 {"type": "text", "data": {"text": " /cancel"}},
             ]),
         )
-        await agent.handle_common(event)
+        await agent.handle_common(SimpleNamespace(self_id="99"), event)
 
     task = asyncio.create_task(wait_for_work())
     await ready.wait()
@@ -513,7 +512,7 @@ async def test_membership_notice_suppresses_running_group_reply(agent, database,
     async def chat(*_args, **_kwargs):
         started.set()
         await release.wait()
-        return {"response": {"messages": [TurnMessage(type="ai", content="reply")]}}
+        return {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
 
     send = AsyncMock()
     monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
@@ -559,6 +558,13 @@ def _incoming_followup():
     )
 
 
+async def test_mismatched_bot_does_not_start_qq_ingress(agent, monkeypatch):
+    ingress = AsyncMock()
+    monkeypatch.setattr(agent, "_handle_common", ingress)
+    await agent.handle_common(SimpleNamespace(self_id="88"), _incoming_followup())
+    ingress.assert_not_awaited()
+
+
 @pytest.mark.parametrize("withdraw", [True, False])
 async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, database, monkeypatch, withdraw):
     import nonebot
@@ -568,7 +574,7 @@ async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, dat
     bots = {key: SimpleNamespace(self_id=key, send_group_message_reaction=AsyncMock()) for key in ("88", "99")}
     monkeypatch.setattr(nonebot, "get_bots", lambda: bots)
     hydrate = AsyncMock(return_value=([b"photo"], [], 101))
-    chat = AsyncMock(return_value={"response": {"messages": [TurnMessage(type="ai", content="ok")]}})
+    chat = AsyncMock(return_value={"response": {"messages": [TurnMessage(role="assistant", content="ok")]}})
     monkeypatch.setattr(agent, "hydrate_recent_media_context", hydrate)
     monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
@@ -584,7 +590,7 @@ async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, dat
 
     monkeypatch.setattr(QqAdmission, "wait", notify)
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
-        tasks.create_task(agent.handle_common(_incoming_followup()))
+        tasks.create_task(agent.handle_common(bots["99"], _incoming_followup()))
         try:
             await waiting.wait()
             assert hydrate.await_args.args[0] is bots["99"]
@@ -609,11 +615,13 @@ async def test_cancel_during_file_index_only_cleans_unindexed_files(agent, datab
     insert = database.insert_attachment
 
     async def stage(*args, **kwargs):
-        for name in ("a.txt", "b.txt", "c.txt"):
-            files.append(await stage_message_bytes(
+        files.extend([
+            await stage_message_bytes(
                 b"test", name, memory_dir=tmp_path, workspace_key="group-20",
                 message_time=kwargs["message_time"], message_id=kwargs["message_id"],
-            ))
+            )
+            for name in ("a.txt", "b.txt", "c.txt")
+        ])
         return files
 
     async def index(**kwargs):
@@ -624,12 +632,11 @@ async def test_cancel_during_file_index_only_cleans_unindexed_files(agent, datab
             await asyncio.Future()
         return await insert(**kwargs)
 
-    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
     monkeypatch.setattr(agent, "stage_message_files", stage)
     monkeypatch.setattr(database, "insert_attachment", index)
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
-        request = tasks.create_task(agent.handle_common(_incoming_followup()))
+        request = tasks.create_task(agent.handle_common(SimpleNamespace(self_id="99"), _incoming_followup()))
         await blocked.wait()
         request.cancel()
     assert request.cancelled()

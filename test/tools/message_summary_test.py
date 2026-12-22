@@ -6,7 +6,14 @@ import types
 
 import pytest
 
+from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
 from utils.database import Message
+
+
+def _context(user_id: str, group_id=None):
+    ref = ConversationRef("qq", "99", "group" if group_id else "private", str(group_id or user_id))
+    return AgentContext(user_id, group_id, conversation=ref)
 
 
 def _message(*, content: str = "这里提到了 Python 搜索功能", role: str = "user") -> Message:
@@ -34,12 +41,12 @@ async def test_history_refs_survive_truncation_and_do_not_leak_foreign_scope(loa
         async def search_messages(self, **kwargs):
             return [message]
 
-    monkeypatch.setattr(mod, "message_db", Db())
+    monkeypatch.setattr(mod, "_database", lambda: Db())
     for tool in [mod.get_recent_conversation, mod.search_messages]:
-        result = await tool(config={"configurable": {"user_id": "456", "group_id": 123}}, content_max_chars=100)
+        result = await tool(context=_context(user_id='456', group_id=123), content_max_chars=100)
         assert '"segment_index":1' in result and '"segment_index":2' in result
         assert "report.txt" in result and "secret" not in result
-        result = await tool(config={"configurable": {"user_id": "111"}}, content_max_chars=100)
+        result = await tool(context=_context(user_id='111'), content_max_chars=100)
         assert "attachments=" not in result
 
 
@@ -60,14 +67,15 @@ async def test_get_recent_conversation_is_current_scope_only_and_chronological(
             captured.update(kwargs)
             return [newer, older]
 
-    monkeypatch.setattr(mod, "message_db", DummyMessageDb())
+    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
     result = await mod.get_recent_conversation(
-        config={"configurable": {"user_id": "456", "group_id": 123}},
+        context=_context(user_id='456', group_id=123),
         limit=999,
         content_max_chars=5,
     )
 
     assert captured == {
+        "bot_user_id": 99,
         "group_id": 123,
         "user_id": 456,
         "content_query": None,
@@ -86,7 +94,8 @@ async def test_get_recent_conversation_is_current_scope_only_and_chronological(
 
 
 @pytest.mark.asyncio
-async def test_search_messages_forwards_filters_and_uses_relevance_for_query(load_tool_module, monkeypatch):
+@pytest.mark.parametrize("options", [{}, {"sort": "relevance"}])
+async def test_search_messages_forwards_filters_and_uses_relevance_for_query(load_tool_module, monkeypatch, options):
     mod = load_tool_module("memory")
     captured = {}
 
@@ -95,18 +104,20 @@ async def test_search_messages_forwards_filters_and_uses_relevance_for_query(loa
             captured.update(kwargs)
             return [_message()]
 
-    monkeypatch.setattr(mod, "message_db", DummyMessageDb())
+    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
     result = await mod.search_messages(
         query="Python",
-        config={"configurable": {"user_id": "456", "group_id": 123}},
+        context=_context(user_id='456', group_id=123),
         target_user_name="Ali",
         role="user",
         limit=20,
         offset=10,
         content_max_chars=600,
+        **options,
     )
 
     assert captured == {
+        "bot_user_id": 99,
         "group_id": 123,
         "user_id": 456,
         "content_query": "Python",
@@ -136,8 +147,8 @@ async def test_search_messages_without_filters_returns_recent_current_scope(load
             captured.update(kwargs)
             return [_message(role="assistant")]
 
-    monkeypatch.setattr(mod, "message_db", DummyMessageDb())
-    result = await mod.search_messages(config={"configurable": {"user_id": "456", "group_id": 123}})
+    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    result = await mod.search_messages(context=_context(user_id='456', group_id=123))
 
     assert captured["group_id"] == 123
     assert captured["user_id"] == 456
@@ -165,8 +176,8 @@ async def test_private_assistant_search_result_uses_true_sender_not_peer_scope(l
         async def search_messages(self, **_kwargs):
             return [message]
 
-    monkeypatch.setattr(mod, "message_db", DummyMessageDb())
-    result = await mod.search_messages(config={"configurable": {"user_id": "456", "group_id": None}})
+    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    result = await mod.search_messages(context=_context(user_id='456', group_id=None))
 
     assert "user_id=999" in result
     assert "user_id=456" not in result
@@ -182,9 +193,9 @@ async def test_search_messages_parses_iso_time_and_clamps_page_options(load_tool
             captured.update(kwargs)
             return [_message(content="x" * 200)]
 
-    monkeypatch.setattr(mod, "message_db", DummyMessageDb())
+    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
     result = await mod.search_messages(
-        config={"configurable": {"user_id": "456", "group_id": 123}},
+        context=_context(user_id='456', group_id=123),
         start_date="2026-07-20T00:00:00+08:00",
         end_date="2026-07-20",
         limit=999,
@@ -202,11 +213,11 @@ async def test_search_messages_parses_iso_time_and_clamps_page_options(load_tool
 @pytest.mark.asyncio
 async def test_search_messages_rejects_invalid_options_and_read_cap(load_tool_module):
     mod = load_tool_module("memory")
-    config = {"configurable": {"user_id": "456", "group_id": 123}}
+    config = _context(user_id='456', group_id=123)
 
-    assert "需要提供 query" in await mod.search_messages(config=config, sort="relevance")
-    assert "日期格式错误" in await mod.search_messages(config=config, start_date="not-a-date")
-    assert "最多读取 1000 条" in await mod.search_messages(config=config, offset=1000)
+    assert "需要提供 query" in await mod.search_messages(context=config, sort="relevance")
+    assert "日期格式错误" in await mod.search_messages(context=config, start_date="not-a-date")
+    assert "最多读取 1000 条" in await mod.search_messages(context=config, offset=1000)
 
 
 @pytest.mark.asyncio
@@ -228,13 +239,13 @@ async def test_get_history_messages_is_locked_to_current_group_or_private_chat(l
                 )
             ], 0
 
-    monkeypatch.setattr(mod, "get_bot", lambda: DummyBot())
+    monkeypatch.setattr(mod, "require_qq_bot", lambda context: DummyBot())
     group_result = await mod.get_history_messages(
-        config={"configurable": {"user_id": "456", "group_id": 123}},
+        context=_context(user_id='456', group_id=123),
         limit=60,
     )
     private_result = await mod.get_history_messages(
-        config={"configurable": {"user_id": "456", "group_id": None}},
+        context=_context(user_id='456', group_id=None),
         start_message_seq=9,
     )
 
@@ -251,11 +262,11 @@ def test_history_tool_accepts_only_pagination_and_injected_config(load_tool_modu
 
     history_fields = set(inspect.signature(mod.get_history_messages.function).parameters)
 
-    assert history_fields == {"config", "start_message_seq", "limit"}
+    assert history_fields == {"context", "start_message_seq", "limit"}
     assert {"message_scene", "peer_id"}.isdisjoint(history_fields)
 
     recent_fields = set(inspect.signature(mod.get_recent_conversation.function).parameters)
-    assert recent_fields == {"config", "limit", "content_max_chars"}
+    assert recent_fields == {"context", "limit", "content_max_chars"}
 
 
 @pytest.mark.asyncio
@@ -268,11 +279,11 @@ async def test_memory_defaults_offer_short_previews_and_explicit_expansion(load_
             limits.append(kwargs["limit"])
             return [_message(content="记" * 600)]
 
-    monkeypatch.setattr(mod, "message_db", Store())
-    config = {"configurable": {"user_id": "456", "group_id": 123}}
+    monkeypatch.setattr(mod, "_database", lambda: Store())
+    config = _context(user_id='456', group_id=123)
     for tool in (mod.get_recent_conversation, mod.search_messages):
-        preview = await tool(config=config)
-        expanded = await tool(config=config, limit=30, content_max_chars=700)
+        preview = await tool(context=config)
+        expanded = await tool(context=config, limit=30, content_max_chars=700)
         assert "记" * 399 + "…" in preview
         assert "记" * 600 in expanded
     assert limits == [10, 30, 10, 30]

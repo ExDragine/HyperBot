@@ -27,7 +27,7 @@ class DummyUniMessage:
 
     async def send(self, *args, **kwargs):
         self.sent = True
-        return None
+        return
 
     @classmethod
     def reply(cls, *_args, **_kwargs):
@@ -153,7 +153,7 @@ def patch_reply_check_prompt(monkeypatch, prompt_text: str) -> None:
 @pytest.fixture(autouse=True)
 def clear_reply_check_state(monkeypatch, memory_engine):
     monkeypatch.setattr(gateway_module, "get_engine", lambda: memory_engine)
-    monkeypatch.setattr(gateway_module, "messages_db", DummyReplyCheckDb())
+    monkeypatch.setattr(gateway_module.storage, "messages_db", DummyReplyCheckDb())
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
@@ -179,7 +179,7 @@ async def test_message_extract(monkeypatch):
     async def fake_get(_url):
         return DummyResponse()
 
-    monkeypatch.setattr(message_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(message_module.get_http_client("message"), "get", fake_get)
 
     segments = [
         {"type": "text", "data": {"text": "hi"}},
@@ -235,7 +235,7 @@ async def test_stage_message_files_downloads_group_file_to_memory_files(monkeypa
         calls.append(("get", url))
         return DummyResponse(b"file-bytes")
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
 
     staged = await attachments_module.stage_message_files(
         DummyBot(),
@@ -275,7 +275,7 @@ async def test_stage_message_files_passes_empty_private_file_hash(monkeypatch, t
         calls.append(("get", url))
         return DummyResponse(b"private-file")
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
 
     staged = await attachments_module.stage_message_files(
         DummyBot(),
@@ -310,7 +310,7 @@ async def test_stage_message_files_uses_per_message_directory(monkeypatch, tmp_p
     async def fake_get(_url):
         return DummyResponse(b"report")
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
 
     staged = await attachments_module.stage_message_files(
         DummyBot(),
@@ -346,7 +346,7 @@ async def test_stage_message_files_rolls_back_earlier_files_when_later_write_fai
             raise OSError("disk full")
         original_write(path, data)
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
     monkeypatch.setattr(attachments_module, "_write_staged_file", fail_second_write)
 
     with pytest.raises(OSError, match="disk full"):
@@ -564,18 +564,23 @@ def test_message_text_extractors_handle_text_methods():
 
 
 @pytest.mark.asyncio
-async def test_message_http_client_uses_registry():
+async def test_message_http_client_uses_registry(monkeypatch):
     """验证 message 模块的 HTTP 客户端通过注册表获取。"""
     from utils import http_client as registry
 
-    registry._clients.clear()
-    registry._aclose_all_called = False
+    monkeypatch.setattr(registry, "_clients", {})
     reloaded_message = importlib.reload(message_module)
+    download = reloaded_message._media_downloader("https://example.org/image", "image")
+    assert not registry._clients
 
-    assert reloaded_message.httpx_client is not None
-    assert registry.get_http_client("message") is reloaded_message.httpx_client
+    async def fetch(_url):
+        return types.SimpleNamespace(content=b"image")
 
-    await registry.aclose_all()
+    for _ in range(2):
+        client = registry.get_http_client("message")
+        monkeypatch.setattr(client, "get", fetch)
+        assert await download() == b"image"
+        assert await registry.aclose_all() == ["message"]
 
 
 @pytest.mark.asyncio
@@ -989,7 +994,7 @@ async def test_qq_reply_gate_agent_eval(monkeypatch, text, mentioned, active_gro
         return DummyReplyCheckTrue()
 
     count = gateway_module.REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT + 1 if active_group else 0
-    monkeypatch.setattr(gateway_module, "messages_db", DummyReplyCheckDb(message_count=count))
+    monkeypatch.setattr(gateway_module.storage, "messages_db", DummyReplyCheckDb(message_count=count))
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
@@ -1090,7 +1095,7 @@ async def test_message_gateway_test_group_active_group_suppresses_all_unsolicite
     monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
     monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
     monkeypatch.setattr(
-        gateway_module,
+        gateway_module.storage,
         "messages_db",
         DummyReplyCheckDb(message_count=gateway_module.REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT + 1),
     )

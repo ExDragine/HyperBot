@@ -485,7 +485,7 @@ async def test_handle_updater_persists_update_context_for_startup_changelog(monk
         await toolbox_update.handle_updater(event)
 
     assert "🔄 开始更新..." in sent_texts
-    lock_info = toolbox_update.read_update_lock(open(".lock", encoding="utf-8").read())
+    lock_info = toolbox_update.read_update_lock(Path(".lock").read_text(encoding="utf-8"))
     assert lock_info.old_head == "old"
     assert lock_info.trigger_group_id == 123
 

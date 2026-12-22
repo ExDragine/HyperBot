@@ -115,6 +115,26 @@ class ContinuousLearning(Skills):
 
         return learning_capabilities(context, check)
 
+    def _apply_instruction(self, s, task_id, text, origin, command):
+        binding = digest(text, origin)
+        prior = s.setdefault("commands", {}).get(task_id)
+        if prior and prior != binding:
+            raise Conflict("command changed")
+        if not prior:
+            if task_id in s.get("turns", {}) or task_id in s.get("revoked", []):
+                raise Conflict("task reused")
+            kind, argument = command
+            if kind == "remember":
+                items = s.setdefault("memories", {})
+                items[argument.topic] = dict(
+                    preference=argument.model_dump(),
+                    explicit=True,
+                    revision=items.get(argument.topic, {}).get("revision", 0) + 1,
+                )
+            else:
+                self._forget(s, argument)
+            s["commands"][task_id] = binding
+
     async def begin(self, a, task_id, text, origin="dialogue", *, history=None):
         check_payload(a, text)
         if origin not in ("dialogue", "workbench"):
@@ -127,24 +147,7 @@ class ContinuousLearning(Skills):
             if s.get("paused"):
                 return []
             if command:
-                binding = digest(text, origin)
-                prior = s.setdefault("commands", {}).get(task_id)
-                if prior and prior != binding:
-                    raise Conflict("command changed")
-                if not prior:
-                    if task_id in s.get("turns", {}) or task_id in s.get("revoked", []):
-                        raise Conflict("task reused")
-                    kind, argument = command
-                    if kind == "remember":
-                        items = s.setdefault("memories", {})
-                        items[argument.topic] = dict(
-                            preference=argument.model_dump(),
-                            explicit=True,
-                            revision=items.get(argument.topic, {}).get("revision", 0) + 1,
-                        )
-                    else:
-                        self._forget(s, argument)
-                    s["commands"][task_id] = binding
+                self._apply_instruction(s, task_id, text, origin, command)
                 return []
             if task_id in s.get("commands", {}):
                 raise Conflict("command changed")

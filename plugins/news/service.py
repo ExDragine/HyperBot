@@ -81,4 +81,6 @@ class NewsService:
                 return payload
             except (ValueError, InsufficientEvidence) as exc:
                 last = exc
+        if last is None:
+            raise ValueError("max_generation_attempts must be positive")
         raise last

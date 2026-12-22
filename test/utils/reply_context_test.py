@@ -260,7 +260,7 @@ async def test_fetched_private_assistant_quote_separates_scope_and_sender():
     class DummyMessagesDb:
         async def select_by_msg_id(self, *, msg_id, group_id, peer_user_id, bot_user_id):
             assert (msg_id, group_id, peer_user_id, bot_user_id) == (7, None, 111, 999)
-            return None
+            return
 
         async def insert(self, **kwargs):
             inserted.update(kwargs)
@@ -481,7 +481,7 @@ async def test_build_reply_context_downloads_and_indexes_quoted_group_file(monke
         calls.append(("download", url))
         return types.SimpleNamespace(content=b"quoted-file")
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
     event = types.SimpleNamespace(
         self_id="999",
         reply=None,
@@ -575,7 +575,7 @@ async def test_build_reply_context_refreshes_private_quoted_file_with_peer_hash(
         assert url == "https://fresh.example/private.txt"
         return types.SimpleNamespace(content=b"private-file")
 
-    monkeypatch.setattr(attachments_module.httpx_client, "get", fake_get)
+    monkeypatch.setattr(attachments_module.get_http_client("message"), "get", fake_get)
     event = types.SimpleNamespace(
         self_id="999",
         reply=None,
@@ -701,7 +701,7 @@ async def test_build_reply_context_restores_image_directly_from_raw_milky_segmen
         assert url == "https://fresh.example/image.jpg"
         return types.SimpleNamespace(content=b"restored-image")
 
-    monkeypatch.setattr(reply_context._httpx_client, "get", fake_get)
+    monkeypatch.setattr(reply_context.get_http_client("reply_context"), "get", fake_get)
     monkeypatch.setattr(EnvConfig, "IMAGE_ENABLED", True)
     event = types.SimpleNamespace(
         self_id="999",

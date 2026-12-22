@@ -48,9 +48,10 @@ def _inline_math(state: StateInline, silent: bool) -> bool:
     start = state.pos
     if state.src[start] != "$" and not state.src.startswith((r"\(", r"\["), start):
         return False
-    if not hasattr(state, "_hyperbot_math_ranges"):
-        state._hyperbot_math_ranges = _math_ranges(state.src)
-    end = state._hyperbot_math_ranges.get(start)
+    ranges = vars(state).get("_hyperbot_math_ranges")
+    if ranges is None:
+        ranges = vars(state)["_hyperbot_math_ranges"] = _math_ranges(state.src)
+    end = ranges.get(start)
     if end is None or end > state.posMax:
         return False
     if not silent:

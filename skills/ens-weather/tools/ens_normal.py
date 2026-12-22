@@ -10,6 +10,7 @@
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 from nonebot import logger
 
@@ -25,7 +26,7 @@ from utils.ens_common import (
 from utils.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
 from utils.ens_common import format_time_text as _format_time_text
 from utils.tool_helpers import tool_timer
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 _BAA_LEVEL_MEANING: dict[str, str] = {
     "无压力": "海温正常，未超过珊瑚耐热阈值，珊瑚健康无白化风险",
@@ -50,7 +51,7 @@ _BAA_LEVEL_MEANING: dict[str, str] = {
 _ENS_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "ens"
 
 
-def _load_ens_data(name: str) -> object:
+def _load_ens_data(name: str) -> dict[str, Any]:
     """读取 data/ens/ 下的 JSON 数据表。"""
     return json.loads((_ENS_DATA_DIR / name).read_text(encoding="utf-8"))
 
@@ -342,7 +343,7 @@ async def run_ens_normal(
         return ToolFailure("获取失败，请稍后再试。"), None
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def ens_normal(
     scenario: str = "",
     location: str = "",
@@ -352,7 +353,7 @@ async def ens_normal(
     lon: float | None = None,
     lat: float | None = None,
     zoom: int | None = None,
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """地球气象数据查询。
 
     默认文字模式：用户问"北京PM2.5""广州体感温度"等 → 直接调用，no_video=True，只返文字。
@@ -387,7 +388,7 @@ async def ens_normal(
         zoom: 缩放等级，传入后覆盖默认值
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 视频或截图)
+        ToolResult: (文字摘要, 视频或截图)
     """
     parsed_queries: list[dict] | None = None
     if queries is not None:
@@ -397,12 +398,12 @@ async def ens_normal(
             try:
                 parsed_queries = json.loads(queries)
             except json.JSONDecodeError:
-                return ToolFailure("queries 参数 JSON 解析失败，请检查格式。"), None
+                return ToolResult(ToolFailure("queries 参数 JSON 解析失败，请检查格式。"), None)
         else:
-            return ToolFailure(f"queries 参数类型不支持（需要 JSON 字符串或数组），收到: {type(queries)}"), None
+            return ToolResult(ToolFailure(f"queries 参数类型不支持（需要 JSON 字符串或数组），收到: {type(queries)}"), None)
 
     async with tool_timer("ens_normal", {"scenario": scenario, "location": location, "queries": parsed_queries, "no_video": no_video, "time": time}):
-        return await run_ens_normal(
+        return ToolResult(*await run_ens_normal(
             scenario=scenario,
             location=location,
             time=time,
@@ -411,4 +412,4 @@ async def ens_normal(
             zoom=zoom,
             queries=parsed_queries,
             no_video=no_video,
-        )
+        ))

@@ -22,7 +22,7 @@ from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 from utils.agents.transcript import TurnMessage
-from utils.agents.pydantic_messages import request_model
+from utils.agents.pydantic_messages import _messages, _parameters, _project
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model, native_web_search_tools
 
@@ -62,12 +62,14 @@ async def main():
         response.request = req
         return response
     model = create_agent_model(name, provider, hosted_web=True, max_retries=0)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(type="human", content="Find and read the original source")],
+    request = SimpleNamespace(model=model, messages=[TurnMessage(role="user", content="Find and read the original source")],
         tools=[ToolDefinition(name="local_lookup"), *({"type": kind} for kind in native_web_search_tools(name, provider))],
-        system_message=TurnMessage(type="system", content="System"))
+        system_message=TurnMessage(role="system", content="System"))
     with patch.object(AsyncClient, "send", send):
-        result = await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
-                                     originals={}, component="main")
+        response = await model.request(
+            _messages(request), model.settings, _parameters(ModelRequestParameters(), request.tools),
+        )
+        result = _project(response, model.system)
     search, read = deepseek_web_calls(result)
     assert search["action"]["sources"][0]["snippet"] == "Verbatim search evidence"
     assert read["page"]["url"] == "https://example.com/article"
@@ -99,7 +101,7 @@ from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 from utils.agents.transcript import TurnMessage
-from utils.agents.pydantic_messages import request_model
+from utils.agents.pydantic_messages import _messages, _parameters, _project
 from utils.agents.citations import cited_message
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model, native_web_search_tools
@@ -155,18 +157,27 @@ async def run():
         return reply({"role": "assistant", "content": "done"})
 
     model = create_agent_model(NAME, "deepseek", hosted_web=True, max_retries=0)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(type="ai",content="Previous reply"),
-        TurnMessage(type="human", content="Search and inspect the screenshot")],
+    request = SimpleNamespace(model=model, messages=[TurnMessage(role="assistant",content="Previous reply"),
+        TurnMessage(role="user", content="Search and inspect the screenshot")],
         tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, "deepseek"))],
-        system_message=TurnMessage(type="system", content="System"))
-    originals = {}
+        system_message=TurnMessage(role="system", content="System"))
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+    live = []
     async def send(client, req, **kwargs):
         response = handle(req)
         response.request = req
         return response
     async def predict():
-        return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
-                                   originals=originals, component="main")
+        if live:
+            receipt = request.messages[-1]
+            live.append(ModelRequest(parts=[ToolReturnPart(
+                tool_name=receipt.name, tool_call_id=receipt.tool_call_id, content=receipt.content,
+            )]))
+        response = await model.request(
+            _messages(request, live), model.settings, _parameters(ModelRequestParameters(), request.tools),
+        )
+        live.append(response)
+        return _project(response, model.system)
     with patch.object(AsyncClient, "send", send):
         result = await predict()
         assert [(call["name"], call["id"]) for call in result.tool_calls] == [("read_image", "call_image")]
@@ -175,7 +186,7 @@ async def run():
         search, read = deepseek_web_calls(result)
         assert search["action"]["sources"][0]["published_at"] == DATE
         assert read["page"]["url"] == URL
-        request.messages.extend([result, TurnMessage(type="tool", name="read_image", tool_call_id="call_image",
+        request.messages.extend([result, TurnMessage(role="tool", name="read_image", tool_call_id="call_image",
             content=[{"type":"text", "text":"screenshot"}, {"type":"image", "base64":"aW1hZ2U=", "mime_type":"image/png"}])])
         assert (await predict()).text == "done"
         assert len(seen) == 2
@@ -370,7 +381,7 @@ async def check(case):
                 model=model, tools=[local_action, deepseek_web_search, deepseek_web_fetch], skill_tools=[],
                 system_prompt="Original system prompt", middleware=[native_web_search_middleware(MODEL, PROVIDER)],
                 state={"messages":[{"role":"user","content":"Complete the task"}]},
-                context=AgentContext("test-user", None, None, workspace), config={}, document=None,
+                context=AgentContext("test-user", None, None, workspace), document=None,
                 memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,
             )
         except ModelRequestRejectedError as exc:

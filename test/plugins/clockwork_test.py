@@ -14,6 +14,9 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import event
 from sqlmodel import Session, create_engine
 
+from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
+
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "plugins"
 
 plugins_pkg = types.ModuleType("plugins")
@@ -145,6 +148,7 @@ async def test_register_scheduled_task_metadata_and_permissions(task_manager):
     await task_manager.register_scheduled_task(
         job_id="scheduled_1",
         name="Auto",
+        bot_user_id="99",
         prompt="Say hi",
         trigger_type="interval",
         trigger_args={"minutes": 5},
@@ -223,6 +227,7 @@ async def test_date_scheduled_task_archives_after_success(monkeypatch, task_mana
 
     await task_manager.register_scheduled_task(
         job_id="scheduled_date",
+        bot_user_id="99",
         name="One shot",
         prompt="Do once",
         trigger_type="date",
@@ -249,7 +254,7 @@ async def test_agent_failure_is_not_delivered_or_archived(monkeypatch, task_mana
     await task_manager.register_scheduled_task(
         job_id="failed_date", name="One shot", prompt="Do once", trigger_type="date",
         trigger_args={"run_date": "2099-01-01T00:00:00+08:00"},
-        owner_user_id="1", target_type="user", target_id="1",
+        owner_user_id="1", target_type="group", target_id="20", bot_user_id="99",
     )
 
     class FailingCognitive:
@@ -261,7 +266,7 @@ async def test_agent_failure_is_not_delivered_or_archived(monkeypatch, task_mana
         pytest.fail("An unsuccessful task must not deliver a success response")
 
     monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
-    monkeypatch.setattr(agent_task_handler_module, "get_bot", lambda: object())
+    monkeypatch.setattr(agent_task_handler_module, "resolve_qq_bot", {"99": object()}.__getitem__)
     monkeypatch.setattr(agent_task_handler_module, "ChatEngine", FailingCognitive)
     monkeypatch.setattr(agent_task_handler_module, "_send_final_text", unexpected_delivery)
     executor = TaskExecutor(task_manager)
@@ -321,7 +326,7 @@ async def test_agent_task_final_group_delivery_mentions_owner(monkeypatch, task_
     agent_calls = []
     await task_manager.register_scheduled_task(
         job_id="scheduled_1", name="提醒", target_type="group", target_id="123",
-        owner_user_id="456", prompt="提醒我喝水", trigger_type="date",
+        owner_user_id="456", prompt="提醒我喝水", trigger_type="date", bot_user_id="99",
         trigger_args={"run_date": "2099-01-01T00:00:00+08:00"},
     )
     task_manager.set_job_func(TaskExecutor(task_manager).execute)
@@ -341,7 +346,7 @@ async def test_agent_task_final_group_delivery_mentions_owner(monkeypatch, task_
 
     monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
     monkeypatch.setattr(agent_task_handler_module, "ChatEngine", lambda: DummyCognitive())
-    monkeypatch.setattr(agent_task_handler_module, "get_bot", lambda: DummyBot(), raising=False)
+    monkeypatch.setattr(agent_task_handler_module, "resolve_qq_bot", {"99": DummyBot()}.__getitem__)
 
     result = await agent_task_handler_module.run_agent_task("scheduled_1")
 
@@ -399,7 +404,7 @@ async def test_news_scheduler_reports_persisted_delivery_outcome(monkeypatch, de
     assert result.messages_sent == 0
 
 
-async def _register_once(manager, job_id="once", *, target_type="group", account=None):
+async def _register_once(manager, job_id="once", *, target_type="group", account="99"):
     await manager.register_scheduled_task(
         job_id=job_id, name="One shot", prompt="test", trigger_type="date",
         trigger_args={"run_date": "2099-01-01T00:00:00+08:00"},
@@ -418,13 +423,13 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
         self_id="99", send_group_message=AsyncMock(),
         get_group_list=AsyncMock(return_value=[types.SimpleNamespace(group_id=30)]),
     )
-    monkeypatch.setattr(task_manager_module, "get_bot", {"99": bot}.__getitem__)
+    monkeypatch.setattr(task_manager_module, "resolve_qq_bot", {"99": bot}.__getitem__)
     assert not await task_manager.update_task_groups("once", [40])
     assert await task_manager.get_task_groups("once") == [20]
     assert (await task_manager.get_task_metadata("once")).target_id == "20"
     module = agent_task_handler_module
     monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
-    monkeypatch.setattr(module, "get_bot", {"99": bot}.__getitem__)
+    monkeypatch.setattr(module, "resolve_qq_bot", {"99": bot}.__getitem__)
     monkeypatch.setattr(module, "ChatEngine", lambda: types.SimpleNamespace(chat_agent=chat))
     monkeypatch.setattr(module, "qq_artifact_messages", lambda artifacts: [artifact])
     await update_groups("once", GroupsUpdate(group_ids=[30, 30]), task_manager=task_manager)
@@ -441,6 +446,7 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
 
 
 async def test_invalid_automatic_targets_do_not_corrupt_mappings_or_run(task_manager, monkeypatch):
+    monkeypatch.setattr(task_manager, "_can_reach_group", AsyncMock(return_value=True))
     await _register_once(task_manager)
     await _register_once(task_manager, "dm", target_type="user")
     with pytest.raises(FileExistsError):
@@ -463,7 +469,8 @@ async def test_invalid_automatic_targets_do_not_corrupt_mappings_or_run(task_man
     assert (await task_manager.get_task_metadata("once")).target_id == "30"
 
 
-async def test_retarget_failure_rolls_back_both_target_and_mapping(task_manager):
+async def test_retarget_failure_rolls_back_both_target_and_mapping(task_manager, monkeypatch):
+    monkeypatch.setattr(task_manager, "_can_reach_group", AsyncMock(return_value=True))
     await _register_once(task_manager)
 
     @event.listens_for(task_manager.engine, "commit", once=True)
@@ -549,7 +556,7 @@ async def test_frozen_clock_does_not_merge_scheduled_tasks(task_manager, load_to
     for target in (20, 30):
         await tool.create_scheduled_task_record(
             name=str(target), prompt=f"to {target}", trigger_type="interval", trigger_args={"minutes": 5},
-            target_type="group", target_id=target, config={"configurable": {"user_id": "10"}},
+            target_type="group", target_id=target, context=AgentContext("10", conversation=ConversationRef("qq", "99", "private", "10")),
             created_from="tool", validate_target=False,
         )
     metadata = await task_manager.get_task_metadata_map()
@@ -627,10 +634,16 @@ async def test_date_does_not_replay_after_uncertain_delivery(task_manager, monke
 
 
 async def test_unbound_legacy_task_refuses_to_guess_account(task_manager, monkeypatch):
+    with pytest.raises(ValueError, match="必须绑定机器人账号"):
+        await _register_once(task_manager, account="")
+    assert await task_manager.get_task("once") is None
     await _register_once(task_manager)
+    with Session(task_manager.engine) as session, session.begin():
+        session.delete(session.get(task_models_module.ScheduledTaskAccount, "once"))
+    assert not await task_manager.update_task_groups("once", [30])
     module = agent_task_handler_module
     monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
-    monkeypatch.setattr(module, "get_bots", lambda: {"1": object(), "2": object()})
+    monkeypatch.setattr(module, "resolve_qq_bot", lambda *_: pytest.fail("Unbound account lookup"))
     monkeypatch.setattr(module, "ChatEngine", lambda: pytest.fail("Wrong account"))
     result = await TaskExecutor(task_manager).execute("once")
     assert result.status == "failed"
@@ -688,7 +701,7 @@ async def test_earth_now_cannot_report_success_for_empty_image(task_manager, mon
     from plugins.clockwork import task_handlers
 
     response = types.SimpleNamespace(raise_for_status=lambda: None, aread=AsyncMock(return_value=b""))
-    monkeypatch.setattr(task_handlers, "httpx_client", types.SimpleNamespace(get=AsyncMock(return_value=response)))
+    monkeypatch.setattr(task_handlers, "get_http_client", lambda _name: types.SimpleNamespace(get=AsyncMock(return_value=response)))
     await task_manager.register_task(
         job_id="earth_now", name="Earth", handler_module="plugins.clockwork.task_handlers",
         handler_function="earth_now", trigger_type="interval", trigger_args={"minutes": 5}, group_ids=[20],

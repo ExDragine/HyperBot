@@ -2,10 +2,9 @@ from utils.http_client import get_http_client
 from utils.tool_registry import ToolFailure, tool
 
 _COMET_BASE = "https://cobs.si/api"
-httpx_client = get_http_client("comet")
 
 
-@tool(response_format="content")
+@tool
 async def comet_information(name: str) -> str:
     """
     获取彗星信息。
@@ -15,7 +14,7 @@ async def comet_information(name: str) -> str:
         彗星信息
     """
     try:
-        resp = await httpx_client.get(f"{_COMET_BASE}/comet.api", params={"des": name})
+        resp = await get_http_client("comet").get(f"{_COMET_BASE}/comet.api", params={"des": name})
         resp.raise_for_status()
         data = resp.json()
         obj = data["object"]
@@ -24,7 +23,7 @@ async def comet_information(name: str) -> str:
         return ToolFailure("❌ 彗星信息失败", cause=e)
 
 
-@tool(response_format="content")
+@tool
 async def comet_list(cur_mag: int = 15) -> str:
     """
     获取彗星列表。
@@ -34,7 +33,7 @@ async def comet_list(cur_mag: int = 15) -> str:
         彗星列表
     """
     try:
-        resp = await httpx_client.get(f"{_COMET_BASE}/comet_list.api", params={"cur-mag": cur_mag})
+        resp = await get_http_client("comet").get(f"{_COMET_BASE}/comet_list.api", params={"cur-mag": cur_mag})
         resp.raise_for_status()
         objs = resp.json().get("objects", [])
         return "\n".join(o["fullname"] for o in objs)

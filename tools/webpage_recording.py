@@ -7,10 +7,10 @@ from nonebot import logger
 
 from utils.alconna import UniMessage
 from utils.browser_capture import PageLoadTimeoutError, record_video
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def webpage_recording(
     url: str,
     duration: int = 10,
@@ -19,7 +19,7 @@ async def webpage_recording(
     wait_until: str = "networkidle",
     timeout: int = 30000,
     ready_timeout: int = 15000,
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """录制网页视频（mp4），不是截图、不是拍照、不是快照。
 
     仅在用户明确要求以下操作时才调用：
@@ -45,7 +45,7 @@ async def webpage_recording(
         ready_timeout: 页面就绪超时毫秒数，默认 15000
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 录屏视频)
+        ToolResult: (文字摘要, 录屏视频)
     """
     try:
         video_bytes = await record_video(
@@ -58,10 +58,10 @@ async def webpage_recording(
             ready_timeout=ready_timeout,
         )
         summary = f"网页录屏完成: {url} (时长 {duration}s)"
-        return summary, UniMessage.video(raw=video_bytes)
+        return ToolResult(summary, UniMessage.video(raw=video_bytes))
     except PageLoadTimeoutError as e:
         logger.warning(f"网页加载超时 [{url}]: {e}")
-        return f"网站加载超时，以下是当前状态截图: {url}", UniMessage.image(raw=e.screenshot_bytes)
+        return ToolResult(f"网站加载超时，以下是当前状态截图: {url}", UniMessage.image(raw=e.screenshot_bytes))
     except Exception as e:
         logger.error(f"网页录屏失败 [{url}]: {e}")
-        return ToolFailure("网页录屏失败，请稍后再试。"), None
+        return ToolResult(ToolFailure("网页录屏失败，请稍后再试。"), None)

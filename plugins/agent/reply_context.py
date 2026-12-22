@@ -24,7 +24,6 @@ from utils.http_client import get_http_client
 from . import attachments
 from .message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
 
-_httpx_client = get_http_client("reply_context")
 FORWARD_CONTEXT_MAX_DEPTH = 3
 FORWARD_CONTEXT_MAX_NODES = 80
 RECENT_MEDIA_LOOKBACK_MILLISECONDS = 5 * 60 * 1000
@@ -256,7 +255,7 @@ def _refreshable_quoted_file_item(item, group_id: int | None):
     )
 
 
-async def _quoted_file_context(  # noqa: C901
+async def _quoted_file_context(
     bot,
     source: MessageSource,
     reply_seq: int,
@@ -392,7 +391,7 @@ async def _fetch_reply_message_from_milky(bot, source: MessageSource, reply_seq:
 async def _download_image_from_url(url: str) -> bytes | None:
     """下载引用消息中的图片，失败返回 None。"""
     try:
-        response = await _httpx_client.get(url)
+        response = await get_http_client("reply_context").get(url)
         if callable(getattr(response, "raise_for_status", None)):
             response.raise_for_status()
         return response.content
@@ -570,134 +569,85 @@ async def source_message_recalled(db: MessageDatabase, source: MessageSource, se
     )
 
 
-async def load_message_context(  # noqa: C901
+@dataclass(frozen=True, slots=True)
+class _QuotedImages:
+    """Downloaded images may be usable this turn even if persistence failed."""
+
+    content: list[bytes]
+    persisted_count: int = 0
+    missing_count: int = 0
+    segments: list[dict] | None = None
+
+
+async def _load_quoted_images(
+    bot, source: MessageSource, reply_seq: int, messages_db: MessageDatabase, quoted,
+) -> _QuotedImages:
+    image_records = await messages_db.select_image_attachments_by_msg_time(
+        quoted.time, **({"message_id": quoted.id} if getattr(quoted, "id", None) is not None else {}),
+    )
+    local_images, missing_images = messages_db.load_attachment_files(image_records)
+    durable_image_count = len(local_images)
+    durable_missing_images = missing_images
+    fetched_images: list[bytes] = []
+    fetched_missing = 0
+    fetched_segments: list[dict] | None = None
+    loaded_raw_segments = _raw_segments(quoted)
+    raw_segments = loaded_raw_segments or []
+    has_quoted_images = any(segment.get("type") == "image" for segment in raw_segments) or bool(
+        re.search(r"\[图片(?::[^\]\n]*)?\]", quoted.content)
+    )
+    image_presence_unknown = loaded_raw_segments is None and getattr(
+        quoted, "normalized_status", "legacy"
+    ) == "legacy"
+    partial_segment_cache = any('"segment_index"' in getattr(record, "metadata_json", "") for record in image_records)
+    if (not image_records and (has_quoted_images or image_presence_unknown)) or missing_images or partial_segment_cache:
+        if loaded_raw_segments is not None:
+            fetched_segments = loaded_raw_segments
+            _quoted_text, fetched_images, fetched_missing = await _extract_segments_content(
+                bot, fetched_segments
+            )
+            media_source_available = True
+        else:
+            milky_message = await _fetch_reply_message_from_milky(bot, source, reply_seq)
+            media_source_available = milky_message is not None
+            if milky_message:
+                fetched_segments = list(getattr(milky_message, "segments", []))
+                _quoted_text, fetched_images, fetched_missing = await _extract_milky_message_content(
+                    bot, milky_message
+                )
+        if media_source_available:
+            if not image_records:
+                durable_missing_images = fetched_missing
+                cached = await _cache_complete_reply_images(
+                    messages_db,
+                    msg_time=quoted.time,
+                    message_id=getattr(quoted, "id", None),
+                    user_id=quoted.user_id,
+                    group_id=quoted.group_id,
+                    images=fetched_images,
+                    missing_images=fetched_missing,
+                    reply_seq=reply_seq,
+                )
+                durable_image_count = len(fetched_images) if cached else 0
+            else:
+                durable_missing_images = max(durable_missing_images, fetched_missing)
+        elif not image_records:
+            durable_missing_images = len(re.findall(r"\[图片(?::[^\]\n]*)?\]", quoted.content))
+    return _QuotedImages(fetched_images or local_images, durable_image_count, durable_missing_images, fetched_segments)
+
+
+async def _load_remote_quote(
     bot,
     source: MessageSource,
     reply_seq: int,
     messages_db: MessageDatabase,
     *,
-    load_images: bool = True,
-    refresh_segments: bool = False,
-    workspace_key: str | None = None,
-    memory_dir: str | Path | None = None,
+    load_images: bool,
+    workspace_key: str | None,
+    memory_dir: str | Path | None,
 ) -> tuple[dict[str, object] | None, list[bytes]]:
     group_id = source.group_id
-    if await source_message_recalled(messages_db, source, reply_seq):
-        return None, []
-    select_kwargs = {"bot_user_id": int(source.bot_user_id)}
     private_peer_user_id = source.peer_id if group_id is None else None
-    if group_id is None and private_peer_user_id is None:
-        logger.warning("忽略无法确定 peer_user_id 的私聊引用 message_seq={}", reply_seq)
-        return None, []
-    if private_peer_user_id is not None:
-        select_kwargs["peer_user_id"] = private_peer_user_id
-    quoted = await messages_db.select_by_msg_id(msg_id=reply_seq, group_id=group_id, **select_kwargs)
-    if quoted:
-        stored_assistant_text = (
-            quoted.role == "assistant"
-            and str(resolve_message_sender_user_id(quoted)) == str(source.bot_user_id)
-            and getattr(quoted, "raw_segments_json", None) is None
-            and getattr(quoted, "normalized_status", "legacy") == "complete"
-        )
-        if _quoted_needs_normalization_rebuild(quoted) or (
-            refresh_segments and not quoted.raw_segments_json and not stored_assistant_text
-        ):
-            quoted = await _rebuild_quoted_normalization(bot, source, quoted, reply_seq, messages_db)
-        if not load_images or stored_assistant_text:
-            return (
-                _format_quote(
-                    message_id=quoted.msg_id or reply_seq,
-                    role=quoted.role,
-                    user_id=resolve_message_sender_user_id(quoted),
-                    display_name=quoted.user_name,
-                    nickname=getattr(quoted, "user_nickname", None),
-                    card=getattr(quoted, "user_card", None),
-                    text=quoted.content,
-                    image_count=0,
-                    missing_images=0,
-                ),
-                [],
-            )
-
-        image_records = await messages_db.select_image_attachments_by_msg_time(
-            quoted.time, **({"message_id": quoted.id} if getattr(quoted, "id", None) is not None else {}),
-        )
-        local_images, missing_images = messages_db.load_attachment_files(image_records)
-        durable_image_count = len(local_images)
-        durable_missing_images = missing_images
-        fetched_images: list[bytes] = []
-        fetched_missing = 0
-        fetched_segments: list[dict] | None = None
-        loaded_raw_segments = _raw_segments(quoted)
-        raw_segments = loaded_raw_segments or []
-        has_quoted_images = any(segment.get("type") == "image" for segment in raw_segments) or bool(
-            re.search(r"\[图片(?::[^\]\n]*)?\]", quoted.content)
-        )
-        image_presence_unknown = loaded_raw_segments is None and getattr(
-            quoted, "normalized_status", "legacy"
-        ) == "legacy"
-        partial_segment_cache = any('"segment_index"' in getattr(record, "metadata_json", "") for record in image_records)
-        if (not image_records and (has_quoted_images or image_presence_unknown)) or missing_images or partial_segment_cache:
-            if loaded_raw_segments is not None:
-                fetched_segments = loaded_raw_segments
-                _quoted_text, fetched_images, fetched_missing = await _extract_segments_content(
-                    bot, fetched_segments
-                )
-                media_source_available = True
-            else:
-                milky_message = await _fetch_reply_message_from_milky(bot, source, reply_seq)
-                media_source_available = milky_message is not None
-                if milky_message:
-                    fetched_segments = list(getattr(milky_message, "segments", []))
-                    _quoted_text, fetched_images, fetched_missing = await _extract_milky_message_content(
-                        bot, milky_message
-                    )
-            if media_source_available:
-                if not image_records:
-                    durable_missing_images = fetched_missing
-                    cached = await _cache_complete_reply_images(
-                        messages_db,
-                        msg_time=quoted.time,
-                        message_id=getattr(quoted, "id", None),
-                        user_id=quoted.user_id,
-                        group_id=quoted.group_id,
-                        images=fetched_images,
-                        missing_images=fetched_missing,
-                        reply_seq=reply_seq,
-                    )
-                    durable_image_count = len(fetched_images) if cached else 0
-                else:
-                    durable_missing_images = max(durable_missing_images, fetched_missing)
-            elif not image_records:
-                durable_missing_images = len(re.findall(r"\[图片(?::[^\]\n]*)?\]", quoted.content))
-        images = fetched_images or local_images
-        file_refs, missing_files = await _quoted_file_context(
-            bot,
-            source,
-            reply_seq,
-            messages_db,
-            quoted,
-            segments=fetched_segments,
-            workspace_key=workspace_key,
-            memory_dir=memory_dir,
-        )
-        return (
-            _format_quote(
-                message_id=quoted.msg_id or reply_seq,
-                role=quoted.role,
-                user_id=resolve_message_sender_user_id(quoted),
-                display_name=quoted.user_name,
-                nickname=getattr(quoted, "user_nickname", None),
-                card=getattr(quoted, "user_card", None),
-                text=quoted.content,
-                image_count=durable_image_count,
-                missing_images=durable_missing_images,
-                attachments=file_refs,
-                missing_files=missing_files,
-            ),
-            images,
-        )
-
     milky_message = await _fetch_reply_message_from_milky(bot, source, reply_seq)
     if not milky_message:
         return None, []
@@ -800,6 +750,78 @@ async def load_message_context(  # noqa: C901
             missing_files=missing_files,
         ),
         images,
+    )
+
+
+async def load_message_context(
+    bot,
+    source: MessageSource,
+    reply_seq: int,
+    messages_db: MessageDatabase,
+    *,
+    load_images: bool = True,
+    refresh_segments: bool = False,
+    workspace_key: str | None = None,
+    memory_dir: str | Path | None = None,
+) -> tuple[dict[str, object] | None, list[bytes]]:
+    group_id = source.group_id
+    if await source_message_recalled(messages_db, source, reply_seq):
+        return None, []
+    select_kwargs = {"bot_user_id": int(source.bot_user_id)}
+    private_peer_user_id = source.peer_id if group_id is None else None
+    if group_id is None and private_peer_user_id is None:
+        logger.warning("忽略无法确定 peer_user_id 的私聊引用 message_seq={}", reply_seq)
+        return None, []
+    if private_peer_user_id is not None:
+        select_kwargs["peer_user_id"] = private_peer_user_id
+    quoted = await messages_db.select_by_msg_id(msg_id=reply_seq, group_id=group_id, **select_kwargs)
+    if not quoted:
+        return await _load_remote_quote(
+            bot, source, reply_seq, messages_db,
+            load_images=load_images, workspace_key=workspace_key, memory_dir=memory_dir,
+        )
+
+    stored_assistant_text = (
+        quoted.role == "assistant"
+        and str(resolve_message_sender_user_id(quoted)) == str(source.bot_user_id)
+        and getattr(quoted, "raw_segments_json", None) is None
+        and getattr(quoted, "normalized_status", "legacy") == "complete"
+    )
+    if _quoted_needs_normalization_rebuild(quoted) or (
+        refresh_segments and not quoted.raw_segments_json and not stored_assistant_text
+    ):
+        quoted = await _rebuild_quoted_normalization(bot, source, quoted, reply_seq, messages_db)
+
+    images = _QuotedImages([])
+    file_refs = None
+    missing_files = 0
+    if load_images and not stored_assistant_text:
+        images = await _load_quoted_images(bot, source, reply_seq, messages_db, quoted)
+        file_refs, missing_files = await _quoted_file_context(
+            bot,
+            source,
+            reply_seq,
+            messages_db,
+            quoted,
+            segments=images.segments,
+            workspace_key=workspace_key,
+            memory_dir=memory_dir,
+        )
+    return (
+        _format_quote(
+            message_id=quoted.msg_id or reply_seq,
+            role=quoted.role,
+            user_id=resolve_message_sender_user_id(quoted),
+            display_name=quoted.user_name,
+            nickname=getattr(quoted, "user_nickname", None),
+            card=getattr(quoted, "user_card", None),
+            text=quoted.content,
+            image_count=images.persisted_count,
+            missing_images=images.missing_count,
+            attachments=file_refs,
+            missing_files=missing_files,
+        ),
+        images.content,
     )
 
 

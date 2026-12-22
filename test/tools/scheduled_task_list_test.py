@@ -4,6 +4,7 @@ import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 
+from utils.agent_context import AgentContext
 from utils.agents import cognitive
 from utils.agents.runtime_gateway import normalize_result
 from utils.agents.transcript import TurnMessage
@@ -26,10 +27,10 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
     stub.__dict__["task_manager"] = manager
     monkeypatch.setitem(sys.modules, "plugins.clockwork", stub)
     tool = load_tool_module("scheduled_task").list_my_scheduled_tasks
-    content, artifact = await tool(True, config={"configurable": {"user_id": "17"}})
+    content, artifact = await tool(True, context=AgentContext(user_id='17'))
     manager.list_tasks.assert_awaited_once_with(owner_user_id="17", include_archived=True)
-    result = TurnMessage(type="tool", content=content, artifact=artifact, name="list_my_scheduled_tasks", tool_call_id="q1")
-    messages = [TurnMessage(type="human", content="我的任务，包括归档的"), result, TurnMessage(type="ai", content=TASK_LIST_MARKER)]
+    result = TurnMessage(role="tool", content=content, artifact=artifact, name="list_my_scheduled_tasks", tool_call_id="q1")
+    messages = [TurnMessage(role="user", content="我的任务，包括归档的"), result, TurnMessage(role="assistant", content=TASK_LIST_MARKER)]
     monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", AsyncMock(return_value={"messages": messages}))
     runtime = cognitive.ChatEngine()
     returned = await runtime.chat_agent([{"role": "user", "content": "我的任务"}], user_id="17", user_name="测试")
@@ -39,16 +40,16 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
         "自动任务（2 项）", '日报 </a2ui> "甲"', "启用", "job-1 → group:42", "旧提醒", "已归档", "job-2 → user:17"
     ]
     assert not final.artifacts
-    assert "job-1" not in current_task_list([*messages, TurnMessage(type="human", content="新一轮")], rich=True)
+    assert "job-1" not in current_task_list([*messages, TurnMessage(role="user", content="新一轮")], rich=True)
     assert result_messages(messages, messages[-1], include_messages=False, rich=False)[0].content == content
     transcript = result_messages(messages, messages[-1], include_messages=True, rich=True)
     assert transcript[-1].content == final.text and transcript[-2] is result and messages[-1].content == TASK_LIST_MARKER
-    analysis = TurnMessage(type="ai", content="有一个任务已归档。")
+    analysis = TurnMessage(role="assistant", content="有一个任务已归档。")
     assert (await normalize_result({"response": {"messages": [*messages, analysis]}}, "")).text == analysis.content
     manager.list_tasks.return_value = []
-    empty, snapshot = await tool(config={"configurable": {"user_id": "17"}})
+    empty, snapshot = await tool(context=AgentContext(user_id='17'))
     assert task_list_source(snapshot["tasks"], empty) == "你还没有自动任务。"
-    assert await tool(config={}) == ("缺少用户上下文，无法查询自动任务", None)
+    assert await tool(context=AgentContext()) == ("缺少用户上下文，无法查询自动任务", None)
 
 
 def test_oversized_query_keeps_full_readable_tool_result():

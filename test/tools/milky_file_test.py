@@ -3,6 +3,8 @@ import types
 
 import pytest
 
+from utils.agent_context import AgentContext
+
 _GROUP_FILES = types.SimpleNamespace(
     files=[
         types.SimpleNamespace(
@@ -18,10 +20,7 @@ _GROUP_FILES = types.SimpleNamespace(
 
 
 def _config(group_id=123, user_id="456", workspace_dir=None):
-    cfg = {"configurable": {"group_id": group_id, "user_id": user_id}}
-    if workspace_dir is not None:
-        cfg["configurable"]["workspace_dir"] = workspace_dir
-    return cfg
+    return AgentContext(group_id=group_id, user_id=user_id, workspace_dir=workspace_dir or "")
 
 
 @pytest.fixture
@@ -54,18 +53,18 @@ async def test_file_upload_and_download_tools_call_milky(file_bot, tmp_path):
     local_file.write_bytes(b"pdf")
 
     private_file = await milky_file.upload_private_file(
-        file_uri=local_file.as_uri(),
+        file_uri="file:///report.pdf",
         file_name="report.pdf",
-        config=_config(),
+        context=_config(workspace_dir=str(tmp_path)),
     )
     group_file = await milky_file.upload_group_file(
         file_uri="https://example.com/report.pdf",
         file_name="report.pdf",
         parent_folder_id="/docs",
-        config=_config(),
+        context=_config(),
     )
     private_url = await milky_file.get_private_file_download_url(user_id=456, file_id="p1", file_hash="hash")
-    group_url = await milky_file.get_group_file_download_url(file_id="g1", config=_config())
+    group_url = await milky_file.get_group_file_download_url(file_id="g1", context=_config())
 
     assert private_file == "已上传私聊文件 report.pdf，file_id=private-file-id"
     assert group_file == "已上传群 123 文件 report.pdf，file_id=group-file-id"
@@ -88,29 +87,45 @@ async def test_file_upload_and_download_tools_call_milky(file_bot, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_group_file_delete_rechecks_current_role(file_bot):
+    milky_file, bot = file_bot
+
+    async def demoted(**kwargs):
+        assert kwargs == {"group_id": 123, "user_id": 456, "no_cache": True}
+        return {"role": "member"}
+
+    bot.get_group_member_info = demoted
+    context = AgentContext(user_id="456", group_id=123, group_member_role="admin")
+    result = await milky_file.delete_group_file(file_id="file-1", context=context)
+    assert "管理员" in result
+    assert not bot.calls
+
+
+@pytest.mark.asyncio
 async def test_group_file_management_tools_call_milky(file_bot):
     milky_file, bot = file_bot
 
-    files = await milky_file.get_group_files(parent_folder_id="/", config=_config())
+    admin = AgentContext(user_id="456", group_id=123, group_member_role="admin")
+    files = await milky_file.get_group_files(parent_folder_id="/", context=admin)
     moved = await milky_file.move_group_file(
         file_id="file-1",
         parent_folder_id="/",
         target_folder_id="/docs",
-        config=_config(),
+        context=admin,
     )
     renamed_file = await milky_file.rename_group_file(
         file_id="file-1",
         new_file_name="new.pdf",
-        config=_config(),
+        context=admin,
     )
-    deleted_file = await milky_file.delete_group_file(file_id="file-1", config=_config())
-    created_folder = await milky_file.create_group_folder(folder_name="资料", config=_config())
+    deleted_file = await milky_file.delete_group_file(file_id="file-1", context=admin)
+    created_folder = await milky_file.create_group_folder(folder_name="资料", context=admin)
     renamed_folder = await milky_file.rename_group_folder(
         folder_id="folder-1",
         new_folder_name="新资料",
-        config=_config(),
+        context=admin,
     )
-    deleted_folder = await milky_file.delete_group_folder(folder_id="folder-1", config=_config())
+    deleted_folder = await milky_file.delete_group_folder(folder_id="folder-1", context=admin)
 
     assert "群 123 文件" in files
     assert "report.pdf" in files
@@ -146,7 +161,7 @@ async def test_upload_private_file_resolves_workspace_path(file_bot, tmp_path):
     result = await milky_file.upload_private_file(
         file_uri="/report.pdf",
         file_name="report.pdf",
-        config=_config(workspace_dir=str(tmp_path)),
+        context=_config(workspace_dir=str(tmp_path)),
     )
 
     assert result == "已上传私聊文件 report.pdf，file_id=private-file-id"
@@ -161,7 +176,7 @@ async def test_upload_group_file_resolves_workspace_path(file_bot, tmp_path):
 
     result = await milky_file.upload_group_file(
         file_uri="/data.csv",
-        config=_config(workspace_dir=str(tmp_path)),
+        context=_config(workspace_dir=str(tmp_path)),
     )
 
     assert result == "已上传群 123 文件 data.csv，file_id=group-file-id"
@@ -178,7 +193,7 @@ async def test_upload_group_file_extracts_file_name_from_workspace_path(file_bot
 
     result = await milky_file.upload_group_file(
         file_uri="/archive.zip",
-        config=_config(workspace_dir=str(tmp_path)),
+        context=_config(workspace_dir=str(tmp_path)),
     )
 
     assert result == "已上传群 123 文件 archive.zip，file_id=group-file-id"
@@ -198,13 +213,12 @@ async def test_upload_file_resolves_memory_mount(file_bot, tmp_path, tool_name, 
     memory.mkdir()
     attachment = memory / "report final.pdf"
     attachment.write_bytes(b"pdf")
-    cfg = _config(workspace_dir=str(workspace))
-    cfg["configurable"]["virtual_roots"] = {"/": str(workspace), "/memory/group-123/": str(memory)}
+    cfg = AgentContext("456", 123, workspace_dir=str(workspace), virtual_roots={"/": str(workspace), "/memory/group-123/": str(memory)})
     source = "/memory/group-123/report final.pdf"
     if as_uri:
         source = "file://" + source.replace(" ", "%20")
 
-    result = await getattr(milky_file, tool_name)(file_uri=source, config=cfg)
+    result = await getattr(milky_file, tool_name)(file_uri=source, context=cfg)
 
     assert "已上传" in result
     assert len(bot.calls) == 1 and bot.calls[0][0] == tool_name
@@ -229,7 +243,7 @@ async def test_upload_invalid_source_is_recoverable_before_platform_call(file_bo
     (shadow / "private.pdf").write_bytes(b"wrong workspace")
 
     result = await getattr(milky_file, tool_name)(
-        file_uri=source, file_name="upload.pdf", config=_config(workspace_dir=str(workspace)),
+        file_uri=source, file_name="upload.pdf", context=_config(workspace_dir=str(workspace)),
     )
 
     assert "invalid_file_source" in result and "未执行" in result
@@ -245,7 +259,7 @@ async def test_upload_valid_base64_keeps_original_payload(file_bot, tool_name):
     milky_file, bot = file_bot
 
     result = await getattr(milky_file, tool_name)(
-        file_uri="base64://aGVsbG8=", file_name="hello.txt", config=_config(),
+        file_uri="base64://aGVsbG8=", file_name="hello.txt", context=_config(),
     )
 
     assert "已上传" in result
@@ -263,7 +277,7 @@ async def test_upload_platform_value_error_still_propagates(file_bot, tmp_path, 
         calls.append(kwargs)
         raise ValueError("private platform failure")
 
-    monkeypatch.setattr(milky_file, "get_bot", lambda: types.SimpleNamespace(**{tool_name: fail}))
+    monkeypatch.setattr(milky_file, "require_qq_bot", lambda context: types.SimpleNamespace(**{tool_name: fail}))
     with pytest.raises(ValueError, match="private platform failure"):
-        await getattr(milky_file, tool_name)(file_uri="/report.pdf", config=_config(workspace_dir=str(tmp_path)))
+        await getattr(milky_file, tool_name)(file_uri="/report.pdf", context=_config(workspace_dir=str(tmp_path)))
     assert len(calls) == 1

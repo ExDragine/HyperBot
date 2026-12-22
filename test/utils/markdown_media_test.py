@@ -47,36 +47,39 @@ async def test_compression_bombs_and_damaged_streams_are_rejected(tmp_path, body
         transport=httpx2.MockTransport(
             lambda r: httpx2.Response(200, headers={"content-encoding": "gzip"}, stream=httpx2.ByteStream(body))
         )
-    ) as client:
-        async with client.stream("GET", "https://public.example") as response:
-            with pytest.raises(media.MediaFailure):
-                await media.PublicFetcher(client, tmp_path).read_body(response, 1024)
+    ) as client, client.stream("GET", "https://public.example") as response:
+        with pytest.raises(media.MediaFailure):
+            await media.PublicFetcher(client, tmp_path).read_body(response, 1024)
+
+
+class _SlowImagePage:
+    def __init__(self, waits):
+        self.waits = waits
+
+    def on(self, *args):
+        pass
+
+    async def goto(self, *args, **kwargs):
+        pass
+
+    async def wait_for_function(self, script, **kwargs):
+        self.waits.append(script)
+        if "document.images" in script:
+            raise BrowserTimeoutError("slow private URL should not leak")
+
+    async def evaluate(self, script):
+        return None
+
+    async def wait_for_timeout(self, *args):
+        pass
+
+    async def screenshot(self, **kwargs):
+        return png()
 
 
 @pytest.mark.asyncio
-async def test_frame_slow_images_do_not_discard_loaded_document(tmp_path):  # noqa: C901 - browser test doubles
+async def test_frame_slow_images_do_not_discard_loaded_document(tmp_path):
     waits = []
-
-    class Page:
-        def on(self, *args):
-            pass
-
-        async def goto(self, *args, **kwargs):
-            pass
-
-        async def wait_for_function(self, script, **kwargs):
-            waits.append(script)
-            if "document.images" in script:
-                raise BrowserTimeoutError("slow private URL should not leak")
-
-        async def evaluate(self, script):
-            return None
-
-        async def wait_for_timeout(self, *args):
-            pass
-
-        async def screenshot(self, **kwargs):
-            return png()
 
     class Context:
         closed = False
@@ -88,7 +91,7 @@ async def test_frame_slow_images_do_not_discard_loaded_document(tmp_path):  # no
             pass
 
         async def new_page(self):
-            return Page()
+            return _SlowImagePage(waits)
 
         async def close(self):
             self.closed = True

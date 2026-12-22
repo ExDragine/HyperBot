@@ -62,8 +62,8 @@ cognitive.detect_browser_capture_intent = no_capture
 
 def forbidden_platform():
     raise AssertionError('Media artifact builders must not call QQ APIs')
-adapter.get_bot = forbidden_platform
-milky_file.get_bot = forbidden_platform
+adapter.require_qq_bot = forbidden_platform
+milky_file.require_qq_bot = forbidden_platform
 
 @tool
 async def platform_write() -> str:
@@ -190,7 +190,7 @@ async def main():
             return 'file-id'
         upload_private_file = upload_group_file
 
-    milky_file.get_bot = lambda: UploadBot()
+    milky_file.require_qq_bot = lambda context: UploadBot()
     for name, target in (('upload_group_file', {'group_id': 123}), ('upload_private_file', {'user_id': 456})):
         calls.clear()
         uploads.clear()
@@ -205,7 +205,7 @@ async def main():
             calls.append('upload')
             raise ValueError('private failure after upload may have taken effect')
 
-    milky_file.get_bot = lambda: FailingUploadBot()
+    milky_file.require_qq_bot = lambda context: FailingUploadBot()
     calls.clear()
     progress_warnings.clear()
     result = await run(('upload_group_file', {'file_uri': f'/memory/{workspace_key}/existing.png', 'group_id': 123}))

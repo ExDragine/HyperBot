@@ -123,20 +123,23 @@ async def resolve_intent(tasks, text):
     if not text or text.startswith("/") or "\n" in text or len(text) > 512:
         return "", ""
     plain = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?\s*", "", text).rstrip("。？！!? ")
-    if match := _WHEN.fullmatch(plain) or _REMIND.fullmatch(plain):
-        if reminder := _reminder(match):
-            try:
-                return "", await tasks.propose_followup(reminder)
-            except ValueError:
-                return "", "请提供有效的未来提醒时间（北京时间）和提醒内容。"
+    match = _WHEN.fullmatch(plain) or _REMIND.fullmatch(plain)
+    if match and (reminder := _reminder(match)):
+        try:
+            return "", await tasks.propose_followup(reminder)
+        except ValueError:
+            return "", "请提供有效的未来提醒时间（北京时间）和提醒内容。"
     if command := shortcut(plain):
         return command, ""
     if match := _TARGET.fullmatch(plain):
         return await _target(tasks, match)
     if prompt and time.monotonic() < prompt[2]:
         waiting = [t for t in await tasks.agent.list(tasks.a) if t.status == "waiting"]
-        if len(waiting) == 1 and (waiting[0].id, waiting[0].revision) == prompt[:2]:
-            if answer := _answer(waiting[0], text):
-                tasks.reply_to = waiting[0]
-                return f"/回答 {prompt[0]} {answer}", ""
+        if (
+            len(waiting) == 1
+            and (waiting[0].id, waiting[0].revision) == prompt[:2]
+            and (answer := _answer(waiting[0], text))
+        ):
+            tasks.reply_to = waiting[0]
+            return f"/回答 {prompt[0]} {answer}", ""
     return "", ""

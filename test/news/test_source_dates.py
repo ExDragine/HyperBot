@@ -90,11 +90,11 @@ async def test_exa_mcp_is_used_when_rest_key_is_missing(monkeypatch, dictionary_
 def test_search_snippet_is_evidence_and_read_link_can_fill_its_date():
     url = "https://example.com/news"
     snippet = "这是服务端搜索真实返回的一段足够长的新闻摘要，用于验证日报可以保存并检查候选稿件引自此处的原句。"
-    search = SimpleNamespace(type="ai", content=[{
+    search = SimpleNamespace(role="assistant", content=[{
         "type": "web_search_call", "kind": "search", "status": "completed",
         "action": {"type": "search", "sources": [{"url": url, "title": "来源标题", "snippet": snippet}]},
     }])
-    read = SimpleNamespace(type="ai", content=[{
+    read = SimpleNamespace(role="assistant", content=[{
         "type": "web_search_call", "kind": "read_link", "status": "completed",
         "action": {"type": "open_page", "url": url}, "page": {"url": url, "published_at": "2026-09-18T12:00:00Z"},
     }, {"type": "text", "text": "这段由模型生成的要点不能用于逐字引用或代替来源摘要。"}])

@@ -6,12 +6,10 @@ from playwright.async_api import async_playwright
 
 from utils.alconna import Image, UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
-
-httpx_client = get_http_client("space_weather")
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-@tool(response_format="content")
+@tool
 async def solar_flare():
     """
     获取最近7天的太阳耀斑数据
@@ -26,7 +24,7 @@ async def solar_flare():
     url = "https://api.nasa.gov/DONKI/FLR"
     params = {"startDate": before_str, "endDate": today_str, "api_key": "DEMO_KEY"}
     noticed: list[str] = []
-    response = await httpx_client.get(url, params=params)
+    response = await get_http_client("space_weather").get(url, params=params)
     flare_data = response.json()
     for event in flare_data:
         if event["classType"][:1] == "X":
@@ -42,7 +40,7 @@ async def solar_flare():
     return "最近没有X级别以上的FLR发生"
 
 
-@tool(response_format="content")
+@tool
 async def realtime_solarwind():
     """
     获取实时太阳风数据
@@ -53,9 +51,10 @@ async def realtime_solarwind():
     MAG = "https://services.swpc.noaa.gov/text/rtsw/data/mag-2-hour.i.json"
     PLASMA = "https://services.swpc.noaa.gov/text/rtsw/data/plasma-2-hour.i.json"
     PLANETART_K = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
-    magnitude = (await httpx_client.get(MAG)).json()
-    plasma = (await httpx_client.get(PLASMA)).json()
-    planet_k = (await httpx_client.get(PLANETART_K)).json()
+    client = get_http_client("space_weather")
+    magnitude = (await client.get(MAG)).json()
+    plasma = (await client.get(PLASMA)).json()
+    planet_k = (await client.get(PLANETART_K)).json()
     time_tag = plasma[-1][0]
     speed = plasma[-1][1]
     density = plasma[-1][2]
@@ -77,7 +76,7 @@ async def realtime_solarwind():
     )
 
 
-@tool(response_format="content")
+@tool
 async def soho_realtime_solarwind():
     """
     获取SOHO太阳风数据
@@ -86,7 +85,7 @@ async def soho_realtime_solarwind():
         str: SOHO太阳风数据
     """
     ENDPOINT = "https://space.umd.edu/pm/pmsw.used"
-    content = (await httpx_client.get(ENDPOINT)).content
+    content = (await get_http_client("space_weather").get(ENDPOINT)).content
     decode_data = content.decode("utf-8").split("\n")
     parts = decode_data[-1].split()
     year = int(parts[0])
@@ -119,13 +118,13 @@ async def soho_realtime_solarwind():
     )
 
 
-@tool(response_format="content_and_artifact")
-async def geospace() -> tuple[str, UniMessage]:
+@tool
+async def geospace() -> ToolResult:
     """
     获取地球地磁场的径向速度，密度与压力图
 
     Returns:
-        tuple[str, UniMessage]: 地磁场的径向速度，密度与压力图
+        ToolResult: 地磁场的径向速度，密度与压力图
     """
     urls = [
         "https://services.swpc.noaa.gov/images/animations/geospace/velocity/latest.png",
@@ -133,29 +132,29 @@ async def geospace() -> tuple[str, UniMessage]:
         "https://services.swpc.noaa.gov/images/animations/geospace/pressure/latest.png",
     ]
     message = "这是来自地磁场的径向速度，密度与压力图"
-    return message, UniMessage([Image(url=url) for url in urls])
+    return ToolResult(message, UniMessage([Image(url=url) for url in urls]))
 
 
-@tool(response_format="content_and_artifact")
-async def noaa_enlil_predict() -> tuple[str, UniMessage]:
+@tool
+async def noaa_enlil_predict() -> ToolResult:
     """获取来自NOAA Enlil模型的太阳风密度与速度可视化预测图
 
     Returns:
-        tuple[str, UniMessage]: 太阳风预测图
+        ToolResult: 太阳风预测图
     """
     time = datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%dT%H")
     enlil = "https://services.swpc.noaa.gov/images/animations/enlil/"
-    content = (await httpx_client.get(enlil)).content
+    content = (await get_http_client("space_weather").get(enlil)).content
     page = BeautifulSoup(content, "html.parser")
     images = []
     images = [a["href"] for a in page.select("a[href]")]
     link = images[-2][:17]
     link = f"{enlil}{link}{time}0000.jpg"
-    return "这是当下的太阳风预测，基于NOAA Enlil模型", UniMessage(Image(url=link))
+    return ToolResult("这是当下的太阳风预测，基于NOAA Enlil模型", UniMessage(Image(url=link)))
 
 
-@tool(response_format="content_and_artifact")
-async def solar_image(imageType) -> tuple[str, UniMessage | None]:
+@tool
+async def solar_image(imageType) -> ToolResult:
     """
     # 太阳常用图像获取
     NATA：北半球今晚极光预测
@@ -201,14 +200,14 @@ async def solar_image(imageType) -> tuple[str, UniMessage | None]:
     }
 
     if imageType not in imagesURL:
-        return ToolFailure("查无此图\n数据来源: NOAA SWPC"), None
-    return "获取成功", UniMessage.image(url=imagesURL[imageType])
+        return ToolResult(ToolFailure("查无此图\n数据来源: NOAA SWPC"), None)
+    return ToolResult("获取成功", UniMessage.image(url=imagesURL[imageType]))
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def goes_suvi(
     type: Literal["094", "131", "171", "195", "284", "304", "map"] | None = "304",
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """
     获取GOES-16/17 SUVI图像，有094、131、171、195、284、304、map七种波段的图像，map为根据日面特征生成的特征图
 
@@ -216,16 +215,16 @@ async def goes_suvi(
         type (str): 图像类型，可选值：094、131、171、195、284、304、map
 
     Returns:
-        tuple[str, UniMessage | None]: 返回构建好的消息串
+        ToolResult: 返回构建好的消息串
     """
     if type not in ["94", "131", "171", "195", "284", "304", "map"]:
-        return ToolFailure("查无此图\n数据来源: NOAA SWPC"), None
+        return ToolResult(ToolFailure("查无此图\n数据来源: NOAA SWPC"), None)
     url = f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{type}/latest.png"
-    return "获取成功", UniMessage.image(url=url)
+    return ToolResult("获取成功", UniMessage.image(url=url))
 
 
-@tool(response_format="content_and_artifact")
-async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> tuple[str, UniMessage | None]:
+@tool
+async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> ToolResult:
     """
     获取太阳黑子图像，支持SOHO、SDO、ASO-S三种来源
 
@@ -233,19 +232,19 @@ async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> tuple[str, 
         source (str): 图像来源，可选值：SOHO、SDO、ASO-S，优先级：SOHO > SDO > ASO-S
 
     Returns:
-        tuple[str, UniMessage | None]: 返回构建好的消息串
+        ToolResult: 返回构建好的消息串
     """
     if source == "":
         source = "SOHO"
     match source:
         case "SOHO":
             url = "https://soho.nascom.nasa.gov/data/synoptic/sunspots_earth/mdi_sunspots_1024.jpg"
-            content = (await httpx_client.get(url)).content
-            return "获取成功", UniMessage.image(raw=content)
+            content = (await get_http_client("space_weather").get(url)).content
+            return ToolResult("获取成功", UniMessage.image(raw=content))
         case "SDO":
             url = "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_HMIIC.jpg"
-            content = (await httpx_client.get(url)).content
-            return "获取成功", UniMessage.image(raw=content)
+            content = (await get_http_client("space_weather").get(url)).content
+            return ToolResult("获取成功", UniMessage.image(raw=content))
         case "ASO-S" | _:
             url = "http://aso-s.pmo.ac.cn:80/asosToday/getLastImg"
             payload = {
@@ -253,18 +252,18 @@ async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> tuple[str, 
                 "imageType": "wst",
                 "resolution": "",
             }
-            aso_s_url = await httpx_client.post(url, data=payload)
-            aso_s_img = (await httpx_client.get(aso_s_url.json()["msg"])).content
-            return "获取成功", UniMessage.image(raw=aso_s_img)
+            aso_s_url = await get_http_client("space_weather").post(url, data=payload)
+            aso_s_img = (await get_http_client("space_weather").get(aso_s_url.json()["msg"])).content
+            return ToolResult("获取成功", UniMessage.image(raw=aso_s_img))
 
 
-@tool(response_format="content_and_artifact")
-async def swpc_page() -> tuple[str, UniMessage | None]:
+@tool
+async def swpc_page() -> ToolResult:
     """
     获取SWPC空间天气爱好者仪表盘图像
 
     Returns:
-        tuple[str, UniMessage | None]: 空间天气爱好者仪表盘图像
+        ToolResult: 空间天气爱好者仪表盘图像
     """
     message = None
     async with async_playwright() as p:
@@ -282,16 +281,16 @@ async def swpc_page() -> tuple[str, UniMessage | None]:
             if element_handle:
                 picture = await element_handle.screenshot()
                 message = picture
-            return "获取成功", UniMessage.image(raw=message)
+            return ToolResult("获取成功", UniMessage.image(raw=message))
         except Exception:
-            return ToolFailure("获取超时，请稍后再试"), None
+            return ToolResult(ToolFailure("获取超时，请稍后再试"), None)
         finally:
             if browser is not None:
                 await browser.close()
 
 
-@tool(response_format="content_and_artifact")
-async def planets_weather(planet) -> tuple[str, UniMessage | None]:
+@tool
+async def planets_weather(planet) -> ToolResult:
     """
     获取各个行星的基本数据和照片
 
@@ -299,7 +298,7 @@ async def planets_weather(planet) -> tuple[str, UniMessage | None]:
         planet (str): 行星名称，例如：太阳、水星、金星、地球、月球、火星、木星、土星、天王星、海王星、冥王星
 
     Returns:
-        tuple[str, UniMessage | None]: 返回构建好的消息串
+        ToolResult: 返回构建好的消息串
     """
     planets = [
         [
@@ -382,8 +381,8 @@ async def planets_weather(planet) -> tuple[str, UniMessage | None]:
     ]
     for p in planets:
         if p[0] == planet:
-            return (
+            return ToolResult(
                 f"> {p[0]}天气\n最高气温: {p[1]} ℃ / 最低气温 {p[2]} ℃\n气压: {p[3]}\n",
                 UniMessage(Image(url=p[4])),
             )
-    return "你要找的是太阳系的货吗", None
+    return ToolResult("你要找的是太阳系的货吗", None)

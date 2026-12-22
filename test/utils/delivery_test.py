@@ -172,7 +172,7 @@ async def test_milky_delivery_failure_logs_code_without_original_exception(monke
 
     async def send(self):
         if mode == "text" and isinstance(self[-1], Image):
-            return None
+            return
         raise ActionFailed(status="failed", retcode=1200, message="消息发送失败 " + private,
                            data={"token": "private-token", "text": private})
 

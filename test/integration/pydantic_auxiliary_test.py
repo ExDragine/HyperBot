@@ -22,14 +22,17 @@ import httpx2
 import pytest
 from pydantic import BaseModel
 from pydantic_ai import RunContext, Tool
+from pydantic_ai.exceptions import UsageLimitExceeded
 
 from utils.agents.assistant import assistant_agent
 from utils.agents.usage import collect_run_usage
+from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.decision import LLMDecisionProvider
 from utils.reverse_geocode import reverse_geocode
 from utils.signal_llm import DecisionLLM, SignalLLM
 from utils.structured_llm import structured_call
+from utils.tool_registry import ToolFailure, tool
 
 class Answer(BaseModel):
     value: int
@@ -96,8 +99,8 @@ async def main():
         assert result["structured_response"] == Answer(value=3)
         replies.extend([{"value":42}, "verified"])
         result = await assistant_agent("ask", "question", tools=[Tool(lookup)],
-                                       invoke_config={"configurable":{"user_id":"123"}}, return_result=True)
-        assert [m.type for m in result["messages"]] == ["human", "ai", "tool", "ai"]
+                                       context=AgentContext(user_id="123"), return_result=True)
+        assert [m.role for m in result["messages"]] == ["user", "assistant", "tool", "assistant"]
         assert result["messages"][2].text == "trusted-result-42"
         assert result["messages"][-1].text == "verified"
         assert "trusted-result-42" in str(calls[-1]["messages"])
@@ -108,6 +111,24 @@ async def main():
         assert snapshot["tool_calls"] == 1, snapshot
         assert {"assistant","decision","signal"} <= {item["component"] for item in snapshot["models"]}
         assert "untrusted" not in str(snapshot)
+
+    @tool
+    async def local_lookup(value: int, context: AgentContext):
+        assert context.user_id == "123" and value == 42
+        return ToolFailure("查询已拒绝")
+
+    for value, reason in (("private-token", "工具参数不合法"), (42, "查询已拒绝")):
+        replies.extend([{"value": value}, "handled"])
+        assert await assistant_agent("ask", "question", tools=[local_lookup], context=AgentContext("123")) == "handled"
+        receipt = calls[-1]["messages"][-1]
+        assert receipt["role"] == "tool" and reason in str(receipt)
+        assert "private-token" not in str(receipt)
+
+    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    replies.extend([{"value": 42}, {"value": 42}])
+    with pytest.raises(UsageLimitExceeded):
+        await assistant_agent("ask", "question", tools=[local_lookup], context=AgentContext("123"))
+    assert not replies
 
 with patch.object(httpx2.AsyncClient, "send", send):
     asyncio.run(main())

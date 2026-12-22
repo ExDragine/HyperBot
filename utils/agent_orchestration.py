@@ -10,7 +10,7 @@ without changing their current request path.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -144,7 +144,7 @@ class ConversationOrchestrator:
         self._history_limit = history_limit
         self._request_id_factory = request_id_factory or (lambda: uuid4().hex)
 
-    async def handle(  # noqa: C901
+    async def handle(
         self,
         message: InboundMessage,
         *,
@@ -256,66 +256,52 @@ class ConversationOrchestrator:
                 response=response,
             )
 
-        try:
-            receipt = await delivery.send(message.conversation, response)
-        except Exception as error:
-            return TurnOutcome(
-                request_id=request_id,
-                status=TurnStatus.DELIVERY_FAILED,
-                history=loaded_history,
-                gate=gate,
-                request=request,
-                response=response,
-                error=_failure_text(error),
-            )
-        if receipt.status != DeliveryStatus.DELIVERED and not receipt.delivered_text:
-            return TurnOutcome(
-                request_id=request_id,
-                status=TurnStatus.DELIVERY_FAILED,
-                history=loaded_history,
-                gate=gate,
-                request=request,
-                response=response,
-                receipt=receipt,
-            )
+        return await _deliver_response(request, gate, response, history, delivery)
 
-        if not response.text.strip():
-            return TurnOutcome(
-                request_id=request_id,
-                status=TurnStatus.DELIVERED,
-                history=loaded_history,
-                gate=gate,
-                request=request,
-                response=response,
-                receipt=receipt,
-            )
 
-        try:
-            persisted_message = await history.append(_assistant_message(message, response, receipt))
-        except Exception as error:
-            return TurnOutcome(
-                request_id=request_id,
-                status=TurnStatus.HISTORY_APPEND_FAILED
-                if receipt.status == DeliveryStatus.DELIVERED else TurnStatus.DELIVERY_FAILED,
-                history=loaded_history,
-                gate=gate,
-                request=request,
-                response=response,
-                receipt=receipt,
-                error=_failure_text(error),
-            )
-        return TurnOutcome(
-            request_id=request_id,
-            status=TurnStatus.DELIVERED
-            if receipt.status == DeliveryStatus.DELIVERED else TurnStatus.DELIVERY_FAILED,
-            history=loaded_history,
-            gate=gate,
-            request=request,
-            response=response,
+async def _deliver_response(
+    request: AgentRequest,
+    gate: GateDecision,
+    response: AgentResponse,
+    history: HistoryStore,
+    delivery: DeliveryPort,
+) -> TurnOutcome:
+    """Persist confirmed text even if another part of the delivery failed."""
+    outcome = TurnOutcome(
+        request_id=request.request_id,
+        status=TurnStatus.DELIVERY_FAILED,
+        history=request.history,
+        gate=gate,
+        request=request,
+        response=response,
+    )
+    try:
+        receipt = await delivery.send(request.current.conversation, response)
+    except Exception as error:
+        return replace(outcome, error=_failure_text(error))
+
+    delivered = receipt.status == DeliveryStatus.DELIVERED
+    if not delivered and not receipt.delivered_text:
+        return replace(outcome, receipt=receipt)
+    if not response.text.strip():
+        return replace(outcome, status=TurnStatus.DELIVERED, receipt=receipt)
+
+    try:
+        persisted = await history.append(_assistant_message(request.current, response, receipt))
+    except Exception as error:
+        return replace(
+            outcome,
+            status=TurnStatus.HISTORY_APPEND_FAILED if delivered else TurnStatus.DELIVERY_FAILED,
             receipt=receipt,
-            history_appended=True,
-            persisted_message=persisted_message,
+            error=_failure_text(error),
         )
+    return replace(
+        outcome,
+        status=TurnStatus.DELIVERED if delivered else TurnStatus.DELIVERY_FAILED,
+        receipt=receipt,
+        history_appended=True,
+        persisted_message=persisted,
+    )
 
 
 __all__ = ["ConversationOrchestrator", "TurnOutcome", "TurnStatus", "workspace_key_for"]

@@ -7,10 +7,9 @@ from utils.tool_registry import ToolFailure, tool
 CENC_EARTHQUAKE_CATALOG_URL = "https://www.cenc.ac.cn/prodlaunch-web-backend/open/data/catalogs"
 USGS_SIGNIFICANT_MONTH_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.geojson"
 CHINA_TIMEZONE = ZoneInfo("Asia/Shanghai")
-httpx_client = get_http_client("earthquake")
 
 
-@tool(response_format="content")
+@tool
 async def get_china_earthquake() -> str:
     """获取中国地震台网最近 7 条地震信息。
 
@@ -18,7 +17,7 @@ async def get_china_earthquake() -> str:
         str: 纯文本地震信息
     """
     today = datetime.now(CHINA_TIMEZONE).date()
-    response = await httpx_client.get(
+    response = await get_http_client("earthquake").get(
         CENC_EARTHQUAKE_CATALOG_URL,
         params={
             "orderBy": "id",
@@ -61,14 +60,14 @@ async def get_china_earthquake() -> str:
     return "\n".join(lines)
 
 
-@tool(response_format="content")
+@tool
 async def get_usgs_significant_earthquakes() -> str:
     """获取全球过去一个月内的全部重大地震信息。
 
     Returns:
         str: 按发生时间倒序排列的纯文本地震信息
     """
-    response = await httpx_client.get(USGS_SIGNIFICANT_MONTH_URL)
+    response = await get_http_client("earthquake").get(USGS_SIGNIFICANT_MONTH_URL)
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict) or not isinstance(data.get("features"), list):

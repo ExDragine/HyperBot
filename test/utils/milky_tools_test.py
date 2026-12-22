@@ -1,8 +1,31 @@
 # ruff: noqa: S101
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+
+
+def test_require_qq_bot_only_uses_bound_account(monkeypatch):
+    from utils import milky_tools
+    from utils.agent_context import AgentContext
+    from utils.agent_protocol.models import ConversationRef
+
+    bot = Mock(spec=milky_tools.Bot, self_id="99")
+    lookup = Mock(return_value=bot)
+    monkeypatch.setattr(milky_tools, "get_bot", lookup)
+    with pytest.raises(milky_tools.ToolInputError):
+        milky_tools.require_qq_bot(AgentContext())
+    lookup.assert_not_called()
+    context = AgentContext(conversation=ConversationRef("qq", "99", "private", "123"))
+    assert milky_tools.require_qq_bot(context) is bot
+    lookup.assert_called_once_with("99")
+    bot.self_id = "100"
+    with pytest.raises(milky_tools.ToolInputError):
+        milky_tools.require_qq_bot(context)
+    lookup.side_effect = KeyError("99")
+    with pytest.raises(milky_tools.ToolInputError):
+        milky_tools.require_qq_bot(context)
 
 
 def test_resolve_local_path_resolves_against_root_dir(tmp_path):

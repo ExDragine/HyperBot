@@ -246,7 +246,6 @@ async def exercise_qq_approvals():
                     middleware=[],
                     state={"messages": [{"role": "user", "content": "choose Beijing"}]},
                     context=AgentContext("1", None, None, root),
-                    config={},
                     document=None,
                     memory_dir=memory,
                     profile="qq",

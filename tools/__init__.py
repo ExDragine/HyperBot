@@ -181,7 +181,7 @@ class ModuleTools:
         """Classify registered query objects without trusting name prefixes alone."""
         if id(tool) not in self._registered_tool_ids:
             return False
-        if getattr(tool, "response_format", None) != "content":
+        if not isinstance(tool, ToolSpec) or tool.returns_artifact:
             return False
         metadata = self.tool_metadata.get(tool.name, {})
         module = metadata.get("module", "")

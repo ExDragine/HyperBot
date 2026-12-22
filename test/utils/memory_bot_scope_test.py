@@ -6,6 +6,8 @@ import pytest
 from sqlmodel import create_engine
 
 from utils import database as db_module
+from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
 from utils.database import MessageDatabase
 from utils.database.fts import ensure_message_fts
 
@@ -67,11 +69,11 @@ async def test_database_search_and_details_filter_bot_before_pagination(database
 async def test_memory_tools_use_bound_bot_for_recent_and_search(database, load_tool_module, monkeypatch, group_id):
     await _populate(database, group_id)
     memory = load_tool_module("memory")
-    monkeypatch.setattr(memory, "message_db", database)
-    config = {"configurable": {"user_id": "10", "group_id": group_id, "bot_user_id": "99"}}
+    monkeypatch.setattr(memory, "_database", lambda: database)
+    config = AgentContext("10", group_id, conversation=ConversationRef("qq", "99", "group" if group_id else "private", str(group_id or 10)))
 
-    recent = await memory.get_recent_conversation(config=config)
-    search = await memory.search_messages(config=config, query="needle")
+    recent = await memory.get_recent_conversation(context=config)
+    search = await memory.search_messages(context=config, query="needle")
 
     for result in [recent, search]:
         assert "needle visible" in result
@@ -84,13 +86,13 @@ async def test_memory_tools_use_bound_bot_for_recent_and_search(database, load_t
 async def test_invalid_bound_bot_never_falls_back_to_unscoped_read(load_tool_module, monkeypatch, bot_id):
     memory = load_tool_module("memory")
 
-    async def reject(**_kwargs):
+    def reject():
         raise AssertionError("invalid bot identity must not query history")
 
-    monkeypatch.setattr(memory.message_db, "search_messages", reject)
-    config = {"configurable": {"user_id": "10", "bot_user_id": bot_id}}
-    assert "机器人上下文错误" in await memory.get_recent_conversation(config=config)
-    assert "机器人上下文错误" in await memory.search_messages(config=config, query="needle")
+    monkeypatch.setattr(memory, "_database", reject)
+    config = AgentContext("10", conversation=ConversationRef("qq", bot_id, "private", "10"))
+    assert "机器人上下文错误" in await memory.get_recent_conversation(context=config)
+    assert "机器人上下文错误" in await memory.search_messages(context=config, query="needle")
 
 
 @pytest.mark.asyncio
@@ -106,6 +108,6 @@ async def test_platform_history_selects_bound_bot(load_tool_module, monkeypatch)
         selected.append(account)
         return Bot()
 
-    monkeypatch.setattr(memory, "get_bot", get_bot)
-    await memory.get_history_messages(config={"configurable": {"user_id": "10", "bot_user_id": "99"}})
+    monkeypatch.setattr(memory, "require_qq_bot", lambda context: get_bot(context.bot_user_id))
+    await memory.get_history_messages(context=AgentContext("10", conversation=ConversationRef("qq", "99", "private", "10")))
     assert selected == ["99"]

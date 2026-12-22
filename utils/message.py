@@ -15,7 +15,6 @@ from utils.markdown_render import markdown_to_image, markdown_to_text
 from utils.message_authoring import authored_body
 from utils.milky_errors import milky_action_failure, milky_error_details
 
-httpx_client = get_http_client("message")
 MESSAGE_IMAGE_RENDER_MAX_ATTEMPTS = 3
 MESSAGE_IMAGE_RENDER_RETRY_DELAY_SECONDS = 0.5
 _RICH_MARKDOWN_FENCE_RE = re.compile(r"(?im)^\s*```+\s*(?:chart|stats|timeline|ui|three|flow)\b")
@@ -96,7 +95,7 @@ MediaItem = bytes | bytearray | Callable[[], Awaitable[bytes | None]]
 def _media_downloader(url: str, label: str) -> Callable[[], Awaitable[bytes | None]]:
     async def _download() -> bytes | None:
         try:
-            return (await httpx_client.get(url)).content
+            return (await get_http_client("message").get(url)).content
         except Exception as exc:
             logger.warning("下载{}失败: {}", label, exc)
             return None
@@ -148,7 +147,34 @@ async def download_media(
     return results
 
 
-async def message_extract(  # noqa: C901
+def _segment_text(kind: str | None, data: dict) -> str:
+    match kind:
+        case "text" | "markdown":
+            return data.get("text" if kind == "text" else "content") or ""
+        case "mention":
+            return f"@{user_id}" if (user_id := data.get("user_id")) else ""
+        case "mention_all":
+            return "@全体成员"
+        case "face":
+            label = "超级表情" if data.get("is_large") else "表情"
+            return f"[{label}:{data.get('face_id', '')}]"
+        case "reply":
+            return f"[回复消息:{seq}]" if (seq := data.get("message_seq")) else ""
+        case "file":
+            return f"[文件:{data.get('file_name', '')} ({data.get('file_size', 0)}字节)]"
+        case "forward":
+            return f"[合并转发:{data.get('title', '')} - {data.get('summary', '')}]"
+        case "market_face":
+            return f"[市场表情:{data.get('summary', '')}]"
+        case "light_app" | "xml":
+            return card_message_text(kind, data)
+        case _:
+            label = str(kind or "unknown")
+            logger.warning("收到未支持的 Milky 消息段: {}", label)
+            return f"[不支持的消息段:{label}]"
+
+
+async def message_extract(
     messages: list[dict],
 ) -> tuple[str, list[MediaItem], list[MediaItem], list[MediaItem]]:
     """提取消息中的文本和媒体内容。
@@ -166,82 +192,26 @@ async def message_extract(  # noqa: C901
     audio_downloaders: list[MediaItem] = []
     video_downloaders: list[MediaItem] = []
 
+    media = {
+        "image": (image_downloaders, "图片"),
+        "record": (audio_downloaders, "语音"),
+        "video": (video_downloaders, "视频"),
+    }
     for message in messages:
-        msg_type = message.get("type")
-        msg_data = message.get("data", {})
+        kind = message.get("type")
+        data = message.get("data", {})
+        if not isinstance(kind, str) or kind not in media:
+            text_parts.append(_segment_text(kind, data))
+            continue
+        bucket, label = media[kind]
+        if url := data.get("temp_url"):
+            bucket.append(_media_downloader(url, label))
+        elif kind != "image":
+            text_parts.append(f"[{label}:{data.get('duration', 0)}秒]")
+        elif summary := data.get("summary"):
+            text_parts.append(f"[图片:{summary}]")
 
-        match msg_type:
-            case "markdown":
-                if content := msg_data.get("content"):
-                    text_parts.append(content)
-
-            case "text":
-                if text_content := msg_data.get("text"):
-                    text_parts.append(text_content)
-
-            case "mention":
-                if user_id := msg_data.get("user_id"):
-                    text_parts.append(f"@{user_id}")
-
-            case "mention_all":
-                text_parts.append("@全体成员")
-
-            case "face":
-                face_id = msg_data.get("face_id", "")
-                is_large = msg_data.get("is_large", False)
-                face_type = "超级表情" if is_large else "表情"
-                text_parts.append(f"[{face_type}:{face_id}]")
-
-            case "reply":
-                message_seq = msg_data.get("message_seq")
-                if message_seq:
-                    text_parts.append(f"[回复消息:{message_seq}]")
-
-            case "image":
-                if temp_url := msg_data.get("temp_url"):
-                    image_downloaders.append(_media_downloader(temp_url, "图片"))
-                elif summary := msg_data.get("summary"):
-                    text_parts.append(f"[图片:{summary}]")
-
-            case "record":
-                if temp_url := msg_data.get("temp_url"):
-                    audio_downloaders.append(_media_downloader(temp_url, "语音"))
-                else:
-                    duration = msg_data.get("duration", 0)
-                    text_parts.append(f"[语音:{duration}秒]")
-
-            case "video":
-                if temp_url := msg_data.get("temp_url"):
-                    video_downloaders.append(_media_downloader(temp_url, "视频"))
-                else:
-                    duration = msg_data.get("duration", 0)
-                    text_parts.append(f"[视频:{duration}秒]")
-
-            case "file":
-                file_name = msg_data.get("file_name", "")
-                file_size = msg_data.get("file_size", 0)
-                text_parts.append(f"[文件:{file_name} ({file_size}字节)]")
-
-            case "forward":
-                title = msg_data.get("title", "")
-                summary = msg_data.get("summary", "")
-                text_parts.append(f"[合并转发:{title} - {summary}]")
-
-            case "market_face":
-                summary = msg_data.get("summary", "")
-                text_parts.append(f"[市场表情:{summary}]")
-
-            case "light_app" | "xml":
-                text_parts.append(card_message_text(msg_type, msg_data))
-
-            case _:
-                segment_label = str(msg_type or "unknown")
-                text_parts.append(f"[不支持的消息段:{segment_label}]")
-                logger.warning("收到未支持的 Milky 消息段: {}", segment_label)
-
-    text = "".join(text_parts) if text_parts else ""
-
-    return text, image_downloaders, audio_downloaders, video_downloaders
+    return "".join(text_parts), image_downloaders, audio_downloaders, video_downloaders
 
 
 def _artifact_messages(artifact: UniMessage) -> list[UniMessage]:
@@ -366,9 +336,8 @@ async def send_plain_message(content: str) -> DeliveryResult:
 
 
 async def _image_render_failed(content: str, with_reply) -> DeliveryResult:
-    if authored_body(content) is not None:
-        if (delivery := await _send_final_text(content, with_reply)) is not None:
-            return delivery
+    if authored_body(content) is not None and (delivery := await _send_final_text(content, with_reply)) is not None:
+        return delivery
     logger.error("图片生成失败 (内容长度: {})", len(content))
     errors = ("render_failed",)
     try:
@@ -393,9 +362,11 @@ async def send_messages(group_id: int | None, message_id, response: dict[str, li
             return UniMessage.reply(str(message_id)) + message
         return message
 
-    if not _message_should_render_as_image(content):
-        if (text_delivery := await _send_final_text(content, with_reply)) is not None:
-            return text_delivery
+    if (
+        not _message_should_render_as_image(content)
+        and (text_delivery := await _send_final_text(content, with_reply)) is not None
+    ):
+        return text_delivery
 
     result = await _markdown_to_image_with_retry(content)
     if not result:

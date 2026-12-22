@@ -128,4 +128,4 @@ class DeepSeekVendor(BaseVendor):
     def standalone_web_search_hint(self, tool_names: set[str]) -> str:
         from .web import SEARCH_PROMPT_HINT, TOOL_NAMES
 
-        return SEARCH_PROMPT_HINT if TOOL_NAMES <= tool_names else ""
+        return SEARCH_PROMPT_HINT if TOOL_NAMES.issubset(tool_names) else ""

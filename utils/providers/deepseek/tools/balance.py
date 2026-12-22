@@ -27,7 +27,7 @@ def _format_balance(data: object) -> str:
     return "\n".join(lines)
 
 
-@tool(response_format="content")
+@tool
 async def get_deepseek_api_balance() -> str:
     """查询 DeepSeek API 账户余额。"""
     profile = get_provider_profile("deepseek")

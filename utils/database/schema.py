@@ -82,7 +82,7 @@ def validate_database_schema(engine: Engine, *models: type[SQLModel]) -> None:
     inspector = inspect(engine)
     existing = set(inspector.get_table_names())
     for model in models:
-        table = model.__table__
+        table = inspect(model).local_table
         if table.name not in existing:
             continue
         columns = {column["name"] for column in inspector.get_columns(table.name)}

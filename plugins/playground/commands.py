@@ -1,15 +1,17 @@
 # ruff: noqa: E402
 
 import time
+from typing import Annotated
 
 from nonebot import on_command, on_notice, require
 from nonebot.adapters.milky.bot import Bot
 from nonebot.adapters.milky.event import FriendNudgeEvent, GroupNudgeEvent, MessageEvent
+from nonebot.adapters.milky.message import Message
+from nonebot.params import CommandArg
 
 require("nonebot_plugin_alconna")
 
 from utils.alconna import UniMessage
-from utils.command_text import strip_command_prefix
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_permission
 from utils.message import download_media, message_extract
@@ -20,15 +22,6 @@ PAINT_COMMAND = "paint"
 PAINT_ALIASES = ("画图", "绘图")
 VIDEO_COMMAND = "video"
 VIDEO_ALIASES = ("视频", "生成视频")
-
-
-def _command_prefixes(command: str, aliases: tuple[str, ...]) -> tuple[str, ...]:
-    """Derive the accepted text prefixes from the names registered with the matcher."""
-    return tuple(prefix for name in (command, *aliases) for prefix in (f"/{name}", name))
-
-
-PAINT_PREFIXES = _command_prefixes(PAINT_COMMAND, PAINT_ALIASES)
-VIDEO_PREFIXES = _command_prefixes(VIDEO_COMMAND, VIDEO_ALIASES)
 
 
 async def _is_nudge(event) -> bool:
@@ -64,7 +57,7 @@ def _has_media_permission(event: MessageEvent) -> bool:
 
 
 @paint_entry.handle()
-async def handle_paint_entry(event: MessageEvent):
+async def handle_paint_entry(event: MessageEvent, arguments: Annotated[Message, CommandArg()]):
     if EnvConfig.PAINT_MODULE_ENABLED is False:
         await UniMessage.text("绘画功能未启用").send()
         return
@@ -72,8 +65,7 @@ async def handle_paint_entry(event: MessageEvent):
         await UniMessage.text(MEDIA_ACCESS_DENIED).send()
         return
 
-    text, image_items, audio_items, video_items = await message_extract(event.data.segments)
-    prompt = strip_command_prefix(text, PAINT_PREFIXES)
+    prompt = arguments.extract_plain_text().strip()
     if not prompt:
         await UniMessage.text("用法: /paint <提示词>，可附带图片进行编辑").send()
         return
@@ -88,6 +80,7 @@ async def handle_paint_entry(event: MessageEvent):
         await UniMessage.text(f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧").send()
         return
 
+    _, image_items, audio_items, video_items = await message_extract(event.data.segments)
     images, _audio, _videos = await download_media(image_items, audio_items, video_items)
     image = await paint(prompt, images)
     if not image:
@@ -97,7 +90,7 @@ async def handle_paint_entry(event: MessageEvent):
 
 
 @video_entry.handle()
-async def handle_video_entry(event: MessageEvent):
+async def handle_video_entry(event: MessageEvent, arguments: Annotated[Message, CommandArg()]):
     if EnvConfig.VIDEO_MODULE_ENABLED is False:
         await UniMessage.text("视频功能没开").send()
         return
@@ -105,8 +98,7 @@ async def handle_video_entry(event: MessageEvent):
         await UniMessage.text(MEDIA_ACCESS_DENIED).send()
         return
 
-    text, image_items, audio_items, video_items = await message_extract(event.data.segments)
-    prompt = strip_command_prefix(text, VIDEO_PREFIXES)
+    prompt = arguments.extract_plain_text().strip()
     if not prompt:
         await UniMessage.text("用法: /video <提示词>，可附带图片或视频作为输入").send()
         return
@@ -121,6 +113,7 @@ async def handle_video_entry(event: MessageEvent):
         await UniMessage.text(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧").send()
         return
 
+    _, image_items, audio_items, video_items = await message_extract(event.data.segments)
     images, _audio, videos = await download_media(image_items, audio_items, video_items)
     if videos:
         generated = await generate_video(prompt, video=videos[-1])

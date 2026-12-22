@@ -18,7 +18,7 @@ async def test_solar_flare(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     result = await mod.solar_flare()
     assert "耀斑类型:X2.0" in result
 
@@ -42,7 +42,7 @@ async def test_realtime_solarwind(load_tool_module, monkeypatch):
                 return DummyResp([["h"], ["2026-01-01T00:00Z", 450, 6, 100000, 1, 0, 1]])
             return DummyResp([["h"], ["2026-01-01T00:00Z", 4]])
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     result = await mod.realtime_solarwind()
     assert "速度：450 km/s" in result
     assert "当前Kp: 4" in result
@@ -59,7 +59,7 @@ async def test_soho_realtime_solarwind(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     result = await mod.soho_realtime_solarwind()
     assert "速度：420.0 km/s" in result
     assert "数据来源:https://space.umd.edu/pm/" in result
@@ -91,7 +91,7 @@ async def test_noaa_enlil_predict(load_tool_module, monkeypatch):
         def select(self, *_args, **_kwargs):
             return [{"href": "20260101T00/"}, {"href": "20260101T01/"}]
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     monkeypatch.setattr(mod, "BeautifulSoup", DummySoup)
 
     text, artifact = await mod.noaa_enlil_predict()
@@ -143,7 +143,7 @@ async def test_sunspot(load_tool_module, monkeypatch):
         async def post(self, *_args, **_kwargs):
             return DummyResp(payload={"msg": "https://img.local/aso.jpg"})
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
 
     text, artifact = await mod.sunspot("SOHO")
     assert text.startswith("获取成功")

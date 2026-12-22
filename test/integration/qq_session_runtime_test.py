@@ -43,7 +43,7 @@ async def track(self, *args, **kwargs):
     return await run(self, *args, **kwargs)
 Agent.run = track
 def observe(names, parts):
-    observed.append([("human" if isinstance(p,pai.UserPromptPart) else "ai", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart))])
+    observed.append([("user" if isinstance(p,pai.UserPromptPart) else "assistant", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart))])
 
 cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, responses=[answer(content='final')])
 
@@ -54,12 +54,12 @@ async def main():
     async def turn(number, history):
         current = {'role': 'user', 'content': f'current {number}', 'id': f'{QQ_TRIGGER_ID_PREFIX}{number}'}
         result = await agent.chat_agent(
-            [*history, current], user_id='10', user_name='test', thread_id_override='same-execution-thread',
+            [*history, current], user_id='10', user_name='test',
             group_id=20, conversation=ConversationRef('qq', '99', 'group', '20'),
             allow_local_tools=False, allow_native_web_search=False, include_messages=True,
         )
         assert result['status'] == 'success', result
-        assert [m.text for m in result['response']['messages'] if m.type == 'ai'] == ['final'], result
+        assert [m.text for m in result['response']['messages'] if m.role == 'assistant'] == ['final'], result
 
     await turn(10, [
         {'role': 'user', 'content': 'old question ' + 'x ' * 1000},
@@ -71,17 +71,17 @@ async def main():
     await turn(12, [
         {'role': 'user', 'content': 'current 12'},
         {'role': 'user', 'content': 'unanswered'},
-        {'role': 'user', 'content': 'never replay this', 'additional_kwargs': {'context_source': 'pinned_skill'}},
+        {'role': 'user', 'content': 'never replay this', 'context_source': 'pinned_skill'},
     ])
     assert len({c.conversation_id for c in conversations}) == 1
     assert [len(c.messages) for c in conversations] == [2, 0, 2]
     assert all(c.usage.requests == 0 for c in conversations)
     assert [item for item in observed[0] if item[0] != 'system'] == [
-        ('human', 'recent question'), ('ai', 'confirmed answer'), ('human', 'current 10'),
+        ('user', 'recent question'), ('assistant', 'confirmed answer'), ('user', 'current 10'),
     ], observed[0]
-    assert [item for item in observed[1] if item[0] != 'system'] == [('human', 'current 11')], observed[1]
+    assert [item for item in observed[1] if item[0] != 'system'] == [('user', 'current 11')], observed[1]
     assert observed[2] == [
-        ('human', 'current 12'), ('human', 'unanswered'), ('human', 'current 12')
+        ('user', 'current 12'), ('user', 'unanswered'), ('user', 'current 12')
     ], observed[2]
 
 asyncio.run(main())

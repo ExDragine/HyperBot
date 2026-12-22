@@ -75,40 +75,44 @@ def _exchange_message(question: Message, reply: Message, delivered_at: int, quot
 def select_group_exchanges(session: Session, key: QqSessionKey, trigger_id: int, trigger_time: int,
                            quote, limit: int) -> tuple[list[GroupExchange], bool]:
     """Return bounded, chronological exchanges and whether the current quote must be hidden."""
+    if key.group_id is None:
+        return [], False
     boundaries = group_boundaries(session, key.bot_id, key.group_id, key.user_id)
     floor = max((item.message_floor for item in boundaries), default=0)
     if any(not item.active for item in boundaries):
         return [], bool(quote)
     reply = aliased(Message)
-    recalled_part = exists().where(QqGroupReplyRef.trigger_id == QqGroupExchange.trigger_id,
-                                   QqRecall.platform_key == QqGroupReplyRef.platform_key)
+    recalled_part = exists().where(col(QqGroupReplyRef.trigger_id) == QqGroupExchange.trigger_id,
+                                   col(QqRecall.platform_key) == QqGroupReplyRef.platform_key)
     query = (
         select(Message, reply, QqGroupExchange.delivered_at_ms).select_from(QqGroupExchange)
-        .join(Message, Message.id == QqGroupExchange.trigger_id).join(reply, reply.id == QqGroupExchange.reply_id)
+        .join(Message, col(Message.id) == QqGroupExchange.trigger_id).join(reply, col(reply.id) == QqGroupExchange.reply_id)
         .where(QqGroupExchange.bot_id == key.bot_id, QqGroupExchange.group_id == key.group_id,
                QqGroupExchange.trigger_id > floor, QqGroupExchange.trigger_id < trigger_id,
-               reply.id < trigger_id, QqGroupExchange.delivered_at_ms < trigger_time, visible_qq_message(),
-               ~recalled_part, ~exists().where(QqIngress.platform_key == Message.platform_key, QqIngress.cancelled))
+               col(reply.id) < trigger_id, col(QqGroupExchange.delivered_at_ms) < trigger_time, visible_qq_message(),
+               ~recalled_part, ~exists().where(col(QqIngress.platform_key) == Message.platform_key, col(QqIngress.cancelled)))
     )
     if quote is not None:
-        platform_key = recall_key(key.bot_id, key.group_id, quote.get("message_id"))
+        sequence = quote.get("message_id")
+        if sequence is None:
+            return [], bool(boundaries)
+        platform_key = recall_key(key.bot_id, key.group_id, sequence)
         reference = session.get(QqGroupReplyRef, platform_key)
         raw = session.exec(select(Message).where(Message.platform_key == platform_key)).first()
-        target = raw.id if raw else None
-        if reference:
-            target = reference.trigger_id
+        target = reference.trigger_id if reference else (raw.id if raw else None)
         cancelled = session.get(QqIngress, platform_key)
         if session.get(QqRecall, platform_key) or (cancelled and cancelled.cancelled):
             return [], True
         if target is None or target <= floor:
             return [], bool(boundaries or target is not None)
-        if raw and raw.time > trigger_time:
-            return [], True
-        if raw and boundaries and raw.time < max(item.event_time for item in boundaries) * 1000:
+        if raw and (
+            raw.time > trigger_time
+            or (boundaries and raw.time < max(item.event_time for item in boundaries) * 1000)
+        ):
             return [], True
         query = query.where(QqGroupExchange.trigger_id == target)
     else:
-        query = (query.where(QqGroupExchange.delivered_at_ms >= trigger_time - RECENT_WINDOW_MS)
+        query = (query.where(col(QqGroupExchange.delivered_at_ms) >= trigger_time - RECENT_WINDOW_MS)
                  .order_by(col(QqGroupExchange.delivered_at_ms).desc(), col(QqGroupExchange.trigger_id).desc())
                  .limit(min(limit, MAX_RECENT_EXCHANGES)))
     rows = session.exec(query).all()
@@ -118,7 +122,7 @@ def select_group_exchanges(session: Session, key: QqSessionKey, trigger_id: int,
         return [], reference is not None
     exchanges = []
     for question, answer, delivered_at in reversed(rows):
-        refs = session.exec(select(QqGroupReplyRef.platform_key).where(QqGroupReplyRef.trigger_id == question.id)).all()
+        refs = session.exec(select(QqGroupReplyRef.platform_key).where(col(QqGroupReplyRef.trigger_id) == question.id)).all()
         sources = frozenset([str(question.msg_id), *(ref.rsplit(":", 1)[-1] for ref in refs)])
         exchanges.append(GroupExchange(question.id, sources, _exchange_message(question, answer, delivered_at, quote)))
     return exchanges, False

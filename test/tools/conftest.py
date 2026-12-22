@@ -47,11 +47,11 @@ class MilkyBotStub:
 
 @pytest.fixture
 def install_milky_bot(monkeypatch: pytest.MonkeyPatch):
-    """Bind a :class:`MilkyBotStub` to a tool module's ``get_bot``."""
+    """Bind a :class:`MilkyBotStub` to a tool module's ``require_qq_bot``."""
 
     def _install(module, responses: Mapping[str, Any] | None = None) -> MilkyBotStub:
         bot = MilkyBotStub(responses)
-        monkeypatch.setattr(module, "get_bot", lambda: bot)
+        monkeypatch.setattr(module, "require_qq_bot", lambda context: bot)
         return bot
 
     return _install

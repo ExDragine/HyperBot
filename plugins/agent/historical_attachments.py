@@ -36,10 +36,14 @@ def _cached_record(ref: dict, refs: list[dict], records: list, segments: list):
     elif len(legacy) == len(same_kind) and not any(
         isinstance(segment, dict) and segment.get("type") == "forward" for segment in segments
     ):
-        ordinals = [re.search(r"_(\d+)\.[^.]+$", record.file_name) for record in legacy]
-        if all(ordinals) and len({match[1] for match in ordinals}) == len(legacy):
-            ordered = sorted(zip(legacy, ordinals, strict=True), key=lambda pair: int(pair[1][1]))
-            return ordered[same_kind.index(ref)][0]
+        by_ordinal = {
+            match[1]: record
+            for record in legacy
+            if (match := re.search(r"_(\d+)\.[^.]+$", record.file_name))
+        }
+        if len(by_ordinal) == len(legacy):
+            ordered = sorted(by_ordinal, key=int)
+            return by_ordinal[ordered[same_kind.index(ref)]]
     return None
 
 

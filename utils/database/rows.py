@@ -6,10 +6,12 @@ rebuild the derived ``model_content`` field once attachments have resolved.
 
 import json
 import logging
+from collections.abc import Sequence
 
 from sqlmodel import Session, col, select
 
 from utils.agents.message_envelope import (
+    AgentAttachment,
     build_agent_attachment_payload,
     build_agent_message_payload,
     content_for_persisted_images,
@@ -36,7 +38,7 @@ def _message_agent_payload(
     message: Message,
     *,
     content: str | None = None,
-    attachments: list[dict[str, object]] | None = None,
+    attachments: Sequence[AgentAttachment] | None = None,
     include_reply_to: bool = True,
     include_attachment_refs: bool = True,
 ) -> dict[str, object]:
@@ -62,18 +64,20 @@ def _message_agent_payload(
     return payload
 
 
-def _attachment_agent_payload(attachment: MessageAttachment) -> dict[str, object]:
-    return dict(
-        build_agent_attachment_payload(
-            kind=attachment.kind,
-            mime_type=attachment.mime_type,
-            file_name=attachment.file_name,
-            path=attachment.virtual_path,
-        )
+def _attachment_agent_payload(attachment: MessageAttachment) -> AgentAttachment:
+    return build_agent_attachment_payload(
+        kind=attachment.kind,
+        mime_type=attachment.mime_type,
+        file_name=attachment.file_name,
+        path=attachment.virtual_path,
     )
 
 
-_REPLY_CONTEXT_UNSET = object()
+class _ReplyContextUnset:
+    pass
+
+
+_REPLY_CONTEXT_UNSET = _ReplyContextUnset()
 
 
 def _find_message(
@@ -104,8 +108,8 @@ def _find_message(
 
 def _attachments_for_message(session: Session, message: Message) -> list[MessageAttachment]:
     statement = select(MessageAttachment).where(
-        (MessageAttachment.message_id == message.id)
-        | ((MessageAttachment.message_id.is_(None)) & (MessageAttachment.msg_time == message.time))
+        (col(MessageAttachment.message_id) == message.id)
+        | (col(MessageAttachment.message_id).is_(None) & (col(MessageAttachment.msg_time) == message.time))
     ).where(MessageAttachment.group_id == message.group_id)
     if message.group_id is None:
         statement = statement.where(MessageAttachment.user_id == message.user_id)
@@ -122,14 +126,14 @@ def _refresh_message_model_state(
     msg_time: int,
     *,
     message_id: int | None = None,
-    reply_context_json: str | None | object = _REPLY_CONTEXT_UNSET,
+    reply_context_json: str | None | _ReplyContextUnset = _REPLY_CONTEXT_UNSET,
 ) -> None:
     """Rebuild all attachment-derived message fields inside one transaction."""
     message = _find_message(session, msg_time, message_id=message_id)
     if message is None:
         return
-    if reply_context_json is not _REPLY_CONTEXT_UNSET:
-        message.reply_context_json = reply_context_json  # type: ignore[assignment]
+    if not isinstance(reply_context_json, _ReplyContextUnset):
+        message.reply_context_json = reply_context_json
     attachments = _attachments_for_message(session, message)
     model_content = content_for_persisted_images(
         message.content,

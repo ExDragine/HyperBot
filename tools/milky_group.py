@@ -1,26 +1,22 @@
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
-from nonebot import get_bot
-
-from utils.agent_context import AgentContext
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.milky_tools import (
     ToolInputError,
     binary_kwargs_from_uri,
-    configurable,
     dump_model,
     input_error_text,
     require_group_id,
+    require_qq_bot,
     truncate_text,
 )
 from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
+from utils.tool_registry import ToolFailure, tool
 
-_GROUP_REQUEST_TYPES = {"join_request", "invited_join_request"}
+_GroupRequestType = Literal["join_request", "invited_join_request"]
 _REACTION_TYPES = {"face", "emoji"}
 _GROUP_ADMIN_ROLES = {"admin", "owner"}
 _GROUP_ADMIN_REQUIRED_MESSAGE = "只有目标群的群主或管理员才能执行此群管理操作。"
-_DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
 def _role_from_value(value: Any) -> str | None:
@@ -32,69 +28,18 @@ def _role_from_value(value: Any) -> str | None:
     return str(value)
 
 
-def _runtime_context(
-    runtime: ToolContext[AgentContext, dict] | None,
-) -> AgentContext | None:
-    context = getattr(runtime, "context", None)
-    return context if isinstance(context, AgentContext) else None
-
-
-def _group_member_role(
-    config: ToolConfig | None,
-    runtime: ToolContext[AgentContext, dict] | None = None,
-) -> str | None:
-    context = _runtime_context(runtime)
-    if context is not None:
-        return context.group_member_role
-    cfg = configurable(config)
-    return _role_from_value(cfg.get("group_member_role")) or _role_from_value(cfg.get("group_member"))
-
-
-def _config_group_id(
-    config: ToolConfig | None,
-    runtime: ToolContext[AgentContext, dict] | None = None,
-) -> int | None:
-    context = _runtime_context(runtime)
-    if context is not None:
-        return context.group_id
-    raw_group_id = configurable(config).get("group_id")
-    if raw_group_id in (None, ""):
-        return None
-    try:
-        return int(raw_group_id)
-    except TypeError, ValueError:
-        return None
-
-
-def _require_group_admin_or_owner(
-    group_id: int,
-    config: ToolConfig | None,
-    runtime: ToolContext[AgentContext, dict] | None = None,
-) -> str | None:
-    if _config_group_id(config, runtime) != group_id:
-        return _GROUP_ADMIN_REQUIRED_MESSAGE
-    if _group_member_role(config, runtime) not in _GROUP_ADMIN_ROLES:
-        return _GROUP_ADMIN_REQUIRED_MESSAGE
-    return None
-
-
 async def require_admin_group(
     group_id: int | None,
-    config: ToolConfig | None,
-    runtime: ToolContext[AgentContext, dict] | None = None,
+    context: AgentContext,
     *,
-    bot=None,
+    bot,
 ) -> int:
     """解析目标群号并校验当前用户是群主/管理员，失败时抛出 :class:`ToolInputError`。"""
-    context = _runtime_context(runtime)
-    context_group_id = context.group_id if context is not None else None
-    resolved_group_id = require_group_id(group_id if group_id is not None else context_group_id, config)
-    permission_error = _require_group_admin_or_owner(resolved_group_id, config, runtime)
-    if permission_error:
-        raise ToolInputError(permission_error)
-    user_id = context.user_id if context is not None else configurable(config).get("user_id")
+    resolved_group_id = require_group_id(group_id, context)
+    if resolved_group_id != context.group_id or context.group_member_role not in _GROUP_ADMIN_ROLES:
+        raise ToolInputError(_GROUP_ADMIN_REQUIRED_MESSAGE)
+    user_id = context.user_id
     try:
-        bot = get_bot() if bot is None else bot
         member = await bot.get_group_member_info(group_id=resolved_group_id, user_id=int(user_id), no_cache=True)
     except Exception as exc:
         raise ToolInputError("暂时无法核实请求者的群管理权限。") from exc
@@ -103,10 +48,9 @@ async def require_admin_group(
     return resolved_group_id
 
 
-def _group_image_kwargs(image_uri: str | None, config: ToolConfig | None):
-    settings = configurable(config)
+def _group_image_kwargs(image_uri: str | None, context: AgentContext):
     return binary_kwargs_from_uri(
-        image_uri, virtual_roots=settings.get("virtual_roots"), blocked_paths=settings.get("blocked_virtual_paths", ()),
+        image_uri, virtual_roots=context.virtual_roots, blocked_paths=context.blocked_virtual_paths,
     )
 
 
@@ -179,54 +123,55 @@ def _format_notifications(notifications: list[Any], next_notification_seq: int |
     return "\n".join(lines)
 
 
-def _normalize_group_request_type(notification_type: str) -> str | None:
-    return notification_type if notification_type in _GROUP_REQUEST_TYPES else None
+def _normalize_group_request_type(notification_type: str) -> _GroupRequestType | None:
+    if notification_type in ("join_request", "invited_join_request"):
+        return notification_type
+    return None
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_name(
     new_group_name: str,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置群名称。
     Args:
         new_group_name: 新群名称
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_name(group_id=resolved_group_id, new_group_name=new_group_name)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_name(group_id=resolved_group_id, new_group_name=new_group_name)
     return f"已将群 {resolved_group_id} 的名称设置为：{new_group_name}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_avatar(
     image_uri: str,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置群头像，支持 file://、http(s)://、base64:// 或本地文件路径。
     Args:
         image_uri: 头像文件 URI
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_avatar(group_id=resolved_group_id, **_group_image_kwargs(image_uri, config))
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_avatar(group_id=resolved_group_id, **_group_image_kwargs(image_uri, context))
     return f"已更新群 {resolved_group_id} 的头像"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_member_card(
     user_id: int,
     card: str,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置群成员名片。
     Args:
@@ -234,19 +179,19 @@ async def set_group_member_card(
         card: 新群名片
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_member_card(group_id=resolved_group_id, user_id=user_id, card=card)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_member_card(group_id=resolved_group_id, user_id=user_id, card=card)
     return f"已将群 {resolved_group_id} 内用户 {user_id} 的群名片设置为：{card}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_member_special_title(
     user_id: int,
     special_title: str,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置群成员专属头衔。
     Args:
@@ -254,8 +199,9 @@ async def set_group_member_special_title(
         special_title: 新专属头衔
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_member_special_title(
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_member_special_title(
         group_id=resolved_group_id,
         user_id=user_id,
         special_title=special_title,
@@ -263,14 +209,13 @@ async def set_group_member_special_title(
     return f"已将群 {resolved_group_id} 内用户 {user_id} 的专属头衔设置为：{special_title}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_member_admin(
     user_id: int,
     is_set: bool = True,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置或取消群管理员。
     Args:
@@ -278,20 +223,20 @@ async def set_group_member_admin(
         is_set: True 设置为管理员，False 取消管理员
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_member_admin(group_id=resolved_group_id, user_id=user_id, is_set=is_set)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_member_admin(group_id=resolved_group_id, user_id=user_id, is_set=is_set)
     action = "设置为管理员" if is_set else "取消管理员"
     return f"已将群 {resolved_group_id} 内用户 {user_id} {action}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_member_mute(
     user_id: int,
     duration: int = 0,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置群成员禁言，duration 为 0 时取消禁言。
     Args:
@@ -299,42 +244,42 @@ async def set_group_member_mute(
         duration: 禁言持续时间，单位秒；0 表示取消禁言
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
     if duration < 0:
         return ToolFailure("禁言时长不能为负数。")
-    await get_bot().set_group_member_mute(group_id=resolved_group_id, user_id=user_id, duration=duration)
+    await bot.set_group_member_mute(group_id=resolved_group_id, user_id=user_id, duration=duration)
     if duration == 0:
         return f"已取消群 {resolved_group_id} 内用户 {user_id} 的禁言"
     return f"已将群 {resolved_group_id} 内用户 {user_id} 禁言 {duration} 秒"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_whole_mute(
     is_mute: bool = True,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置或取消群全员禁言。
     Args:
         is_mute: True 开启全员禁言，False 取消全员禁言
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_whole_mute(group_id=resolved_group_id, is_mute=is_mute)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_whole_mute(group_id=resolved_group_id, is_mute=is_mute)
     action = "开启" if is_mute else "取消"
     return f"已{action}群 {resolved_group_id} 的全员禁言"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def kick_group_member(
     user_id: int,
     reject_add_request: bool = False,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """踢出群成员。
     Args:
@@ -342,8 +287,9 @@ async def kick_group_member(
         reject_add_request: 是否拒绝后续加群申请
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().kick_group_member(
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.kick_group_member(
         group_id=resolved_group_id,
         user_id=user_id,
         reject_add_request=reject_add_request,
@@ -352,29 +298,28 @@ async def kick_group_member(
     return f"已将用户 {user_id} 移出群 {resolved_group_id}{suffix}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def get_group_announcements(
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """获取群公告列表。
     Args:
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = require_group_id(group_id, config)
-    announcements = await get_bot().get_group_announcements(group_id=resolved_group_id)
+    resolved_group_id = require_group_id(group_id, context)
+    announcements = await require_qq_bot(context).get_group_announcements(group_id=resolved_group_id)
     return _format_announcements(resolved_group_id, announcements)
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def send_group_announcement(
     content: str,
     image_uri: str | None = None,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """发送群公告，可附带图片。
     Args:
@@ -382,40 +327,41 @@ async def send_group_announcement(
         image_uri: 可选公告图片 URI，支持 file://、http(s)://、base64:// 或本地文件路径
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().send_group_announcement(
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.send_group_announcement(
         group_id=resolved_group_id,
         content=content,
-        **_group_image_kwargs(image_uri, config),
+        **_group_image_kwargs(image_uri, context),
     )
     return f"已向群 {resolved_group_id} 发送群公告"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def delete_group_announcement(
     announcement_id: str,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """删除群公告。
     Args:
         announcement_id: 公告 ID
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().delete_group_announcement(group_id=resolved_group_id, announcement_id=announcement_id)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.delete_group_announcement(group_id=resolved_group_id, announcement_id=announcement_id)
     return f"已删除群 {resolved_group_id} 的公告 {announcement_id}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def get_group_essence_messages(
     page_index: int = 0,
     page_size: int = 20,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """获取群精华消息列表。
     Args:
@@ -423,11 +369,11 @@ async def get_group_essence_messages(
         page_size: 每页数量，范围 1-100
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = require_group_id(group_id, config)
+    resolved_group_id = require_group_id(group_id, context)
     if page_index < 0:
         return ToolFailure("页码索引不能为负数。")
     page_size = max(1, min(page_size, 100))
-    response = await get_bot().get_group_essence_messages(
+    response = await require_qq_bot(context).get_group_essence_messages(
         group_id=resolved_group_id,
         page_index=page_index,
         page_size=page_size,
@@ -435,14 +381,13 @@ async def get_group_essence_messages(
     return _format_essence_messages(resolved_group_id, response, page_index)
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def set_group_essence_message(
     message_seq: int,
     is_set: bool = True,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """设置或取消群精华消息。
     Args:
@@ -450,29 +395,30 @@ async def set_group_essence_message(
         is_set: True 设置精华，False 取消精华
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().set_group_essence_message(group_id=resolved_group_id, message_seq=message_seq, is_set=is_set)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.set_group_essence_message(group_id=resolved_group_id, message_seq=message_seq, is_set=is_set)
     action = "设为精华" if is_set else "取消精华"
     return f"已将群 {resolved_group_id} 的消息 {message_seq} {action}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def quit_group(
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """退出群聊。
     Args:
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
-    await get_bot().quit_group(group_id=resolved_group_id)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
+    await bot.quit_group(group_id=resolved_group_id)
     return f"已退出群 {resolved_group_id}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def send_group_message_reaction(
     message_seq: int,
@@ -480,7 +426,7 @@ async def send_group_message_reaction(
     reaction_type: Literal["face", "emoji"] = "face",
     is_add: bool = True,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """发送或移除群消息表情回应。
     Args:
@@ -492,8 +438,8 @@ async def send_group_message_reaction(
     """
     if reaction_type not in _REACTION_TYPES:
         return ToolFailure("reaction_type 仅支持 face 或 emoji。")
-    resolved_group_id = require_group_id(group_id, config)
-    await get_bot().send_group_message_reaction(
+    resolved_group_id = require_group_id(group_id, context)
+    await require_qq_bot(context).send_group_message_reaction(
         group_id=resolved_group_id,
         message_seq=message_seq,
         reaction=reaction,
@@ -504,28 +450,30 @@ async def send_group_message_reaction(
     return f"已{action}群 {resolved_group_id} 消息 {message_seq} 的 {reaction_type} 表情回应 {reaction}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def send_group_nudge(
     user_id: int,
     group_id: int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """发送群戳一戳。
     Args:
         user_id: 被戳的群成员 QQ 号
         group_id: 可选群号，未传时使用当前群聊
     """
-    resolved_group_id = require_group_id(group_id, config)
-    await get_bot().send_group_nudge(group_id=resolved_group_id, user_id=user_id)
+    resolved_group_id = require_group_id(group_id, context)
+    await require_qq_bot(context).send_group_nudge(group_id=resolved_group_id, user_id=user_id)
     return f"已向群 {resolved_group_id} 内用户 {user_id} 发送戳一戳"
 
 
-@tool(response_format="content")
+@tool
+@input_error_text
 async def get_group_notifications(
     start_notification_seq: int | None = None,
     is_filtered: bool = False,
     limit: int = 20,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """获取群通知列表。
     Args:
@@ -534,7 +482,7 @@ async def get_group_notifications(
         limit: 获取数量上限，范围 1-100
     """
     limit = max(1, min(limit, 100))
-    notifications, next_notification_seq = await get_bot().get_group_notifications(
+    notifications, next_notification_seq = await require_qq_bot(context).get_group_notifications(
         start_notification_seq=start_notification_seq,
         is_filtered=is_filtered,
         limit=limit,
@@ -542,15 +490,14 @@ async def get_group_notifications(
     return _format_notifications(notifications, next_notification_seq)
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def accept_group_request(
     notification_seq: int,
-    notification_type: str,
+    notification_type: _GroupRequestType,
     group_id: int,
     is_filtered: bool = False,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """同意入群或邀请他人入群请求。
     Args:
@@ -558,13 +505,14 @@ async def accept_group_request(
         notification_type: join_request 或 invited_join_request
         group_id: 请求所在群号
         is_filtered: 是否是被过滤请求
-        config: 工具调用上下文
+        context: 工具调用上下文
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
     normalized_type = _normalize_group_request_type(notification_type)
     if normalized_type is None:
         return ToolFailure("notification_type 仅支持 join_request 或 invited_join_request。")
-    await get_bot().accept_group_request(
+    await bot.accept_group_request(
         notification_seq=notification_seq,
         notification_type=normalized_type,
         group_id=resolved_group_id,
@@ -573,16 +521,15 @@ async def accept_group_request(
     return f"已同意群 {resolved_group_id} 的 {normalized_type} 请求 {notification_seq}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def reject_group_request(
     notification_seq: int,
-    notification_type: str,
+    notification_type: _GroupRequestType,
     group_id: int,
     is_filtered: bool = False,
     reason: str | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """拒绝入群或邀请他人入群请求。
     Args:
@@ -591,13 +538,14 @@ async def reject_group_request(
         group_id: 请求所在群号
         is_filtered: 是否是被过滤请求
         reason: 可选拒绝理由
-        config: 工具调用上下文
+        context: 工具调用上下文
     """
-    resolved_group_id = await require_admin_group(group_id, config, runtime)
+    bot = require_qq_bot(context)
+    resolved_group_id = await require_admin_group(group_id, context, bot=bot)
     normalized_type = _normalize_group_request_type(notification_type)
     if normalized_type is None:
         return ToolFailure("notification_type 仅支持 join_request 或 invited_join_request。")
-    await get_bot().reject_group_request(
+    await bot.reject_group_request(
         notification_seq=notification_seq,
         notification_type=normalized_type,
         group_id=resolved_group_id,
@@ -607,33 +555,31 @@ async def reject_group_request(
     return f"已拒绝群 {resolved_group_id} 的 {normalized_type} 请求 {notification_seq}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def accept_group_invitation(
-    group_id: int, invitation_seq: int, config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    group_id: int, invitation_seq: int, context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """同意他人邀请自身入群。
     Args:
         group_id: 群号
         invitation_seq: 邀请序列号
     """
-    require_bot_owner(config, runtime)
-    await get_bot().accept_group_invitation(group_id=group_id, invitation_seq=invitation_seq)
+    require_bot_owner(context)
+    await require_qq_bot(context).accept_group_invitation(group_id=group_id, invitation_seq=invitation_seq)
     return f"已同意加入群 {group_id} 的邀请 {invitation_seq}"
 
 
-@tool(response_format="content")
+@tool
 @input_error_text
 async def reject_group_invitation(
-    group_id: int, invitation_seq: int, config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    group_id: int, invitation_seq: int, context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """拒绝他人邀请自身入群。
     Args:
         group_id: 群号
         invitation_seq: 邀请序列号
     """
-    require_bot_owner(config, runtime)
-    await get_bot().reject_group_invitation(group_id=group_id, invitation_seq=invitation_seq)
+    require_bot_owner(context)
+    await require_qq_bot(context).reject_group_invitation(group_id=group_id, invitation_seq=invitation_seq)
     return f"已拒绝加入群 {group_id} 的邀请 {invitation_seq}"

@@ -11,10 +11,10 @@ def _include_refs(value, definitions, leaves):
         for item in value:
             _include_refs(item, definitions, leaves)
     if isinstance(value, dict):
-        if ref := value.get("$ref", "").removeprefix("#/$defs/"):
-            if ref in definitions and ref not in leaves:
-                leaves[ref] = definitions[ref]
-                _include_refs(leaves[ref], definitions, leaves)
+        ref = value.get("$ref", "").removeprefix("#/$defs/")
+        if ref and ref in definitions and ref not in leaves:
+            leaves[ref] = definitions[ref]
+            _include_refs(leaves[ref], definitions, leaves)
         for item in value.values():
             _include_refs(item, definitions, leaves)
 

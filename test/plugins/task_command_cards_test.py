@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from nonebot.adapters.milky.message import Message
 
 from plugins.clockwork import task_commands
 from plugins.clockwork.task_models import ScheduledTaskMetadata, TaskConfig, TaskExecutionHistory
@@ -60,13 +61,13 @@ def manager(monkeypatch):
         "recent_history": [{"execution_time": 1, "status": "failed", "duration_ms": 0}],
     }
     monkeypatch.setattr(task_commands, "get_task_manager", lambda: manager)
-    monkeypatch.setattr(task_commands, "_is_superuser", lambda user_id: user_id == "1")
     return manager
 
 
 async def dispatch(text, user_id):
-    event = SimpleNamespace(get_user_id=lambda: user_id, get_plaintext=lambda: text)
-    await task_commands.handle_task_command(event)
+    event = SimpleNamespace(get_user_id=lambda: user_id)
+    bot = SimpleNamespace(adapter=SimpleNamespace(get_name=lambda: "Milky"), config=SimpleNamespace(superusers={"milky:1"}))
+    await task_commands.handle_task_command(bot, event, Message(text.partition(" ")[2]))
 
 
 @pytest.mark.parametrize(

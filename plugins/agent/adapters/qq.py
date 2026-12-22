@@ -14,6 +14,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 from utils.agent_protocol import (
@@ -329,7 +330,7 @@ def _as_sender(value: object, *, role: str) -> Participant | None:
 
 def _normalize_role(value: object) -> str:
     role = str(value or "user").lower()
-    return {"human": "user", "ai": "assistant", "bot": "assistant"}.get(role, role)
+    return {"bot": "assistant"}.get(role, role)
 
 
 def _as_chat_message(item: object, conversation: ConversationRef | None = None) -> ChatMessage:
@@ -348,7 +349,7 @@ def _as_chat_message(item: object, conversation: ConversationRef | None = None) 
         )
     if isinstance(item, Mapping):
         state_id = item.get("state_id", item.get("id"))
-        role = _normalize_role(item.get("role", item.get("type", "user")))
+        role = _normalize_role(item.get("role", "user"))
         content = item.get("content", "")
         message_id = item.get("message_id", item.get("id"))
         metadata = item.get("metadata", {})
@@ -356,7 +357,7 @@ def _as_chat_message(item: object, conversation: ConversationRef | None = None) 
         sender_value = item.get("sender")
     else:
         state_id = getattr(item, "state_id", None) or getattr(item, "id", None)
-        role = _normalize_role(getattr(item, "role", getattr(item, "type", "user")))
+        role = _normalize_role(getattr(item, "role", "user"))
         content = getattr(item, "content", "")
         message_id = getattr(item, "message_id", getattr(item, "id", None))
         metadata = getattr(item, "metadata", {})
@@ -442,7 +443,7 @@ class QqHistoryStore:
             ]
         return messages[-query.limit :]
 
-    async def append(self, message: ChatMessage) -> ChatMessage | None:  # noqa: C901
+    async def append(self, message: ChatMessage) -> ChatMessage | None:
         if self._appender is not None:
             result = self._appender(message)
             if inspect.isawaitable(result):
@@ -549,6 +550,13 @@ def _legacy_receipt(target: ConversationRef, result: object) -> DeliveryReceipt:
     return DeliveryReceipt(status, _message_refs(target, result), errors or ("delivery_failed",))
 
 
+class _MediaSource(TypedDict, total=False):
+    raw: bytes
+    url: str
+    path: str
+    mimetype: str
+
+
 def qq_artifact_messages(artifacts: Sequence[AgentArtifact]):
     """Build native QQ messages from neutral artifacts at the adapter edge."""
 
@@ -557,7 +565,7 @@ def qq_artifact_messages(artifacts: Sequence[AgentArtifact]):
     messages = []
     media_builder = {"image": UniMessage.image, "audio": UniMessage.audio, "video": UniMessage.video}
     for artifact in artifacts:
-        source: dict[str, object] = {}
+        source: _MediaSource = {}
         if artifact.data:
             source["raw"] = artifact.data
         elif artifact.url:
@@ -569,14 +577,12 @@ def qq_artifact_messages(artifacts: Sequence[AgentArtifact]):
 
         if artifact.caption:
             messages.append(UniMessage.text(artifact.caption))
-        media_kwargs = {"mimetype": artifact.mime_type} if artifact.mime_type else {}
+        if artifact.mime_type:
+            source["mimetype"] = artifact.mime_type
         if build_media := media_builder.get(artifact.kind):
-            messages.append(build_media(**source, **media_kwargs))
+            messages.append(build_media(**source))
         elif artifact.kind == "file":
-            kwargs = {**source, **media_kwargs}
-            if artifact.name:
-                kwargs["name"] = artifact.name
-            messages.append(UniMessage.file(**kwargs))
+            messages.append(UniMessage.file(**source, name=artifact.name) if artifact.name else UniMessage.file(**source))
         else:
             raise ValueError("unsupported_artifact")
     return messages
@@ -642,7 +648,7 @@ class QqDelivery:
         receipts.append(_legacy_receipt(target, result))
         return receipts
 
-    async def send(self, target: ConversationRef, response: AgentResponse) -> DeliveryReceipt:  # noqa: C901
+    async def send(self, target: ConversationRef, response: AgentResponse) -> DeliveryReceipt:
         _qq_conversation(target)
         if not response.should_reply:
             return DeliveryReceipt(DeliveryStatus.DELIVERED)
@@ -669,6 +675,12 @@ class QqDelivery:
                 receipts.extend(await self._send_citations(target, response.citations))
             except Exception as exc:
                 receipts.append(DeliveryReceipt(DeliveryStatus.FAILED, errors=(type(exc).__name__,)))
+        return self._combine_receipts(receipts, text_receipt, response.text)
+
+    @staticmethod
+    def _combine_receipts(
+        receipts: Sequence[DeliveryReceipt], text_receipt: DeliveryReceipt | None, text: str,
+    ) -> DeliveryReceipt:
         if not receipts:
             return DeliveryReceipt(DeliveryStatus.DELIVERED)
         statuses = {receipt.status for receipt in receipts}
@@ -684,7 +696,7 @@ class QqDelivery:
             status=status,
             message_refs=tuple(ref for receipt in receipts for ref in receipt.message_refs),
             errors=tuple(error for receipt in receipts for error in receipt.errors),
-            delivered_text=response.text
+            delivered_text=text
             if text_receipt is not None and text_receipt.status == DeliveryStatus.DELIVERED else None,
             text_message_refs=text_receipt.message_refs if text_receipt is not None else (),
         )

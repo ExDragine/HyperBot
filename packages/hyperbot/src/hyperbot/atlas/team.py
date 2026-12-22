@@ -66,6 +66,18 @@ class ProjectTeam(TaskComponent):
 
         await self._db(a, update)
 
+    @staticmethod
+    def _update_memory(bot, memory):
+        topic, value = memory
+        if not topic or len(topic) > 40 or len(value) > 500:
+            raise ValueError("memory")
+        if value:
+            bot["core"][topic] = value
+        else:
+            bot["core"].pop(topic, None)
+        if len(bot["core"]) > 24:
+            raise Conflict("memory limit")
+
     async def configure(self, a, project, name, *, enabled=None, memory=None, scopes=None, economy=None):
         await self.guard(a, "team_manage", project=project)
         check_payload(a, memory)
@@ -86,15 +98,7 @@ class ProjectTeam(TaskComponent):
             if enabled is not None:
                 bot["enabled"] = enabled is True
             if memory is not None:
-                topic, value = memory
-                if not topic or len(topic) > 40 or len(value) > 500:
-                    raise ValueError("memory")
-                if value:
-                    bot["core"][topic] = value
-                else:
-                    bot["core"].pop(topic, None)
-                if len(bot["core"]) > 24:
-                    raise Conflict("memory limit")
+                self._update_memory(bot, memory)
             team["version"] = uuid4().hex
 
         await self._db(a, update)

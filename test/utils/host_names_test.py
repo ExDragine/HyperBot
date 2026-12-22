@@ -24,8 +24,10 @@ def test_config_path_override_and_default(monkeypatch, tmp_path):
     path.write_bytes((tmp_path / "env.toml").read_bytes())
     with monkeypatch.context() as env:
         env.setenv("HYPERBOT_CONFIG", str(path))
-        assert importlib.reload(configs).CONFIG_PATH == path
-    assert importlib.reload(configs).CONFIG_PATH == Path("env.toml")
+        overridden = importlib.reload(configs).CONFIG_PATH
+        assert overridden == path
+    default = importlib.reload(configs).CONFIG_PATH
+    assert default == Path("env.toml")
 
 
 def test_news_config_and_database_paths(monkeypatch, tmp_path):

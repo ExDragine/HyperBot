@@ -4,7 +4,6 @@ from collections.abc import Sequence
 
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
-from utils.milky_tools import configurable
 
 MEDIA_ACCESS_DENIED = "没有权限使用媒体生成功能"
 
@@ -33,12 +32,5 @@ def has_media_permission(
     )
 
 
-def has_media_tool_permission(config=None, runtime=None, *, policy: type[EnvConfig]) -> bool:
-    """Use injected identity; mutable turn state and model arguments cannot grant access."""
-    context = getattr(runtime, "context", None)
-    if isinstance(context, AgentContext):
-        user_id, group_id = context.user_id, context.group_id
-    else:
-        cfg = configurable(config)
-        user_id, group_id = cfg.get("user_id"), cfg.get("group_id")
-    return has_media_permission(user_id, group_id, policy=policy)
+def has_media_tool_permission(context: AgentContext, *, policy: type[EnvConfig]) -> bool:
+    return has_media_permission(context.user_id, context.group_id, policy=policy)

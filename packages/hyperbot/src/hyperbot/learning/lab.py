@@ -60,14 +60,20 @@ def validate_program(program):
 
 
 async def execute(program, text):
-    from pydantic_monty import AsyncMonty
+    from pydantic_monty import AsyncMonty, ResourceLimits
 
     validate_program(program)
-    async with asyncio.timeout(5), AsyncMonty(max_processes=1) as pool:
-        async with pool.checkout(
-            limits={"max_feed_duration_secs": 1, "max_memory": 16 * 1024**2, "max_recursion_depth": 64}
-        ) as session:
-            value = await session.feed_run(program.code + "\nsolve(sample)", inputs={"sample": text})
+    limits: ResourceLimits = {
+        "max_feed_duration_secs": 1,
+        "max_memory": 16 * 1024**2,
+        "max_recursion_depth": 64,
+    }
+    async with (
+        asyncio.timeout(5),
+        AsyncMonty(max_processes=1) as pool,
+        pool.checkout(limits=limits) as session,
+    ):
+        value = await session.feed_run(program.code + "\nsolve(sample)", inputs={"sample": text})
     if not isinstance(value, str) or len(value) > 8192:
         raise Denied("invalid sandbox output")
     return value
@@ -114,16 +120,8 @@ class SkillLab(Component):
         await self.guard(a, "private")
         return await self.storage.apply("learning", a.owner, fn)
 
-    async def propose(
-        self, a, goal, *, compose, challenge, verify, automatic=False, examples=(), replace=None
-    ):
-        check_payload(a, goal)
-        clean(goal)
-        await self.guard(a, "propose_skill")
-        state = await self._state(a)
-        if state.get("paused") or (automatic and not state.get("private_skill_auto")):
-            raise Denied("generation disabled")
-        epoch = state.get("skill_epoch", 0)
+    @staticmethod
+    def _skill_requirement(a, state, replace, goal, examples):
         parent = None
         if replace:
             parent = state.get("private_skills", {}).get(replace)
@@ -140,6 +138,19 @@ class SkillLab(Component):
         check_payload(a, context)
         clean(context)
         requirement = canonical(context) if samples or parent else goal
+        return parent, samples, requirement
+
+    async def propose(
+        self, a, goal, *, compose, challenge, verify, automatic=False, examples=(), replace=None
+    ):
+        check_payload(a, goal)
+        clean(goal)
+        await self.guard(a, "propose_skill")
+        state = await self._state(a)
+        if state.get("paused") or (automatic and not state.get("private_skill_auto")):
+            raise Denied("generation disabled")
+        epoch = state.get("skill_epoch", 0)
+        parent, samples, requirement = self._skill_requirement(a, state, replace, goal, examples)
         # The test writer sees the goal, never the implementation or its output.
         raw_tests = await invoke(challenge, requirement)
         tests = Challenge.model_validate(raw_tests)

@@ -24,7 +24,8 @@ from types import SimpleNamespace
 sys.path.insert(0, sys.argv[1])
 
 from pydantic_ai.workspaces import WorkspaceReadOnlyError
-from utils.tool_registry import ToolContext, tool
+from utils.agent_context import AgentContext
+from utils.tool_registry import tool
 from test.integration.scripted_model import answer, scripted_model, pai
 from utils.agents import cognitive
 from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
@@ -43,9 +44,9 @@ def call(name, identity, **args):
     return {"name": name, "id": identity, "args": args}
 
 @tool
-async def guarded_write(runtime: ToolContext) -> str:
+async def guarded_write(context: AgentContext, tool_call_id: str) -> str:
     """Record trusted identity instead of sending a message."""
-    writes.append((runtime.context.user_id, runtime.context.group_member_role, runtime.tool_call_id))
+    writes.append((context.user_id, context.group_member_role, tool_call_id))
     return "done"
 
 @tool
@@ -115,7 +116,8 @@ async def main():
 
     result = await run(
         answer("", tool_calls=[call("set_group_name", "guess", new_group_name="forbidden")]),
-        answer("checking", tool_calls=[call("guarded_write", "allowed", runtime={"user_id":"spoof"})]),
+        answer("checking", tool_calls=[call("guarded_write", "spoof", context={"user_id":"spoof"})]),
+        answer("checking", tool_calls=[call("guarded_write", "allowed")]),
         answer("ok"),
     )
     assert "set_group_name" not in calls[0][0] and "skip_reply" not in calls[0][0]
@@ -389,23 +391,16 @@ async def main():
         assert next(iter((await agent.trace(access,"change"))["receipts"].values()))["status"]=="succeeded"
     async def invalid_write(harness):
         with private_run.set(PrivateRun("123", harness=harness)):
-            if not harness.task.answers:
-                await run(answer("", tool_calls=[call("guarded_write", "bad-input", unexpected=1)]))
-                return None
-            await run(answer("invalid input"))
-            assert "工具参数不合法" in str(calls[0][1])
+            await run(answer("", tool_calls=[call("guarded_write", "bad-input", unexpected=1)]), answer("invalid input"))
+            assert "工具参数不合法" in str(calls[1][1])
             return "invalid input"
 
     prior = list(writes)
     async with create_agent(None, lambda *_: True, invalid_write, lambda _: True) as agent:
         await agent.submit(access, "invalid", "try invalid arguments")
-        waiting = await agent.tick(access, "invalid")
-        assert waiting.status == "waiting", waiting
-        await agent.answer(access, "invalid", {waiting.questions[0].id: "批准"})
         completed = await agent.tick(access, "invalid")
         assert completed.status == "completed" and writes == prior, completed
-        receipts = (await agent.trace(access, "invalid"))["receipts"]
-        assert [r["status"] for r in receipts.values()] == ["failed"], receipts
+        assert not (await agent.trace(access, "invalid")).get("receipts")
 
     async def limited_read(harness):
         data = PrivateRun("123", harness=harness)
@@ -426,14 +421,15 @@ async def main():
 
     # Real memory adapter + Atlas. A recovered query has one receipt, but every attempt is charged.
     from tools import memory
+    from utils.agent_protocol.models import ConversationRef
     from unittest.mock import AsyncMock, patch
 
     async def memory_run(harness):
         data = PrivateRun("123", harness=harness)
         lookup = AsyncMock(side_effect=[TimeoutError("secret backend"), ConnectionResetError(), []])
-        with private_run.set(data), patch.object(memory.message_db, "search_messages", lookup):
+        with private_run.set(data), patch.object(memory, "_database", return_value=SimpleNamespace(search_messages=lookup)):
             result = await run(answer("", tool_calls=[call("search_messages","recovered")]), answer("done"),
-                               tool_overrides=(memory.search_messages,))
+                               conversation=ConversationRef("qq", "99", "private", "123"), tool_overrides=(memory.search_messages,))
         assert lookup.await_count == 3 and len(calls) == 2, (lookup.await_count, calls)
         assert result["usage"]["tool_calls"] == 3 and result["usage"]["tool_errors"] == 2, result
         assert data.observations == ["search_messages 未找到匹配的聊天记录。"], data.observations
@@ -474,7 +470,7 @@ async def main():
         data = PrivateRun("123", harness=harness)
         with private_run.set(data):
             result = await run(answer("", tool_calls=[call("search_messages", "invalid-date", start_date="bad")]),
-                               answer("no evidence"), tool_overrides=(memory.search_messages,))
+                               answer("no evidence"), conversation=ConversationRef("qq", "99", "private", "123"), tool_overrides=(memory.search_messages,))
         part, = [p for p in calls[1][1] if isinstance(p, pai.ToolReturnPart)]
         assert part.outcome == "failed" and "日期格式错误" in part.content, part
         assert result["usage"]["tool_errors"] == 1 and not data.observations

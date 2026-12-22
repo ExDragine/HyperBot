@@ -197,7 +197,23 @@ class ManagedDelegations(DelegationReports):
         check_payload(self.turn.a, self.waiting)
         self.turn.saved_members = self.waiting
 
-    async def restore(self):
+    async def _recover_question(self, task):
+        # An abrupt process exit may predate the Atlas waiting transition.
+        # MDS repairs the interrupted tool call on the next explicit resume.
+        history = await asyncio.to_thread(self.owner.history, task.id)
+        last = next((m for m in reversed(history) if isinstance(m, ModelResponse)), None)
+        answered = {p.tool_call_id for m in history for p in m.parts if isinstance(p, ToolReturnPart)}
+        if last:
+            for call in last.tool_calls:
+                if call.tool_name == "ask_parent" and call.tool_call_id not in answered:
+                    self.waiting[task.id] = {
+                        "question_id": call.tool_call_id,
+                        "question": call.args_as_dict()["question"],
+                        "brief": task.prompt,
+                        "scope": self.scope,
+                    }
+
+    async def _restore_waiting(self):
         for task_id, saved in self.waiting.items():
             if saved["scope"] != self.scope:
                 raise Denied("delegation stage or workspace changed")
@@ -208,6 +224,9 @@ class ManagedDelegations(DelegationReports):
                 await self.owner.restore(task)
         if self.owner.problems:
             raise Denied("invalid delegation history")
+
+    async def restore(self):
+        await self._restore_waiting()
         for task in self.owner.records.values():
             if task.conversation_id != self.conversation_id or task.agent_name not in self.members:
                 raise Denied("delegation scope changed")
@@ -229,20 +248,7 @@ class ManagedDelegations(DelegationReports):
                 and not task.user_stopped
                 and not task.cancelled_by_parent
             ):
-                # An abrupt process exit may predate the Atlas waiting transition.
-                # MDS repairs the interrupted tool call on the next explicit resume.
-                history = await asyncio.to_thread(self.owner.history, task.id)
-                last = next((m for m in reversed(history) if isinstance(m, ModelResponse)), None)
-                answered = {p.tool_call_id for m in history for p in m.parts if isinstance(p, ToolReturnPart)}
-                if last:
-                    for call in last.tool_calls:
-                        if call.tool_name == "ask_parent" and call.tool_call_id not in answered:
-                            self.waiting[task.id] = {
-                                "question_id": call.tool_call_id,
-                                "question": call.args_as_dict()["question"],
-                                "brief": task.prompt,
-                                "scope": self.scope,
-                            }
+                await self._recover_question(task)
             if task.id in self.waiting:
                 if task.user_stopped or task.cancelled_by_parent or not task.resumable:
                     raise Denied("delegation stopped")
@@ -305,15 +311,16 @@ class _InteractiveMembers(SubAgents):
         # itself. Do not offer explicitly detached or post-completion runs.
         prepared = []
         for tool in tool_defs:
-            if tool.name == "delegate_task":
-                schema = dict(tool.parameters_json_schema)
-                schema["properties"] = {
-                    key: value
-                    for key, value in schema["properties"].items()
-                    if key not in {"background", "resume"}
-                }
-                tool = replace(tool, parameters_json_schema=schema)
-            prepared.append(tool)
+            if tool.name != "delegate_task":
+                prepared.append(tool)
+                continue
+            schema = dict(tool.parameters_json_schema)
+            schema["properties"] = {
+                key: value
+                for key, value in schema["properties"].items()
+                if key not in {"background", "resume"}
+            }
+            prepared.append(replace(tool, parameters_json_schema=schema))
         return prepared
 
     async def before_output_process(self, ctx, *, output_context, output):
@@ -363,14 +370,17 @@ class BufferedModel(WrapperModel):
         # Replaying a completed response skips the SDK's streaming parts manager.
         # History needs typed calls paired with successful returns to activate skills.
         definitions = model_request_parameters.tool_defs
-        parts = list(response.parts)
-        for index, part in enumerate(parts):
-            if isinstance(part, ToolCallPart) and (definition := definitions.get(part.tool_name)):
-                if part.ui_visibility is None and definition.ui_visibility is not None:
-                    part = replace(part, ui_visibility=definition.ui_visibility)
-                if part.tool_kind is None and definition.tool_kind is not None:
-                    part = ToolCallPart.narrow_type(part, tool_kind=definition.tool_kind)
-                parts[index] = part
+
+        def typed_part(part):
+            if not isinstance(part, ToolCallPart) or not (definition := definitions.get(part.tool_name)):
+                return part
+            if part.ui_visibility is None and definition.ui_visibility is not None:
+                part = replace(part, ui_visibility=definition.ui_visibility)
+            if part.tool_kind is None and definition.tool_kind is not None:
+                return ToolCallPart.narrow_type(part, tool_kind=definition.tool_kind)
+            return part
+
+        parts = [typed_part(part) for part in response.parts]
         yield CompletedStreamedResponse(
             replace(response, parts=parts),
             model_request_parameters=model_request_parameters,

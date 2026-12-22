@@ -17,7 +17,7 @@ from .sources import publication_time
 
 def _web_call_records(messages):
     for message in messages:
-        if getattr(message, "type", None) != "ai":
+        if getattr(message, "role", None) != "assistant":
             continue
         for block in deepseek_web_calls(message):
             action = block.get("action")

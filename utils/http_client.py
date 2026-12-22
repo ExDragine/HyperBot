@@ -4,8 +4,11 @@
 shutdown 时调用 aclose_all() 统一关闭所有客户端。
 """
 
+from weakref import WeakSet
+
 import httpx2
 from nonebot import logger
+from nonebot.drivers import Driver
 
 HTTP_BACKEND_NAME = "httpx2"
 AsyncClient = httpx2.AsyncClient
@@ -14,7 +17,14 @@ HTTPError = httpx2.HTTPError
 ConnectError = httpx2.ConnectError
 
 _clients: dict[str, AsyncClient] = {}
-_aclose_all_called: bool = False
+_drivers: WeakSet[Driver] = WeakSet()
+
+
+def register_http_shutdown(driver: Driver) -> None:
+    """Register once before scheduler hooks, which shut down in reverse order."""
+    if driver not in _drivers:
+        driver.on_shutdown(aclose_all)
+        _drivers.add(driver)
 
 
 def get_http_client(name: str, *, timeout: float = 30.0) -> AsyncClient:
@@ -27,18 +37,15 @@ def get_http_client(name: str, *, timeout: float = 30.0) -> AsyncClient:
 
 async def aclose_all() -> list[str]:
     """关闭所有已注册的 HTTP 客户端，返回已关闭的客户端名称列表。"""
-    global _aclose_all_called
-    if _aclose_all_called:
-        return []
-    _aclose_all_called = True
+    clients = _clients.copy()
+    _clients.clear()
     closed: list[str] = []
-    for name, client in list(_clients.items()):
+    for name, client in clients.items():
         try:
             await client.aclose()
             closed.append(name)
         except Exception as exc:
             logger.warning(f"关闭 HTTP 客户端 '{name}' 失败: {exc}")
-    _clients.clear()
     if closed:
         logger.debug(f"已关闭 {len(closed)} 个 HTTP 客户端: {', '.join(closed)}")
     return closed

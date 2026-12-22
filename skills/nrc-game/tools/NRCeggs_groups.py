@@ -10,25 +10,18 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import ToolFailure, tool
+from utils.nrc_eggs import get_danzu_color, parse_danzu_id_set, parse_danzu_names
+from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
-
-from ._nrc_common import (
-    get_danzu_color,
-    parse_danzu_id_set,
-    parse_danzu_names,
-)
 
 API1_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxjltujianListByName"
 API2_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxjltujianListByDanzu"
-
-httpx_client = get_http_client("nrc_eggs_groups")
 
 
 async def _fetch_pet_by_name(name: str) -> dict | None:
     """通过名称查询单个精灵信息，返回 API 返回的第一条记录。"""
     try:
-        resp = await httpx_client.get(API1_URL, params={"name": name}, headers=API_HEADERS)
+        resp = await get_http_client("nrc_eggs_groups").get(API1_URL, params={"name": name}, headers=API_HEADERS)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, dict) and payload.get("code") == 0:
@@ -45,7 +38,7 @@ async def _fetch_pet_by_name(name: str) -> dict | None:
 async def _fetch_pets_by_danzu(danzu: str) -> list[dict]:
     """通过蛋组编号查询该蛋组下所有精灵。"""
     try:
-        resp = await httpx_client.get(API2_URL, params={"danzu": danzu}, headers=API_HEADERS)
+        resp = await get_http_client("nrc_eggs_groups").get(API2_URL, params={"danzu": danzu}, headers=API_HEADERS)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, dict) and payload.get("code") == 0:
@@ -226,8 +219,8 @@ async def _find_pet_matches(name1: str) -> tuple[str, UniMessage | None]:
         return result_text, None
 
 
-@tool(response_format="content_and_artifact")
-async def get_nrc_eggs_groups(action: str, name1: str, name2: str = "") -> tuple[str, UniMessage | None]:
+@tool
+async def get_nrc_eggs_groups(action: str, name1: str, name2: str = "") -> ToolResult:
     """查询洛克王国精灵蛋组信息，判断孵蛋兼容性或查找同蛋组配偶。
 
     支持两种模式：
@@ -240,13 +233,13 @@ async def get_nrc_eggs_groups(action: str, name1: str, name2: str = "") -> tuple
         name2: 第二只精灵名称（仅 compare 模式需要）
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 蛋组查询结果截图)
+        ToolResult: (文字摘要, 蛋组查询结果截图)
     """
     if action == "compare":
-        return await _compare_pets(name1, name2)
+        return ToolResult(*await _compare_pets(name1, name2))
     if action == "find_matches":
-        return await _find_pet_matches(name1)
-    return (
+        return ToolResult(*await _find_pet_matches(name1))
+    return ToolResult(
         f"不支持的操作类型：{action}，请使用 compare（比较两只精灵）或 find_matches（查找可当配偶孵蛋的精灵）",
         None,
     )

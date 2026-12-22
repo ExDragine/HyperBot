@@ -11,9 +11,9 @@ import os
 
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, desc, func, select
+from sqlmodel import Session, col, desc, func, select
 
-from utils.agents.message_envelope import content_for_persisted_images, serialize_agent_payload
+from utils.agents.message_envelope import AgentAttachment, content_for_persisted_images, serialize_agent_payload
 from utils.attachment_refs import preferred_attachment_records
 
 from .attachments import _message_workspace_key, _MessageAttachmentFacadeMixin, _MessageAttachmentManager
@@ -36,6 +36,7 @@ from .rows import (
     _message_agent_payload,
     _message_reply_payload,
     _refresh_message_model_state,
+    _ReplyContextUnset,
 )
 from .schema import ensure_database_performance_indexes, platform_message_key, validate_database_schema
 from .search import _MessageSearchMixin
@@ -119,7 +120,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                 try:
                     if track_qq_ingress and message.platform_key is not None:
                         session.flush()
-                        session.execute(sqlite_insert(QqIngress).values(
+                        session.exec(sqlite_insert(QqIngress).values(
                             platform_key=message.platform_key, cancelled=False,
                         ).on_conflict_do_nothing())
                     session.commit()
@@ -134,10 +135,10 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                         raise
                     pending = session.get(QqIngress, existing.platform_key) if track_qq_ingress else None
                     return MessageInsertResult(
-                        message_id=existing.id, time=existing.time, inserted=False,
+                        message_id=existing.persisted_id, time=existing.time, inserted=False,
                         resume_ingress=pending is not None and not pending.cancelled,
                     )
-                return MessageInsertResult(message_id=message.id, time=message.time, inserted=True)
+                return MessageInsertResult(message_id=message.persisted_id, time=message.time, inserted=True)
 
         result = await _run_database(self.engine, _do)
         if session_trigger_id is not None:
@@ -161,7 +162,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     statement = (
                         select(Message)
                         .where(Message.user_id == user_id)
-                        .where(Message.group_id.is_(None))  # type: ignore
+                        .where(col(Message.group_id).is_(None))
                     )
                 else:
                     return None
@@ -191,9 +192,9 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                 Message.user_id != bot_user_id,
             ]
             if after_message_id is not None:
-                conditions.append(Message.id > after_message_id)
+                conditions.append(col(Message.id) > after_message_id)
             else:
-                conditions.append(Message.time > after_time)
+                conditions.append(col(Message.time) > after_time)
             with Session(self.engine) as session:
                 return len(session.exec(select(Message.id).where(*conditions).limit(limit)).all())
 
@@ -223,11 +224,11 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     Message.role == "user",
                     Message.time < before_time,
                     Message.time >= after_time,
-                    Message.raw_segments_json.is_not(None),
+                    col(Message.raw_segments_json).is_not(None),
                     visible_qq_message(),
                 ]
                 if group_id is None:
-                    conditions.extend((Message.group_id.is_(None), Message.user_id == user_id))
+                    conditions.extend((col(Message.group_id).is_(None), Message.user_id == user_id))
                 else:
                     conditions.extend((Message.group_id == group_id, Message.user_id == user_id))
                 if bot_user_id is not None:
@@ -236,7 +237,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                         boundaries = group_boundaries(session, bot_user_id, group_id, user_id)
                         if any(not item.active for item in boundaries):
                             return None
-                        conditions.append(Message.id > max((item.message_floor for item in boundaries), default=0))
+                        conditions.append(col(Message.id) > max((item.message_floor for item in boundaries), default=0))
                 statement = (
                     select(Message)
                     .where(*conditions)
@@ -275,7 +276,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     statement = statement.where(Message.bot_user_id == bot_user_id)
                 statement = statement.where(Message.source_type == MESSAGE_SOURCE_TYPE_NORMAL, visible_qq_message())
                 if group_id is None:
-                    statement = statement.where(Message.group_id.is_(None))  # type: ignore
+                    statement = statement.where(col(Message.group_id).is_(None))
                     statement = statement.where(Message.user_id == peer_user_id)
                 else:
                     statement = statement.where(Message.group_id == group_id)
@@ -317,7 +318,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         *,
         time: int,
         message_id: int | None = None,
-        reply_context_json: str | None | object = _REPLY_CONTEXT_UNSET,
+        reply_context_json: str | None | _ReplyContextUnset = _REPLY_CONTEXT_UNSET,
     ) -> None:
         """Rebuild the model-facing view after lazy attachments resolve."""
 
@@ -358,7 +359,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                 else:
                     statement = statement.where(
                         Message.parent_msg_time == parent_msg_time,
-                        Message.parent_message_id.is_(None),
+                        col(Message.parent_message_id).is_(None),
                         Message.group_id == group_id,
                     )
                     if group_id is None:
@@ -422,7 +423,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
         messages: list[Message],
         *,
         accessible_workspace_key: str | None = None,
-    ) -> list[dict[str, object]]:  # noqa: C901
+    ) -> list[dict[str, object]]:
         """Render already-selected records in chronological order for an LLM."""
         if not messages:
             return []
@@ -457,7 +458,7 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                 )
             ]
             msg_attachments = preferred_attachment_records(msg_attachments)
-            attachment_refs = []
+            attachment_refs: list[AgentAttachment] = []
             missing_kinds: list[str] = []
             message_workspace_key = _message_workspace_key(message.user_id, message.group_id)
             same_workspace = (
@@ -555,13 +556,13 @@ class MessageDatabase(_MessageAttachmentFacadeMixin, _MessageSearchMixin):
                     Message.time <= anchor.time + bounded_window,
                 ]
                 if anchor.group_id is None:
-                    conditions.extend((Message.group_id.is_(None), Message.user_id == anchor.user_id))
+                    conditions.extend((col(Message.group_id).is_(None), Message.user_id == anchor.user_id))
                 else:
                     conditions.append(Message.group_id == anchor.group_id)
                 return session.exec(
                     select(Message)
                     .where(*conditions)
-                    .order_by(Message.time, Message.id)
+                    .order_by(col(Message.time), col(Message.id))
                     .limit(bounded_limit)
                 ).all()
 

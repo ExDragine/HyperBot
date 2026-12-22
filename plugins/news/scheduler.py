@@ -18,17 +18,9 @@ from .service import NewsService
 
 def edition_for(now, cfg, namespace="published"):
     local = now.astimezone(ZoneInfo(cfg.timezone))
-    slots = [
-        local.replace(hour=9, minute=0, second=0, microsecond=0),
-        local.replace(hour=21, minute=0, second=0, microsecond=0),
-    ]
-    valid = [slot for slot in slots if slot <= local]
-    if valid:
-        slot = max(valid)
-    else:
-        slot = (local - dt.timedelta(days=1)).replace(
-            hour=21, minute=0, second=0, microsecond=0
-        )
+    morning = local.replace(hour=9, minute=0, second=0, microsecond=0)
+    evening = morning.replace(hour=21)
+    slot = max((time for time in (morning, evening) if time <= local), default=evening - dt.timedelta(days=1))
     return Edition(cfg.board, slot, window_hours=cfg.window_hours, namespace=namespace)
 
 

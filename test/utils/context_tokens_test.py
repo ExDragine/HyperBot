@@ -5,6 +5,7 @@ import json
 
 import pytest
 from hyperbot import SessionWindow
+from pydantic_ai.usage import RequestUsage
 
 from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
 from utils.agents.session_context import compact_history
@@ -57,17 +58,17 @@ def test_history_limits_keep_complete_pairs_and_honor_overrides():
 def test_callback_accounts_per_call_without_retaining_contents_or_counting_cache_twice():
     cb = RunUsage()
     messages = [
-        {"type": "system", "content": "系统"}, {"type": "human", "content": "绝密", "id": "qq:session:turn:2:input"},
-        {"type": "human", "content": "当前问题"},
-        {"type": "ai", "content": "", "tool_calls": [{"name": "read_file", "args": {"file_path": "/skills/x"}, "id": "s"}]},
-        {"type": "tool", "tool_call_id": "s", "content": "说明"},
-        {"type": "tool", "tool_call_id": "t", "content": "查到数据"},
+        {"role": "system", "content": "系统"}, {"role": "user", "content": "绝密", "id": "qq:session:turn:2:input"},
+        {"role": "user", "content": "当前问题"},
+        {"role": "assistant", "content": "", "tool_calls": [{"name": "read_file", "args": {"file_path": "/skills/x"}, "id": "s"}]},
+        {"role": "tool", "tool_call_id": "s", "content": "说明"},
+        {"role": "tool", "tool_call_id": "t", "content": "查到数据"},
     ]
     params = {"tools": [{"name": "lookup", "description": "工具"}]}
     cb.start_model(1, "main", "unknown", messages, params["tools"])
     cb.start_model(2, "main", "unknown", [], [])
     cb.finish_model(2, None, failed=True)
-    metadata = {"input_tokens": 20, "input_token_details": {"cache_read": 12}}
+    metadata = RequestUsage(input_tokens=20, cache_read_tokens=12)
     cb.finish_model(1, metadata, failed=False)
     usage = cb.snapshot()
     first, second = usage["calls"]
@@ -109,7 +110,7 @@ def test_usage_calibration_only_reserves_more_within_current_main_model_turn():
 
     with collect_run_usage() as cb:
         cb.start_model(1, "main", "demo", [{"role": "user", "content": "问"}], [])
-        cb.finish_model(1, {"input_tokens": 50}, failed=False)
+        cb.finish_model(1, RequestUsage(input_tokens=50), failed=False)
         assert current_input_margin("demo") == 1.5
         assert current_input_margin("other") == 1
     assert current_input_margin("demo") == 1

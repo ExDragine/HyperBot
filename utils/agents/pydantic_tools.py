@@ -2,37 +2,66 @@
 
 import inspect
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache, partial
-from typing import Any, Never, get_type_hints
+from typing import Any, Never, Protocol, get_type_hints
 
 import anyio
-from pydantic import ConfigDict, ValidationError, create_model
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext, Tool, ToolFailed, ToolReturn
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.usage import RunUsage
 
 from utils.agent_context import AgentContext
-from utils.tool_registry import ToolContext, ToolFailure, ToolSpec
+from utils.tool_registry import ToolFailure, ToolResult, ToolSpec
 
 from .tool_errors import EndTurn as EndTurn
 from .tool_errors import invoke_tool
 from .transcript import TurnMessage
+from .usage import record_harness_tool
 
-_INJECTED = frozenset({"config", "runtime", "state"})
+_INJECTED = frozenset({"context", "state", "tool_call_id"})
+
+
+class ToolExecutionState(Protocol):
+    state: dict[str, Any]
+    failure_hints: dict[tuple[str, str], str]
+    read_only_tools: frozenset[str]
+
+
+@dataclass(slots=True)
+class AuxiliaryToolState:
+    state: dict[str, Any]
+    failure_hints: dict[tuple[str, str], str] = field(default_factory=dict)
+    read_only_tools: frozenset[str] = frozenset()
+
+
+class LocalToolPolicy[StateT: ToolExecutionState](AbstractCapability[AgentContext]):
+    def __init__(self, turn: StateT):
+        self.turn = turn
+
+    async def on_tool_validate_error(self, ctx, *, call, tool_def, args, error):
+        if not isinstance(error, ValidationError) or not (tool_def.metadata or {}).get("hyperbot_local"):
+            raise error
+        # A validation failure never reaches wrap_tool_execute. Charge it exactly once.
+        ctx.usage.incr(RunUsage(tool_calls=1))
+        record_harness_tool(False)
+        properties = tool_def.parameters_json_schema.get("properties", {})
+        fields = sorted({str(e["loc"][0]) for e in error.errors(include_input=False)
+                         if e["loc"] and e["loc"][0] in properties})
+        hint = "工具参数不合法，请按工具定义核对参数。" + ("请检查 " + "、".join(fields) if fields else "")
+        reject_tool(self.turn, ctx, call.tool_name, hint, correctable=True)
 
 
 @lru_cache(maxsize=512)
 def _contract(function):
+    """Expose only business parameters and the SDK's RunContext to native Tool validation."""
     hints = get_type_hints(function, include_extras=True)
-    fields: dict[str, Any] = {}
-    injected = set()
-    for name, parameter in inspect.signature(function).parameters.items():
-        if name in _INJECTED:
-            injected.add(name)
-            continue
-        default = ... if parameter.default is inspect.Parameter.empty else parameter.default
-        fields[name] = (hints.get(name, Any), default)
-    schema = create_model(function.__name__, __config__=ConfigDict(extra="forbid"), **fields)
-    return schema, injected
+    params = inspect.signature(function).parameters
+    injected = _INJECTED.intersection(params)
+    public = [inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_ONLY, annotation=RunContext[AgentContext])]
+    public.extend(p.replace(annotation=hints.get(name, Any)) for name, p in params.items() if name not in injected)
+    return inspect.Signature(public), injected
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,13 +71,22 @@ class LocalResult:
     message: TurnMessage
 
 
+def tool_succeeded(result: object) -> bool:
+    if isinstance(result, ToolReturn) and isinstance(result.metadata, LocalResult):
+        return result.metadata.message.status != "error"
+    return True
+
+
 def local_result(ctx, name, content, *, artifact=None):
+    # The message projector consumes LocalResult, so import its shared encoder lazily.
+    from .pydantic_messages import _content
+
     if not isinstance(content, (str, list)):
         content = json.dumps(content, ensure_ascii=False, default=str)
     message = TurnMessage(
-        type="tool", content=content, name=name, tool_call_id=ctx.tool_call_id, artifact=artifact,
+        role="tool", content=content, name=name, tool_call_id=ctx.tool_call_id, artifact=artifact,
     )
-    return ToolReturn(message.text, metadata=LocalResult(message))
+    return ToolReturn(_content(message), metadata=LocalResult(message))
 
 
 def reject_tool(turn, ctx, name, reason, *, correctable=False) -> Never:
@@ -67,47 +105,39 @@ async def _invoke(function, arguments) -> Any:
 def native_tool(impl, turn) -> Tool:
     if isinstance(impl, Tool):
         return impl
-    return _python_tool(impl, turn)
+    return bind_local_tool(impl, turn)
 
 
-def _python_tool(impl: ToolSpec, turn) -> Tool:
+def bind_local_tool(impl: ToolSpec, turn: ToolExecutionState, *, name=None, transform=None) -> Tool:
     function = impl.function
-    schema, injected = _contract(function)
-    name = impl.name
+    signature, injected = _contract(function)
+    name = name or impl.name
 
     async def execute(ctx: RunContext[AgentContext], /, **kwargs):
-        try:
-            parsed = schema.model_validate({k: v for k, v in kwargs.items() if k not in injected})
-        except ValidationError as exc:
-            # Never include input values, extra field names or validator exception text.
-            fields = sorted({str(e["loc"][0]) for e in exc.errors(include_input=False)
-                             if e["loc"] and e["loc"][0] in schema.model_fields})
-            hint = "工具参数不合法，请按工具定义核对参数。" + ("请检查 " + "、".join(fields) if fields else "")
-            reject_tool(turn, ctx, name, hint, correctable=True)
-        supplied = {
-            "config": turn.config, "state": turn.state,
-            "runtime": ToolContext(ctx.deps, turn.config, turn.state, ctx.tool_call_id or name),
-        }
-        arguments = {key: getattr(parsed, key) for key in schema.model_fields}
-        arguments.update({key: supplied[key] for key in injected})
+        supplied = {"context": ctx.deps, "state": turn.state, "tool_call_id": ctx.tool_call_id}
+        arguments = kwargs | {key: supplied[key] for key in injected}
 
         async def operation():
             value = await _invoke(function, arguments)
             artifact = None
-            if impl.response_format == "content_and_artifact":
-                if not isinstance(value, tuple) or len(value) != 2:
-                    raise ValueError("Missing tool artifact pair")
-                value, artifact = value
+            if isinstance(value, ToolResult):
+                value, artifact = value.content, value.artifact
+            elif isinstance(value, tuple):
+                raise TypeError("Tools returning artifacts must return ToolResult")
             if isinstance(value, ToolFailure):
                 if value.cause is not None:
                     raise value.cause
                 reject_tool(turn, ctx, name, str(value))
+            if transform is not None:
+                return transform(value)
             return local_result(ctx, name, value, artifact=artifact)
 
-        return await invoke_tool(ctx, name, kwargs, operation, read_only=name in turn.read_only_tools)
+        return await invoke_tool(ctx, name, kwargs, operation, read_only=impl.name in turn.read_only_tools)
 
-    bound = Tool.from_schema(
-        execute, name, impl.description, schema.model_json_schema(), takes_ctx=True, sequential=True,
+    execute.__name__ = name
+    execute.__doc__ = function.__doc__
+    execute.__dict__["__signature__"] = signature
+    execute.__annotations__ = {key: p.annotation for key, p in signature.parameters.items()}
+    return Tool(
+        execute, name=name, takes_ctx=True, sequential=True, max_retries=2, metadata={"hyperbot_local": True},
     )
-    bound.max_retries = 2
-    return bound

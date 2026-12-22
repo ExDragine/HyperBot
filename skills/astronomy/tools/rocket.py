@@ -6,10 +6,8 @@ from utils.tool_registry import ToolFailure, ToolHTTPError, tool
 
 LAUNCH_API_URL = "https://ll.thespacedevs.com/2.3.0/launches/"
 
-http_client = get_http_client("rocket")
 
-
-@tool(response_format="content")
+@tool
 async def get_launches(days: int = 7):
     """获取未来指定天数内的火箭发射计划。
     Args:
@@ -24,7 +22,7 @@ async def get_launches(days: int = 7):
     params = {"net__gte": now.isoformat(), "net__lt": (now + timedelta(days=days)).isoformat(), "ordering": "net", "limit": 100}
 
     try:
-        response = await http_client.get(url, params=params, timeout=10)
+        response = await get_http_client("rocket").get(url, params=params, timeout=10)
 
         if response.status_code != 200:
             return ToolFailure(f"❌ 请求失败: {response.status_code}", cause=ToolHTTPError(response))

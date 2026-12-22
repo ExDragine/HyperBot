@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import io
 import ipaddress
@@ -192,16 +193,18 @@ class PublicFetcher:
         decoder = zlib.decompressobj(31 if encoding == "gzip" else 15) if encoding != "identity" else None
         chunks = []
         size = 0
-        async for chunk in response.aiter_raw(chunk_size=65536):
-            self.bytes += len(chunk)
+        async for raw in response.aiter_raw(chunk_size=65536):
+            self.bytes += len(raw)
             if self.bytes > MAX_BYTES:
                 raise MediaFailure("素材超过大小限制")
             if decoder:
                 try:
-                    chunk = decoder.decompress(chunk, min(limit - size, MAX_BYTES - self.bytes) + 1)
+                    chunk = decoder.decompress(raw, min(limit - size, MAX_BYTES - self.bytes) + 1)
                 except zlib.error as exc:
                     raise MediaFailure("来源压缩数据损坏") from exc
                 self.bytes += len(chunk)
+            else:
+                chunk = raw
             size += len(chunk)
             if size > limit or self.bytes > MAX_BYTES:
                 raise MediaFailure("素材超过大小限制")
@@ -295,22 +298,18 @@ async def capture_frame(
             "document.body && (document.body.innerText.trim().length > 0 || document.querySelector('canvas,svg,img'))",
             timeout=8000,
         )
-        try:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(page.evaluate("document.fonts.ready"), timeout=1)
-        except TimeoutError:
-            pass
         if full_page:
             content_height = await page.evaluate(
                 "Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)"
             )
             await page.set_viewport_size({"width": width, "height": min(max(height, int(content_height)), 1200)})
-        try:
+        with contextlib.suppress(BrowserTimeoutError):
             await page.wait_for_function(
                 "[...document.images].filter(i => {const r=i.getBoundingClientRect(); return r.bottom>0 && r.top<innerHeight;}).every(i => i.complete)",
                 timeout=2000,
             )
-        except BrowserTimeoutError:
-            pass
         await page.wait_for_timeout(400)
         return await page.screenshot(type="png", animations="disabled")
     finally:

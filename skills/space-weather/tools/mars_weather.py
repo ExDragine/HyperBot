@@ -1,12 +1,10 @@
 from utils.http_client import get_http_client
 from utils.tool_registry import ToolFailure, tool
 
-httpx_client = get_http_client("weather")
-
 NASA_WEATHER_URL = "https://mars.nasa.gov/rss/api/?feed=weather&category=msl&feedtype=json"
 
 
-@tool(response_format="content")
+@tool
 async def mars_weather() -> str:
     """
     获取火星天气
@@ -14,7 +12,7 @@ async def mars_weather() -> str:
         火星天气
     """
     try:
-        resp = await httpx_client.get(NASA_WEATHER_URL)
+        resp = await get_http_client("weather").get(NASA_WEATHER_URL)
         resp.raise_for_status()
         data = resp.json()
         return f"火星天气: {data['descriptions']}"

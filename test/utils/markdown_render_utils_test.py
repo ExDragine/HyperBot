@@ -35,7 +35,7 @@ class _MarkdownDummyPage:
 
     async def wait_for_selector(self, selector, *_args, **_kwargs):
         self.selectors.append(selector)
-        return None
+        return
 
     async def screenshot(self, **_kwargs):
         return b"img"

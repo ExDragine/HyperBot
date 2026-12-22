@@ -128,7 +128,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - 新工具使用 `@tool` 装饰。领域工具的实现放在 `skills/<name>/tools/`，工具名在同一技能 `SKILL.md` 的 `metadata.include_tools` 中以空格分隔列出。仅供内部使用的模块名以 `_` 开头。
 - Provider 可在自己的 `tools/` 包中注册直连工具，例如 DeepSeek 的余额查询和手动 OCR。
 - `Skills` 和 `_TurnPolicy` 仅根据本轮成功加载、读取或固定的技能公开工具，下一轮重新授权。
-- 使用 `utils.tool_registry.tool` 声明 Python 工具，业务参数由 Pydantic AI 校验。带工件的工具返回内容和工件，由 `extract_artifacts()` 提取后投递。
+- 使用 `utils.tool_registry.tool` 声明 Python 工具，业务参数由 Pydantic AI 校验。`context`、`state`、`tool_call_id` 由运行时注入，不向模型公开。带工件的工具声明返回类型 `ToolResult`，返回 `ToolResult(content, artifact)`，由 `extract_artifacts()` 提取后投递。
 
 ---
 
@@ -145,7 +145,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - 根据模型自身的 `capabilities` 判断是否保留视觉输入；不支持 vision 时会移除图片并追加“图片已省略”提示。
 - 主代理接收当前消息和按预算裁剪的历史，直接使用聊天检索和基础消息工具。领域、群操作与媒体工具根据本轮技能和权限开放。
 - `utils/agents/subagents/` 声明只读的 `document-agent`。Harness 的 `SubAgents` 为它提供本轮工作区，不继承主代理业务工具。
-- `AgentContext` 通过 `deps` 提供不可变身份、群权限与工作区。模型消息使用 Pydantic AI 原生类型，业务回执使用 `TurnMessage`。
+- `AgentContext` 通过 `deps` 提供不可变身份、群权限、工作区挂载和路径限制。模型消息使用 Pydantic AI 原生类型，业务回执使用 `TurnMessage`，其 `role` 为 `user`、`assistant`、`system` 或 `tool`。可变轮次状态只用于消息、媒体和控制标记。
 - `HarnessWorkspace` 负责路径映射与访问控制。
   - 默认根目录为 `cache/sandbox/workspaces/{workspace_key}`
   - `/skills/`: 仓库内置 `skills/`，Agent 只读
@@ -154,7 +154,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - `pydantic_runtime.py` 使用 `UsageLimits` 控制请求和工具预算，使用 `DetectLoops` 防止重复调用。按轮启用 `Skills`、`FileSystem`、`Planning`、`Memory`、`SubAgents` 和 `ToolSearch`。
 - 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - `RetryOnModelErrors` 处理瞬时模型错误。托管联网失败时优先按供应商策略在当前请求降级。只读工具异常返回脱敏提示，写操作和未分类工具异常终止当前轮次，禁止整轮重试。
-- 主代理的模型和工具预算分别由 `[limits].agent_model_call_limit` 和 `agent_tool_call_limit` 控制。文档子代理有独立预算。
+- 主代理的逻辑请求、实际调用尝试和工具预算分别由 `[limits].agent_model_call_limit`、`agent_model_attempt_limit` 和 `agent_tool_call_limit` 控制。尝试上限为 0 时沿用请求上限。文档子代理有独立预算。
 - QQ 按机器人、群号和用户号保存个人轮次及两次触发之间的本人补充。所有群默认按引用或近期送达时间跨成员续接本群同一机器人的公开问答。每轮创建独立 Agent，确认送达的正文、回执索引和轮次原子落库。详见 `docs/agent-sessions.md`。
 - `managed_agent_turn` 收集模型请求和工具用量，成功/失败返回 `usage`，取消也保留进程内统计；Dashboard `/api/dashboard/status/usage` 返回最近 100 轮无正文记录。详见 `docs/agent-execution-controls.md`。
 - `HarnessWorkspace` 禁止写入内置 skills 路径。
@@ -259,7 +259,11 @@ from utils.agents import assistant_agent  # 放在函数内，避免循环依赖
 
 ### 权限与高影响操作
 
-Milky 群管理工具会读取 `ToolConfig["configurable"]["group_member_role"]` 做权限判断。新增群管或平台写操作时，需要复用现有权限/上下文解析模式，不要只靠模型自觉。
+QQ 工具通过 `require_qq_bot(context)` 获取会话绑定的 Milky 账号。账号缺失或离线时拒绝平台调用。历史和附件工具使用 `plugins.agent.storage.get_database()` 获取启动时初始化的共享消息库。
+
+调整会话置顶、修改机器人头像、昵称和签名，以及读取 Cookie 或 CSRF 令牌时，工具执行前必须通过 `require_bot_owner(context)` 校验超级用户身份。
+
+Milky 群管理工具通过 `require_admin_group` 校验 `AgentContext.group_id` 和 `group_member_role`，再向平台实时复核请求者的群权限。新增群管或平台写操作时复用现有权限检查，禁止从模型参数或可变轮次状态获取授权身份。
 
 ---
 
@@ -304,7 +308,7 @@ uv run --locked ruff check .
 
 写测试时的惯例：
 - 使用 `nonebug` 的 `App.test_matcher()` 模拟 NoneBot 事件。
-- 使用 `monkeypatch` 替换模块级对象，如 `chat_engine`、`messages_db`、`run_serialized`。
+- 使用 `monkeypatch` 替换模块级对象，如 `chat_engine`、`plugins.agent.storage.messages_db`、`run_serialized`。
 - 测试收集阶段和每项测试均使用临时目录与 v2 `env.toml`，不要依赖仓库根目录的真实配置。
 
 ---

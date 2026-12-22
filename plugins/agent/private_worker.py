@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 
 from hyperbot import Denied, Receipt, ResearchSupervisor, Routines, Stale, Unconfirmed
@@ -320,9 +321,9 @@ class PrivateWorker:
             return await private_routines.read_app(self.a, source)
         return await read_public(source)
 
-    async def run(self):
+    async def run(self) -> str | None:
         if not allowed(self.bot, self.user):
-            return
+            return None
         try:
             await self.routines.suggest(self.a, render=private_routines.suggestion)
             await self.routines.tick(
@@ -336,10 +337,8 @@ class PrivateWorker:
             logger.warning("例行任务检查失败: {}", type(exc).__name__)
         finally:
             self.dispatch = None
-        try:
+        with suppress(Stale):
             await self.execute_due()
-        except Stale:
-            pass
         await self.pulse()
         try:
             await self.agent.runs.initiative(
@@ -355,16 +354,16 @@ class PrivateWorker:
         if self.pending(state):
             key = conversation_workspace_key(self.user, None)
             await run_serialized(f"delivery:{key}", self.flush, timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS)
-            return
+            return None
         if any(
             t["task"]["delegated"] and t["task"]["status"] not in {"completed", "failed", "expired", "cancelled"}
             for t in state.get("tasks", {}).values()
         ):
-            return
+            return None
         if any(row["status"] == "active" for row in state.get("follow", {}).values()):
-            return
+            return None
         if self.routines.live(state):
-            return
+            return None
         return "idle"
 
 

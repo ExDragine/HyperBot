@@ -138,17 +138,19 @@ async def synthesize_speech(
         if model.startswith("gpt-realtime-"):
             wav = await _realtime_speech(text, provider, model, voice, max_seconds)
         else:
-            async with openai_client(provider) as client:
-                async with client.audio.speech.with_streaming_response.create(
+            async with (
+                openai_client(provider) as client,
+                client.audio.speech.with_streaming_response.create(
                     model=model, input=text, voice=voice, response_format="wav",
-                ) as response:
-                    buffer = bytearray()
-                    max_wav_bytes = _REALTIME_SAMPLE_RATE * 2 * max_seconds + 65_536
-                    async for chunk in response.iter_bytes():
-                        buffer.extend(chunk)
-                        if len(buffer) > max_wav_bytes:
-                            raise OpenAIAudioError("audio_duration_limit")
-                    wav = bytes(buffer)
+                ) as response,
+            ):
+                buffer = bytearray()
+                max_wav_bytes = _REALTIME_SAMPLE_RATE * 2 * max_seconds + 65_536
+                async for chunk in response.iter_bytes():
+                    buffer.extend(chunk)
+                    if len(buffer) > max_wav_bytes:
+                        raise OpenAIAudioError("audio_duration_limit")
+                wav = bytes(buffer)
         duration = wav_duration(wav)
         if not duration or duration > max_seconds:
             raise OpenAIAudioError("audio_duration_limit")

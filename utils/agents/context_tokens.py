@@ -5,7 +5,9 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from functools import lru_cache
+from importlib import import_module
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -16,16 +18,20 @@ _HASHES = {
 
 
 @lru_cache(maxsize=16)
-def _encoder(model: str):
+def _encoder(model: str) -> Callable[[str], int] | None:
     """Use a configured local tokenizer or a verified, already cached tiktoken vocabulary."""
     try:
         if path := os.getenv("HYPERBOT_TOKENIZER_JSON"):
             from utils.configs import EnvConfig
 
             if model and model == EnvConfig.ADVAN_MODEL:
-                from tokenizers import Tokenizer
+                try:
+                    tokenizers = import_module("tokenizers")
+                except ImportError:
+                    logger.warning("未安装或无法加载 local-tokenizer，改用字符估算")
+                    return None
 
-                tokenizer = Tokenizer.from_file(path).compile()
+                tokenizer = tokenizers.Tokenizer.from_file(path).compile()
                 return lambda text: len(
                     tokenizer.encode(text, add_special_tokens=False, padding=None, truncation=None).ids
                 )
@@ -99,9 +105,10 @@ def message_tokens(message, model: str = "") -> int:
             total += 256  # Placeholder, independent of base64 transport size.
         else:
             total += text_tokens(_json(block), model)
-    if calls := field(message, "tool_calls"):
-        if not isinstance(content, list) or not any(field(b, "type") in {"tool_use", "tool_call"} for b in content):
-            total += text_tokens(_json(calls), model)
+    if (calls := field(message, "tool_calls")) and not (
+        isinstance(content, list) and any(field(b, "type") in {"tool_use", "tool_call"} for b in content)
+    ):
+        total += text_tokens(_json(calls), model)
     if call_id := field(message, "tool_call_id"):
         total += text_tokens(str(call_id), model)
     return total
@@ -113,7 +120,7 @@ def context_breakdown(messages, tools, model: str) -> dict[str, int]:
     counts["tools"] = tool_tokens(tools, model)
     skill_calls = set()
     for message in messages:
-        role = field(message, "type") or field(message, "role")
+        role = field(message, "role")
         mid = field(message, "id") or ""
         for call in field(message, "tool_calls", []) or []:
             args = field(call, "args") or {}
@@ -125,11 +132,11 @@ def context_breakdown(messages, tools, model: str) -> dict[str, int]:
             key = "system"
         elif mid.startswith(("qq:session:turn:", "qq:session:reply:", "qq:group:turn:")):
             key = "history"
-        elif (field(message, "additional_kwargs") or {}).get("context_source") in {"pinned_skill", "skill"}:
+        elif field(message, "context_source") in {"pinned_skill", "skill"}:
             key = "skills"
         elif role == "tool":
             key = "skills" if field(message, "tool_call_id") in skill_calls else "tool_results"
-        elif role in {"ai", "assistant"}:
+        elif role == "assistant":
             key = "assistant"
         else:
             key = "current"

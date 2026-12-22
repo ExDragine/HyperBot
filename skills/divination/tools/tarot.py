@@ -173,7 +173,7 @@ class TarotReader:
         return result
 
 
-@tool(response_format="content")
+@tool
 async def tarot_reading(spread_type: str = "three_card", question: str = "", card_count: int = 0) -> str:
     """进行塔罗牌占卜
 
@@ -274,7 +274,7 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
         return ToolFailure(f"❌ 塔罗占卜失败: {str(e)}", cause=e)
 
 
-@tool(response_format="content")
+@tool
 async def list_tarot_spreads() -> str:
     """列出所有可用的塔罗牌阵及其说明
 

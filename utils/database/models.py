@@ -50,6 +50,12 @@ class Message(SQLModel, table=True):
     bot_user_id: int | None = None
     directly_mentions_bot: bool = False
 
+    @property
+    def persisted_id(self) -> int:
+        if self.id is None:
+            raise ValueError("Message has no database ID")
+        return self.id
+
 
 @dataclass(frozen=True, slots=True)
 class MessageSearchResult:

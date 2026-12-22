@@ -7,13 +7,12 @@ import pytest
 from utils.agents.transcript import TurnMessage
 
 
-def test_tool_state_view_extracts_user_and_decodes_media():
+def test_tool_state_view_decodes_media():
     from utils.tool_helpers import ToolStateView
 
     image_payload = b"image-bytes"
     video_payload = b"video-bytes"
     state = {
-        "context": {"user_id": "ctx-user"},
         "messages": [
             {"role": "assistant", "content": "old"},
             {
@@ -34,7 +33,6 @@ def test_tool_state_view_extracts_user_and_decodes_media():
 
     view = ToolStateView(state)
 
-    assert view.user_id == "ctx-user"
     assert [item.data for item in view.iter_media("image_url", "image_url", "data:image/")] == [image_payload]
     assert [item.data for item in view.iter_media("video_url", "video_url", "data:video/")] == [video_payload]
 
@@ -42,11 +40,10 @@ def test_tool_state_view_extracts_user_and_decodes_media():
 def test_tool_state_view_prefers_injected_binary_inputs():
     from utils.tool_helpers import ToolStateView
 
-    view = ToolStateView({"user_id": "u1", "image_inputs": [b"first", b"latest"]})
+    view = ToolStateView({"image_inputs": [b"first", b"latest"]})
 
     media = view.latest_binary("image_inputs", "image/jpeg")
 
-    assert view.user_id == "u1"
     assert media is not None
     assert media.data == b"latest"
     assert media.mime_type == "image/jpeg"
@@ -89,10 +86,10 @@ def test_tool_state_view_skips_pinned_skill_instructions(as_object):
         {"role": "user", "content": [{
             "type": "image", "base64": base64.b64encode(b"original").decode(), "mime_type": "image/png",
         }]},
-        {"role": "user", "content": "composition instructions", "additional_kwargs": {"context_source": "pinned_skill"}},
+        {"role": "user", "content": "composition instructions", "context_source": "pinned_skill"},
     ]
     if as_object:
-        messages = [TurnMessage(type="human", **{key: value for key, value in message.items() if key != "role"}) for message in messages]
+        messages = [TurnMessage(role="user", **{key: value for key, value in message.items() if key != "role"}) for message in messages]
     view = ToolStateView({"messages": messages})
 
     assert [item.data for item in view.iter_media("image_url", "image_url", "data:image/")] == [b"original"]
@@ -106,7 +103,7 @@ def test_tool_state_view_does_not_reuse_images_from_an_older_request():
             "type": "image", "base64": base64.b64encode(b"old").decode(), "mime_type": "image/png",
         }]},
         {"role": "user", "content": "a new text-only request"},
-        {"role": "user", "content": "instructions", "additional_kwargs": {"context_source": "pinned_skill"}},
+        {"role": "user", "content": "instructions", "context_source": "pinned_skill"},
     ]})
 
     assert view.latest_user_content == "a new text-only request"

@@ -4,6 +4,8 @@ import base64
 
 import pytest
 
+from utils.agent_context import AgentContext
+
 
 def _tiny_png_data_url(raw: bytes = b"current-image") -> str:
     return f"data:image/png;base64,{base64.b64encode(raw).decode()}"
@@ -53,7 +55,6 @@ async def test_get_paint_edit_uses_images_from_latest_user_message(load_tool_mod
     current_image = _tiny_png_data_url(b"current-image")
     quoted_image = _tiny_png_data_url(b"quoted-image")
     state = {
-        "user_id": "10001",
         "messages": [
             {
                 "role": "user",
@@ -85,7 +86,7 @@ async def test_get_paint_edit_uses_images_from_latest_user_message(load_tool_mod
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
 
-    text, artifact = await mod.get_paint("watercolor style", mode="edit", state=state)
+    text, artifact = await mod.get_paint("watercolor style", mode="edit", context=AgentContext("10001"), state=state)
 
     assert captured["prompt"] == "watercolor style"
     assert captured["reference_images"] == [b"quoted-image", b"current-image"]
@@ -99,14 +100,14 @@ async def test_get_paint_edit_uses_images_from_latest_user_message(load_tool_mod
 async def test_get_paint_automatically_edits_attached_images(load_tool_module, monkeypatch, injected):
     mod = load_tool_module("paint")
     references = [b"current-original", b"quoted-original"]
-    state = {"user_id": "10001", "messages": [{"role": "user", "content": [
+    state = {"messages": [{"role": "user", "content": [
         {"type": "image_url", "image_url": {"url": _tiny_png_data_url(raw)}} for raw in references
     ]}]}
     if injected:
         state["image_inputs"] = references
         state["messages"] = [{"role": "user", "content": "image stored as a blob"}]
     state["messages"].append({
-        "role": "user", "content": "composition instructions", "additional_kwargs": {"context_source": "pinned_skill"},
+        "role": "user", "content": "composition instructions", "context_source": "pinned_skill",
     })
     captured = []
 
@@ -117,7 +118,7 @@ async def test_get_paint_automatically_edits_attached_images(load_tool_module, m
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
 
-    text, artifact = await mod.get_paint("change only the background", state=state)
+    text, artifact = await mod.get_paint("change only the background", context=AgentContext("10001"), state=state)
 
     assert captured == [("change only the background", references)]
     assert "成功编辑图片" in text and artifact[0].raw == b"edited"
@@ -134,7 +135,7 @@ async def test_get_paint_explicit_edit_prefers_all_original_inputs(load_tool_mod
 
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
-    text, artifact = await mod.get_paint("edit", mode="edit", state={
+    text, artifact = await mod.get_paint("edit", mode="edit", context=AgentContext("10001"), state={
         "image_inputs": [b"current-original", b"quoted-original"],
         "messages": [{"role": "user", "content": [{
             "type": "image_url", "image_url": {"url": _tiny_png_data_url(b"converted-preview")},
@@ -156,7 +157,7 @@ async def test_get_paint_explicit_generation_can_ignore_attachments(load_tool_mo
 
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
-    text, artifact = await mod.get_paint("a separate new image", mode="generate", state={
+    text, artifact = await mod.get_paint("a separate new image", mode="generate", context=AgentContext("10001"), state={
         "image_inputs": [b"attachment"], "messages": [],
     })
 
@@ -174,7 +175,7 @@ async def test_get_paint_edit_without_images_fails_before_service_call(load_tool
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
 
-    text, artifact = await mod.get_paint("watercolor style", mode="edit", state={"user_id": "10001", "messages": []})
+    text, artifact = await mod.get_paint("watercolor style", mode="edit", context=AgentContext("10001"), state={"messages": []})
 
     assert "没有可编辑的图片" in text
     assert artifact is None
@@ -216,7 +217,7 @@ async def test_get_paint_rate_limits_by_injected_user_id(load_tool_module, monke
     monkeypatch.setattr(mod.EnvConfig, "PAINT_RATE_LIMIT_MAX_REQUESTS", 3, raising=False)
     monkeypatch.setattr(mod.EnvConfig, "PAINT_RATE_LIMIT_WINDOW_SECONDS", 600, raising=False)
 
-    text, artifact = await mod.get_paint("a cat", state={"user_id": "10001", "messages": []})
+    text, artifact = await mod.get_paint("a cat", context=AgentContext("10001"), state={"messages": []})
 
     assert "画得太快了" in text
     assert "42 秒后再试" in text
@@ -281,7 +282,7 @@ async def test_china_earthquake_tool_returns_plain_text(load_tool_module, monkey
             return Response()
 
     monkeypatch.setattr(mod, "datetime", FixedDateTime)
-    monkeypatch.setattr(mod, "httpx_client", Client())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: Client())
 
     result = await mod.get_china_earthquake()
 
@@ -335,7 +336,7 @@ async def test_usgs_significant_earthquakes_returns_plain_text(load_tool_module,
             assert url == mod.USGS_SIGNIFICANT_MONTH_URL
             return Response()
 
-    monkeypatch.setattr(mod, "httpx_client", Client())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: Client())
 
     result = await mod.get_usgs_significant_earthquakes()
 
@@ -394,7 +395,7 @@ async def test_satellite_tools(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
 
     image_text, image_artifact = await mod.get_fy4b_satellite_image("china")
     assert image_text == "成功获取FY4B 中国区域真彩色云图"
@@ -414,7 +415,14 @@ async def test_satellite_tools(load_tool_module, monkeypatch):
     assert text2.startswith("成功获取FY4B卫星全地球视角云图视频")
     assert artifact2[0].type == "video"
 
-    assert await mod.get_fy4b_geos_cloud_map("BAD", "24h") is None
+    invalid = await mod.get_fy4b_geos_cloud_map("BAD", "24h")
+    assert isinstance(invalid.content, mod.ToolFailure)
+    assert invalid.artifact is None
+
+    DummyResp.content = b""
+    for empty in (await mod.get_fy4b_cloud_map("china", "72h"), await mod.get_fy4b_geos_cloud_map("MOS", "24h")):
+        assert isinstance(empty.content, mod.ToolFailure)
+        assert empty.artifact is None
 
     text3, artifact3 = await mod.get_himawari_satellite_image()
     assert "成功获取Himawari静止气象卫星最新可见光合成图像" in text3
@@ -436,7 +444,7 @@ async def test_weather_tools(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return MarsResp()
 
-    monkeypatch.setattr(mod, "httpx_client", MarsClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: MarsClient())
     mars = await mod.mars_weather()
     assert "火星天气" in mars
 

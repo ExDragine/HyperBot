@@ -2,24 +2,32 @@ from nonebot import get_driver, logger, require
 
 from utils.configs import EnvConfig
 from utils.database import get_engine
+from utils.database.engine import _run_database
+from utils.http_client import register_http_shutdown
 
+driver = get_driver()
+register_http_shutdown(driver)
 require("nonebot_plugin_apscheduler")
 require("nonebot_plugin_alconna")
 from nonebot_plugin_apscheduler import scheduler  # noqa: E402
 
 from .task_manager import TaskExecutor, TaskManager  # noqa: E402
-from .task_models import ScheduledTaskMetadata, TaskConfig, TaskExecutionHistory, TaskGroupMapping  # noqa: E402
+from .task_models import ScheduledTaskMetadata, TaskConfig  # noqa: E402
 
 engine = get_engine()
 task_manager_instance = TaskManager(scheduler, engine)
 task_executor = TaskExecutor(task_manager_instance)
 task_manager_instance.set_job_func(task_executor.execute)
 
-driver = get_driver()
-
 from . import agent_task_handler, task_commands, task_handlers  # noqa: E402, F401, I001
 
 task_manager: TaskManager = task_manager_instance
+
+
+def _initialize_schema() -> None:
+    # All task models share SQLModel metadata.
+    TaskConfig.metadata.create_all(engine)
+    task_manager.ensure_schema()
 
 
 @driver.on_startup
@@ -27,11 +35,7 @@ async def init_task_system():
     """启动时初始化任务系统"""
     logger.info("正在初始化定时任务管理系统...")
 
-    TaskConfig.metadata.create_all(engine)
-    TaskGroupMapping.metadata.create_all(engine)
-    TaskExecutionHistory.metadata.create_all(engine)
-    ScheduledTaskMetadata.metadata.create_all(engine)
-    task_manager.ensure_schema()
+    await _run_database(engine, _initialize_schema)
     logger.info("数据库表创建完成")
 
     tasks = await task_manager.list_tasks()
@@ -90,10 +94,3 @@ async def init_task_system():
         logger.warning(f"初始化每日新闻任务失败: {exc}")
 
     logger.info("定时任务管理系统初始化完成！")
-
-
-@driver.on_shutdown
-async def shutdown_task_system():
-    from utils.http_client import aclose_all
-
-    await aclose_all()

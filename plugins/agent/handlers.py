@@ -9,9 +9,10 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from nonebot import get_bot, get_driver, logger, on_message, on_notice
+from nonebot import get_driver, logger, on_message, on_notice
+from nonebot.adapters.milky.bot import Bot
 from nonebot.adapters.milky.event import (
     GroupDisbandEvent,
     GroupMemberDecreaseEvent,
@@ -45,7 +46,8 @@ from utils.agents.neutral_core import HyperBotCore
 from utils.agents.runtime_gateway import HyperBotRuntime
 from utils.agents.transcript import reply as agent_reply
 from utils.configs import EnvConfig
-from utils.database import MessageDatabase
+from utils.database import MessageDatabase, get_engine
+from utils.database.engine import _run_database
 from utils.database.qq_sessions import QqSessionKey, QqTurnContext
 from utils.database.schema import platform_message_key
 from utils.media import resolve_media
@@ -60,6 +62,7 @@ from utils.message import (
 from utils.speech_recognition import transcribe_message_audio
 from utils.timeutil import add_daily_job
 
+from . import storage
 from .adapters import (
     QqDelivery,
     QqHistoryStore,
@@ -82,7 +85,11 @@ from .reply_context import (
 )
 from .session_admission import QQ_REQUEST_CANCELLED, QqAdmission, cancel_group_work, find_pending, reserve
 
-messages_db = MessageDatabase()
+if TYPE_CHECKING:
+    from utils.message import MediaItem
+
+    from .attachments import MessageFileItem, StagedMessageFile
+    from .message_normalizer import NormalizedMessage
 
 
 async def _is_session_notice(event) -> bool:
@@ -96,6 +103,7 @@ session_notice = on_notice(rule=_is_session_notice, priority=10, block=False)
 async def handle_session_notice(
     event: GroupDisbandEvent | GroupMemberDecreaseEvent | GroupMemberIncreaseEvent | MessageRecallEvent,
 ):
+    messages_db = storage.get_database()
     bot_id = int(event.self_id)
     if isinstance(event, MessageRecallEvent):
         if event.data.message_scene == "group":
@@ -155,6 +163,10 @@ class AgentRequestContext:
     admission: QqAdmission | None = None
     delivery_started: bool = False
     group_channel: Any = None
+
+    @property
+    def message_identity(self) -> dict[str, int]:
+        return {"message_id": self.message_id} if self.message_id is not None else {}
 
 
 def _agent_workspace_key(user_id: str, group_id: int | None) -> str:
@@ -245,7 +257,7 @@ async def _cancel_qq_request(key: QqSessionKey, sequence: int | None) -> None:
     platform_key = platform_message_key(msg_id=sequence, user_id=key.user_id, group_id=key.group_id, bot_user_id=key.bot_id)
     if platform_key is None:
         await common.finish("无法确认请求所属会话。")
-    await messages_db.qq_lifecycle.cancel_ingress(platform_key)
+    await storage.get_database().qq_lifecycle.cancel_ingress(platform_key)
     pending.cancel()
     await common.finish("已请求停止处理这条消息。")
 
@@ -260,7 +272,7 @@ def _read_cancel_command(segments):
 async def _close_qq_turn(trigger_id: int, enqueue: asyncio.Task[bool]) -> None:
     try:
         if await asyncio.shield(enqueue):
-            await messages_db.qq_sessions.interrupt(trigger_id)
+            await storage.get_database().qq_sessions.interrupt(trigger_id)
     except Exception as exc:
         logger.warning("会话状态结算失败: {}", type(exc).__name__)
 
@@ -273,7 +285,7 @@ async def _may_continue(context: AgentRequestContext) -> bool:
     if context.group_id is None or context.message_id is None:
         return True
     key = context.admission.key
-    store = getattr(messages_db, "qq_lifecycle", None)
+    store = getattr(storage.get_database(), "qq_lifecycle", None)
     if store is None:
         return True
     if not await store.permits(key.bot_id, context.group_id, key.user_id, context.message_id, context.event_id):
@@ -338,13 +350,14 @@ class _QqNeutralDelivery(QqDelivery):
         if not await _may_continue(self.context):
             return DeliveryReceipt(DeliveryStatus.FAILED, errors=("cancelled",))
         if self.trigger_id is not None:
-            await messages_db.qq_sessions.begin_delivery(self.trigger_id)
+            await storage.get_database().qq_sessions.begin_delivery(self.trigger_id)
         self.context.delivery_started = True
         return await super().send(target, response)
 
     async def settle(self, outcome: TurnOutcome) -> None:
         if self.trigger_id is None:
             return
+        messages_db = storage.get_database()
         if outcome.status in {TurnStatus.SILENT, TurnStatus.GATED}:
             await messages_db.qq_sessions.silent(self.trigger_id)
         elif self.context.delivery_started and outcome.receipt is not None and not outcome.receipt.delivered_text:
@@ -358,7 +371,7 @@ async def _qq_reply_id_for_context(context: AgentRequestContext) -> int | None:
 
     if context.group_id is None or time.time() * 1000 - context.msg_time < 10_000:
         return None
-    count_intervening = getattr(messages_db, "count_intervening_group_messages", None)
+    count_intervening = getattr(storage.get_database(), "count_intervening_group_messages", None)
     if not callable(count_intervening):
         return None
     intervening_messages = await count_intervening(
@@ -459,7 +472,7 @@ async def _run_qq_neutral(
         ).handle(
             message,
             policy=QqReplyPolicy(allow_gateway_result),
-            history=QqHistoryStore(database=messages_db, loader=load_history, session_trigger_id=trigger_id),
+            history=QqHistoryStore(database=storage.get_database(), loader=load_history, session_trigger_id=trigger_id),
             delivery=session,
             tools=QqToolProvider(),
             workspace_key=_agent_workspace_key(context.user_id, context.group_id),
@@ -503,6 +516,7 @@ async def _process_agent_request(
         context.admission.running = True
     turn = None
     if context.admission is not None and context.message_id is not None:
+        messages_db = storage.get_database()
         try:
             turn = await messages_db.qq_sessions.start(
                 context.admission.key, context.message_id, context.msg_time, _turn_trigger(context),
@@ -610,15 +624,14 @@ async def _run_agent_turn(
     context: AgentRequestContext,
     history_messages: list[dict[str, Any]],
     previous_reply_payload: dict[str, object] | None,
-    fetched_reply_payload: dict[str, object] | None,
     original_text: str,
 ) -> None:
-    finalize_message_context = getattr(messages_db, "finalize_message_context", None)
+    finalize_message_context = getattr(storage.get_database(), "finalize_message_context", None)
     if callable(finalize_message_context) and context.reply_to != previous_reply_payload:
         try:
             await finalize_message_context(
                 time=context.msg_time,
-                **({"message_id": context.message_id} if context.message_id is not None else {}),
+                **context.message_identity,
                 reply_context_json=(serialize_agent_payload(context.reply_to) if context.reply_to else None),
             )
         except Exception as exc:
@@ -643,21 +656,21 @@ async def _run_agent_turn(
 
 @driver.on_shutdown
 async def on_shutdown():
-    import_module("skills.ens-weather.tools.ens_professional").clear_ens_cache()
     from utils.browser_capture import close_browser
-    from utils.http_client import aclose_all
 
-    try:
-        await close_browser()
-        await aclose_all()
-    finally:
-        await stop_monitoring()
+    async with AsyncExitStack() as cleanup:
+        cleanup.callback(setattr, storage, "messages_db", None)
+        cleanup.push_async_callback(close_browser)
+        cleanup.push_async_callback(stop_monitoring)
+        import_module("skills.ens-weather.tools.ens_professional").clear_ens_cache()
 
 
 @driver.on_startup
 async def on_startup():
-    start_monitoring()
+    messages_db = await _run_database(get_engine(), MessageDatabase)
     await messages_db.qq_sessions.interrupt()
+    storage.messages_db = messages_db
+    start_monitoring()
     if EnvConfig.IMAGE_AUTO_CLEANUP:
         try:
             cleaned_attachments = await messages_db.cleanup_expired_attachments()
@@ -681,20 +694,20 @@ async def on_startup():
 async def run_group_jobs():
     from .group_worker import poll_groups
 
-    await poll_groups(messages_db)
+    await poll_groups(storage.get_database())
 
 
 async def run_private_jobs():
     from .private_worker import poll_private
 
-    await poll_private(messages_db)
+    await poll_private(storage.get_database())
 
 
 async def run_daily_cache_cleanup() -> None:
     """Run bounded cache maintenance once per day."""
     if EnvConfig.IMAGE_AUTO_CLEANUP:
         try:
-            cleaned_attachments = await messages_db.cleanup_expired_attachments()
+            cleaned_attachments = await storage.get_database().cleanup_expired_attachments()
             if cleaned_attachments:
                 logger.info("每日清理过期消息附件: {}", cleaned_attachments)
         except Exception as exc:
@@ -702,380 +715,319 @@ async def run_daily_cache_cleanup() -> None:
 
 
 @common.handle()
-async def handle_common(event: MessageEvent):
+async def handle_common(bot: Bot, event: MessageEvent):
+    if str(bot.self_id) != str(event.self_id):
+        logger.warning("忽略机器人账号与事件账号不匹配的 QQ 消息")
+        return
     try:
         async with AsyncExitStack() as scope:
-            await _handle_common(event, scope)
+            await _handle_common(bot, event, scope)
     except asyncio.CancelledError as exc:
         if exc.args != (QQ_REQUEST_CANCELLED,):
             raise
 
 
-async def _handle_common(event: MessageEvent, scope: AsyncExitStack):  # noqa: C901
-    msg_time = time.time_ns() // 1_000_000
-    if EnvConfig.AGENT_MODULE_ENABLED is False:
-        await common.finish(f"{EnvConfig.BOT_NAME}飞升了,暂时不可用")
-
-    try:
-        bot = get_bot(str(event.self_id))
-    except (KeyError, ValueError):
-        bot = getattr(event, "bot", None)
-        if str(getattr(bot, "self_id", "")) != str(event.self_id):
-            await common.finish()
-    user_id = event.get_user_id()
-    user_name, user_nickname, user_card = sender_names_from_milky_message(event.data)
-    event_id = event.data.message_seq
-    group_id = event.data.group.group_id if event.data.group else None
-    direct_mention = segments_directly_mention_user(event.data.segments, event.self_id)
-
-    text, image_downloaders, audio_downloaders, video_downloaders = await message_extract(event.data.segments)
-    file_items = extract_message_files(event.data.segments)
-    reply_seq = reply_seq_from_segments(event.data.segments)
-    key = QqSessionKey(int(event.self_id), group_id, int(user_id))
-    cancel = _read_cancel_command(event.data.segments)
-    if find_pending(key, event_id) is not None:
-        await common.finish()
-    admission = reserve(key, event_id) if cancel is None and key.user_id != key.bot_id else None
-    if admission is not None:
-        scope.callback(admission.release)
-
-    raw_text = _with_media_placeholders(_remove_structured_reply_marker(text, reply_seq), audio_downloaders, video_downloaders)
-    raw_segments = segments_to_raw_json(event.data.segments)
-    needs_forward = any(segment.get("type") == "forward" for segment in event.data.segments)
-    lifecycle = getattr(messages_db, "qq_lifecycle", None)
-    platform_key = platform_message_key(
-        msg_id=event_id, user_id=key.user_id, group_id=key.group_id, bot_user_id=key.bot_id,
+async def _store_incoming(
+    db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack,
+    *, raw_text: str, needs_forward: bool,
+):
+    """Keep insertion and ingress cleanup registration under the same workspace lock."""
+    result = await db.insert(
+        time=ctx.msg_time,
+        msg_id=ctx.event_id,
+        user_id=key.user_id,
+        sender_user_id=key.user_id,
+        group_id=key.group_id,
+        user_name=ctx.user_name,
+        user_nickname=ctx.user_nickname,
+        user_card=ctx.user_card,
+        role="user" if key.user_id != key.bot_id else "assistant",
+        content=raw_text,
+        bot_user_id=key.bot_id,
+        directly_mentions_bot=ctx.direct_mention,
+        raw_segments_json=segments_to_raw_json(ctx.event.data.segments),
+        normalized_version=NORMALIZED_VERSION,
+        normalized_status="partial" if needs_forward else "complete",
+        track_qq_ingress=ctx.admission is not None,
     )
-
-    async def store_incoming():
-        result = await messages_db.insert(
-            time=msg_time,
-            msg_id=event_id,
-            user_id=key.user_id,
-            sender_user_id=key.user_id,
-            group_id=group_id,
-            user_name=user_name,
-            user_nickname=user_nickname,
-            user_card=user_card,
-            role="user" if key.user_id != key.bot_id else "assistant",
-            content=raw_text,
-            bot_user_id=key.bot_id,
-            directly_mentions_bot=direct_mention,
-            raw_segments_json=raw_segments,
-            normalized_version=NORMALIZED_VERSION,
-            normalized_status="partial" if needs_forward else "complete",
-            track_qq_ingress=admission is not None,
+    lifecycle = getattr(db, "qq_lifecycle", None)
+    if lifecycle is not None and ctx.admission is not None and result is not None and (result.inserted or result.resume_ingress):
+        platform_key = platform_message_key(
+            msg_id=ctx.event_id, user_id=key.user_id, group_id=key.group_id, bot_user_id=key.bot_id,
         )
-        if lifecycle is not None and platform_key is not None and result is not None and admission is not None:
-            if result.inserted or result.resume_ingress:
-                scope.push_async_callback(lifecycle.finish_ingress, platform_key)
-        return result
+        if platform_key is not None:
+            scope.push_async_callback(lifecycle.finish_ingress, platform_key)
+    return result
 
-    workspace = _agent_workspace_key(user_id, group_id)
-    inserted = await run_serialized(f"qq-ingress:{key.bot_id}:{workspace}", store_incoming)
+
+async def _admit_incoming(
+    db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack,
+    *, raw_text: str, needs_forward: bool,
+) -> int | None:
+    """Return the stored timestamp, or None after handling a cancellation command."""
+    cancel = _read_cancel_command(ctx.event.data.segments)
+    if find_pending(key, ctx.event_id) is not None:
+        await common.finish()
+    if cancel is None and key.user_id != key.bot_id:
+        ctx.admission = reserve(key, ctx.event_id)
+    if ctx.admission is not None:
+        scope.callback(ctx.admission.release)
+
+    workspace = _agent_workspace_key(ctx.user_id, key.group_id)
+    inserted = await run_serialized(
+        f"qq-ingress:{key.bot_id}:{workspace}",
+        lambda: _store_incoming(db, ctx, key, scope, raw_text=raw_text, needs_forward=needs_forward),
+    )
     if inserted is not None and not inserted.inserted and not getattr(inserted, "resume_ingress", False):
-        logger.info("忽略已处理的平台消息: group_id={} message_seq={}", group_id, event_id)
+        logger.info("忽略已处理的平台消息: group_id={} message_seq={}", key.group_id, ctx.event_id)
         await common.finish()
     if key.user_id == key.bot_id:
         await common.finish()
     if cancel is not None:
-        sequence = int(cancel[1]) if cancel[1] else reply_seq
-        await _cancel_qq_request(key, sequence)
-        return
-    if admission is None:
+        await _cancel_qq_request(key, int(cancel[1]) if cancel[1] else ctx.reply_seq)
+        return None
+    if ctx.admission is None:
         await common.finish()
-    message_id = inserted.message_id if inserted is not None else None
-    if group_id is not None and message_id is not None and lifecycle is not None:
-        if not await lifecycle.permits(key.bot_id, group_id, key.user_id, message_id, event_id):
-            await common.finish()
-    preparation_deadline = await scope.enter_async_context(asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS))
+    ctx.message_id = inserted.message_id if inserted is not None else None
+    lifecycle = getattr(db, "qq_lifecycle", None)
+    if (
+        key.group_id is not None and ctx.message_id is not None and lifecycle is not None
+        and not await lifecycle.permits(key.bot_id, key.group_id, key.user_id, ctx.message_id, ctx.event_id)
+    ):
+        await common.finish()
+    return getattr(inserted, "time", ctx.msg_time)
 
-    normalized_message = await normalize_segments(bot, event.data.segments)
-    current_text = normalized_message.content or text
-    reply_payload = None
-    if reply_seq:
-        reply_payload, _ = await build_reply_context(
-            bot,
-            event,
-            reply_seq,
-            group_id,
-            messages_db,
-            load_images=False,
-            workspace_key=workspace,
-            memory_dir=_agent_memory_dir(user_id, group_id),
+
+async def _normalize_incoming(
+    bot: Bot, db: MessageDatabase, ctx: AgentRequestContext, stored_time: int,
+    *, raw_text: str, needs_forward: bool, audio: list[MediaItem], videos: list[MediaItem],
+) -> NormalizedMessage:
+    normalized = await normalize_segments(bot, ctx.event.data.segments)
+    text = normalized.content or ctx.text
+    if ctx.reply_seq:
+        ctx.reply_to, _ = await build_reply_context(
+            bot, ctx.event, ctx.reply_seq, ctx.group_id, db, load_images=False,
+            workspace_key=_agent_workspace_key(ctx.user_id, ctx.group_id),
+            memory_dir=_agent_memory_dir(ctx.user_id, ctx.group_id),
         )
-        if reply_payload:
-            current_text = _remove_structured_reply_marker(current_text, reply_seq)
-    current_text = _with_media_placeholders(current_text, audio_downloaders, video_downloaders)
-    text = current_text
-    if not text and not reply_payload and not event.is_tome():
+        if ctx.reply_to:
+            text = _remove_structured_reply_marker(text, ctx.reply_seq)
+    ctx.text = _with_media_placeholders(text, audio, videos)
+    if not ctx.text and not ctx.reply_to and not ctx.event.is_tome():
         await common.finish()
-    message_identity = {"message_id": message_id} if message_id is not None else {}
-    update_normalization = getattr(messages_db, "update_message_normalization", None)
-    if callable(update_normalization) and (text != raw_text or needs_forward):
-        await update_normalization(
-            time=inserted.time if hasattr(inserted, "time") else msg_time,
-            **message_identity,
-            content=text,
-            raw_segments_json=normalized_message.raw_segments_json,
-            normalized_version=normalized_message.normalized_version,
-            normalized_status=normalized_message.status,
+
+    update = getattr(db, "update_message_normalization", None)
+    if callable(update) and (ctx.text != raw_text or needs_forward):
+        await update(
+            time=stored_time, **ctx.message_identity, content=ctx.text,
+            raw_segments_json=normalized.raw_segments_json,
+            normalized_version=normalized.normalized_version, normalized_status=normalized.status,
         )
-    finalize = getattr(messages_db, "finalize_message_context", None)
-    if reply_payload and callable(finalize):
+    finalize = getattr(db, "finalize_message_context", None)
+    if ctx.reply_to and callable(finalize):
         await finalize(
-            time=inserted.time if hasattr(inserted, "time") else msg_time, **message_identity,
-            reply_context_json=serialize_agent_payload(reply_payload),
+            time=stored_time, **ctx.message_identity, reply_context_json=serialize_agent_payload(ctx.reply_to),
         )
-    if normalized_message.derived_messages:
-        await messages_db.replace_derived_messages(
-            **({"parent_message_id": message_id} if message_id is not None else {}),
-            parent_msg_time=msg_time,
-            parent_msg_id=event_id,
-            user_id=int(user_id),
-            group_id=group_id,
-            role="user" if user_id != str(event.self_id) else "assistant",
-            derived_messages=normalized_message.derived_messages,
-            normalized_version=NORMALIZED_VERSION,
+    if normalized.derived_messages:
+        await db.replace_derived_messages(
+            **({"parent_message_id": ctx.message_id} if ctx.message_id is not None else {}),
+            parent_msg_time=ctx.msg_time, parent_msg_id=ctx.event_id,
+            user_id=int(ctx.user_id), group_id=ctx.group_id, role="user",
+            derived_messages=normalized.derived_messages, normalized_version=NORMALIZED_VERSION,
         )
+    return normalized
 
-    gateway_messages = await messages_db.prepare_message(
-        int(user_id),
-        group_id,
-        query_numbers=EnvConfig.QUERY_MESSAGE_NUMBERS,
-        before_time=msg_time,
-        bot_user_id=int(event.self_id),
+
+async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack):
+    history = await db.prepare_message(
+        key.user_id, key.group_id, query_numbers=EnvConfig.QUERY_MESSAGE_NUMBERS,
+        before_time=ctx.msg_time, bot_user_id=key.bot_id,
     )
-
-    channel = None
-    if group_id is not None:
+    if key.group_id is None:
+        permitted = await message_gateway(ctx.event, history)
+    else:
         from .group_channel import GroupChannel, ingress
 
-        channel = GroupChannel(event, group_id, user_id, event_id, reply_seq, _group_member_role(event))
-        scope.push_async_callback(channel.close)
-        with ingress.set(channel):
-            permitted = await message_gateway(event, gateway_messages)
-    else:
-        permitted = await message_gateway(event, gateway_messages)
+        ctx.group_channel = GroupChannel(
+            ctx.event, key.group_id, ctx.user_id, ctx.event_id, ctx.reply_seq, _group_member_role(ctx.event),
+        )
+        scope.push_async_callback(ctx.group_channel.close)
+        with ingress.set(ctx.group_channel):
+            permitted = await message_gateway(ctx.event, history)
     if not permitted:
         await common.finish()
 
-    if message_id is not None:
-        trigger_id = message_id
-        enqueue = asyncio.create_task(messages_db.qq_sessions.enqueue(key, trigger_id))
-        scope.push_async_callback(_close_qq_turn, trigger_id, enqueue)
+    if ctx.message_id is not None:
+        enqueue = asyncio.create_task(db.qq_sessions.enqueue(key, ctx.message_id))
+        scope.push_async_callback(_close_qq_turn, ctx.message_id, enqueue)
         if not await asyncio.shield(enqueue):
             await common.finish()
+    return history
 
-    media_task = download_media(image_downloaders, audio_downloaders, video_downloaders)
-    files_task = stage_message_files(
-        bot,
-        file_items,
-        memory_dir=_agent_memory_dir(user_id, group_id),
-        workspace_key=_agent_workspace_key(user_id, group_id),
-        message_time=msg_time,
-        **message_identity,
-        user_id=user_id,
-        group_id=group_id,
-    )
-    if reply_seq:
-        quote_task = build_reply_context(
-            bot,
-            event,
-            reply_seq,
-            group_id,
-            messages_db,
-            workspace_key=_agent_workspace_key(user_id, group_id),
-            memory_dir=_agent_memory_dir(user_id, group_id),
-        )
-        (images, audio, videos), staged_files, (agent_reply_payload, quoted_images) = await _collect_incoming_assets(
-            media_task,
-            files_task,
-            quote_task,
-        )
-    else:
-        (images, audio, videos), staged_files, _quote_result = await _collect_incoming_assets(
-            media_task,
-            files_task,
-        )
-        agent_reply_payload, quoted_images = None, []
-    pending_files = PendingAttachments(staged_files)
-    scope.callback(pending_files.close)
-    resolved_reply_payload = agent_reply_payload or reply_payload
 
-    recent_images: list[bytes] = []
-    recent_attachments: list[dict[str, object]] = []
-    should_hydrate_recent = (
-        reply_seq is None
-        and not images
-        and not audio
-        and not videos
-        and not file_items
-        and requests_recent_media(current_text)
+async def _load_incoming_assets(
+    bot: Bot, db: MessageDatabase, ctx: AgentRequestContext, scope: AsyncExitStack,
+    media: tuple[list[MediaItem], list[MediaItem], list[MediaItem]], file_items: list[MessageFileItem],
+) -> tuple[list[StagedMessageFile], PendingAttachments]:
+    """Start all downloads only after admission and the reply gate."""
+    workspace = _agent_workspace_key(ctx.user_id, ctx.group_id)
+    memory_dir = _agent_memory_dir(ctx.user_id, ctx.group_id)
+    quote = None
+    if ctx.reply_seq:
+        quote = build_reply_context(
+            bot, ctx.event, ctx.reply_seq, ctx.group_id, db, workspace_key=workspace, memory_dir=memory_dir,
+        )
+    files = stage_message_files(
+        bot, file_items, memory_dir=memory_dir, workspace_key=workspace, message_time=ctx.msg_time,
+        message_id=ctx.message_id, user_id=ctx.user_id, group_id=ctx.group_id,
     )
-    if should_hydrate_recent:
+    downloaded, staged, (payload, ctx.quoted_images) = await _collect_incoming_assets(
+        download_media(*media), files, quote,
+    )
+    pending = PendingAttachments(staged)
+    scope.callback(pending.close)
+    ctx.images, ctx.audio, ctx.videos = downloaded
+    ctx.reply_to = payload or ctx.reply_to
+
+    if (
+        ctx.reply_seq is None and not any(downloaded) and not file_items
+        and requests_recent_media(ctx.text)
+    ):
         try:
-            recent_images, recent_attachments, recent_seq = await hydrate_recent_media_context(
-                bot,
-                event,
-                user_id=int(user_id),
-                group_id=group_id,
-                before_time=msg_time,
-                messages_db=messages_db,
-                workspace_key=_agent_workspace_key(user_id, group_id),
-                memory_dir=_agent_memory_dir(user_id, group_id),
+            ctx.recent_images, ctx.recent_attachments, sequence = await hydrate_recent_media_context(
+                bot, ctx.event, user_id=int(ctx.user_id), group_id=ctx.group_id,
+                before_time=ctx.msg_time, messages_db=db, workspace_key=workspace, memory_dir=memory_dir,
             )
-            if recent_seq is not None and admission is not None and (recent_images or recent_attachments):
-                admission.sources |= {str(recent_seq)}
+            if sequence is not None and ctx.admission is not None and (ctx.recent_images or ctx.recent_attachments):
+                ctx.admission.sources |= {str(sequence)}
         except Exception as exc:
             logger.warning("按需恢复近期媒体失败（不影响回复）: {}: {}", type(exc).__name__, exc)
+    return staged, pending
 
-    persisted_media = []
-    if EnvConfig.IMAGE_ENABLED:
-        persisted_media.extend(resolve_media(image, "image") for image in images)
-    persisted_media.extend(resolve_media(item, "audio") for item in audio)
-    persisted_media.extend(resolve_media(item, "video") for item in videos)
-    persisted_attachments = []
-    if persisted_media:
+
+async def _save_media(db: MessageDatabase, ctx: AgentRequestContext):
+    media = [resolve_media(image, "image") for image in ctx.images] if EnvConfig.IMAGE_ENABLED else []
+    media.extend(resolve_media(item, "audio") for item in ctx.audio)
+    media.extend(resolve_media(item, "video") for item in ctx.videos)
+    if not media:
+        return []
+    try:
+        return await db.insert_media(
+            msg_time=ctx.msg_time, **ctx.message_identity, msg_id=ctx.event_id,
+            user_id=int(ctx.user_id), group_id=ctx.group_id, media=media,
+        )
+    except Exception as exc:
+        logger.warning("⚠️ 媒体保存失败（不影响主流程）: {}", exc)
+        return []
+
+
+async def _index_files(
+    db: MessageDatabase, ctx: AgentRequestContext, staged: list[StagedMessageFile], pending: PendingAttachments,
+):
+    if not staged or not hasattr(db, "insert_attachment"):
+        return
+    expires_at = int(time.time() * 1000) + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
+    for item in staged:
         try:
-            persisted_attachments = await messages_db.insert_media(
-                msg_time=msg_time,
-                **message_identity,
-                msg_id=event_id,
-                user_id=int(user_id),
-                group_id=group_id,
-                media=persisted_media,
+            await pending.index(
+                db, item, msg_time=ctx.msg_time, **ctx.message_identity, msg_id=ctx.event_id,
+                user_id=int(ctx.user_id), group_id=ctx.group_id, kind="file", expires_at=expires_at,
             )
-        except Exception as e:
-            logger.warning(f"⚠️ 媒体保存失败（不影响主流程）: {e}")
+        except Exception as exc:
+            logger.warning("⚠️ 文件附件索引失败（不影响主流程）: {}", exc)
 
-    persisted_image_count = sum(
-        1 for attachment in persisted_attachments if getattr(attachment, "kind", None) == "image"
-    )
-    current_text, audio_transcribed = await transcribe_message_audio(current_text, audio)
-    if audio_transcribed:
-        audio = []
-        update_normalization = getattr(messages_db, "update_message_normalization", None)
-        if message_id is not None and callable(update_normalization):
-            try:
-                await update_normalization(
-                    time=msg_time,
-                    message_id=message_id,
-                    content=current_text,
-                    raw_segments_json=None,
-                    normalized_version=normalized_message.normalized_version,
-                    normalized_status=normalized_message.status,
-                )
-            except Exception as exc:
-                logger.warning("语音转写历史保存失败（本轮仍可使用）: {}", type(exc).__name__)
-    agent_text = _remove_attached_image_placeholders(current_text, persisted_image_count).strip()
 
-    if staged_files and hasattr(messages_db, "insert_attachment"):
-        expires_at = int(time.time() * 1000) + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
-        for staged_file in staged_files:
-            try:
-                await pending_files.index(
-                    messages_db, staged_file,
-                    msg_time=msg_time,
-                    **message_identity,
-                    msg_id=event_id,
-                    user_id=int(user_id),
-                    group_id=group_id,
-                    kind="file",
-                    expires_at=expires_at,
-                )
-            except Exception as e:
-                logger.warning(f"⚠️ 文件附件索引失败（不影响主流程）: {e}")
+async def _save_enriched_text(
+    db: MessageDatabase, ctx: AgentRequestContext, normalized: NormalizedMessage, text: str, source: str,
+):
+    update = getattr(db, "update_message_normalization", None)
+    if ctx.message_id is None or not callable(update):
+        return
+    try:
+        await update(
+            time=ctx.msg_time, message_id=ctx.message_id, content=text, raw_segments_json=None,
+            normalized_version=normalized.normalized_version, normalized_status=normalized.status,
+        )
+    except Exception as exc:
+        logger.warning("{}历史保存失败（本轮仍可使用）: {}", source, type(exc).__name__)
 
-    ocr_text, parsed_documents = await parse_staged_files(
-        staged_files,
-        EnvConfig.DOCUMENT_PARSING,
-    )
+
+def _attachment_ref(item, kind: str) -> dict[str, object]:
+    return dict(build_agent_attachment_payload(
+        kind=kind, mime_type=item.mime_type, file_name=item.file_name, path=item.virtual_path,
+    ))
+
+
+async def _enrich_incoming(
+    db: MessageDatabase, ctx: AgentRequestContext, normalized: NormalizedMessage,
+    staged: list[StagedMessageFile], pending: PendingAttachments,
+):
+    persisted = await _save_media(db, ctx)
+    image_count = sum(getattr(item, "kind", None) == "image" for item in persisted)
+    text, transcribed = await transcribe_message_audio(ctx.text, ctx.audio)
+    if transcribed:
+        ctx.audio = []
+        await _save_enriched_text(db, ctx, normalized, text, "语音转写")
+    ctx.text = _remove_attached_image_placeholders(text, image_count).strip()
+
+    await _index_files(db, ctx, staged, pending)
+    ocr_text, documents = await parse_staged_files(staged, EnvConfig.DOCUMENT_PARSING)
     if ocr_text:
-        agent_text = f"{agent_text}\n\n{ocr_text}".strip()
-        update_normalization = getattr(messages_db, "update_message_normalization", None)
-        if message_id is not None and callable(update_normalization):
-            try:
-                await update_normalization(
-                    time=msg_time,
-                    message_id=message_id,
-                    content=f"{current_text}\n\n{ocr_text}".strip(),
-                    raw_segments_json=None,
-                    normalized_version=normalized_message.normalized_version,
-                    normalized_status=normalized_message.status,
-                )
-            except Exception as exc:
-                logger.warning("OCR 结果历史保存失败（本轮仍可使用）: {}: {}", type(exc).__name__, exc)
+        ctx.text = f"{ctx.text}\n\n{ocr_text}".strip()
+        await _save_enriched_text(db, ctx, normalized, f"{text}\n\n{ocr_text}".strip(), "OCR 结果")
         logger.info(
             "DeepSeek OCR 完成 files={} pages={} chars={}",
-            len(parsed_documents),
-            sum(document.page_count for document in parsed_documents),
-            sum(len(document.text) for document in parsed_documents),
+            len(documents), sum(doc.page_count for doc in documents), sum(len(doc.text) for doc in documents),
         )
-    current_attachment_refs = [
-        dict(
-            build_agent_attachment_payload(
-                kind=attachment.kind,
-                mime_type=attachment.mime_type,
-                file_name=attachment.file_name,
-                path=attachment.virtual_path,
-            )
-        )
-        for attachment in persisted_attachments
+
+    ctx.current_attachments = [_attachment_ref(item, item.kind) for item in persisted]
+    ctx.current_attachments.extend(_attachment_ref(item, "file") for item in staged)
+    known = {str(item.get("path", "")) for item in ctx.current_attachments}
+    ctx.attachments = ctx.current_attachments + [
+        item for item in ctx.recent_attachments if str(item.get("path", "")) not in known
     ]
-    current_attachment_refs.extend(
-        dict(
-            build_agent_attachment_payload(
-                kind="file",
-                mime_type=staged_file.mime_type,
-                file_name=staged_file.file_name,
-                path=staged_file.virtual_path,
-            )
-        )
-        for staged_file in staged_files
+    if ctx.recent_attachments:
+        ctx.text = f"{ctx.text}\n[以上附件来自用户刚才发送的历史消息]".strip()
+
+
+async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
+    db = storage.get_database()
+    msg_time = time.time_ns() // 1_000_000
+    if EnvConfig.AGENT_MODULE_ENABLED is False:
+        await common.finish(f"{EnvConfig.BOT_NAME}飞升了,暂时不可用")
+
+    user_id = event.get_user_id()
+    user_name, nickname, card = sender_names_from_milky_message(event.data)
+    group_id = event.data.group.group_id if event.data.group else None
+    key = QqSessionKey(int(event.self_id), group_id, int(user_id))
+    segments = event.data.segments
+    direct_mention = segments_directly_mention_user(segments, event.self_id)
+    text, images, audio, videos = await message_extract(segments)
+    files = extract_message_files(segments)
+    reply_seq = reply_seq_from_segments(segments)
+    ctx = AgentRequestContext(
+        event=event, event_id=event.data.message_seq, msg_time=msg_time,
+        user_id=user_id, user_name=user_name, user_nickname=nickname, user_card=card, group_id=group_id,
+        text=text, reply_seq=reply_seq, direct_mention=direct_mention, quoted_images=[], images=[], videos=[],
     )
-    known_attachment_paths = {str(attachment.get("path", "")) for attachment in current_attachment_refs}
-    attachment_refs = [
-        *current_attachment_refs,
-        *(
-            attachment
-            for attachment in recent_attachments
-            if str(attachment.get("path", "")) not in known_attachment_paths
-        ),
-    ]
-    if recent_attachments:
-        agent_text = f"{agent_text}\n[以上附件来自用户刚才发送的历史消息]".strip()
-    context = AgentRequestContext(
-        event=event,
-        user_id=user_id,
-        user_name=user_name,
-        user_nickname=user_nickname,
-        user_card=user_card,
-        event_id=event_id,
-        group_id=group_id,
-        msg_time=msg_time,
-        text=agent_text,
-        quoted_images=quoted_images,
-        recent_images=recent_images,
-        images=images,
-        audio=audio,
-        videos=videos,
-        attachments=attachment_refs,
-        current_attachments=current_attachment_refs,
-        recent_attachments=recent_attachments,
-        reply_to=resolved_reply_payload,
-        reply_seq=reply_seq,
-        direct_mention=direct_mention,
-        message_id=message_id,
-        admission=admission if message_id is not None else None,
-        group_channel=channel,
+    raw_text = _with_media_placeholders(_remove_structured_reply_marker(text, reply_seq), audio, videos)
+    needs_forward = any(segment.get("type") == "forward" for segment in segments)
+    stored_time = await _admit_incoming(db, ctx, key, scope, raw_text=raw_text, needs_forward=needs_forward)
+    if stored_time is None:
+        return
+
+    deadline = await scope.enter_async_context(asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS))
+    normalized = await _normalize_incoming(
+        bot, db, ctx, stored_time, raw_text=raw_text, needs_forward=needs_forward, audio=audio, videos=videos,
     )
-    preparation_deadline.reschedule(None)
+    history = await _gate_incoming(db, ctx, key, scope)
+    original_text, previous_reply = ctx.text, ctx.reply_to
+    staged, pending = await _load_incoming_assets(bot, db, ctx, scope, (images, audio, videos), files)
+    await _enrich_incoming(db, ctx, normalized, staged, pending)
+    if ctx.message_id is None:
+        ctx.admission = None
+    deadline.reschedule(None)
     await _run_agent_turn(
-        bot=bot,
-        context=context,
-        history_messages=gateway_messages,
-        previous_reply_payload=reply_payload,
-        fetched_reply_payload=agent_reply_payload,
-        original_text=text,
+        bot=bot, context=ctx, history_messages=history,
+        previous_reply_payload=previous_reply, original_text=original_text,
     )

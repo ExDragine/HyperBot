@@ -8,11 +8,10 @@ from typing import Any
 from nonebot.adapters.milky.event import MessageEvent
 
 from utils.configs import EnvConfig
-from utils.database import GroupSettingsManager, MessageDatabase, get_engine
+from utils.database import GroupSettingsManager, get_engine
 from utils.decision import LLMDecisionProvider, score_reply_gate
 
-messages_db = MessageDatabase()
-
+from . import storage
 
 REPLY_CHECK_INTERVAL_SECONDS = 15
 REPLY_CHECK_GROUP_COOLDOWN_SECONDS = 120
@@ -118,7 +117,7 @@ def _message_gateway_blocked_by_access_policy(group_id: int, user_id: int | str)
 
 async def _reply_check_group_is_active(group_id: int, now_ms: int) -> bool:
     since_time = now_ms - REPLY_CHECK_ACTIVE_GROUP_WINDOW_SECONDS * 1000
-    message_count = await messages_db.count_group_messages_since(group_id=group_id, since_time=since_time)
+    message_count = await storage.get_database().count_group_messages_since(group_id=group_id, since_time=since_time)
     return message_count > REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT
 
 

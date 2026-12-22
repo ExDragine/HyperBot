@@ -45,21 +45,24 @@ def _contains_recalled_reply_part(platform_key):
     """The stored body may cover multiple QQ receipts."""
     owner = aliased(QqGroupReplyRef)
     part = aliased(QqGroupReplyRef)
-    return exists().where(owner.platform_key == platform_key, part.trigger_id == owner.trigger_id,
-                          QqRecall.platform_key == part.platform_key)
+    return exists().where(col(owner.platform_key) == platform_key, col(part.trigger_id) == owner.trigger_id,
+                          col(QqRecall.platform_key) == part.platform_key)
 
 
 def visible_qq_message():
-    return ~exists().where(QqRecall.platform_key == Message.platform_key) & ~_contains_recalled_reply_part(Message.platform_key)
+    return ~exists().where(col(QqRecall.platform_key) == Message.platform_key) & ~_contains_recalled_reply_part(Message.platform_key)
 
 
 def close_ingress(session: Session, platform_key: str | None) -> None:
     if platform_key is not None:
-        session.execute(delete(QqIngress).where(QqIngress.platform_key == platform_key, ~col(QqIngress.cancelled)))
+        session.exec(delete(QqIngress).where(col(QqIngress.platform_key) == platform_key, ~col(QqIngress.cancelled)))
 
 
 def recall_key(bot_id: int, group_id: int, sequence: int | str) -> str:
-    return platform_message_key(msg_id=sequence, user_id=None, group_id=group_id, bot_user_id=bot_id)
+    key = platform_message_key(msg_id=sequence, user_id=None, group_id=group_id, bot_user_id=bot_id)
+    if key is None:
+        raise ValueError("QQ recall requires a message sequence")
+    return key
 
 
 def recalled_sequences(session: Session, bot_id: int, group_id: int, sequences) -> set[str]:
@@ -70,7 +73,7 @@ def recalled_sequences(session: Session, bot_id: int, group_id: int, sequences) 
     multipart = select(QqGroupReplyRef.platform_key).where(
         col(QqGroupReplyRef.platform_key).in_(keys), _contains_recalled_reply_part(QqGroupReplyRef.platform_key),
     )
-    found = session.execute(direct.union_all(multipart)).scalars()
+    found = session.scalars(direct.union_all(multipart))
     return {key.rsplit(":", 1)[-1] for key in found}
 
 
@@ -96,7 +99,7 @@ class QqLifecycleStore:
     async def recall(self, bot_id: int, group_id: int, sequence: int) -> None:
         def write():
             with Session(self.engine) as session:
-                session.execute(insert(QqRecall).values(
+                session.exec(insert(QqRecall).values(
                     platform_key=recall_key(bot_id, group_id, sequence),
                 ).on_conflict_do_nothing())
                 session.commit()
@@ -114,7 +117,7 @@ class QqLifecycleStore:
         def read():
             with Session(self.engine) as session:
                 return list(session.exec(
-                    select(MessageAttachment.virtual_path).join(Message, MessageAttachment.message_id == Message.id)
+                    select(MessageAttachment.virtual_path).join(Message, col(MessageAttachment.message_id) == Message.id)
                     .where(Message.bot_user_id == bot_id, Message.group_id == group_id, ~visible_qq_message())
                     .distinct(),
                 ).all())
@@ -132,7 +135,7 @@ class QqLifecycleStore:
     async def cancel_ingress(self, platform_key: str) -> None:
         def write():
             with Session(self.engine) as session:
-                session.execute(insert(QqIngress).values(platform_key=platform_key, cancelled=True).on_conflict_do_update(
+                session.exec(insert(QqIngress).values(platform_key=platform_key, cancelled=True).on_conflict_do_update(
                     index_elements=["platform_key"], set_={"cancelled": True},
                 ))
                 session.commit()
@@ -154,10 +157,10 @@ class QqLifecycleStore:
                     bot_id=bot_id, group_id=group_id, user_id=user_id,
                     event_time=event_time, active=active, message_floor=floor,
                 )
-                updated = session.execute(statement.on_conflict_do_update(
+                updated = session.exec(statement.on_conflict_do_update(
                     index_elements=["bot_id", "group_id", "user_id"],
                     set_={"event_time": event_time, "active": active, "message_floor": floor},
-                    where=QqMembership.event_time <= event_time,
+                    where=col(QqMembership.event_time) <= event_time,
                 ))
                 session.commit()
                 return updated.rowcount == 1

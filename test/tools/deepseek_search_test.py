@@ -145,12 +145,11 @@ async def test_fetch_uses_trusted_workspace_and_readable_virtual_path(
     content = "完整正文\n" * 2000
     client = install(monkeypatch, (200, {"title": "标题", "content": content}))
     tool = load_tool_module("deepseek_search")
-    runtime = SimpleNamespace(context=AgentContext("1", 123, None, str(tmp_path / "trusted")))
+    context = AgentContext("1", 123, None, str(tmp_path / "trusted"))
     data = json.loads(
         await tool.deepseek_web_fetch(
             "https://example.com/article",
-            config={"configurable": {"workspace_dir": str(tmp_path / "wrong")}},
-            runtime=runtime,
+            context=context,
         )
     )
     assert data["status"] == "ok" and data["truncated"] is True
@@ -300,7 +299,7 @@ async def test_agent_search_uses_one_retry_budget_and_honors_stop(configured, mo
     monkeypatch.setattr(tool_errors.asyncio, "sleep", no_delay)
     client = install(monkeypatch, (503, {}), TimeoutError(), (502, {}), (429, {}), (200, {"results": []}))
     spec = load_tool_module("deepseek_search").deepseek_web_search
-    turn = SimpleNamespace(config={}, state={}, failure_hints={}, read_only_tools={spec.name})
+    turn = SimpleNamespace(state={}, failure_hints={}, read_only_tools={spec.name})
     ctx = SimpleNamespace(deps=None, usage=RunUsage(), tool_call_id="search-1")
     query = native_tool(spec, turn).function
     with pytest.raises(ReadFailure):

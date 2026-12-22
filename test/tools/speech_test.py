@@ -1,6 +1,5 @@
 # ruff: noqa: S101
 
-from types import SimpleNamespace
 
 import pytest
 
@@ -25,7 +24,7 @@ async def test_voice_is_an_automatic_artifact_without_an_extra_platform_send(spe
         return SynthesizedSpeech(b"wav", b"silk", 0.2, 0.3)
 
     monkeypatch.setattr(speech_tool, "synthesize_speech", synthesize)
-    message, artifact = await speech_tool.get_speech("你好", config={"configurable": {"user_id": "123"}})
+    message, artifact = await speech_tool.get_speech("你好", context=AgentContext(user_id='123'))
     assert "自动发送" in message and artifact is not None
 
 
@@ -37,11 +36,9 @@ async def test_disabled_and_untrusted_identity_never_infer(speech_tool, monkeypa
     monkeypatch.setattr(speech_tool, "synthesize_speech", unexpected)
     monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_MODE", True)
     monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [123])
-    frozen_runtime = SimpleNamespace(context=AgentContext("456", 0, None, "."))
     text, artifact = await speech_tool.get_speech(
         "你好",
-        config={"configurable": {"user_id": "123"}},
-        runtime=frozen_runtime,
+        context=AgentContext("456"),
     )
     assert text == MEDIA_ACCESS_DENIED and artifact is None
     monkeypatch.setattr(speech_tool.EnvConfig, "SPEECH_SYNTHESIS", SpeechSynthesisConfig())
@@ -75,12 +72,12 @@ async def test_voice_has_its_own_user_rate_limit(speech_tool, monkeypatch):
             rate_limit_max_requests=1,
         ),
     )
-    await speech_tool.get_speech("你好", config={"configurable": {"user_id": "123"}})
-    text, artifact = await speech_tool.get_speech("你好", config={"configurable": {"user_id": "123"}})
+    await speech_tool.get_speech("你好", context=AgentContext(user_id='123'))
+    text, artifact = await speech_tool.get_speech("你好", context=AgentContext(user_id='123'))
     assert "频繁" in text and artifact is None and len(calls) == 1
 
 
-def test_model_cannot_set_identity_runtime_or_model_paths(speech_tool):
+def test_model_cannot_set_identity_context_or_model_paths(speech_tool):
     from utils.agents.pydantic_tools import native_tool
     properties = native_tool(speech_tool.get_speech, None).tool_def.parameters_json_schema["properties"]
-    assert not {"runtime", "user_id", "group_id", "model_dir"} & properties.keys()
+    assert not {"context", "user_id", "group_id", "model_dir"} & properties.keys()

@@ -4,6 +4,7 @@ import re
 from typing import Literal
 
 from hyperbot import Conflict, Denied, Library, Stage, Workflow
+from hyperbot.atlas.models import Scope
 from hyperbot.core import canonical
 from hyperbot.supervisor.models import Review
 from nonebot import logger
@@ -119,15 +120,12 @@ class PrivateRuns:
         self.a, self.engine = tasks.a, tasks.agent.runs
 
     def tools(self):
-        return tuple(
-            Tool(fn, sequential=True)
-            for fn in (
-                self.project_directory,
-                self.read_procedure,
-                self.propose_workflow,
-                self.find_report,
-                self.propose_handoff,
-            )
+        return (
+            Tool(self.project_directory, sequential=True),
+            Tool(self.read_procedure, sequential=True),
+            Tool(self.propose_workflow, sequential=True),
+            Tool(self.find_report, sequential=True),
+            Tool(self.propose_handoff, sequential=True),
         )
 
     async def project_directory(self) -> str:
@@ -188,7 +186,7 @@ class PrivateRuns:
         project: str = "",
         members: list[str] | None = None,
         sources: list[str] | None = None,
-        scopes: list[str] | None = None,
+        scopes: list[Scope] | None = None,
         mode: Literal["procedure", "workflow"] = "workflow",
     ) -> str:
         """Draft reusable instructions or named stages. Prefix a step with ! for human approval. Use only approved page IDs."""
@@ -238,8 +236,8 @@ class PrivateRuns:
         name, *lines = value.splitlines()
         project, acceptance = "", "完成所有步骤并核对资料，交付最终结果"
         stages, sources, scopes = [], [], []
-        for line in lines:
-            line = line.strip()
+        for raw_line in lines:
+            line = raw_line.strip()
             if line.startswith("项目 "):
                 project = line[3:].strip()
             elif line.startswith("授权 "):

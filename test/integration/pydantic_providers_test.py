@@ -21,7 +21,8 @@ from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 
 import httpx2
-from utils.tool_registry import tool, ToolContext, ToolSpec, ToolConfig
+from utils.agent_context import AgentContext
+from utils.tool_registry import tool, ToolSpec
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.models import Model
 from tools import ModuleTools
@@ -36,13 +37,13 @@ source = {"type":"url","url":"https://example.org/article", "snippet":"search ev
 search = {"id":"search1","kind":"deep_search","status":"completed","action":{"type":"search","queries":["news"]}}
 
 @tool
-async def lookup(value: int, runtime: ToolContext, config: ToolConfig) -> str:
+async def lookup(value: int, context: AgentContext) -> str:
     """Look up a value."""
-    executions.append((value, runtime.context.user_id, config["configurable"]["user_id"]))
+    executions.append((value, context.user_id))
     return "verified-tool-result"
 
 async def native_lookup(ctx: RunContext, value: int) -> str:
-    executions.append((value, ctx.deps.user_id, ctx.deps.user_id))
+    executions.append((value, ctx.deps.user_id))
     return "verified-tool-result"
 
 async def no_capture(_):
@@ -110,7 +111,7 @@ async def main():
             assert isinstance(item, ToolSpec), item.name
             definition = native_tool(item, None).tool_def
             assert definition.name == item.name
-            assert not {"runtime", "config", "state"} & definition.parameters_json_schema["properties"].keys(), item.name
+            assert not {"context", "tool_call_id", "state"} & definition.parameters_json_schema["properties"].keys(), item.name
     EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
     cognitive.detect_browser_capture_intent = no_capture
@@ -145,7 +146,7 @@ async def main():
         assert result["usage"]["model_calls"] == len(calls)
         first = calls[0][2]
         if mode == "chat_completions":
-            assert executions == [(42,"123","123")], (name, executions)
+            assert executions == [(42,"123")], (name, executions)
             assert len(calls) == 2 and result["usage"]["input_tokens"] == 20
             assert result["usage"]["tool_calls"] == 1
             assert "verified-tool-result" in str(calls[1][2]["messages"])

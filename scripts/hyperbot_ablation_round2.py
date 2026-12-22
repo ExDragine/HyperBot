@@ -373,7 +373,6 @@ async def receipts(mode):
         middleware=[],
         state={"messages": []},
         context=None,
-        config={},
         reporter=None,
         read_only_tools={"lookup"},
     )
@@ -391,7 +390,7 @@ async def receipts(mode):
     turn.observe(
         [
             TurnMessage(
-                type="ai", content="", tool_calls=[{"id": request.tool_call_id, "name": "lookup", "args": {}}]
+                role="assistant", content="", tool_calls=[{"id": request.tool_call_id, "name": "lookup", "args": {}}]
             ),
             *feedback,
         ]

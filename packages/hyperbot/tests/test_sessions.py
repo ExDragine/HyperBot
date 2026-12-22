@@ -225,7 +225,7 @@ def test_absolute_and_turn_limits():
         input_tokens_limit=350,
         output_tokens_limit=54,
         total_tokens_limit=404,
-        cost_limit=Decimal("1"),
+        cost_limit=Decimal(1),
     )
     assert _turn_limits(UsageLimits(request_limit=None), prior).request_limit is None
 

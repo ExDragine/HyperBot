@@ -329,7 +329,8 @@ async def compare_paths(workspace, transcript):
     sources = {}
     for normalized in (False, True):
         run = PrivateRun("7")
-        for action, result_part in zip(transcript[::2], transcript[1::2], strict=True):
+        for original, result_part in zip(transcript[::2], transcript[1::2], strict=True):
+            action = original
             if action.tool_calls[0]["name"] == "read_file":
                 action = action.model_copy(deep=True)
                 args = action.tool_calls[0]["args"]
@@ -403,7 +404,7 @@ async def evidence(root):
         if m.kind == "response" and m.tool_calls:
             transcript.append(
                 TurnMessage(
-                    type="ai",
+                    role="assistant",
                     content="",
                     tool_calls=[
                         {"name": c.tool_name, "id": c.tool_call_id, "args": c.args_as_dict()} for c in m.tool_calls

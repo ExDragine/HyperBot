@@ -64,9 +64,9 @@ def bind(s, project, bot, workflow):
             raise Denied("workflow not approved")
         parts.append(item["version"])
         spec = item["spec"]
-        for stage in spec["stages"]:
-            if stage["member"]:
-                parts.append(profile(s, spec["project"], stage["member"])["id"])
+        parts.extend(
+            profile(s, spec["project"], stage["member"])["id"] for stage in spec["stages"] if stage["member"]
+        )
         for key in spec["sources"]:
             grant = s.get("operations", {}).get(key, {})
             if grant.get("status") != "active" or grant["operation"]["kind"] != "page":
@@ -526,43 +526,69 @@ class RunEngine(TaskComponent):
 
         await self._db(a, change)
 
+    @staticmethod
+    def _initiative_snapshot(s, now):
+        focus = s.get("initiative", {})
+        if (
+            not focus
+            or not s.get("attention", {}).get("suggestions")
+            or focus["next"] > now
+            or now - s.get("suggested", -86400) < 86400
+        ):
+            return None
+        reports = [
+            dict(id=r["id"], goal=r["title"], summary=s["tasks"][r["id"]]["task"]["result"][:700])
+            for r in s.get("artifacts", [])[-5:]
+        ]
+        pending = [
+            r["task"]["objective"][:160]
+            for r in s.get("tasks", {}).values()
+            if r["task"]["status"] not in terminal
+        ][-10:]
+        payload = dict(goal=focus["goal"], reports=reports, pending=pending)
+        fingerprint = digest(payload)
+        if not focus.get("sources") and (not reports or focus.get("seen") == fingerprint):
+            return None
+        return payload, fingerprint, focus["token"]
+
+    @staticmethod
+    async def _initiative_body(a, packet, result, key, verify, render):
+        if not result.goal:
+            return ""
+        if (result.parent or not packet.get("observations")) and result.parent not in {
+            r["id"] for r in packet["reports"]
+        }:
+            raise Denied("unknown report")
+        if await invoke(verify, {**packet, "result": result.model_dump()}) is not True:
+            raise Denied("initiative review")
+        body = await invoke(render, key, result)
+        if not isinstance(body, str) or not body.strip() or len(body) > 1000:
+            raise Denied("initiative message")
+        check_payload(a, body)
+        return body
+
+    @staticmethod
+    def _can_suggest(s, offers, goal, now):
+        for k, v in list(offers.items()):
+            if v["until"] <= now:
+                del offers[k]
+        if any(x["goal"] == goal for x in offers.values()):
+            return False
+        return now - s.get("suggested", -86400) >= 86400
+
     async def initiative(self, a, *, analyze, verify, render, observe=None):
         """At most one evaluation per six hours, and only for changed inputs."""
         await self.guard(a, "initiative_check")
         now = self.clock()
 
-        def snapshot(s):
-            focus = s.get("initiative", {})
-            if (
-                not focus
-                or not s.get("attention", {}).get("suggestions")
-                or focus["next"] > now
-                or now - s.get("suggested", -86400) < 86400
-            ):
-                return None
-            reports = [
-                dict(id=r["id"], goal=r["title"], summary=s["tasks"][r["id"]]["task"]["result"][:700])
-                for r in s.get("artifacts", [])[-5:]
-            ]
-            pending = [
-                r["task"]["objective"][:160]
-                for r in s.get("tasks", {}).values()
-                if r["task"]["status"] not in terminal
-            ][-10:]
-            payload = dict(goal=focus["goal"], reports=reports, pending=pending)
-            fingerprint = digest(payload)
-            if not focus.get("sources") and (not reports or focus.get("seen") == fingerprint):
-                return None
-            return payload, fingerprint, focus["token"]
-
         state = await self._db(a)
-        request = snapshot(state)
+        request = self._initiative_snapshot(state, now)
         if not request:
-            return
+            return None
         packet, signature, token = request
 
         def claim(s):
-            if snapshot(s) != request:
+            if self._initiative_snapshot(s, now) != request:
                 raise Stale("initiative changed")
             s["initiative"]["next"] = now + 21600
 
@@ -574,22 +600,11 @@ class RunEngine(TaskComponent):
             signature = digest(packet)
             current = (await self._db(a)).get("initiative", {})
             if current.get("token") != token or current.get("seen") == signature:
-                return
+                return None
         result = NextAction.model_validate(await invoke(analyze, packet))
         check_payload(a, result.model_dump())
-        body = ""
         key = uuid4().hex[:16]
-        if result.goal:
-            if (result.parent or not packet.get("observations")) and result.parent not in {
-                r["id"] for r in packet["reports"]
-            }:
-                raise Denied("unknown report")
-            if await invoke(verify, {**packet, "result": result.model_dump()}) is not True:
-                raise Denied("initiative review")
-            body = await invoke(render, key, result)
-            if not isinstance(body, str) or not body.strip() or len(body) > 1000:
-                raise Denied("initiative message")
-            check_payload(a, body)
+        body = await self._initiative_body(a, packet, result, key, verify, render)
         await self.guard(a, "initiative_check")
 
         def save(s):
@@ -598,15 +613,10 @@ class RunEngine(TaskComponent):
                 raise Stale("focus changed")
             focus["seen"] = signature
             if not body:
-                return
+                return None
             offers = focus["offers"]
-            for k, v in list(offers.items()):
-                if v["until"] <= now:
-                    del offers[k]
-            if any(x["goal"] == result.goal for x in offers.values()):
-                return
-            if now - s.get("suggested", -86400) < 86400:
-                return
+            if not self._can_suggest(s, offers, result.goal, now):
+                return None
             s["suggested"] = now
             offers[key] = dict(
                 goal=result.goal,

@@ -1,16 +1,15 @@
 import json
 import time
 from pathlib import Path
-from typing import Any
 
 from nonebot import logger
 from playwright.async_api import async_playwright
 
 from utils.alconna import UniMessage
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-@tool(response_format="content")
+@tool
 def get_available_china_radar_areas() -> str:
     """获取静态中国雷达图支持的全部地区名称。
 
@@ -31,15 +30,15 @@ def get_available_china_radar_areas() -> str:
     return "\n".join(lines)
 
 
-@tool(response_format="content_and_artifact")
-async def get_static_china_radar(area: str) -> tuple[Any, UniMessage | None]:
+@tool
+async def get_static_china_radar(area: str) -> ToolResult:
     """获取静态中国雷达图
 
     Args:
         area: 查询的地区名称，必须使用可用名称；不确定时先调用 get_available_china_radar_areas
 
     Returns:
-        tuple[str, Optional[MessageSegment]]: (描述信息, 雷达图消息段)
+        ToolResult: (描述信息, 雷达图消息段)
     """
     start_time = time.time()
     logger.info(f"🛠️ 调用工具: get_static_china_radar, 参数: area={area}")
@@ -50,13 +49,13 @@ async def get_static_china_radar(area: str) -> tuple[Any, UniMessage | None]:
 
         if result:
             logger.info(f"✅ 工具执行成功: get_static_china_radar (耗时: {end_time - start_time:.2f}s)")
-            return f"成功获取{area}地区的雷达图", UniMessage.image(url=result)
+            return ToolResult(f"成功获取{area}地区的雷达图", UniMessage.image(url=result))
         logger.info(f"❌ 工具执行失败: get_static_china_radar - 地区不存在 (耗时: {end_time - start_time:.2f}s)")
-        return f"抱歉，找不到{area}地区的雷达图数据", None
+        return ToolResult(f"抱歉，找不到{area}地区的雷达图数据", None)
     except Exception as e:
         end_time = time.time()
         logger.error(f"💥 工具执行异常: get_static_china_radar - {str(e)} (耗时: {end_time - start_time:.2f}s)")
-        return ToolFailure(f"获取{area}雷达图失败，请稍后再试。"), None
+        return ToolResult(ToolFailure(f"获取{area}雷达图失败，请稍后再试。"), None)
 
 
 async def china_static_radar(area: str):

@@ -192,20 +192,23 @@ class TaskLog:
             await self.turn.host._db(self.turn.a, item=self.turn.task.id, fields=("work_log",))
         )
         entries = row.get("work_log", [])[max(start, 1) - 1 : None if stop is None else max(0, stop - 1)]
-        results = []
-        for entry in entries:
-            if entry.get("withheld") or entry.get("tool_name") in self.turn.advanced.omit_log_content:
-                text = "[Sensitive result withheld. Do not request it again.]"
-                entry = {**entry, "args": None, "content": text, "chars": len(text)}
-            elif entry.get("complete") is False:
-                # WorkLog pages the content field only. Preserve existing offsets and
-                # expose the missing suffix even when zero bytes were saved.
-                suffix = f"\n[Incomplete work log: retained {entry['chars']} of {entry['original_chars']} characters.]"
-                text = entry["content"] + suffix
-                entry = {**entry, "content": text, "chars": len(text)}
-            results.append(entry)
+        results = [self._visible_entry(entry) for entry in entries]
         await self.turn.check()
         return results
+
+    def _visible_entry(self, entry):
+        if entry.get("withheld") or entry.get("tool_name") in self.turn.advanced.omit_log_content:
+            text = "[Sensitive result withheld. Do not request it again.]"
+            return {**entry, "args": None, "content": text, "chars": len(text)}
+        if entry.get("complete") is False:
+            # WorkLog pages the content field only. Preserve existing offsets and
+            # expose the missing suffix even when zero bytes were saved.
+            suffix = (
+                f"\n[Incomplete work log: retained {entry['chars']} of {entry['original_chars']} characters.]"
+            )
+            text = entry["content"] + suffix
+            return {**entry, "content": text, "chars": len(text)}
+        return entry
 
 
 def step_file(storage, owner, task_id):

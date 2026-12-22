@@ -109,7 +109,7 @@ class HarnessRun:
     def _sources(self, message):
         _, sources = cited_message(message)
         self.observations.extend(f"{s.title} {s.url}" for s in sources)
-        for block in message.content_blocks:
+        for block in message.blocks:
             if not isinstance(block, dict) or block.get("type") not in {
                 "web_search_call",
                 "web_search_tool_result",
@@ -127,7 +127,7 @@ class HarnessRun:
         """Only match fresh tool returns to actual calls from this run."""
         calls = {}
         for message in messages:
-            if message.type == "ai":
+            if message.role == "assistant":
                 for call in message.tool_calls:
                     name = call.get("name")
                     if name == "delegate_task" and call.get("args", {}).get("agent_name") in {"analyst", "critic"}:
@@ -139,7 +139,7 @@ class HarnessRun:
                     self.attempted = True
                     calls[call["id"]] = name
                 self._sources(message)
-            elif message.type == "tool" and message.tool_call_id:
+            elif message.role == "tool" and message.tool_call_id:
                 name = calls.pop(message.tool_call_id, None)
                 if name and name == message.name and message.tool_call_id not in self.mcp_incomplete:
                     self._receipt(name, message)

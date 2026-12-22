@@ -1,31 +1,26 @@
 """Speech synthesis with automatically delivered QQ voice artifacts."""
 
 import time
-from typing import cast
 
 from nonebot import logger
 
-from utils.agent_context import AgentContext
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
-from utils.milky_tools import configurable
 from utils.paint_service import PaintRateLimiter
 from utils.speech_synthesis import SpeechSynthesisError, synthesize_speech
-from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 speech_rate_limiter = PaintRateLimiter()
-_DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_speech(
     text: str,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
-) -> tuple[str, AgentArtifact | UniMessage | None]:
+    context: AgentContext = EMPTY_CONTEXT,
+) -> ToolResult:
     """将文字转换为 合成语音，仅在用户明确要求语音或朗读时调用。
 
     Args:
@@ -37,11 +32,10 @@ async def get_speech(
     """
     settings = EnvConfig.SPEECH_SYNTHESIS
     if not settings.enabled:
-        return ToolFailure("语音合成未启用"), None
-    if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return ToolFailure(MEDIA_ACCESS_DENIED), None
-    context = getattr(runtime, "context", None)
-    user_id = context.user_id if isinstance(context, AgentContext) else configurable(config).get("user_id")
+        return ToolResult(ToolFailure("语音合成未启用"), None)
+    if not has_media_tool_permission(context, policy=EnvConfig):
+        return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
+    user_id = context.user_id
     limit = speech_rate_limiter.check(
         str(user_id or "anonymous"),
         now=time.time(),
@@ -49,12 +43,12 @@ async def get_speech(
         window_seconds=settings.rate_limit_window_seconds,
     )
     if not limit.allowed:
-        return ToolFailure(f"语音生成太频繁，请 {limit.retry_after_seconds} 秒后再试"), None
+        return ToolResult(ToolFailure(f"语音生成太频繁，请 {limit.retry_after_seconds} 秒后再试"), None)
     try:
         result = await synthesize_speech(text, settings=settings)
     except SpeechSynthesisError as exc:
         logger.warning("语音合成失败 backend={} code={}", settings.backend, exc.code)
-        return ToolFailure(f"语音生成失败，错误码：{exc.code}；可改用文字回复。"), None
+        return ToolResult(ToolFailure(f"语音生成失败，错误码：{exc.code}；可改用文字回复。"), None)
     logger.info(
         "语音合成完成 backend={} audio_seconds={:.2f} elapsed_seconds={:.2f} chars={}",
         settings.backend,
@@ -67,4 +61,4 @@ async def get_speech(
         if settings.backend == "openai"
         else UniMessage.voice(raw=result.silk)
     )
-    return "语音已加入本轮回复，将自动发送，无需再调用 send_voice 或 send_audio。", artifact
+    return ToolResult("语音已加入本轮回复，将自动发送，无需再调用 send_voice 或 send_audio。", artifact)

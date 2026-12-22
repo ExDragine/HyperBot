@@ -15,7 +15,7 @@ def build_document_spec() -> dict[str, Any]:
         provider=EnvConfig.BASIC_MODEL_PROVIDER,
         hosted_web=False,
         streaming=False,
-        max_retries=2,
+        max_retries=0,
         timeout=300,
         tags=["hyperbot:document"],
         **chat_reasoning_kwargs(

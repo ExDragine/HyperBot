@@ -12,7 +12,7 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
 from utils.tool_rendering import load_css, render_template
 
@@ -32,7 +32,6 @@ _RARITY_CN = {
     "common": "普通",
 }
 
-httpx_client = get_http_client("nrc_merchant")
 
 ALERT_TARGET_ITEMS = {"国王球", "棱镜球", "炫彩精灵蛋", "祝福项坠", "首领血脉秘药"}
 
@@ -40,7 +39,7 @@ ALERT_TARGET_ITEMS = {"国王球", "棱镜球", "炫彩精灵蛋", "祝福项坠
 async def fetch_merchant_data() -> dict | None:
     """获取远行商人当前货架数据（主 API）。失败返回 None。"""
     try:
-        resp = await httpx_client.get(API_URL, headers=API_HEADERS)
+        resp = await get_http_client("nrc_merchant").get(API_URL, headers=API_HEADERS)
         resp.raise_for_status()
         return resp.json()
     except Exception as e:
@@ -51,7 +50,7 @@ async def fetch_merchant_data() -> dict | None:
 async def fetch_backup_merchant_data() -> dict | None:
     """获取远行商人当前货架数据（备用 API）。失败返回 None。"""
     try:
-        resp = await httpx_client.get(BACKUP_API_URL, headers=API_HEADERS)
+        resp = await get_http_client("nrc_merchant").get(BACKUP_API_URL, headers=API_HEADERS)
         resp.raise_for_status()
         return resp.json()
     except Exception as e:
@@ -215,25 +214,25 @@ def _summary_text(data: dict) -> str:
     return "\n".join(lines)
 
 
-@tool(response_format="content_and_artifact")
-async def get_nrc_merchant_current() -> tuple[str, UniMessage | None]:
+@tool
+async def get_nrc_merchant_current() -> ToolResult:
     """获取洛克王国远行商人（NRC Merchant）当前商品货架。
 
     触发关键词：远行商人、商人、NRC、今天商人卖什么、商人货架、商人商品
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 货架截图)
+        ToolResult: (文字摘要, 货架截图)
     """
     data, _source = await fetch_merchant_data_with_fallback()
     if data is None:
-        return ToolFailure("当前远行商人无有效商品数据，请稍后再试"), None
+        return ToolResult(ToolFailure("当前远行商人无有效商品数据，请稍后再试"), None)
 
     try:
         html = _render_html(data)
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
         summary = _summary_text(data)
-        return summary, UniMessage.image(raw=image)
+        return ToolResult(summary, UniMessage.image(raw=image))
     except Exception as e:
         logger.error(f"NRC 商人渲染失败: {e}")
-        return _summary_text(data), None
+        return ToolResult(_summary_text(data), None)

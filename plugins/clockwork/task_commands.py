@@ -1,13 +1,15 @@
-# ruff: noqa: C901
-
 import datetime
 import json
+from typing import Annotated
 
-from nonebot import get_driver, on_command
+from nonebot import on_command
+from nonebot.adapters.milky.bot import Bot
 from nonebot.adapters.milky.event import MessageEvent
+from nonebot.adapters.milky.message import Message
+from nonebot.params import CommandArg
+from nonebot.permission import SUPERUSER
 
 from utils.command_cards import CardRow, send_command_card
-from utils.command_text import strip_command_prefix
 from utils.timeutil import SHANGHAI
 
 
@@ -18,17 +20,6 @@ def get_task_manager():
 
 
 task_cmd = on_command("task", priority=6, block=True, aliases={"任务", "定时任务"})
-
-
-def _is_superuser(user_id: str) -> bool:
-    """检查是否为超级用户"""
-    superusers = {str(item) for item in getattr(get_driver().config, "superusers", set())}
-    return str(user_id) in superusers
-
-
-def _strip_task_prefix(text: str) -> str:
-    """移除命令前缀"""
-    return strip_command_prefix(text, ("/task", "task", "/任务", "任务", "/定时任务", "定时任务"))
 
 
 def _format_time(ts: int | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
@@ -75,90 +66,64 @@ def _duration(ms: int | None) -> str:
     return "无记录" if ms is None else f"{ms} ms"
 
 
+_ACTIONS = {
+    alias: command
+    for command, *aliases in (
+        ("my", "我的"),
+        ("list", "列表", "ls"),
+        ("info", "详情", "show"),
+        ("enable", "启用", "开启"),
+        ("disable", "禁用", "关闭"),
+        ("pause", "暂停"),
+        ("resume", "恢复"),
+        ("cancel", "取消"),
+        ("run", "运行", "立即运行"),
+        ("trigger", "触发器", "时间"),
+        ("groups", "群组", "group"),
+        ("history", "历史", "hist"),
+        ("stats", "统计", "stat"),
+    )
+    for alias in (command, *aliases)
+}
+_ADMIN_ONLY = {
+    "list": "普通用户请使用 /task my 查看自己的自动任务",
+    "enable": "普通用户请使用 /task resume <job_id> 恢复自己的自动任务",
+    "disable": "普通用户请使用 /task pause <job_id> 暂停自己的自动任务",
+    "trigger": "此命令仅限管理员使用",
+    "groups": "此命令仅限管理员使用",
+}
+_STATE_CHANGES = {"enable": "启用", "disable": "禁用", "pause": "暂停", "resume": "恢复", "cancel": "取消"}
+
+
 @task_cmd.handle()
-async def handle_task_command(event: MessageEvent):
+async def handle_task_command(bot: Bot, event: MessageEvent, arguments: Annotated[Message, CommandArg()]):
     """处理任务命令"""
     from nonebot_plugin_alconna import UniMessage
 
     user_id = event.get_user_id()
-    is_superuser = _is_superuser(user_id)
+    is_superuser = await SUPERUSER(bot, event)
 
-    text = _strip_task_prefix(event.get_plaintext())
+    text = arguments.extract_plain_text().strip()
     if not text or text.lower() in {"help", "帮助", "--help"}:
         await send_command_card("定时任务命令", TASK_COMMANDS)
         return
 
     args = text.split()
-    action = args[0].lower()
-
-    if action in {"my", "我的"}:
+    action = _ACTIONS.get(args[0].lower())
+    if action is None:
+        await UniMessage.text("无法识别这个任务命令，输入 /task 查看用法。").send()
+        return
+    if not is_superuser and action in _ADMIN_ONLY:
+        await UniMessage.text(_ADMIN_ONLY[action]).send()
+        return
+    if action == "my":
         await handle_task_my(args, user_id)
-        return
-
-    if action in {"list", "列表", "ls"}:
-        if not is_superuser:
-            await UniMessage.text("普通用户请使用 /task my 查看自己的自动任务").send()
-            return
-        await handle_task_list(args)
-        return
-
-    if action in {"info", "详情", "show"}:
-        await handle_task_info(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"enable", "启用", "开启"}:
-        if not is_superuser:
-            await UniMessage.text("普通用户请使用 /task resume <job_id> 恢复自己的自动任务").send()
-            return
-        await handle_task_enable(args)
-        return
-
-    if action in {"disable", "禁用", "关闭"}:
-        if not is_superuser:
-            await UniMessage.text("普通用户请使用 /task pause <job_id> 暂停自己的自动任务").send()
-            return
-        await handle_task_disable(args)
-        return
-
-    if action in {"pause", "暂停"}:
-        await handle_task_pause(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"resume", "恢复"}:
-        await handle_task_resume(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"cancel", "取消"}:
-        await handle_task_cancel(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"run", "运行", "立即运行"}:
-        await handle_task_run(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"trigger", "触发器", "时间"}:
-        if not is_superuser:
-            await UniMessage.text("此命令仅限管理员使用").send()
-            return
-        await handle_task_trigger(args)
-        return
-
-    if action in {"groups", "群组", "group"}:
-        if not is_superuser:
-            await UniMessage.text("此命令仅限管理员使用").send()
-            return
-        await handle_task_groups(args)
-        return
-
-    if action in {"history", "历史", "hist"}:
-        await handle_task_history(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    if action in {"stats", "统计", "stat"}:
-        await handle_task_stats(args, user_id=user_id, is_superuser=is_superuser)
-        return
-
-    await UniMessage.text("无法识别这个任务命令，输入 /task 查看用法。").send()
+    elif action in _STATE_CHANGES:
+        await _change_task_state(action, args, user_id, is_superuser)
+    elif action in _ADMIN_ONLY:
+        await _ADMIN_HANDLERS[action](args)
+    else:
+        await _TASK_HANDLERS[action](args, user_id=user_id, is_superuser=is_superuser)
 
 
 async def handle_task_my(args: list[str], user_id: str):
@@ -289,83 +254,28 @@ async def handle_task_info(args: list[str], user_id: str, is_superuser: bool):
     await send_command_card("任务详情", rows, description=task.name)
 
 
-async def handle_task_enable(args: list[str]):
-    """处理 /task enable 命令"""
+async def _change_task_state(action: str, args: list[str], user_id: str, is_superuser: bool):
     from nonebot_plugin_alconna import UniMessage
 
     if len(args) < 2:
-        await UniMessage.text("用法: /task enable <job_id>").send()
+        await UniMessage.text(f"用法: /task {action} <job_id>").send()
+        return
+    job_id = args[1]
+    label = _STATE_CHANGES[action]
+    if action not in _ADMIN_ONLY and not await _can_access_task(job_id, user_id, is_superuser):
+        await UniMessage.text(f"没有权限{label}任务 {job_id}").send()
         return
 
-    job_id = args[1]
-    success = await get_task_manager().enable_task(job_id)
-
-    if success:
-        await UniMessage.text(f"任务 {job_id} 已启用").send()
+    manager = get_task_manager()
+    if action == "cancel":
+        success = await manager.archive_task(job_id)
+    elif action in {"enable", "resume"}:
+        success = await manager.enable_task(job_id)
     else:
-        await UniMessage.text(f"启用任务 {job_id} 失败，请检查任务是否存在").send()
-
-
-async def handle_task_disable(args: list[str]):
-    """处理 /task disable 命令"""
-    from nonebot_plugin_alconna import UniMessage
-
-    if len(args) < 2:
-        await UniMessage.text("用法: /task disable <job_id>").send()
-        return
-
-    job_id = args[1]
-    success = await get_task_manager().disable_task(job_id)
-
-    if success:
-        await UniMessage.text(f"任务 {job_id} 已禁用").send()
-    else:
-        await UniMessage.text(f"禁用任务 {job_id} 失败，请检查任务是否存在").send()
-
-
-async def handle_task_pause(args: list[str], user_id: str, is_superuser: bool):
-    """处理 /task pause 命令"""
-    from nonebot_plugin_alconna import UniMessage
-
-    if len(args) < 2:
-        await UniMessage.text("用法: /task pause <job_id>").send()
-        return
-    job_id = args[1]
-    if not await _can_access_task(job_id, user_id, is_superuser):
-        await UniMessage.text(f"没有权限暂停任务 {job_id}").send()
-        return
-    success = await get_task_manager().disable_task(job_id)
-    await UniMessage.text(f"任务 {job_id} 已暂停" if success else f"暂停任务 {job_id} 失败").send()
-
-
-async def handle_task_resume(args: list[str], user_id: str, is_superuser: bool):
-    """处理 /task resume 命令"""
-    from nonebot_plugin_alconna import UniMessage
-
-    if len(args) < 2:
-        await UniMessage.text("用法: /task resume <job_id>").send()
-        return
-    job_id = args[1]
-    if not await _can_access_task(job_id, user_id, is_superuser):
-        await UniMessage.text(f"没有权限恢复任务 {job_id}").send()
-        return
-    success = await get_task_manager().enable_task(job_id)
-    await UniMessage.text(f"任务 {job_id} 已恢复" if success else f"恢复任务 {job_id} 失败").send()
-
-
-async def handle_task_cancel(args: list[str], user_id: str, is_superuser: bool):
-    """处理 /task cancel 命令"""
-    from nonebot_plugin_alconna import UniMessage
-
-    if len(args) < 2:
-        await UniMessage.text("用法: /task cancel <job_id>").send()
-        return
-    job_id = args[1]
-    if not await _can_access_task(job_id, user_id, is_superuser):
-        await UniMessage.text(f"没有权限取消任务 {job_id}").send()
-        return
-    success = await get_task_manager().archive_task(job_id)
-    await UniMessage.text(f"任务 {job_id} 已取消" if success else f"取消任务 {job_id} 失败").send()
+        success = await manager.disable_task(job_id)
+    failure_hint = "，请检查任务是否存在" if action in _ADMIN_ONLY else ""
+    text = f"任务 {job_id} 已{label}" if success else f"{label}任务 {job_id} 失败{failure_hint}"
+    await UniMessage.text(text).send()
 
 
 async def handle_task_run(args: list[str], user_id: str, is_superuser: bool):
@@ -429,74 +339,42 @@ async def handle_task_groups(args: list[str]):
         await UniMessage.text("用法: /task groups <job_id> <set|add|remove> <群号...>").send()
         return
 
-    job_id = args[1]
-    operation = args[2]
+    job_id, operation = args[1:3]
+    current = await get_task_manager().get_task_groups(job_id)
+    try:
+        groups, message, label = _updated_groups(job_id, current, operation, args[3:])
+    except ValueError as exc:
+        await UniMessage.text(str(exc)).send()
+        return
+    if not await get_task_manager().update_task_groups(job_id, groups):
+        message = f"{label}失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群"
+    await UniMessage.text(message).send()
 
-    current_groups = await get_task_manager().get_task_groups(job_id)
 
-    if operation in {"set", "设置"}:
-        if len(args) < 4:
-            await UniMessage.text("用法: /task groups <job_id> set <群号1> [群号2...]").send()
-            return
-
-        try:
-            new_groups = [int(g) for g in args[3:]]
-        except ValueError:
-            await UniMessage.text("群号必须是整数").send()
-            return
-
-        success = await get_task_manager().update_task_groups(job_id, new_groups)
-        if success:
-            await UniMessage.text(f"任务 {job_id} 群组已设置为: {', '.join(map(str, new_groups))}").send()
-        else:
-            await UniMessage.text("设置失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
-
-    elif operation in {"add", "添加"}:
-        if len(args) < 4:
-            await UniMessage.text("用法: /task groups <job_id> add <群号>").send()
-            return
-
-        try:
-            group_to_add = int(args[3])
-        except ValueError:
-            await UniMessage.text("群号必须是整数").send()
-            return
-
-        if group_to_add in current_groups:
-            await UniMessage.text(f"群组 {group_to_add} 已存在于任务 {job_id} 中").send()
-            return
-
-        new_groups = current_groups + [group_to_add]
-        success = await get_task_manager().update_task_groups(job_id, new_groups)
-        if success:
-            await UniMessage.text(f"已添加群组 {group_to_add} 到任务 {job_id}").send()
-        else:
-            await UniMessage.text("添加失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
-
-    elif operation in {"remove", "移除", "删除"}:
-        if len(args) < 4:
-            await UniMessage.text("用法: /task groups <job_id> remove <群号>").send()
-            return
-
-        try:
-            group_to_remove = int(args[3])
-        except ValueError:
-            await UniMessage.text("群号必须是整数").send()
-            return
-
-        if group_to_remove not in current_groups:
-            await UniMessage.text(f"群组 {group_to_remove} 不在任务 {job_id} 中").send()
-            return
-
-        new_groups = [g for g in current_groups if g != group_to_remove]
-        success = await get_task_manager().update_task_groups(job_id, new_groups)
-        if success:
-            await UniMessage.text(f"已从任务 {job_id} 移除群组 {group_to_remove}").send()
-        else:
-            await UniMessage.text("移除失败，请检查任务状态和机器人是否已入群。群自动任务仅支持单一目标，私聊任务不能改群").send()
-
-    else:
-        await UniMessage.text("操作必须是 set、add 或 remove").send()
+def _updated_groups(
+    job_id: str, current: list[int], operation: str, values: list[str],
+) -> tuple[list[int], str, str]:
+    aliases = {"设置": "set", "添加": "add", "移除": "remove", "删除": "remove"}
+    action = aliases.get(operation, operation)
+    if action not in {"set", "add", "remove"}:
+        raise ValueError("操作必须是 set、add 或 remove")
+    if not values:
+        target = "<群号1> [群号2...]" if action == "set" else "<群号>"
+        raise ValueError(f"用法: /task groups <job_id> {action} {target}")
+    try:
+        groups = [int(value) for value in (values if action == "set" else values[:1])]
+    except ValueError:
+        raise ValueError("群号必须是整数") from None
+    if action == "set":
+        return groups, f"任务 {job_id} 群组已设置为: {', '.join(map(str, groups))}", "设置"
+    group = groups[0]
+    if action == "add":
+        if group in current:
+            raise ValueError(f"群组 {group} 已存在于任务 {job_id} 中")
+        return [*current, group], f"已添加群组 {group} 到任务 {job_id}", "添加"
+    if group not in current:
+        raise ValueError(f"群组 {group} 不在任务 {job_id} 中")
+    return [item for item in current if item != group], f"已从任务 {job_id} 移除群组 {group}", "移除"
 
 
 async def handle_task_history(args: list[str], user_id: str, is_superuser: bool):
@@ -574,3 +452,16 @@ async def handle_task_stats(args: list[str], user_id: str, is_superuser: bool):
     ]
     rows.append(CardRow("最近执行记录", "\n".join(recent) or "暂无记录"))
     await send_command_card("任务统计", rows, description=f"{stats['name']} · {stats['job_id']}")
+
+
+_ADMIN_HANDLERS = {
+    "list": handle_task_list,
+    "trigger": handle_task_trigger,
+    "groups": handle_task_groups,
+}
+_TASK_HANDLERS = {
+    "info": handle_task_info,
+    "run": handle_task_run,
+    "history": handle_task_history,
+    "stats": handle_task_stats,
+}

@@ -28,23 +28,28 @@ def compact_history(messages, current):
             late = {r["reply_row_id"] for r in envelope["session"]["replies_delivered_after_trigger"]}
         except (KeyError, TypeError, ValueError):
             pass
-    projected = []
-    for message in messages:
-        if isinstance(message, dict) and (message.get("id") or "").startswith("qq:session:turn:"):
-            try:
-                data = json.loads(message["content"])
-                trigger = data["trigger"]
-                if (data.get("turn_status") == "settled" and not data.get("own_messages")
-                        and not trigger.get("attachments") and not trigger.get("quote")
-                        and data["reply_receipt"]["reply_row_id"] not in late):
-                    text = f"[{trigger['time_ms']} #{trigger['message_id']}] {trigger['content']}"
-                else:
-                    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-                message = {**message, "content": text}
-            except (KeyError, TypeError, ValueError, AttributeError):
-                pass  # Legacy unstructured inputs are still valid messages.
-        projected.append(message)
-    return projected
+    return [_compact_turn(message, late) for message in messages]
+
+
+def _compact_turn(message, late):
+    if not isinstance(message, dict) or not (message.get("id") or "").startswith("qq:session:turn:"):
+        return message
+    try:
+        data = json.loads(message["content"])
+        trigger = data["trigger"]
+        if (
+            data.get("turn_status") == "settled"
+            and not data.get("own_messages")
+            and not trigger.get("attachments")
+            and not trigger.get("quote")
+            and data["reply_receipt"]["reply_row_id"] not in late
+        ):
+            text = f"[{trigger['time_ms']} #{trigger['message_id']}] {trigger['content']}"
+        else:
+            text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        return {**message, "content": text}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return message
 
 
 class QqHistory:
@@ -60,7 +65,7 @@ class QqHistory:
     def prepare(self, parts, request):
         history = [
             TurnMessage(
-                type="human" if isinstance(part, pai.UserPromptPart) else "ai",
+                role="user" if isinstance(part, pai.UserPromptPart) else "assistant",
                 content=part.content, id=f"qq:group:turn:{part.source_id}" if self.topic else part.source_id,
             )
             for part in parts
@@ -71,7 +76,7 @@ class QqHistory:
         reserved += message_tokens(request.system_message, self.model) + tool_tokens(request.tools, self.model)
         margin = current_input_margin(self.model)
         history = self.window.select(
-            history, starts_turn=lambda item: item.type == "human", tokens=lambda item: message_tokens(item, self.model),
+            history, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, self.model),
             reserved_tokens=math.ceil(reserved * margin) + 4096, margin=margin,
             preferred=(lambda item: item.id == self.quoted_id) if self.quoted_id else None,
         )
@@ -99,13 +104,13 @@ def qq_history(messages, context, scoped, window: SessionWindow, model: str):
         )
     prior = [
         item for item in messages
-        if item.type in {"human", "ai"} and item.additional_kwargs.get("context_source") != "pinned_skill"
+        if item.role in {"user", "assistant"} and item.context_source != "pinned_skill"
     ]
     conversation = key.project(
         pai.ModelRequest(parts=[pai.UserPromptPart(item.text)], metadata={"id": item.id})
-        if item.type == "human" else pai.ModelResponse(parts=[pai.TextPart(item.text)], metadata={"id": item.id})
+        if item.role == "user" else pai.ModelResponse(parts=[pai.TextPart(item.text)], metadata={"id": item.id})
         for item in window.select(
-            prior, starts_turn=lambda item: item.type == "human", tokens=lambda item: message_tokens(item, model),
+            prior, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, model),
         )
     )
     return QqHistory(conversation, window, model)

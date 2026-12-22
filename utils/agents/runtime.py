@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -21,11 +20,6 @@ def conversation_workspace_key(user_id: str | int, group_id: int | None) -> str:
     return normalize_workspace_key(f"dm-h-{digest}")
 
 
-def agent_thread_id(user_id: str, group_id: int | None) -> uuid.UUID:
-    scope = f"group:{group_id}:user:{user_id}" if group_id is not None else f"dm:{user_id}"
-    return uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=scope)
-
-
 @dataclass
 class _LockEntry:
     lock: asyncio.Lock
@@ -36,7 +30,7 @@ _agent_locks: dict[tuple[asyncio.AbstractEventLoop, str], _LockEntry] = {}
 
 
 async def run_serialized(
-    thread_id: str,
+    lock_key: str,
     operation: Callable[[], Awaitable],
     *,
     timeout: float | None = None,
@@ -47,7 +41,7 @@ async def run_serialized(
     so cancelled queue entries never create work that has to be disposed.
     Idle entries are released, and locks are never reused across event loops.
     """
-    key = (asyncio.get_running_loop(), str(thread_id))
+    key = (asyncio.get_running_loop(), str(lock_key))
     entry = _agent_locks.setdefault(key, _LockEntry(asyncio.Lock()))
     entry.users += 1
     try:

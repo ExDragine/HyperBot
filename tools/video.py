@@ -1,24 +1,22 @@
 import time
-from typing import Literal, cast
+from typing import Literal
 
 from nonebot import logger
 
-from utils.agent_context import AgentContext
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import PaintRateLimiter
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.tool_helpers import ToolStateView
-from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.video_service import MediaReference as MediaReference
 from utils.video_service import VideoGenerationResult as VideoGenerationResult
 from utils.video_service import generate_video
 
 video_rate_limiter = PaintRateLimiter()
 VideoInputType = Literal["text", "image", "video"]
-_DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
 def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | None:
@@ -31,14 +29,13 @@ def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | Non
     return None
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_video(
     prompt: str,
     input_type: VideoInputType = "text",
     state: dict | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
-) -> tuple[str, UniMessage | None]:
+    context: AgentContext = EMPTY_CONTEXT,
+) -> ToolResult:
     """生成视频。
 
     成功返回的视频工件会由系统在本轮最终回复时自动发送。
@@ -55,19 +52,19 @@ async def get_video(
     logger.info(f"🛠️ 调用工具: video, 参数: prompt={prompt}")
 
     if EnvConfig.VIDEO_MODULE_ENABLED is False:
-        return ToolFailure("视频功能没开"), None
-    if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return ToolFailure(MEDIA_ACCESS_DENIED), None
+        return ToolResult(ToolFailure("视频功能没开"), None)
+    if not has_media_tool_permission(context, policy=EnvConfig):
+        return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
 
     state_view = ToolStateView(state)
     rate_limit = video_rate_limiter.check(
-        state_view.user_id,
+        context.user_id or "tool",
         now=time.time(),
         max_requests=EnvConfig.VIDEO_RATE_LIMIT_MAX_REQUESTS,
         window_seconds=EnvConfig.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
-        return ToolFailure(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None
+        return ToolResult(ToolFailure(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None)
 
     image_input = None
     video_input = None
@@ -82,16 +79,16 @@ async def get_video(
             state_view.iter_media("video_url", "video_url", "data:video/", reverse=True), None
         )
     if input_type == "image" and image_input is None:
-        return ToolFailure("没有可用的图片，请在当前消息中附带图片"), None
+        return ToolResult(ToolFailure("没有可用的图片，请在当前消息中附带图片"), None)
     if input_type == "video" and video_input is None:
-        return ToolFailure("没有可用的视频，请在当前消息中附带视频"), None
+        return ToolResult(ToolFailure("没有可用的视频，请在当前消息中附带视频"), None)
 
     generated = await generate_video(prompt, image=image_input, video=video_input)
     result = _video_artifact(generated)
     end_time = time.time()
     if not result:
         logger.warning(f"⚠️ 工具执行失败: video (耗时: {end_time - start_time:.2f}s)")
-        return ToolFailure("视频生成失败了"), None
+        return ToolResult(ToolFailure("视频生成失败了"), None)
 
     logger.info(f"✅ 工具执行成功: video (耗时: {end_time - start_time:.2f}s)")
-    return f"视频生成OK了，已加入本轮回复，将自动发送，无需再调用 send_video 或 send_file。提示词：{prompt}", result
+    return ToolResult(f"视频生成OK了，已加入本轮回复，将自动发送，无需再调用 send_video 或 send_file。提示词：{prompt}", result)

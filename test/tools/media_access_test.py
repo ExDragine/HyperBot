@@ -46,7 +46,7 @@ async def test_denied_media_tools_stop_before_media_processing(media_tool, monke
         pytest.fail("denied media tool inspected media or consumed rate limit")
 
     monkeypatch.setattr(module, "ToolStateView", unexpected_state)
-    text, artifact = await invoke("a cat", config={"configurable": identity})
+    text, artifact = await invoke("a cat", context=AgentContext(**identity))
 
     assert text == MEDIA_ACCESS_DENIED
     assert artifact is None
@@ -76,7 +76,7 @@ async def test_allowed_media_tools_generate(media_tool, monkeypatch, policy, ide
 
     service = "paint" if invoke.name == "get_paint" else "generate_video"
     monkeypatch.setattr(module, service, fake_paint if service == "paint" else fake_video)
-    text, artifact = await invoke("a cat", config={"configurable": identity})
+    text, artifact = await invoke("a cat", context=AgentContext(**identity))
 
     assert calls == ["a cat"]
     assert text != MEDIA_ACCESS_DENIED
@@ -96,24 +96,23 @@ async def test_media_tool_ignores_whitelisted_mutable_state(media_tool, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_media_tool_prefers_frozen_identity_to_config(media_tool, monkeypatch):
+async def test_media_tool_uses_frozen_identity(media_tool, monkeypatch):
     module, invoke = media_tool
     monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [456])
     monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_GROUP_LIST", [123])
-    runtime = SimpleNamespace(context=AgentContext("789", 999, None, "."))
+    context = AgentContext("789", 999, None, ".")
 
     text, artifact = await invoke(
         "a cat",
-        config={"configurable": {"user_id": "456", "group_id": 123}},
-        runtime=runtime,
+        context=context,
     )
 
     assert text == MEDIA_ACCESS_DENIED
     assert artifact is None
 
 
-def test_media_tool_schema_hides_identity_and_runtime(media_tool):
+def test_media_tool_schema_hides_identity_and_context(media_tool):
     _module, invoke = media_tool
     from utils.agents.pydantic_tools import native_tool
     properties = native_tool(invoke, None).tool_def.parameters_json_schema["properties"]
-    assert not {"state", "runtime", "user_id", "group_id"} & properties.keys()
+    assert not {"state", "context", "user_id", "group_id"} & properties.keys()

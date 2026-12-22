@@ -5,12 +5,25 @@ from types import SimpleNamespace
 
 import pytest
 from nonebot.adapters.milky.exception import ActionFailed
+from pydantic_ai import BinaryContent
 from pydantic_ai.usage import RunUsage
 
 from utils.agents.execution import managed_agent_turn
-from utils.agents.pydantic_tools import native_tool
+from utils.agents.pydantic_tools import local_result, native_tool
 from utils.agents.tool_errors import AgentBudgetExceeded, ReadFailure, ToolExecutionUncertainError
 from utils.tool_registry import tool
+
+
+def test_media_receipt_separates_native_model_content_and_delivery():
+    ctx = SimpleNamespace(tool_call_id="capture")
+    artifact = object()
+    blocks = [{"type": "text", "text": "preview"}, {"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}]
+    result = local_result(ctx, "capture", blocks, artifact=artifact)
+    text, image = result.return_value
+    assert text == "preview"
+    assert isinstance(image, BinaryContent) and image.data == b"image"
+    assert result.metadata.message.artifact is artifact
+    assert local_result(ctx, "send_image", "sent", artifact=artifact).return_value == "sent"
 
 
 async def invoke(req, fn, *, read_only=False):
@@ -20,7 +33,7 @@ async def invoke(req, fn, *, read_only=False):
         return await fn(req)
 
     action.__name__ = name
-    turn = SimpleNamespace(config={}, state={}, failure_hints={}, read_only_tools={name} if read_only else set())
+    turn = SimpleNamespace(state={}, failure_hints={}, read_only_tools={name} if read_only else set())
     ctx = SimpleNamespace(deps=None, usage=RunUsage(), tool_call_id=req.tool_call["id"])
     result = await native_tool(tool(action), turn).function(ctx, **req.tool_call["args"])
     return result.metadata.message
@@ -91,9 +104,11 @@ async def test_milky_write_logs_redacted_response_without_retry_or_model_exposur
         raise ActionFailed(status="failed", retcode=1200, message="消息过长 private message api_key=private-key",
                            data={"secret": "private-data"})
 
-    with caplog.at_level("WARNING", logger="utils.agents.tool_errors"):
-        with pytest.raises(ToolExecutionUncertainError) as raised:
-            await invoke(req, fail)
+    with (
+        caplog.at_level("WARNING", logger="utils.agents.tool_errors"),
+        pytest.raises(ToolExecutionUncertainError) as raised,
+    ):
+        await invoke(req, fail)
 
     assert calls == [1]
     assert str(raised.value) == "send_plain_text"

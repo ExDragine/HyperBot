@@ -29,8 +29,6 @@ from utils.speech_codec import (
 
 from .constants import DEFAULT_BASE_URL
 
-_client = get_http_client("deepseek-media", timeout=600.0)
-
 
 class DeepSeekMediaError(Exception):
     def __init__(self, code: str, message: str | None = None):
@@ -56,8 +54,7 @@ def _credentials(provider: str) -> tuple[str, str]:
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise DeepSeekMediaError("invalid_base_url")
     path = parsed.path.rstrip("/")
-    if path.endswith("/v1"):
-        path = path[:-3]
+    path = path.removesuffix("/v1")
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", "")), key
 
 
@@ -89,7 +86,7 @@ async def _normalize_audio(data: bytes, max_seconds: int) -> tuple[bytes, str]:
             except AudioCodecError as exc:
                 raise DeepSeekMediaError(exc.code) from exc
             return wav.read_bytes(), "speech.wav"
-        if data.startswith(b"RIFF") or data.startswith(b"OggS"):
+        if data.startswith((b"RIFF", b"OggS")):
             return data, "speech.wav" if data.startswith(b"RIFF") else "speech.ogg"
         raise DeepSeekMediaError("unsupported_audio_format")
 
@@ -98,7 +95,7 @@ async def transcribe_audio(data: bytes, *, provider: str = "deepseek", max_secon
     base_url, key = _credentials(provider)
     payload, name = await _normalize_audio(data, max_seconds)
     started = time.monotonic()
-    response = await _client.post(
+    response = await get_http_client("deepseek-media", timeout=600.0).post(
         f"{base_url}/v1/tools/asr",
         headers={"Authorization": f"Bearer {key}"},
         files={"file": (name, payload, "audio/wav" if name.endswith("wav") else "audio/ogg")},
@@ -129,7 +126,7 @@ async def synthesize_speech(
     if len(text) > max_text_chars:
         raise DeepSeekMediaError("text_limit")
     base_url, key = _credentials(provider)
-    response = await _client.post(
+    response = await get_http_client("deepseek-media", timeout=600.0).post(
         f"{base_url}/v1/tools/tts",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"text": text, "voice_id": voice_id, "format": "wav", "filter_markdown": True},
@@ -153,7 +150,7 @@ async def ocr_file(
     if purpose not in {"text_recognition", "rich_layout_recognition"}:
         raise DeepSeekMediaError("invalid_ocr_purpose")
     base_url, key = _credentials(provider)
-    response = await _client.post(
+    response = await get_http_client("deepseek-media", timeout=600.0).post(
         f"{base_url}/v1/tools/ocr",
         headers={"Authorization": f"Bearer {key}"},
         data={"purpose": purpose},

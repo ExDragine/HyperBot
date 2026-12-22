@@ -52,6 +52,18 @@ def _find(data, topic_id):
     raise Conflict("unknown topic")
 
 
+def _open_topic(topics, scope, message_id, topic_id, actor, now):
+    if topic_id != digest(scope, message_id)[:12]:
+        raise Conflict("invalid topic id")
+    if not any(t["id"] == topic_id for t in topics):
+        if len(topics) >= 32:
+            disposable = [t for t in topics if not Topic.model_validate(t).active]
+            if not disposable:
+                raise Conflict("too many open tasks")
+            topics.remove(min(disposable, key=lambda t: t["updated"]))
+        topics.append(Topic(id=topic_id, owner=actor, updated=now).model_dump())
+
+
 class GroupAgent(Component):
     """Use a realm per installation, a scope per channel, and a distinct identity per speaker.
 
@@ -169,15 +181,7 @@ class GroupAgent(Component):
         def add(s):
             topics = s.setdefault("topics", [])
             if not decision.matched:
-                if decision.topic_id != digest(a.scope, message.id)[:12]:
-                    raise Conflict("invalid topic id")
-                if not any(t["id"] == decision.topic_id for t in topics):
-                    if len(topics) >= 32:
-                        disposable = [t for t in topics if not Topic.model_validate(t).active]
-                        if not disposable:
-                            raise Conflict("too many open tasks")
-                        topics.remove(min(disposable, key=lambda t: t["updated"]))
-                    topics.append(Topic(id=decision.topic_id, owner=actor, updated=now).model_dump())
+                _open_topic(topics, a.scope, message.id, decision.topic_id, actor, now)
             topic = _find(s, decision.topic_id)
             if topic["state"] != "open":
                 raise Conflict("inactive topic")

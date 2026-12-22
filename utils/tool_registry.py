@@ -2,10 +2,9 @@
 
 import inspect
 from dataclasses import dataclass
+from functools import cached_property
 from types import FunctionType
-from typing import Any, Literal, Protocol
-
-type ToolConfig = dict[str, Any]
+from typing import Any, NamedTuple, Protocol, get_args, get_type_hints
 
 # Only registered objects from the declared module may receive query privileges.
 # Tool names supplied by a provider, skill or MCP server cannot grant themselves access.
@@ -69,18 +68,16 @@ class NamedTool(Protocol):
     def name(self) -> str: ...
 
 
-@dataclass(frozen=True, slots=True)
-class ToolContext[Context, State]:
-    context: Context
-    config: ToolConfig
-    state: State
-    tool_call_id: str
+class ToolResult(NamedTuple):
+    """Model-visible content paired with a local artifact for delivery."""
+
+    content: str | list[dict]
+    artifact: Any = None
 
 
 @dataclass(frozen=True)
 class ToolSpec:
     function: FunctionType
-    response_format: Literal["content", "content_and_artifact"]
 
     @property
     def name(self) -> str:
@@ -90,13 +87,14 @@ class ToolSpec:
     def description(self) -> str:
         return inspect.getdoc(self.function) or self.name
 
+    @cached_property
+    def returns_artifact(self) -> bool:
+        result = get_type_hints(self.function).get("return")
+        return result is ToolResult or ToolResult in get_args(result)
+
     def __call__(self, *args, **kwargs):
         return self.function(*args, **kwargs)
 
 
-def tool(function=None, *, response_format="content"):
-    """Record the Python implementation and its delivery contract once."""
-    def register(fn):
-        return ToolSpec(fn, response_format)
-
-    return register if function is None else register(function)
+def tool(function: FunctionType) -> ToolSpec:
+    return ToolSpec(function)

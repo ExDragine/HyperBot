@@ -39,8 +39,7 @@ def _api_base() -> str:
         raise ValueError("[search].base_url 不能带查询参数或 fragment。")
     _ = parsed.port
     path = parsed.path.rstrip("/")
-    if path.endswith("/v1"):
-        path = path[:-3]
+    path = path.removesuffix("/v1")
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 

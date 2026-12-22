@@ -180,6 +180,17 @@ class Session:
     def attach(self, journal, allowed, receipt, *, classify, flush=None):
         self.binding = (journal, allowed, receipt, classify, flush)
 
+    @staticmethod
+    async def _journal_end(journal, s, cursor):
+        end = journal.seq
+        if end < cursor:
+            raise Stale("journal truncated")
+        if cursor:
+            tail = await journal.read_events(cursor - 1, cursor)
+            if len(tail) != 1 or digest(tail[0]) != s.get("tail"):
+                raise Stale("journal changed")
+        return end
+
     async def sync(self):
         if not self.binding:
             return
@@ -190,13 +201,7 @@ class Session:
         while True:
             s = await self._db()
             cursor = s.get("cursor", 0)
-            end = journal.seq
-            if end < cursor:
-                raise Stale("journal truncated")
-            if cursor:
-                tail = await journal.read_events(cursor - 1, cursor)
-                if len(tail) != 1 or digest(tail[0]) != s.get("tail"):
-                    raise Stale("journal changed")
+            end = await self._journal_end(journal, s, cursor)
             if end == cursor:
                 return
             rows = await journal.read_events(cursor, min(end, cursor + 128))
@@ -214,22 +219,46 @@ class Session:
                 await self.append(row["type"], data, receipt=provider, external=row)
                 cursor += 1
 
+    def _apply_call(self, state, data, seq):
+        key = data["key"]
+        if key not in self.catalog or data["call_id"] in state["pending"]:
+            raise Conflict("invalid call")
+        state["pending"][data["call_id"]] = dict(
+            key=key, seq=seq, turn=data.get("turn"), step=data.get("step")
+        )
+        state["research"] = True
+        state["required"] = closure(self.catalog, state["required"] + [key])
+
+    def _apply_result(self, state, data, fact):
+        if fact is None:
+            raise Conflict("missing receipt")
+        key = state["pending"].pop(data["call_id"])["key"]
+        if state["facts"].get(key) != fact:
+            for dep in list(state["facts"]):
+                if dep != key and key in closure(self.catalog, [dep]):
+                    del state["facts"][dep]
+            state["facts"][key] = fact
+            state["dirty"] = True
+        state["failures"][key] = 0 if fact["status"] == "verified" else state["failures"].get(key, 0) + 1
+
+    async def _result_fact(self, s, data, receipt):
+        pending = s["pending"].get(data["call_id"])
+        if (
+            not pending
+            or pending["seq"] != data["call_seq"]
+            or any(pending[k] != data.get(k) for k in ("turn", "step"))
+        ):
+            raise Conflict("unpaired receipt")
+        rule = self.catalog[pending["key"]]
+        value = await invoke(receipt, dict(pending), data.copy()) if data.get("ok") is True else None
+        fact = normalize(rule, value)
+        check_payload(self.a, fact)
+        return fact
+
     async def append(self, event, data, *, receipt=None, external=None):
         s = await self._db()
         seq = external["seq"] if external is not None else s["seq"]
-        fact = None
-        if event == "result":
-            pending = s["pending"].get(data["call_id"])
-            if (
-                not pending
-                or pending["seq"] != data["call_seq"]
-                or any(pending[k] != data.get(k) for k in ("turn", "step"))
-            ):
-                raise Conflict("unpaired receipt")
-            rule = self.catalog[pending["key"]]
-            value = await invoke(receipt, dict(pending), data.copy()) if data.get("ok") is True else None
-            fact = normalize(rule, value)
-            check_payload(self.a, fact)
+        fact = await self._result_fact(s, data, receipt) if event == "result" else None
 
         def apply(state):
             if state["seq"] != s["seq"]:
@@ -241,27 +270,9 @@ class Session:
             if event == "batch":
                 gate_batch(data["kinds"])
             elif event == "call":
-                key = data["key"]
-                if key not in self.catalog or data["call_id"] in state["pending"]:
-                    raise Conflict("invalid call")
-                state["pending"][data["call_id"]] = dict(
-                    key=key, seq=seq, turn=data.get("turn"), step=data.get("step")
-                )
-                state["research"] = True
-                state["required"] = closure(self.catalog, state["required"] + [key])
+                self._apply_call(state, data, seq)
             elif event == "result":
-                if fact is None:
-                    raise Conflict("missing receipt")
-                key = state["pending"].pop(data["call_id"])["key"]
-                if state["facts"].get(key) != fact:
-                    for dep in list(state["facts"]):
-                        if dep != key and key in closure(self.catalog, [dep]):
-                            del state["facts"][dep]
-                    state["facts"][key] = fact
-                    state["dirty"] = True
-                state["failures"][key] = (
-                    0 if fact["status"] == "verified" else state["failures"].get(key, 0) + 1
-                )
+                self._apply_result(state, data, fact)
             elif event in ("goal-change", "user-message"):
                 state["hold"] = "GOAL_CHANGED"
             elif event not in ("step-end", "turn-end", "milestone"):
@@ -273,8 +284,7 @@ class Session:
 
         return await self._db(apply)
 
-    async def collect(self, keys=None):
-        s = await self._db()
+    def _ordered_reads(self, s, keys):
         wanted = closure(self.catalog, self._gaps(s) if keys is None else keys)
         if len(wanted) > 32:
             raise Conflict("batch limit")
@@ -287,6 +297,11 @@ class Session:
                 raise Conflict("cyclic dependencies")
             ordered.extend(batch)
             wanted = [k for k in wanted if k not in batch]
+        return ordered
+
+    async def collect(self, keys=None):
+        s = await self._db()
+        ordered = self._ordered_reads(s, keys)
         for key in ordered:
             if (
                 s["facts"].get(key, {}).get("status") in ("denied", "revoked")
@@ -368,6 +383,28 @@ class Session:
             return "EVIDENCE_MISSING"
         if s["dirty"] or not s["reviewed"]:
             return "REVIEW_REQUIRED"
+        return None
+
+    async def _run_reviewer(self, packet, s, final, kind, text):
+        host = self.host
+        if host.reviewer:
+            async with host.pool.slot(self.a.scope, final):
+                async with asyncio.timeout(host.deadline):
+                    return Review.model_validate(await invoke(host.reviewer, packet))
+        return Review(passed=not final or (kind == "publish" and text == self._render(s)))
+
+    def _review_packet(self, s, phase, kind, text):
+        packet = dict(
+            phase=phase,
+            objective=self.goal.text,
+            required=s["required"],
+            missing=self._gaps(s),
+            facts={k: v for k, v in s["facts"].items() if k in s["required"]},
+            catalog=list(self.catalog),
+        )
+        if phase == "final":
+            packet["candidate"] = dict(kind=kind, text=text)
+        return packet
 
     async def _review(self, s, phase, kind, text):
         host = self.host
@@ -377,16 +414,7 @@ class Session:
             "delta": (2, 1200, 160),
             "final": (1, 2400, 240),
         }[phase]
-        packet = dict(
-            phase=phase,
-            objective=self.goal.text,
-            required=s["required"],
-            missing=self._gaps(s),
-            facts={k: v for k, v in s["facts"].items() if k in s["required"]},
-            catalog=list(self.catalog),
-        )
-        if final:
-            packet["candidate"] = dict(kind=kind, text=text)
+        packet = self._review_packet(s, phase, kind, text)
         cost = host.count_tokens(canonical(packet))
         if s["calls"][phase] >= limit:
             return "BUDGET_EXHAUSTED"
@@ -401,12 +429,7 @@ class Session:
             state["usage"]["input"] += cost
 
         await self._db(start)
-        if host.reviewer:
-            async with host.pool.slot(self.a.scope, final):
-                async with asyncio.timeout(host.deadline):
-                    review = Review.model_validate(await invoke(host.reviewer, packet))
-        else:
-            review = Review(passed=not final or (kind == "publish" and text == self._render(s)))
+        review = await self._run_reviewer(packet, s, final, kind, text)
         output = host.count_tokens(canonical(review.model_dump()))
         if output > max_out:
             return "OUTPUT_LIMIT"
@@ -512,6 +535,18 @@ class Session:
 
         return OutputGuardrail(guard=screen)
 
+    def _commit_local(self, s, validate, operation, text):
+        validate(s)
+        from ..core import Receipt
+
+        key = digest(self.key, operation)
+        for row in s["outputs"]:
+            if row["key"] == key and row["text"] != text:
+                raise Conflict("operation changed")
+        if not any(r["key"] == key for r in s["outputs"]):
+            s["outputs"].append(dict(key=key, text=text))
+        return Receipt(key=key, confirmed=True)
+
     async def commit(self, text, permit, operation, delivery=None, kind="publish"):
         async def guard():
             await self._guard()
@@ -532,19 +567,7 @@ class Session:
                 raise Denied("destination required")
             await guard()
 
-            def local(s):
-                validate(s)
-                from ..core import Receipt
-
-                key = digest(self.key, operation)
-                for row in s["outputs"]:
-                    if row["key"] == key and row["text"] != text:
-                        raise Conflict("operation changed")
-                if not any(r["key"] == key for r in s["outputs"]):
-                    s["outputs"].append(dict(key=key, text=text))
-                return Receipt(key=key, confirmed=True)
-
-            return await self._db(local)
+            return await self._db(lambda s: self._commit_local(s, validate, operation, text))
         return await submit_once(
             self.host.storage,
             "supervisor",
@@ -634,6 +657,7 @@ class Session:
                     and (not s["reviewed"] or s["dirty"])
                 ):
                     return await self._review(s, "delta" if s["reviewed"] else "initial", "publish", "")
+            return None
 
         self.timer = asyncio.create_task(review())
         self.host._loops.add(self.timer)

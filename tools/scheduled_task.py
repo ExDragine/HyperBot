@@ -3,33 +3,29 @@
 import json
 import time
 import uuid
-from typing import Any, cast
+from typing import Any
 
-from nonebot import get_bot
-
-from utils.milky_tools import configurable
-from utils.tool_registry import ToolConfig, ToolFailure, tool
-
-_DEFAULT_CONFIG = cast(ToolConfig, None)
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
+from utils.milky_tools import input_error_text, require_qq_bot
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-def _owner_user_id(config: ToolConfig | None) -> str:
-    return str(configurable(config).get("user_id") or "")
+def _owner_user_id(context: AgentContext) -> str:
+    return str(context.user_id or "")
 
 
-def _default_target(config: ToolConfig | None) -> tuple[str, str] | tuple[None, None]:
-    cfg = configurable(config)
-    group_id = cfg.get("group_id")
+def _default_target(context: AgentContext) -> tuple[str, str] | tuple[None, None]:
+    group_id = context.group_id
     if group_id is not None:
         return "group", str(group_id)
-    user_id = cfg.get("user_id")
+    user_id = context.user_id
     if user_id:
         return "user", str(user_id)
     return None, None
 
 
-async def _validate_target(target_type: str, target_id: str, bot_user_id: str | None) -> str | None:
-    bot = get_bot(bot_user_id) if bot_user_id else get_bot()
+async def _validate_target(target_type: str, target_id: str, context: AgentContext) -> str | None:
+    bot = require_qq_bot(context)
     if target_type == "group":
         groups = await bot.get_group_list()
         if any(str(getattr(group, "group_id", "")) == str(target_id) for group in groups):
@@ -54,6 +50,7 @@ def _trigger_label(trigger_type: str, trigger_args: dict[str, Any]) -> str:
     return f"{trigger_type} {json.dumps(trigger_args, ensure_ascii=False)}"
 
 
+@input_error_text
 async def create_scheduled_task_record(
     *,
     name: str,
@@ -62,13 +59,13 @@ async def create_scheduled_task_record(
     trigger_args: dict[str, Any],
     target_type: str | None,
     target_id: str | int | None,
-    config: ToolConfig | None,
+    context: AgentContext,
     created_from: str,
     validate_target: bool = True,
 ) -> str:
     from plugins.clockwork import task_manager
 
-    owner_user_id = _owner_user_id(config)
+    owner_user_id = _owner_user_id(context)
     if not owner_user_id:
         return ToolFailure("缺少用户上下文，无法创建自动任务")
 
@@ -76,7 +73,7 @@ async def create_scheduled_task_record(
         return ToolFailure("target_type 和 target_id 必须同时传入，或都不传以使用当前会话")
 
     if target_type is None and target_id is None:
-        default_target_type, default_target_id = _default_target(config)
+        default_target_type, default_target_id = _default_target(context)
         if default_target_type is None or default_target_id is None:
             return ToolFailure("缺少投递目标：请在群聊/私聊中使用，或显式传入 target_type 和 target_id")
         target_type = default_target_type
@@ -84,10 +81,11 @@ async def create_scheduled_task_record(
 
     target_type = str(target_type)
     target_id = str(target_id)
-    account = configurable(config).get("bot_user_id")
-    bot_user_id = str(account) if account is not None else None
+    bot_user_id = context.bot_user_id
+    if not bot_user_id:
+        return ToolFailure("当前会话未绑定 QQ 机器人账号。")
     if validate_target:
-        error = await _validate_target(target_type, target_id, bot_user_id)
+        error = await _validate_target(target_type, target_id, context)
         if error:
             return ToolFailure(error)
 
@@ -115,7 +113,7 @@ async def create_scheduled_task_record(
     return f"已创建自动任务 {job_id}，触发时间：{_trigger_label(trigger_type, trigger_args)}，目标：{target_type}:{target_id}"
 
 
-@tool(response_format="content")
+@tool
 async def create_scheduled_task(
     name: str,
     prompt: str,
@@ -123,7 +121,7 @@ async def create_scheduled_task(
     trigger_args: dict,
     target_type: str | None = None,
     target_id: str | int | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """创建统一自动任务，到点后由 Agent 执行 prompt 并投递最终回复。
 
@@ -142,25 +140,25 @@ async def create_scheduled_task(
         trigger_args=trigger_args,
         target_type=target_type,
         target_id=target_id,
-        config=config,
+        context=context,
         created_from="tool",
         validate_target=True,
     )
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def list_my_scheduled_tasks(
-    include_archived: bool = False, config: ToolConfig = _DEFAULT_CONFIG
-) -> tuple[str, dict | None]:
+    include_archived: bool = False, context: AgentContext = EMPTY_CONTEXT
+) -> ToolResult:
     """列出当前用户创建的自动任务。QQ 中仅展示列表时，最终回复只写 [[我的自动任务]]，系统会填入本次查询结果。"""
     from plugins.clockwork import task_manager
 
-    owner_user_id = _owner_user_id(config)
+    owner_user_id = _owner_user_id(context)
     if not owner_user_id:
-        return ToolFailure("缺少用户上下文，无法查询自动任务"), None
+        return ToolResult(ToolFailure("缺少用户上下文，无法查询自动任务"), None)
     tasks = await task_manager.list_tasks(owner_user_id=owner_user_id, include_archived=include_archived)
     if not tasks:
-        return "你还没有自动任务。", {"tasks": []}
+        return ToolResult("你还没有自动任务。", {"tasks": []})
     metadata_map = await task_manager.get_task_metadata_map([task.job_id for task in tasks])
     lines = [f"你的自动任务（{len(tasks)} 个）："]
     rows = []
@@ -170,13 +168,13 @@ async def list_my_scheduled_tasks(
         target = f"{metadata.target_type}:{metadata.target_id}" if metadata else "未知目标"
         lines.append(f"- {task.job_id} [{archived}] {task.name} -> {target}")
         rows.append({"name": task.name, "status": archived, "detail": f"{task.job_id} → {target}"})
-    return "\n".join(lines), {"tasks": rows}
+    return ToolResult("\n".join(lines), {"tasks": rows})
 
 
-async def _manage_my_task(job_id: str, config: ToolConfig | None, operation: str) -> str:
+async def _manage_my_task(job_id: str, context: AgentContext, operation: str) -> str:
     from plugins.clockwork import task_manager
 
-    owner_user_id = _owner_user_id(config)
+    owner_user_id = _owner_user_id(context)
     if not owner_user_id:
         return ToolFailure("缺少用户上下文，无法管理自动任务")
     if not await task_manager.user_can_manage_task(job_id, owner_user_id):
@@ -195,19 +193,19 @@ async def _manage_my_task(job_id: str, config: ToolConfig | None, operation: str
     return f"任务 {job_id} 已{action}" if success else ToolFailure(f"任务 {job_id} {action}失败")
 
 
-@tool(response_format="content")
-async def cancel_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
+@tool
+async def cancel_my_scheduled_task(job_id: str, context: AgentContext = EMPTY_CONTEXT) -> str:
     """取消当前用户自己的自动任务。"""
-    return await _manage_my_task(job_id, config, "cancel")
+    return await _manage_my_task(job_id, context, "cancel")
 
 
-@tool(response_format="content")
-async def pause_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
+@tool
+async def pause_my_scheduled_task(job_id: str, context: AgentContext = EMPTY_CONTEXT) -> str:
     """暂停当前用户自己的自动任务。"""
-    return await _manage_my_task(job_id, config, "pause")
+    return await _manage_my_task(job_id, context, "pause")
 
 
-@tool(response_format="content")
-async def resume_my_scheduled_task(job_id: str, config: ToolConfig = _DEFAULT_CONFIG) -> str:
+@tool
+async def resume_my_scheduled_task(job_id: str, context: AgentContext = EMPTY_CONTEXT) -> str:
     """恢复当前用户自己的自动任务。"""
-    return await _manage_my_task(job_id, config, "resume")
+    return await _manage_my_task(job_id, context, "resume")

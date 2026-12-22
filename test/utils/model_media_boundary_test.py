@@ -22,7 +22,7 @@ async def test_boundary_normalizes_tool_and_restored_messages_without_mutation(m
     monkeypatch.setattr(inputs, "model_supports", lambda *_args, **_kwargs: True)
     raw = encoded("BMP")
     content = [{"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(raw).decode()}]
-    messages = [TurnMessage(type="human", content=content, id="restored"), TurnMessage(type="tool", content=content, tool_call_id="read-image", id="tool")]
+    messages = [TurnMessage(role="user", content=content, id="restored"), TurnMessage(role="tool", content=content, tool_call_id="read-image", id="tool")]
 
     captured = inputs.filter_messages_for_model_capabilities(messages, "test")
 

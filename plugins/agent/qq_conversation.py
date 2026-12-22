@@ -97,7 +97,7 @@ class QqConversation(ABC):
 
     async def finish(self):
         """Optional learning and post-delivery work, before releasing resources."""
-        return None
+        return
 
     @abstractmethod
     async def before_send(self): ...

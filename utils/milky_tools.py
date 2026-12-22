@@ -2,16 +2,29 @@ import functools
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
-from urllib.parse import unquote, urlparse
+from typing import Any, Literal, TypedDict, get_args
+from urllib.parse import ParseResult, unquote, urlparse
 
+from nonebot import get_bot
+from nonebot.adapters.milky import Bot
+
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.attachment_refs import format_attachment_refs
 from utils.card_message import card_message_text
 from utils.tool_registry import ToolFailure
 
 MISSING_GROUP_ID = "缺少群号：请在群聊中使用，或显式传入 group_id。"
 MISSING_USER_ID = "缺少用户号：请显式传入 user_id，或在用户上下文中使用。"
-SCENES = {"friend", "group", "temp"}
+MessageScene = Literal["friend", "group", "temp"]
+SCENES = frozenset(get_args(MessageScene))
+
+
+class BinarySource(TypedDict, total=False):
+    """Keyword arguments accepted by Milky binary uploads."""
+
+    path: str
+    url: str
+    base64: str
 
 
 def resolve_local_path(source: str, root_dir: str | None = None) -> Path | None:
@@ -42,7 +55,7 @@ def resolve_local_path(source: str, root_dir: str | None = None) -> Path | None:
     return None
 
 
-def resolve_virtual_path(source: str, virtual_roots: dict[str, str], *, blocked_paths=()) -> Path | None:
+def resolve_virtual_path(source: str, virtual_roots: Mapping[str, str], *, blocked_paths=()) -> Path | None:
     """Resolve an agent virtual path against its explicitly mounted roots.
 
     Routes use the same virtual prefixes as the Harness workspace. The longest
@@ -88,96 +101,61 @@ def validate_url(url: str) -> None:
         raise ValueError(f"无效的 URL：{url!r}，仅支持 http/https")
 
 
-def configurable(config: Mapping[str, Any] | None) -> dict:
-    """取出 ToolConfig 中的 ``configurable`` 段。
-
-    缺失或显式为 ``None`` 时返回空字典，调用方可以直接 ``.get(...)``。
-    """
-    return (config or {}).get("configurable") or {}
-
-
-def _coerce_id(raw: Any, *, label: str) -> tuple[int | None, str | None]:
-    """把 *raw* 归一化为整数 ID。
-
-    失败时返回 ``(None, f"{label}：{raw!r}")``；错误文案由 :func:`resolve_group_id`
-    等直接透出，因此各调用点的文案完全一致。
-    """
-    try:
-        return int(raw), None
-    except TypeError, ValueError:
-        return None, f"{label}：{raw!r}"
-
-
-def resolve_group_id(group_id: int | str | None = None, config: Mapping[str, Any] | None = None) -> tuple[int | None, str | None]:
-    raw_group_id: int | str | None = group_id
-    if raw_group_id is None:
-        raw_group_id = configurable(config).get("group_id")
-    if raw_group_id in (None, ""):
-        return None, MISSING_GROUP_ID
-    return _coerce_id(raw_group_id, label="群号格式错误")
-
-
-def resolve_user_id(user_id: int | str | None = None, config: Mapping[str, Any] | None = None) -> tuple[int | None, str | None]:
-    raw_user_id: int | str | None = user_id
-    if raw_user_id is None:
-        raw_user_id = configurable(config).get("user_id")
-    if raw_user_id in (None, ""):
-        return None, MISSING_USER_ID
-    return _coerce_id(raw_user_id, label="用户号格式错误")
-
-
-def resolve_peer(
-    message_scene: str,
-    peer_id: int | str | None = None,
-    config: Mapping[str, Any] | None = None,
-) -> tuple[int | None, str | None]:
-    if message_scene not in SCENES:
-        return None, "message_scene 仅支持 friend、group 或 temp。"
-    if peer_id is not None:
-        return _coerce_id(peer_id, label="会话 ID 格式错误")
-    if message_scene == "group":
-        return resolve_group_id(config=config)
-    return resolve_user_id(config=config)
-
-
 class ToolInputError(Exception):
     """工具入参或权限校验失败；文案可直接作为工具返回值给模型。"""
 
 
-def require_group_id(group_id: int | str | None = None, config: Mapping[str, Any] | None = None) -> int:
-    """解析群号，失败时抛出 :class:`ToolInputError`。
-
-    :func:`resolve_group_id` 在所有失败路径上都会给出 ``error``，因此原先
-    ``if error or resolved_group_id is None`` 的兜底文案不可达，这里只判 ``error``。
-    """
-    resolved_group_id, error = resolve_group_id(group_id, config)
-    if error:
-        raise ToolInputError(error)
-    return cast("int", resolved_group_id)
+def require_qq_bot(context: AgentContext) -> Bot:
+    """Resolve only the QQ account that owns this turn, including after reconnects."""
+    return resolve_qq_bot(context.bot_user_id)
 
 
-def require_user_id(user_id: int | str | None = None, config: Mapping[str, Any] | None = None) -> int:
-    """解析用户号，失败时抛出 :class:`ToolInputError`。"""
-    resolved_user_id, error = resolve_user_id(user_id, config)
-    if error:
-        raise ToolInputError(error)
-    return cast("int", resolved_user_id)
+def resolve_qq_bot(account: str | None) -> Bot:
+    """Resolve a bound Milky account for a live turn or scheduled delivery."""
+    if not account:
+        raise ToolInputError("当前会话未绑定 QQ 机器人账号。")
+    try:
+        bot = get_bot(str(account))
+    except (KeyError, ValueError) as exc:
+        raise ToolInputError("当前 QQ 机器人未连接。") from exc
+    if not isinstance(bot, Bot) or str(bot.self_id) != str(account):
+        raise ToolInputError("当前 QQ 机器人账号不匹配。")
+    return bot
 
 
-def require_peer(message_scene: str, peer_id: int | str | None = None, config: Mapping[str, Any] | None = None) -> int:
-    """解析会话 ID，失败时抛出 :class:`ToolInputError`。"""
-    resolved_peer_id, error = resolve_peer(message_scene, peer_id, config)
-    if error:
-        raise ToolInputError(error)
-    return cast("int", resolved_peer_id)
+def _coerce_id(raw: int | str, *, label: str) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ToolInputError(f"{label}：{raw!r}") from exc
+
+
+def require_group_id(group_id: int | str | None = None, context: AgentContext = EMPTY_CONTEXT) -> int:
+    value = context.group_id if group_id is None else group_id
+    if value is None or value == "":
+        raise ToolInputError(MISSING_GROUP_ID)
+    return _coerce_id(value, label="群号格式错误")
+
+
+def require_user_id(user_id: int | str | None = None, context: AgentContext = EMPTY_CONTEXT) -> int:
+    value = context.user_id if user_id is None else user_id
+    if value is None or value == "":
+        raise ToolInputError(MISSING_USER_ID)
+    return _coerce_id(value, label="用户号格式错误")
+
+
+def require_peer(message_scene: str, peer_id: int | str | None = None, context: AgentContext = EMPTY_CONTEXT) -> int:
+    if message_scene not in SCENES:
+        raise ToolInputError("message_scene 仅支持 friend、group 或 temp。")
+    if peer_id is not None:
+        return _coerce_id(peer_id, label="会话 ID 格式错误")
+    if message_scene == "group":
+        return require_group_id(context=context)
+    return require_user_id(context=context)
 
 
 def input_error_text(func):
-    """把 :class:`ToolInputError` 变成工具的错误文案返回值。
-
-    与各工具原先 ``resolved, error = resolve_*(...); if error: return error``
-    的返回值逐字一致；content 与 content_and_artifact 工具原先都直接返回该字符串。
-    """
+    """把 :class:`ToolInputError` 变成工具的错误文案返回值。"""
 
     @functools.wraps(func)
     async def wrapper(*args, **kwargs):
@@ -189,13 +167,42 @@ def input_error_text(func):
     return wrapper
 
 
-def binary_kwargs_from_uri(  # noqa: C901
+def _file_source(
+    parsed: ParseResult,
+    uri: str,
+    root_dir: str | None,
+    virtual_roots: Mapping[str, str] | None,
+    blocked_paths,
+) -> BinarySource:
+    path = unquote(parsed.path)
+    if os.name == "nt" and not parsed.netloc and path.startswith("/") and path[2:4] == ":/":
+        path = str(Path(path[1:]))
+    if parsed.netloc and not path:
+        path = unquote(parsed.netloc)
+    if not path:
+        raise ValueError(f"无效的文件 URI：{uri!r}")
+    if virtual_roots is not None:
+        if resolved := resolve_virtual_path(path, virtual_roots, blocked_paths=blocked_paths):
+            return {"path": str(resolved)}
+        raise ValueError("文件路径不存在或不在允许的挂载范围内")
+    if root_dir is None:
+        return {"path": path}
+    root = Path(root_dir).resolve()
+    candidate = (root / path.lstrip("/")).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        raise ValueError(f"无效的文件 URI：{uri!r}，文件路径不在允许的工作区内") from None
+    return {"path": str(candidate)}
+
+
+def binary_kwargs_from_uri(
     uri: str | None,
     root_dir: str | None = None,
     *,
-    virtual_roots: dict[str, str] | None = None,
+    virtual_roots: Mapping[str, str] | None = None,
     blocked_paths=(),
-) -> dict[str, str]:
+) -> BinarySource:
     raw = (uri or "").strip()
     if not raw:
         return {}
@@ -205,33 +212,17 @@ def binary_kwargs_from_uri(  # noqa: C901
         validate_url(raw)
         return {"url": raw}
     if parsed.scheme == "file":
-        path = unquote(parsed.path)
-        if os.name == "nt" and not parsed.netloc and path.startswith("/") and path[2:4] == ":/":
-            path = str(Path(path[1:]))
-        if parsed.netloc and not path:
-            path = unquote(parsed.netloc)
-        if not path:
-            raise ValueError(f"无效的文件 URI：{uri!r}")
-        if virtual_roots is not None:
-            if resolved := resolve_virtual_path(path, virtual_roots, blocked_paths=blocked_paths):
-                return {"path": str(resolved)}
-            raise ValueError("文件路径不存在或不在允许的挂载范围内")
-        if root_dir is None:
-            return {"path": path}
-        root = Path(root_dir).resolve()
-        candidate = (root / path.lstrip("/")).resolve()
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            raise ValueError(f"无效的文件 URI：{uri!r}，文件路径不在允许的工作区内") from None
-        return {"path": str(candidate)}
+        return _file_source(parsed, raw, root_dir, virtual_roots, blocked_paths)
     if parsed.scheme == "base64":
         encoded = raw[len("base64://") :]
         if not encoded:
             raise ValueError(f"无效的文件 URI：{uri!r}")
         return {"base64": encoded}
-    resolved = (resolve_virtual_path(raw, virtual_roots, blocked_paths=blocked_paths) if virtual_roots is not None
-                else resolve_local_path(raw, root_dir))
+    resolved = (
+        resolve_virtual_path(raw, virtual_roots, blocked_paths=blocked_paths)
+        if virtual_roots is not None
+        else resolve_local_path(raw, root_dir)
+    )
     if resolved is not None:
         return {"path": str(resolved)}
 

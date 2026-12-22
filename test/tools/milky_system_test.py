@@ -2,6 +2,9 @@
 import types
 
 import pytest
+from nonebot import get_driver
+
+from utils.agent_context import AgentContext
 
 _GROUP = types.SimpleNamespace(group_id=123, group_name="群", member_count=3, max_member_count=500)
 _MEMBER = types.SimpleNamespace(user_id=456, nickname="Bob", card="小鲍", role="member")
@@ -9,7 +12,7 @@ _FRIEND = types.SimpleNamespace(user_id=1, nickname="Alice", remark="A")
 
 
 def _group_config(group_id=123):
-    return {"configurable": {"group_id": group_id, "user_id": "456"}}
+    return AgentContext(group_id=group_id, user_id='456')
 
 
 @pytest.fixture
@@ -49,8 +52,32 @@ def system_bot(load_tool_module, install_milky_bot):
     return system, bot
 
 
+@pytest.fixture
+def owner_context(monkeypatch, tmp_path):
+    monkeypatch.setattr(get_driver().config, "superusers", {"milky:456"})
+    return AgentContext(user_id="456", workspace_dir=str(tmp_path))
+
+
 @pytest.mark.asyncio
-async def test_system_read_tools_format_milky_results(system_bot):
+@pytest.mark.parametrize("name, args", [
+    ("set_peer_pin", {"message_scene": "group", "peer_id": 123}),
+    ("set_avatar", {"image_uri": "file:///avatar.png"}),
+    ("set_nickname", {"new_nickname": "new"}),
+    ("set_bio", {"new_bio": "new"}),
+    ("get_cookies", {"domain": "qq.com"}),
+    ("get_csrf_token", {}),
+])
+async def test_account_tools_reject_non_owners(system_bot, monkeypatch, name, args):
+    system, bot = system_bot
+    monkeypatch.setattr(get_driver().config, "superusers", {"456"})
+    monkeypatch.setattr(system, "require_qq_bot", lambda _: pytest.fail("unauthorized bot access"))
+    result = await getattr(system, name)(context=AgentContext("789"), **args)
+    assert "超级用户" in result
+    assert not bot.calls
+
+
+@pytest.mark.asyncio
+async def test_system_read_tools_format_milky_results(system_bot, owner_context):
     system, bot = system_bot
 
     login = await system.get_login_info()
@@ -59,13 +86,13 @@ async def test_system_read_tools_format_milky_results(system_bot):
     friends = await system.get_friend_list(no_cache=True)
     friend = await system.get_friend_info(user_id=1)
     groups = await system.get_group_list()
-    group = await system.get_group_info(config=_group_config())
-    members = await system.get_group_member_list(config=_group_config())
-    member = await system.get_group_member_info(user_id=456, config=_group_config())
+    group = await system.get_group_info(context=_group_config())
+    members = await system.get_group_member_list(context=_group_config())
+    member = await system.get_group_member_info(user_id=456, context=_group_config())
     pins = await system.get_peer_pins()
     faces = await system.get_custom_face_url_list()
-    cookies = await system.get_cookies(domain="qq.com")
-    csrf = await system.get_csrf_token()
+    cookies = await system.get_cookies(domain="qq.com", context=owner_context)
+    csrf = await system.get_csrf_token(context=owner_context)
 
     assert "uin=10000" in login
     assert "Lagrange" in impl
@@ -98,14 +125,15 @@ async def test_system_read_tools_format_milky_results(system_bot):
 
 
 @pytest.mark.asyncio
-async def test_system_write_tools_call_milky(system_bot, tmp_path):
+async def test_system_write_tools_call_milky(system_bot, tmp_path, owner_context):
     system, bot = system_bot
     avatar = tmp_path / "avatar.png"
+    avatar.write_bytes(b"avatar")
 
-    pin = await system.set_peer_pin(message_scene="group", peer_id=123, is_pinned=False)
-    avatar_result = await system.set_avatar(image_uri=avatar.as_uri())
-    nickname = await system.set_nickname(new_nickname="新昵称")
-    bio = await system.set_bio(new_bio="新的个签")
+    pin = await system.set_peer_pin(message_scene="group", peer_id=123, is_pinned=False, context=owner_context)
+    avatar_result = await system.set_avatar(image_uri="file:///avatar.png", context=owner_context)
+    nickname = await system.set_nickname(new_nickname="新昵称", context=owner_context)
+    bio = await system.set_bio(new_bio="新的个签", context=owner_context)
 
     assert pin == "已取消 group 会话 123 的置顶"
     assert avatar_result == "已更新当前 QQ 账号头像"

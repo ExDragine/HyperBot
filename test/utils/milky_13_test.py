@@ -9,6 +9,7 @@ from nonebot.adapters.milky.event import GroupDisbandEvent
 from plugins.agent import gateway as gateway_module
 from plugins.agent.message_normalizer import normalize_segments
 from utils import message as message_module
+from utils.agent_context import AgentContext
 from utils.milky_tools import format_forwarded_messages, format_message
 
 
@@ -92,10 +93,10 @@ async def test_persist_file_enforces_target_group_permission(load_tool_module, m
     async def get_member(**_kwargs):
         return {"role": role}
 
-    monkeypatch.setattr(module, "get_bot", lambda: SimpleNamespace(persist_group_file=persist, get_group_member_info=get_member))
+    monkeypatch.setattr(module, "require_qq_bot", lambda context: SimpleNamespace(persist_group_file=persist, get_group_member_info=get_member))
     result = await module.persist_group_file(
         file_id="file-1", group_id=target,
-        config={"configurable": {"group_id": 123, "group_member_role": role, "user_id": "456"}},
+        context=AgentContext(group_id=123, group_member_role=role, user_id='456'),
     )
     assert bool(calls) is allowed
     if allowed:
@@ -114,7 +115,7 @@ async def test_file_download_tool_passes_self_send_flag(load_tool_module, monkey
         calls.append(kwargs)
         return "https://example.com/file"
 
-    monkeypatch.setattr(module, "get_bot", lambda: SimpleNamespace(get_private_file_download_url=download))
+    monkeypatch.setattr(module, "require_qq_bot", lambda context: SimpleNamespace(get_private_file_download_url=download))
     await module.get_private_file_download_url(
         file_id="own-file", file_hash="hash", user_id=456, is_self_send=True,
     )

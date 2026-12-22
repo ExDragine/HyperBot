@@ -42,7 +42,7 @@ async def test_comet_tool_info_and_list(load_tool_module, monkeypatch):
                 return DummyResp({"object": {"fullname": "C/2023 A3", "current_mag": 2.3}})
             return DummyResp({"objects": [{"fullname": "C/2023 A3"}, {"fullname": "1P/Halley"}]})
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     assert "C/2023 A3" in await mod.comet_information("A3")
     assert "1P/Halley" in await mod.comet_list()
 
@@ -55,7 +55,7 @@ async def test_comet_tool_error(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             raise RuntimeError("network down")
 
-    monkeypatch.setattr(mod, "httpx_client", BadClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: BadClient())
     assert "失败" in await mod.comet_information("A3")
     assert "失败" in await mod.comet_list()
 
@@ -71,7 +71,7 @@ async def test_station_location(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     text, artifact = await mod.station_location("国际空间站")
     assert text.startswith("空间站位置获取成功")
     assert artifact[0].raw == b"img"
@@ -88,7 +88,7 @@ async def test_station_location_empty_content(load_tool_module, monkeypatch):
         async def get(self, *_args, **_kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "httpx_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     text, artifact = await mod.station_location("天宫")
     assert text == "空间站位置获取失败"
     assert artifact is None
@@ -119,7 +119,7 @@ async def test_get_launches_success(load_tool_module, monkeypatch):
         async def get(self, *args, **kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "http_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     result = await mod.get_launches(days=1)
     assert "未来 1 天共有 1 次发射计划" in result
     assert "Falcon 9" in result
@@ -136,6 +136,6 @@ async def test_get_launches_http_error(load_tool_module, monkeypatch):
         async def get(self, *args, **kwargs):
             return DummyResp()
 
-    monkeypatch.setattr(mod, "http_client", DummyClient())
+    monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     result = await mod.get_launches(days=1)
     assert "请求失败: 503" in result

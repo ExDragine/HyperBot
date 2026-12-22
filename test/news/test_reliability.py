@@ -318,7 +318,7 @@ async def test_editor_receives_configured_story_target(monkeypatch, edition):
     from plugins.news.editor import NewsEditor
 
     editor = NewsEditor(NewsConfig(target_stories=14))
-    run = AsyncMock(return_value=[SimpleNamespace(type="ai", content=payload(2).model_dump_json())])
+    run = AsyncMock(return_value=[SimpleNamespace(role="assistant", content=payload(2).model_dump_json())])
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(edition, [article(str(i)) for i in range(2)])
     assert editor.cfg.target_stories == 14
@@ -331,7 +331,7 @@ async def test_editor_receives_validation_feedback(monkeypatch, edition):
     from plugins.news.editor import NewsEditor
 
     editor = NewsEditor(NewsConfig(min_stories=2, target_stories=2))
-    run = AsyncMock(return_value=[SimpleNamespace(type="ai", content=payload(2).model_dump_json())])
+    run = AsyncMock(return_value=[SimpleNamespace(role="assistant", content=payload(2).model_dump_json())])
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(
         edition, [article(str(i)) for i in range(2)],

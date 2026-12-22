@@ -21,7 +21,7 @@ from utils.ens_common import (
 from utils.ens_common import format_time_text as _format_time_text
 from utils.ens_gate import _ens_prefix
 from utils.tool_helpers import tool_timer
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 _ens_cache: dict = {}
 _ENS_CACHE_TTL = 1800
@@ -264,7 +264,7 @@ async def run_ens_professional(
         return ToolFailure("获取失败，请稍后再试。"), None
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def ens_professional(
     p1: int = 1,
     p2: int = 0,
@@ -277,7 +277,7 @@ async def ens_professional(
     p9: str = "0",
     p10: str = "0",
     bio_annot: int = 0,
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """地球可视化数据 专业模式——数字参数方式查看地球数据。
 
     ⚠️ 仅在用户消息以 "vep" 开头时调用（如 "vep 1,0,1,0,1,116.4,39.9,1850"）。
@@ -309,11 +309,11 @@ async def ens_professional(
     使用示例：vep 1,0,1,11,1,114.15,24.87,1850,20261001.1200,animoff
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 视频或截图)
+        ToolResult: (文字摘要, 视频或截图)
     """
     async with tool_timer("ens_professional", {"p1": p1, "p4": p4, "p6": p6, "p7": p7}):
-        return await run_ens_professional(
+        return ToolResult(*await run_ens_professional(
             p1=p1, p2=p2, p3=p3, p4=p4, p5=p5,
             p6=p6, p7=p7, p8=p8, p9=p9, p10=p10,
             bio_annot=bio_annot,
-        )
+        ))

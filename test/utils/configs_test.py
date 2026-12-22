@@ -151,7 +151,7 @@ def test_env_config_reload_updates_runtime_sections():
         "features": {"qq_text_canary_enabled": True},
         "models": {"signal_model_provider": "deepseek_responses"},
     })
-    assert EnvConfig.REVISION == before + 1
+    assert EnvConfig.REVISION - before == 1
     assert EnvConfig.IMAGE_ENABLED is False
     assert EnvConfig.MEDIA_TTL_DAYS == EnvConfig.IMAGE_TTL_DAYS == 9
     assert EnvConfig.IMAGE_AUTO_CLEANUP is False
@@ -428,7 +428,8 @@ def test_reload_validation_is_atomic():
             }
         )
 
-    assert (EnvConfig.BOT_NAME, EnvConfig.AGENT_LLM_TIMEOUT_SECONDS) == before
+    after = (EnvConfig.BOT_NAME, EnvConfig.AGENT_LLM_TIMEOUT_SECONDS)
+    assert after == before
 
 
 def test_env_toml_example_is_valid_v2_config():

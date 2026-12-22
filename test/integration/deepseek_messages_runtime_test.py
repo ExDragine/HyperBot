@@ -93,27 +93,36 @@ async def run():
     from unittest.mock import patch
     from pydantic_ai.models import Model, ModelRequestParameters
     from pydantic_ai.tools import ToolDefinition
-    from utils.agents.pydantic_messages import request_model
+    from utils.agents.pydantic_messages import _messages, _parameters, _project
     from utils.llm_factory import create_agent_model
     model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
         NAME, PROVIDER, user_id="workspace-id", cache_key="test",
     ))
     assert isinstance(model, Model)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(type="human", content="Search and read the source")],
+    request = SimpleNamespace(model=model, messages=[TurnMessage(role="user", content="Search and read the source")],
         tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
-        system_message=TurnMessage(type="system", content="System"))
-    originals = {}
+        system_message=TurnMessage(role="system", content="System"))
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+    live = []
     async def send(client, req, **kwargs):
         response = handle(req)
         response.request = req
         return response
     async def predict():
-        return await request_model(request, parameters=ModelRequestParameters(), settings=model.settings,
-                                   originals=originals, component="main")
+        if live:
+            receipt = request.messages[-1]
+            live.append(ModelRequest(parts=[ToolReturnPart(
+                tool_name=receipt.name, tool_call_id=receipt.tool_call_id, content=receipt.content,
+            )]))
+        response = await model.request(
+            _messages(request, live), model.settings, _parameters(ModelRequestParameters(), request.tools),
+        )
+        live.append(response)
+        return _project(response, model.system)
     with patch.object(AsyncClient, "send", send):
         answer = await predict()
         check_evidence(answer)
-        request.messages.extend([answer, TurnMessage(type="tool", content=[{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
+        request.messages.extend([answer, TurnMessage(role="tool", content=[{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
             name="read_image")])
         assert (await predict()).text == "done"
     assert len(seen) == 2

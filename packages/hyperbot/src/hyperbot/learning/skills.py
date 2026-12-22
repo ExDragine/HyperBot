@@ -288,6 +288,42 @@ class Skills(Component):
 
         return await self._cat(a, start)
 
+    def _select_methods(self, s, a, text, origin, task_id, trials, record):
+        selected = {}
+        for name, id in s.get("live", {}).items():
+            if id:
+                c = s["candidates"][id]
+                if valid(s, c, self.clock()) and matches(c["method"], text):
+                    selected[name] = c["method"]
+        if trials:
+            for c in s.get("candidates", {}).values():
+                self._apply_trial(s, c, a, text, origin, task_id, record, selected)
+        return list(selected.values())
+
+    def _apply_trial(self, s, c, a, text, origin, task_id, record, selected):
+        if c["status"] != "trial" or not valid(s, c, self.clock()):
+            return
+        trial = c["trial"]
+        arm = trial["arms"].get(a.owner)
+        p = trial["plan"]
+        name = c["name"]
+        if (
+            not arm
+            or origin not in p["origins"]
+            or self.clock() >= p["until"]
+            or s.get("live", {}).get(name) != c["baseline"]
+        ):
+            return
+        if not matches(c["method"], text) or metrics(c, self.clock())["recommendation"] == "stop":
+            return
+        if arm == "candidate":
+            selected[name] = c["method"]
+        if not record:
+            return
+        trial["rows"].setdefault(
+            digest(a.owner, task_id), dict(at=self.clock(), arm=arm, provided=name in selected)
+        )
+
     async def methods(self, a, text, origin, task_id, *, record=True):
         personal = await self.personal(a)
         if personal.get("paused"):
@@ -295,37 +331,7 @@ class Skills(Component):
         trials = personal.get("auto") and personal.get("trials")
 
         def resolve(s):
-            selected = {}
-            for name, id in s.get("live", {}).items():
-                if id:
-                    c = s["candidates"][id]
-                    if valid(s, c, self.clock()) and matches(c["method"], text):
-                        selected[name] = c["method"]
-            if trials:
-                for c in s.get("candidates", {}).values():
-                    if c["status"] != "trial" or not valid(s, c, self.clock()):
-                        continue
-                    trial = c["trial"]
-                    arm = trial["arms"].get(a.owner)
-                    p = trial["plan"]
-                    name = c["name"]
-                    if (
-                        not arm
-                        or origin not in p["origins"]
-                        or self.clock() >= p["until"]
-                        or s.get("live", {}).get(name) != c["baseline"]
-                    ):
-                        continue
-                    if not matches(c["method"], text) or metrics(c, self.clock())["recommendation"] == "stop":
-                        continue
-                    if arm == "candidate":
-                        selected[name] = c["method"]
-                    if not record:
-                        continue
-                    trial["rows"].setdefault(
-                        digest(a.owner, task_id), dict(at=self.clock(), arm=arm, provided=name in selected)
-                    )
-            return list(selected.values())
+            return self._select_methods(s, a, text, origin, task_id, trials, record)
 
         state = await self._cat(a)
         if self.catalog:
@@ -392,80 +398,83 @@ class Skills(Component):
     async def rollback(self, a, id, operation):
         return await self._release(a, id, operation, None, True)
 
+    def _check_release(self, s, a, id, proof, rollback):
+        c = s["candidates"][id]
+        live = s.get("live", {}).get(c["name"])
+        if rollback:
+            if live != id:
+                raise Stale(id)
+        else:
+            if (
+                c["status"] != "trial"
+                or live != c["baseline"]
+                or digest(c) != proof
+                or not valid(s, c, self.clock())
+            ):
+                raise Stale(id)
+            if a.owner in {c["author"], c["trial"]["reviewer"]}:
+                raise Denied("independent publisher")
+            if metrics(c, self.clock())["recommendation"] != "review":
+                raise Conflict("trial incomplete")
+        return c
+
+    async def _apply_catalog_release(self, a, s, operation, op, first):
+        if first:
+            live = await self.catalog.current(a.scope, op["name"])
+            if live != s.get("live", {}).get(op["name"]):
+                raise Stale("catalog")
+            target = op["target"]
+            receipt = await self.catalog.apply(
+                a.scope,
+                operation,
+                dict(
+                    name=op["name"],
+                    expected=live,
+                    target=target,
+                    method=s["candidates"][target]["method"] if target else None,
+                ),
+            )
+        else:
+            receipt = await self.catalog.lookup(a.scope, operation)
+        if (
+            not receipt
+            or not Receipt.model_validate(receipt).confirmed
+            or Receipt.model_validate(receipt).key != operation
+        ):
+            raise Unconfirmed(operation)
+
+    def _reserve_release(self, s, a, id, operation, proof, rollback):
+        ops = s.setdefault("operations", {})
+        if operation in ops:
+            if ops[operation]["input"] != [id, rollback, proof]:
+                raise Conflict("operation changed")
+            return False, ops[operation]
+        c = self._check_release(s, a, id, proof, rollback)
+        if any(not op["done"] and op["name"] == c["name"] for op in ops.values()):
+            raise Conflict("pending release")
+        target = c["baseline"] if rollback else id
+        if target and not valid(s, s["candidates"][target], self.clock()):
+            target = None
+        ops[operation] = dict(input=[id, rollback, proof], name=c["name"], target=target, done=False)
+        return True, ops[operation]
+
     async def _release(self, a, id, operation, proof, rollback):
         await self.guard(a, "release", candidate=id)
 
-        def check(s):
-            c = s["candidates"][id]
-            live = s.get("live", {}).get(c["name"])
-            if rollback:
-                if live != id:
-                    raise Stale(id)
-            else:
-                if (
-                    c["status"] != "trial"
-                    or live != c["baseline"]
-                    or digest(c) != proof
-                    or not valid(s, c, self.clock())
-                ):
-                    raise Stale(id)
-                if a.owner in {c["author"], c["trial"]["reviewer"]}:
-                    raise Denied("independent publisher")
-                if metrics(c, self.clock())["recommendation"] != "review":
-                    raise Conflict("trial incomplete")
-            return c
-
-        def reserve(s):
-            ops = s.setdefault("operations", {})
-            if operation in ops:
-                if ops[operation]["input"] != [id, rollback, proof]:
-                    raise Conflict("operation changed")
-                return False, ops[operation]
-            c = check(s)
-            if any(not op["done"] and op["name"] == c["name"] for op in ops.values()):
-                raise Conflict("pending release")
-            target = c["baseline"] if rollback else id
-            if target and not valid(s, s["candidates"][target], self.clock()):
-                target = None
-            ops[operation] = dict(input=[id, rollback, proof], name=c["name"], target=target, done=False)
-            return True, ops[operation]
-
-        first, op = await self._cat(a, reserve)
+        first, op = await self._cat(a, lambda s: self._reserve_release(s, a, id, operation, proof, rollback))
         if op["done"]:
             return op
         if self.catalog:
             s = await self._cat(a)
-            check(s)
-            if first:
-                live = await self.catalog.current(a.scope, op["name"])
-                if live != s.get("live", {}).get(op["name"]):
-                    raise Stale("catalog")
-                target = op["target"]
-                receipt = await self.catalog.apply(
-                    a.scope,
-                    operation,
-                    dict(
-                        name=op["name"],
-                        expected=live,
-                        target=target,
-                        method=s["candidates"][target]["method"] if target else None,
-                    ),
-                )
-            else:
-                receipt = await self.catalog.lookup(a.scope, operation)
-            if (
-                not receipt
-                or not Receipt.model_validate(receipt).confirmed
-                or Receipt.model_validate(receipt).key != operation
-            ):
-                raise Unconfirmed(operation)
+            self._check_release(s, a, id, proof, rollback)
+            await self._apply_catalog_release(a, s, operation, op, first)
         await self.guard(a, "release", candidate=id)
 
         def commit(s):
             row = s["operations"][operation]
             if row["done"]:
                 return row
-            c = check(s)
+            c = self._check_release(s, a, id, proof, rollback)
             row["done"] = True
             s.setdefault("live", {})[c["name"]] = row["target"]
             c["status"] = "rolled_back" if rollback else "published"

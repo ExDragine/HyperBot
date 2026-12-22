@@ -1,9 +1,9 @@
 # ruff: noqa: S101
-import tempfile
 import types
-from pathlib import Path
 
 import pytest
+
+from utils.agent_context import AgentContext
 
 _MEDIA_TOOLS = ["send_image", "send_audio", "send_voice", "send_video"]
 
@@ -18,18 +18,14 @@ async def test_send_image_url(load_tool_module):
 
 
 @pytest.mark.asyncio
-async def test_send_image_local(load_tool_module):
+async def test_send_image_local(load_tool_module, tmp_path):
     adapter = load_tool_module("adapter")
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
-        f.write(b"\x89PNG")
-        tmp = f.name
-    try:
-        _, artifact = await adapter.send_image(tmp)
-        assert artifact[0].type == "image"
-        assert str(artifact[0].path) == tmp
-        assert artifact[0].url is None
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    media = tmp_path / "media.png"
+    media.write_bytes(b"content")
+    _, artifact = await adapter.send_image("/media.png", context=AgentContext(workspace_dir=str(tmp_path)))
+    assert artifact[0].type == "image"
+    assert artifact[0].path == media
+    assert artifact[0].url is None
 
 
 @pytest.mark.asyncio
@@ -42,16 +38,14 @@ async def test_send_audio_url(load_tool_module):
 
 
 @pytest.mark.asyncio
-async def test_send_audio_local(load_tool_module):
+async def test_send_audio_local(load_tool_module, tmp_path):
     adapter = load_tool_module("adapter")
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
-        tmp = f.name
-    try:
-        _, artifact = await adapter.send_audio(tmp)
-        assert artifact[0].type == "audio"
-        assert str(artifact[0].path) == tmp
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    media = tmp_path / "media.mp3"
+    media.write_bytes(b"content")
+    _, artifact = await adapter.send_audio("/media.mp3", context=AgentContext(workspace_dir=str(tmp_path)))
+    assert artifact[0].type == "audio"
+    assert artifact[0].path == media
+    assert artifact[0].url is None
 
 
 @pytest.mark.asyncio
@@ -64,16 +58,14 @@ async def test_send_voice_url(load_tool_module):
 
 
 @pytest.mark.asyncio
-async def test_send_voice_local(load_tool_module):
+async def test_send_voice_local(load_tool_module, tmp_path):
     adapter = load_tool_module("adapter")
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-        tmp = f.name
-    try:
-        _, artifact = await adapter.send_voice(tmp)
-        assert artifact[0].type == "voice"
-        assert str(artifact[0].path) == tmp
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    media = tmp_path / "media.wav"
+    media.write_bytes(b"content")
+    _, artifact = await adapter.send_voice("/media.wav", context=AgentContext(workspace_dir=str(tmp_path)))
+    assert artifact[0].type == "voice"
+    assert artifact[0].path == media
+    assert artifact[0].url is None
 
 
 @pytest.mark.asyncio
@@ -86,16 +78,14 @@ async def test_send_video_url(load_tool_module):
 
 
 @pytest.mark.asyncio
-async def test_send_video_local(load_tool_module):
+async def test_send_video_local(load_tool_module, tmp_path):
     adapter = load_tool_module("adapter")
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as f:
-        tmp = f.name
-    try:
-        _, artifact = await adapter.send_video(tmp)
-        assert artifact[0].type == "video"
-        assert str(artifact[0].path) == tmp
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    media = tmp_path / "media.mp4"
+    media.write_bytes(b"content")
+    _, artifact = await adapter.send_video("/media.mp4", context=AgentContext(workspace_dir=str(tmp_path)))
+    assert artifact[0].type == "video"
+    assert artifact[0].path == media
+    assert artifact[0].url is None
 
 
 @pytest.mark.asyncio
@@ -117,11 +107,11 @@ async def test_send_file_url(load_tool_module):
             calls.append(kwargs)
             return "private-file-id"
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
     result = await adapter.send_file(
         "https://example.com/report.pdf",
-        config={"configurable": {"user_id": "456"}},
+        context=AgentContext(user_id='456'),
     )
 
     assert result == "已发送私聊文件 report.pdf，file_id=private-file-id"
@@ -146,16 +136,11 @@ async def test_send_file_local(load_tool_module, tmp_path):
             calls.append(kwargs)
             return "private-file-id"
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
     result = await adapter.send_file(
         "/hello.txt",
-        config={
-            "configurable": {
-                "user_id": 456,
-                "workspace_dir": str(tmp_path),
-            }
-        },
+        context=AgentContext(user_id=456, workspace_dir=str(tmp_path)),
     )
 
     assert result == "已发送私聊文件 hello.txt，file_id=private-file-id"
@@ -203,7 +188,6 @@ async def test_remote_media_sources_do_not_probe_local_filesystem(load_tool_modu
     def fail(*_args, **_kwargs):
         raise AssertionError("Remote sources must not be probed as local files")
 
-    monkeypatch.setattr(adapter, "resolve_local_path", fail)
     monkeypatch.setattr(adapter, "resolve_virtual_path", fail)
 
     _, artifact = await adapter.send_image(source)
@@ -221,9 +205,9 @@ async def test_send_at(load_tool_module):
             calls.append(kwargs)
             return types.SimpleNamespace(message_seq=9)
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
-    result = await adapter.send_at("12345", config={"configurable": {"group_id": 67890}})
+    result = await adapter.send_at("12345", context=AgentContext(group_id=67890))
 
     assert result == "已在群 67890 @ 12345，message_seq=9"
     assert len(calls) == 1
@@ -238,13 +222,20 @@ async def test_send_at_all(load_tool_module):
     calls = []
 
     class DummyBot:
+        async def get_group_member_info(self, **kwargs):
+            return {"role": "admin"}
+
         async def send_group_message(self, **kwargs):
             calls.append(kwargs)
             return types.SimpleNamespace(message_seq=11)
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
-    result = await adapter.send_at_all(config={"configurable": {"group_id": 67890}})
+    member = AgentContext(user_id="456", group_id=67890, group_member_role="member")
+    assert "管理员" in await adapter.send_at_all(context=member)
+    assert not calls
+    admin = AgentContext(user_id="456", group_id=67890, group_member_role="admin")
+    result = await adapter.send_at_all(context=admin)
 
     assert result == "已在群 67890 @全体成员，message_seq=11"
     assert len(calls) == 1
@@ -262,9 +253,9 @@ async def test_send_text_with_at(load_tool_module):
             calls.append(kwargs)
             return types.SimpleNamespace(message_seq=10)
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
-    result = await adapter.send_text_with_at("12345", "你好", config={"configurable": {"group_id": 67890}})
+    result = await adapter.send_text_with_at("12345", "你好", context=AgentContext(group_id=67890))
 
     assert result == "已在群 67890 @ 12345 并发送消息，message_seq=10"
     assert len(calls) == 1
@@ -274,8 +265,8 @@ async def test_send_text_with_at(load_tool_module):
     assert calls[0]["message"][1].data == {"text": " 你好"}
 
 
-def _ws_config(workspace_dir: str) -> dict:
-    return {"configurable": {"workspace_dir": workspace_dir}}
+def _ws_config(workspace_dir: str) -> AgentContext:
+    return AgentContext(workspace_dir=workspace_dir)
 
 
 @pytest.mark.asyncio
@@ -284,7 +275,7 @@ async def test_send_image_resolves_workspace_path(load_tool_module, tmp_path):
     img = tmp_path / "photo.png"
     img.write_bytes(b"\x89PNG")
 
-    _, artifact = await adapter.send_image("/photo.png", config=_ws_config(str(tmp_path)))
+    _, artifact = await adapter.send_image("/photo.png", context=_ws_config(str(tmp_path)))
 
     assert artifact[0].type == "image"
     assert artifact[0].path == img
@@ -302,17 +293,12 @@ async def test_send_file_resolves_workspace_path(load_tool_module, tmp_path):
             calls.append(kwargs)
             return "group-file-id"
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
 
     result = await adapter.send_file(
         "/report.pdf",
         "report.pdf",
-        config={
-            "configurable": {
-                "group_id": 123,
-                "workspace_dir": str(tmp_path),
-            }
-        },
+        context=AgentContext(group_id=123, workspace_dir=str(tmp_path)),
     )
 
     assert result == "已发送群文件 report.pdf，file_id=group-file-id"
@@ -341,18 +327,10 @@ async def test_send_file_resolves_memory_virtual_path(load_tool_module, tmp_path
             calls.append(kwargs)
             return "memory-file-id"
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
     result = await adapter.send_file(
         "/memory/group-123/incoming.pdf",
-        config={
-            "configurable": {
-                "group_id": 123,
-                "virtual_roots": {
-                    "/": str(workspace_dir),
-                    "/memory/group-123/": str(memory_dir),
-                },
-            }
-        },
+        context=AgentContext(group_id=123, virtual_roots={'/': str(workspace_dir), '/memory/group-123/': str(memory_dir)}),
     )
 
     assert result == "已发送群文件 incoming.pdf，file_id=memory-file-id"
@@ -369,15 +347,10 @@ async def test_send_file_reports_platform_upload_failure(load_tool_module, tmp_p
         async def upload_private_file(self, **_kwargs):
             raise RuntimeError("upload rejected")
 
-    adapter.get_bot = lambda: DummyBot()
+    adapter.require_qq_bot = lambda context: DummyBot()
     result = await adapter.send_file(
         "/report.pdf",
-        config={
-            "configurable": {
-                "user_id": 456,
-                "workspace_dir": str(tmp_path),
-            }
-        },
+        context=AgentContext(user_id=456, workspace_dir=str(tmp_path)),
     )
 
     assert result.startswith("文件发送失败：平台上传未成功")
@@ -387,7 +360,7 @@ async def test_send_file_reports_platform_upload_failure(load_tool_module, tmp_p
 async def test_send_image_reports_missing_workspace_file_without_raising(load_tool_module):
     adapter = load_tool_module("adapter")
 
-    text, artifact = await adapter.send_image("/nope.png", config=_ws_config("/nonexistent"))
+    text, artifact = await adapter.send_image("/nope.png", context=_ws_config("/nonexistent"))
 
     assert artifact is None
     assert "路径不存在" in text
@@ -404,12 +377,9 @@ async def test_media_tools_resolve_current_virtual_mounts(load_tool_module, tmp_
     memory.mkdir()
     (workspace / "photo.png").write_bytes(b"workspace media")
     (memory / "photo.png").write_bytes(b"memory media")
-    config = {"configurable": {
-        "workspace_dir": str(workspace),
-        "virtual_roots": {"/": str(workspace), "/memory/group-123/": str(memory)},
-    }}
+    config = AgentContext(workspace_dir=str(workspace), virtual_roots={'/': str(workspace), '/memory/group-123/': str(memory)})
 
-    text, artifact = await getattr(adapter, tool_name)(source, config=config)
+    text, artifact = await getattr(adapter, tool_name)(source, context=config)
 
     expected_root = memory if source.startswith("/memory/") else workspace
     assert artifact[0].path == expected_root / "photo.png"
@@ -437,11 +407,9 @@ async def test_media_tools_reject_traversal_and_unmounted_paths(load_tool_module
         folder = workspace / relative
         folder.mkdir(parents=True)
         (folder / "photo.png").write_bytes(b"private")
-    config = {"configurable": {
-        "virtual_roots": {"/": str(workspace), "/memory/group-123/": str(memory)},
-    }}
+    config = AgentContext(virtual_roots={'/': str(workspace), '/memory/group-123/': str(memory)})
 
-    text, artifact = await getattr(adapter, tool_name)(source, config=config)
+    text, artifact = await getattr(adapter, tool_name)(source, context=config)
 
     assert artifact is None
     assert "挂载范围" in text
@@ -449,14 +417,17 @@ async def test_media_tools_reject_traversal_and_unmounted_paths(load_tool_module
 
 
 @pytest.mark.asyncio
-async def test_explicit_empty_mounts_do_not_fall_back_to_host_paths(load_tool_module, tmp_path):
+@pytest.mark.parametrize("tool_name", _MEDIA_TOOLS)
+async def test_missing_mounts_do_not_fall_back_to_host_paths(load_tool_module, tmp_path, tool_name, monkeypatch):
     adapter = load_tool_module("adapter")
     local_file = tmp_path / "private.png"
     local_file.write_bytes(b"private")
 
-    _, artifact = await adapter.send_image(str(local_file), config={"configurable": {"virtual_roots": {}}})
-
-    assert artifact is None
+    monkeypatch.chdir(tmp_path)
+    send = getattr(adapter, tool_name)
+    for source in (str(local_file), local_file.name):
+        assert (await send(source)).artifact is None
+        assert (await send(source, context=AgentContext())).artifact is None
 
 
 @pytest.mark.asyncio

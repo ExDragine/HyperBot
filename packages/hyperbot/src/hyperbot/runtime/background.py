@@ -112,25 +112,26 @@ class Background(Component, ABC):
 
         await self._queue(a, update)
 
+    def _claim_due(self, s, lease):
+        now = self.clock()
+        for key, row in sorted(s.items(), key=lambda pair: pair[1]["due"]):
+            if row["state"] not in ("queued", "running") or row["due"] > now:
+                continue
+            if now >= row["input"]["deadline"]:
+                row.update(state="expired", lease=None)
+                continue
+            row["state"] = "running"
+            lease.claim(row)
+            return key, row["input"]
+        return None
+
     async def tick(self, a: AccessContext):
         await self.guard(a, "claim")
         from ..core.lease import Lease
 
         lease = Lease(self.clock, 60, field="due")
 
-        def claim(s):
-            now = self.clock()
-            for key, row in sorted(s.items(), key=lambda pair: pair[1]["due"]):
-                if row["state"] not in ("queued", "running") or row["due"] > now:
-                    continue
-                if now >= row["input"]["deadline"]:
-                    row.update(state="expired", lease=None)
-                    continue
-                row["state"] = "running"
-                lease.claim(row)
-                return key, row["input"]
-
-        item = await self._queue(a, claim)
+        item = await self._queue(a, lambda s: self._claim_due(s, lease))
         if not item:
             return None
         key, payload = item

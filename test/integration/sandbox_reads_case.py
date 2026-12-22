@@ -13,7 +13,7 @@ from utils.agent_context import AgentContext
 from utils.agents.private_turn import PrivateRun, private_run
 from utils.agents.pydantic_runtime import run_pydantic
 from utils.agents.workspace import prepare_workspace
-from utils.tool_registry import ToolContext, tool
+from utils.tool_registry import tool
 
 
 async def exercise_sandbox(entry):
@@ -27,9 +27,9 @@ async def exercise_sandbox(entry):
     calls = []
 
     @tool
-    async def deepseek_web_search(query: str, runtime: ToolContext) -> str:
+    async def deepseek_web_search(query: str, context: AgentContext) -> str:
         """Look up public facts."""
-        calls.append((query, runtime.context.user_id))
+        calls.append((query, context.user_id))
         return json.dumps({"results": [{"score": 20}]})
 
     @tool
@@ -67,7 +67,6 @@ result['value'] + ' ' + page + ' ' + release
                 middleware=[],
                 state={"messages": [{"role": "user", "content": "read batch"}]},
                 context=AgentContext("7", None, None, root),
-                config={},
                 document=None,
                 memory_dir=memory,
                 profile="qq",

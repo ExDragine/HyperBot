@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 
-@tool(response_format="content")
+@tool
 async def iching_divination(
     method: str = "coin",
     question: str = "",
@@ -130,8 +130,40 @@ async def iching_divination(
         return ToolFailure(f"❌ 周易占卜失败: {str(e)}", cause=e)
 
 
-@tool(response_format="content")
-async def list_iching_hexagrams(filter_type: str = "all") -> str:  # noqa: C901
+def _pure_hexagrams(hexagrams: list[dict]) -> str:
+    lines = ["☯️ 周易八纯卦", "", "━" * 50, ""]
+    for h in hexagrams:
+        if h["upper"] != h["lower"]:
+            continue
+        detail = load_hexagram_detail(h["file"])
+        if not detail:
+            continue
+        lines.append(f"{h['symbol']} {h['number']}.{h['name']}卦 ({h['nature']})")
+        lines.append(f"   五行: {detail.get('element', '未知')}")
+        if "judgment" in detail:
+            lines.append(f"   卦辞: {detail['judgment']['vernacular']}")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _hexagrams_by_element(hexagrams: list[dict]) -> str:
+    elements: dict[str, list[dict]] = {element: [] for element in "金木水火土"}
+    for h in hexagrams:
+        detail = load_hexagram_detail(h["file"])
+        if detail and (element := detail.get("element")) in elements:
+            elements[element].append(h)
+
+    lines = ["☯️ 64卦五行分类", "", "━" * 50, ""]
+    for element, items in elements.items():
+        if items:
+            lines.append(f"🔸 {element}行 ({len(items)}卦)")
+            lines.extend(f"   {h['symbol']} {h['number']}.{h['name']}" for h in items)
+            lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+@tool
+async def list_iching_hexagrams(filter_type: str = "all") -> str:
     """列出周易64卦的信息
 
     Args:
@@ -151,50 +183,21 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:  # noqa: C901
         hexagrams = index_data.get("hexagrams", [])
 
         if filter_type == "eight":
-            result = "☯️ 周易八纯卦\n\n"
-            result += "━" * 50 + "\n\n"
+            return _pure_hexagrams(hexagrams)
+        if filter_type == "element":
+            return _hexagrams_by_element(hexagrams)
 
-            eight_pure = [h for h in hexagrams if h["upper"] == h["lower"]]
-            for h in eight_pure:
-                detail = load_hexagram_detail(h["file"])
-                if detail:
-                    result += f"{h['symbol']} {h['number']}.{h['name']}卦 ({h['nature']})\n"
-                    result += f"   五行: {detail.get('element', '未知')}\n"
-                    if "judgment" in detail:
-                        result += f"   卦辞: {detail['judgment']['vernacular']}\n"
-                    result += "\n"
+        result = "☯️ 周易64卦总览\n\n"
+        result += "━" * 50 + "\n\n"
 
-        elif filter_type == "element":
-            result = "☯️ 64卦五行分类\n\n"
-            result += "━" * 50 + "\n\n"
+        for i in range(0, 64, 8):
+            line_hexagrams = hexagrams[i : i + 8]
+            result += "  ".join([f"{h['symbol']}{h['number']:02d}.{h['name']}" for h in line_hexagrams]) + "\n"
 
-            elements = {"金": [], "木": [], "水": [], "火": [], "土": []}
-            for h in hexagrams:
-                detail = load_hexagram_detail(h["file"])
-                if detail and "element" in detail:
-                    element = detail["element"]
-                    if element in elements:
-                        elements[element].append((h, detail))
-
-            for element, items in elements.items():
-                if items:
-                    result += f"🔸 {element}行 ({len(items)}卦)\n"
-                    for h, _detail in items:
-                        result += f"   {h['symbol']} {h['number']}.{h['name']}\n"
-                    result += "\n"
-
-        else:
-            result = "☯️ 周易64卦总览\n\n"
-            result += "━" * 50 + "\n\n"
-
-            for i in range(0, 64, 8):
-                line_hexagrams = hexagrams[i : i + 8]
-                result += "  ".join([f"{h['symbol']}{h['number']:02d}.{h['name']}" for h in line_hexagrams]) + "\n"
-
-            result += "\n" + "━" * 50 + "\n\n"
-            result += "💡 提示:\n"
-            result += "   • 使用 filter_type='eight' 查看八纯卦详情\n"
-            result += "   • 使用 filter_type='element' 按五行分类查看\n"
+        result += "\n" + "━" * 50 + "\n\n"
+        result += "💡 提示:\n"
+        result += "   • 使用 filter_type='eight' 查看八纯卦详情\n"
+        result += "   • 使用 filter_type='element' 按五行分类查看\n"
 
         return result
 
@@ -203,7 +206,7 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:  # noqa: C901
         return ToolFailure(f"❌ 列出卦象失败: {str(e)}", cause=e)
 
 
-@tool(response_format="content")
+@tool
 async def get_hexagram_detail(hexagram_name: str) -> str:
     """获取指定卦的详细信息
 

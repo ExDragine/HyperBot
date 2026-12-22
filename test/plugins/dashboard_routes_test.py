@@ -60,7 +60,7 @@ async def test_status_overview_handles_missing_task_plugin(monkeypatch):
             return DummyResult()
 
     monkeypatch.setattr(status_routes, "Session", lambda _engine: DummySession())
-    monkeypatch.setattr(status_routes, "get_bots", lambda: {})
+    monkeypatch.setattr(status_routes, "get_bots", dict)
     monkeypatch.setattr(
         status_routes,
         "EnvConfig",

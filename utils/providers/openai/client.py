@@ -34,6 +34,8 @@ async def openai_client(profile_name: str = "openai", *, timeout: float = 60.0) 
 
 @asynccontextmanager
 async def realtime_session(profile_name: str, *, model: str) -> AsyncGenerator[AsyncRealtimeConnection]:
-    async with openai_client(profile_name) as client:
-        async with client.realtime.connect(model=model, max_retries=0) as connection:
-            yield connection
+    async with (
+        openai_client(profile_name) as client,
+        client.realtime.connect(model=model, max_retries=0) as connection,
+    ):
+        yield connection

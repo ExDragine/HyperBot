@@ -5,7 +5,8 @@ import datetime
 from importlib import import_module
 from io import BytesIO
 
-from nonebot import get_bot, logger
+from nonebot import get_bots, logger
+from nonebot.adapters.milky import Bot
 from nonebot_plugin_alconna import Image, Target, Text, UniMessage
 from PIL import Image as PILImage
 
@@ -19,10 +20,9 @@ from utils.timeutil import SHANGHAI
 from .task_models import TaskRunResult
 
 event_database = EventDatabase()
-httpx_client = get_http_client("task_handlers")
 
 
-async def _send_to_groups(messages, group_ids) -> TaskRunResult:
+async def _send_to_groups(messages, group_ids, *, bot: Bot | None = None) -> TaskRunResult:
     """Count actual sends in the original message-first delivery order."""
     groups = [int(group) for group in group_ids]
     sent = set()
@@ -30,7 +30,7 @@ async def _send_to_groups(messages, group_ids) -> TaskRunResult:
     try:
         for message in messages:
             for group in groups:
-                await message.send(target=Target.group(str(group)))
+                await message.send(target=Target.group(str(group)), bot=bot)
                 sent.add(group)
                 count += 1
     except Exception as exc:
@@ -46,9 +46,10 @@ async def apod_everyday(**kwargs):
     """NASA每日一图 - 每天19:00推送"""
     url = "https://api.nasa.gov/planetary/apod"
     params = {"api_key": EnvConfig.NASA_API_KEY.get_secret_value()}
-    response = await httpx_client.get(url, params=params)
+    client = get_http_client("task_handlers")
+    response = await client.get(url, params=params)
     content = response.json()
-    image = (await httpx_client.get(content["url"])).content
+    image = (await client.get(content["url"])).content
     intro = f"NASA每日一图\n{content['title']}\n{content['explanation']}"
     slm_reply = await assistant_agent("翻译用户给出的天文相关的内容为中文，只返回翻译结果，保留专有词汇为英文", intro)
     messages: list[UniMessage] = [
@@ -63,7 +64,7 @@ async def earth_now(**kwargs):
     url = "https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/GCLR/FY4B_DISK_GCLR.JPG"
     content = None
     try:
-        response = await httpx_client.get(url)
+        response = await get_http_client("task_handlers").get(url)
         response.raise_for_status()
         content = await response.aread()
     except HTTPError as e:
@@ -94,7 +95,7 @@ async def eq_usgs(**kwargs):
     USGS_API_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_hour.geojson"
     EVENT_NAME = "eq_usgs"
     new_id = await event_database.select(EVENT_NAME)
-    response = await httpx_client.get(USGS_API_URL)
+    response = await get_http_client("task_handlers").get(USGS_API_URL)
     content: dict = response.json()
 
     if not content or not content.get("features"):
@@ -159,9 +160,12 @@ async def daily_news(**kwargs):
 async def happy_new_year(**kwargs):
     """新年贺词 - 2026年2月16日23:59:59发送"""
     message = UniMessage().text("新年快乐！祝大家在新的一年里身体健康，万事如意！🎉🎊")
-    milky_bot = get_bot()
+    accounts = [bot for bot in get_bots().values() if isinstance(bot, Bot)]
+    if len(accounts) != 1:
+        raise RuntimeError("无法确定新年贺词的发送账号")
+    milky_bot = accounts[0]
     group_list = await milky_bot.get_group_list()
-    return await _send_to_groups([message], [group.group_id for group in group_list])
+    return await _send_to_groups([message], [group.group_id for group in group_list], bot=milky_bot)
 
 
 async def _send_merchant_alert(image: bytes, hit_names: str) -> TaskRunResult:

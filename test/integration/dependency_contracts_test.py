@@ -25,7 +25,7 @@ import json
 import httpx2
 from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
-from utils.agents.pydantic_messages import request_model
+from utils.agents.pydantic_messages import _messages
 from utils.agents.transcript import TurnMessage
 from utils.llm_factory import create_agent_model
 from plugins.agent import reply_context
@@ -76,7 +76,7 @@ async def run():
                 return SimpleNamespace(segments=segments)
             async def get_forwarded_messages(**kwargs):
                 return [SimpleNamespace(segments=[segment], sender_name="Alice")]
-            reply_context._httpx_client = SimpleNamespace(get=get)
+            reply_context.get_http_client = lambda _name: SimpleNamespace(get=get)
             bot = SimpleNamespace(get_message=get_message, get_forwarded_messages=get_forwarded_messages)
             stored = await database.insert(
                 time=sequence, msg_id=sequence, user_id=111, group_id=123, user_name="Alice",
@@ -97,10 +97,9 @@ async def run():
             filtered = filter_messages_for_model_capabilities(messages, model_name, role="advanced")
             for model in models:
                 view = SimpleNamespace(model=model, messages=[TurnMessage.from_input(m) for m in filtered],
-                    tools=[], system_message=TurnMessage(type="system",content="inspect"))
+                    tools=[], system_message=TurnMessage(role="system",content="inspect"))
                 with patch.object(httpx2.AsyncClient, "send", capture):
-                    await request_model(view, parameters=ModelRequestParameters(), settings=model.settings,
-                                        originals={}, component="main")
+                    await model.request(_messages(view), model.settings, ModelRequestParameters())
                 request = requests.pop()
                 outgoing = request.get("messages", request.get("input"))[-1]
                 assert outgoing["role"] == "user"
@@ -146,7 +145,7 @@ nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
 
 from test.integration.scripted_model import answer, scripted_model, pai
-from utils.tool_registry import tool
+from utils.tool_registry import ToolResult, tool
 from nonebot_plugin_alconna import UniMessage
 from utils.agents import cognitive
 from utils.agents.runtime import conversation_workspace_key
@@ -154,10 +153,10 @@ from utils.configs import EnvConfig
 
 seen = []
 
-@tool(response_format="content_and_artifact")
+@tool
 def illustration() -> tuple[str, UniMessage]:
     """Return a locally generated image for the dependency contract."""
-    return "image ready", UniMessage.image(raw=b"contract-image")
+    return ToolResult("image ready", UniMessage.image(raw=b"contract-image"))
 
 model = scripted_model(observe=lambda names, parts: seen.append(parts), responses=[
     answer(content="", tool_calls=[{"name": "illustration", "args": {}, "id": "image-1"}]),
@@ -346,7 +345,7 @@ from utils.agents.pydantic_tools import native_tool
 def parameters(tool):
     return native_tool(tool, None).tool_def.parameters_json_schema
 
-assert "runtime" not in parameters(milky_file.persist_group_file)["properties"]
+assert "context" not in parameters(milky_file.persist_group_file)["properties"]
 assert "is_self_send" in parameters(milky_file.get_private_file_download_url)["properties"]
 schema = parameters(milky_message.send_plain_text)
 assert set(schema["properties"]) == {"text", "file_title"}
@@ -367,14 +366,15 @@ class ContractBot(Bot):
         return {"file_id": "txt-id"}
 
 bot = ContractBot(None, "999", None)
-milky_message.get_bot = lambda: bot
+milky_message.require_qq_bot = lambda context: bot
 async def run():
     article = "长文\n" * 500
     for context, args in (
         ({"group_id": 789}, {"text": article, "file_title": "文章全文"}),
         ({"user_id": 456}, {"text": article}),
     ):
-        result = await milky_message.send_plain_text(**args, config={"configurable": context})
+        from utils.agent_context import AgentContext
+        result = await milky_message.send_plain_text(**args, context=AgentContext(**context))
         assert "file_id=txt-id" in result
     assert calls == [
         ("upload_group_file", 789, "文章全文.txt", article.encode("utf-8")),

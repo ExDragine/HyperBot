@@ -56,15 +56,15 @@ def reserve(key: QqSessionKey, sequence: int | None = None) -> QqAdmission | Non
     queue = _pending.get(key)
     if queue is not None and len(queue) >= MAX_PENDING_PER_USER:
         return None
-    group = (key.bot_id, key.group_id)
-    if key.group_id is not None and _group_counts[group] >= MAX_PENDING_PER_GROUP:
+    group = (key.bot_id, key.group_id) if key.group_id is not None else None
+    if group is not None and _group_counts[group] >= MAX_PENDING_PER_GROUP:
         return None
     entry = QqAdmission(key, sequence, asyncio.current_task() if sequence is not None else None)
     if queue is None:
         queue = _pending[key] = deque()
         entry.ready.set()
     queue.append(entry)
-    if key.group_id is not None:
+    if group is not None:
         _group_counts[group] += 1
     return entry
 

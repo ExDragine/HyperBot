@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from nonebot.adapters.milky.bot import Bot
 from nonebot.adapters.milky.event import MessageEvent
 from nonebot.adapters.milky.message import Message
 from nonebot.adapters.milky.model.common import Friend, FriendCategory
@@ -38,10 +39,32 @@ def _event():
     return MessageEvent(data=incoming, to_me=True, time=0, self_id="1", message=Message(), original_message=Message())
 
 
+class _VoiceDatabase:
+    def __init__(self, calls, captured):
+        self.calls = calls
+        self.captured = captured
+        self.qq_sessions = SimpleNamespace(enqueue=AsyncMock(return_value=True), interrupt=AsyncMock())
+
+    async def insert(self, **kwargs):
+        self.captured["insert"] = kwargs
+        return SimpleNamespace(inserted=True, message_id=101)
+
+    async def prepare_message(self, *_args, **_kwargs):
+        return []
+
+    async def insert_media(self, **kwargs):
+        self.calls.append("persist_audio")
+        assert kwargs["media"][0].data == b"downloaded-voice"
+        return []
+
+    async def update_message_normalization(self, **kwargs):
+        self.captured["update"] = kwargs
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gate_allowed", [True, False])
 @pytest.mark.parametrize("recognition_fails", [False, True])
-async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_text(  # noqa: C901
+async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_text(
     monkeypatch,
     gate_allowed,
     recognition_fails,
@@ -52,24 +75,6 @@ async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_tex
     from plugins.agent import handlers as agent
 
     calls, captured = [], {}
-
-    class Database:
-        qq_sessions = SimpleNamespace(enqueue=AsyncMock(return_value=True), interrupt=AsyncMock())
-
-        async def insert(self, **kwargs):
-            captured["insert"] = kwargs
-            return SimpleNamespace(inserted=True, message_id=101)
-
-        async def prepare_message(self, *_args, **_kwargs):
-            return []
-
-        async def insert_media(self, **kwargs):
-            calls.append("persist_audio")
-            assert kwargs["media"][0].data == b"downloaded-voice"
-            return []
-
-        async def update_message_normalization(self, **kwargs):
-            captured["update"] = kwargs
 
     async def download():
         calls.append("download")
@@ -93,8 +98,7 @@ async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_tex
         calls.append("agent")
         captured["context"] = context
 
-    monkeypatch.setattr(agent, "messages_db", Database())
-    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
+    monkeypatch.setattr(agent.storage, "messages_db", _VoiceDatabase(calls, captured))
     monkeypatch.setattr(agent, "message_extract", extract)
     monkeypatch.setattr(agent, "message_gateway", gate)
     monkeypatch.setattr(agent, "_process_queued_agent_request", process)
@@ -105,7 +109,7 @@ async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_tex
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
-        bot = ctx.create_bot(adapter=adapter, self_id="1", auto_connect=False)
+        bot = ctx.create_bot(base=Bot, info=None, adapter=adapter, self_id="1", auto_connect=False)
         ctx.receive_event(bot, _event())
         ctx.should_finished()
 

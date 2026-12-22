@@ -57,7 +57,7 @@ async def main():
             module.generate_video = video
         setattr(module, f"{name}_rate_limiter", SimpleNamespace(check=check))
 
-        async def invoke(user_id, group_id, configured_identity):
+        async def invoke(user_id, group_id):
             model = scripted_model(responses=[
                 answer(content="", tool_calls=[{"name": tool.name, "args": {"prompt": "a cat"}, "id": "media"}]),
                 answer(content="done"),
@@ -66,26 +66,26 @@ async def main():
             result = await run_pydantic(
                 model=model, tools=[tool], skill_tools=[], middleware=[], system_prompt="Media",
                 state={"messages": [{"role": "user", "content": "generate media"}]},
-                config={"configurable": configured_identity}, document=None, memory_dir=memory, profile="qq",
+                document=None, memory_dir=memory, profile="qq",
                 context=AgentContext(user_id, group_id, None, workspace), allow_local_tools=True, reporter=None,
             )
             assert result["messages"][-1].text == "done"
-            return next(m for m in result["messages"] if m.type == "tool")
+            return next(m for m in result["messages"] if m.role == "tool")
 
         EnvConfig.reload({"config_version": 2, "paint_policy": {
             "whitelist_mode": True, "whitelist_group_list": [123], "blacklist_person_list": [456],
         }})
-        denied = await invoke("456", 123, {"user_id": "789", "group_id": 123})
+        denied = await invoke("456", 123)
         assert denied.content == MEDIA_ACCESS_DENIED and denied.artifact is None
         assert not service_calls and not limit_calls
 
-        allowed = await invoke("789", 123, {"user_id": "456", "group_id": 999})
+        allowed = await invoke("789", 123)
         assert allowed.content != MEDIA_ACCESS_DENIED and allowed.artifact is not None
         assert service_calls == ["a cat"] and len(limit_calls) == 1
 
         # The same imported tool must immediately respect a reloaded policy.
         EnvConfig.reload({"config_version": 2, "paint_policy": {"whitelist_mode": True}})
-        denied = await invoke("789", 123, {"user_id": "789", "group_id": 123})
+        denied = await invoke("789", 123)
         assert denied.content == MEDIA_ACCESS_DENIED and denied.artifact is None
         assert service_calls == ["a cat"] and len(limit_calls) == 1
 

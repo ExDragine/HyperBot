@@ -2,15 +2,13 @@
 
 import datetime
 import zoneinfo
-from typing import cast
 
 from tools.scheduled_task import create_scheduled_task_record
-from utils.milky_tools import configurable
-from utils.tool_registry import ToolConfig, ToolFailure, tool
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
+from utils.tool_registry import ToolFailure, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
-_DEFAULT_CONFIG = cast(ToolConfig, None)
 
 
 def _parse_time(raw: str) -> datetime.datetime | None:
@@ -22,12 +20,12 @@ def _parse_time(raw: str) -> datetime.datetime | None:
     return None
 
 
-@tool(response_format="content")
+@tool
 async def create_reminder(
     reminder_text: str,
     remind_time: str,
     private: bool = False,
-    config: ToolConfig = _DEFAULT_CONFIG,
+    context: AgentContext = EMPTY_CONTEXT,
 ) -> str:
     """创建定时提醒。到达指定时间后自动发送提醒消息给用户。
 
@@ -36,8 +34,7 @@ async def create_reminder(
         remind_time: 提醒时间，北京时间(UTC+8)，格式 "YYYY-MM-DD HH:MM:SS"，例如 "2026-04-02 15:00:00"
         private: 是否通过私聊发送。True=私聊，False=在原群聊@用户（默认）
     """
-    cfg = configurable(config)
-    group_id: int | None = cfg.get("group_id")
+    group_id: int | None = context.group_id
 
     dt = _parse_time(remind_time)
     if dt is None:
@@ -48,7 +45,7 @@ async def create_reminder(
         return ToolFailure(f"提醒时间必须是将来的时间。当前北京时间: {now.strftime('%Y-%m-%d %H:%M:%S')}")
 
     target_type = "user" if private or not group_id else "group"
-    target_id = cfg.get("user_id") if target_type == "user" else group_id
+    target_id = context.user_id if target_type == "user" else group_id
     prompt = f"在指定时间提醒用户：{reminder_text}。请生成一条简短提醒消息。"
     result = await create_scheduled_task_record(
         name=f"提醒: {reminder_text[:20]}",
@@ -57,7 +54,7 @@ async def create_reminder(
         trigger_args={"run_date": dt.isoformat()},
         target_type=target_type,
         target_id=target_id,
-        config=config,
+        context=context,
         created_from="reminder_tool",
         validate_target=False,
     )

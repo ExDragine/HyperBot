@@ -58,7 +58,7 @@ async def fake_main_agent(_runtime, request):
          "page": {"url": ARTICLE_URL, "published_at": published.isoformat()}},
     ]
     return {"status": "success", "response": {"messages": [SimpleNamespace(
-        type="ai", content=[*web_calls, {"type": "text", "text": payload.model_dump_json()}],
+        role="assistant", content=[*web_calls, {"type": "text", "text": payload.model_dump_json()}],
     )]}}
 
 
@@ -130,12 +130,10 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
             result = await fake_main_agent(runtime, request)
             message = result["response"]["messages"][0]
             search, read, text = message.content
-            message.content = text["text"]
-            message.additional_kwargs = {"server_tool_calls": [{"calls": [
-                {**search, "type": "deepseek_web_search", "sources": search["action"]["sources"],
-                 "action": {"type": "search"}},
-                {**read, "type": "deepseek_read_url", "action": {"type": "read_link", "url": ARTICLE_URL}},
-            ]}]}
+            message.content = [
+                {**search, "kind": "deep_search"},
+                {**read, "kind": "read_link"}, text,
+            ]
             return result
 
         monkeypatch.setattr(editor.HyperBotRuntime, "run", run_chat_completions)
@@ -194,7 +192,7 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
         data = json.loads(request.prompt)
         if request.allow_native_web_search:
             if missing_evidence_first and "feedback" not in data:
-                return {"status": "success", "response": {"messages": [SimpleNamespace(type="ai", content="{}")]}}
+                return {"status": "success", "response": {"messages": [SimpleNamespace(role="assistant", content="{}")]}}
             result = await fake_main_agent(runtime, request)
             block = result["response"]["messages"][0].content[-1]
             if missing_evidence_first:
@@ -228,7 +226,7 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
         )
 
         return {"status": "success", "response": {"messages": [SimpleNamespace(
-            type="ai", content=draft.model_dump_json(),
+            role="assistant", content=draft.model_dump_json(),
         )]}}
 
     monkeypatch.setattr(editor.HyperBotRuntime, "run", generate_draft)

@@ -228,6 +228,7 @@ class LimitConfig(_FrozenConfig):
     agent_llm_timeout_seconds: int = Field(default=900, ge=1)
     agent_job_timeout_seconds: int = Field(default=3600, ge=1)
     agent_model_call_limit: int = Field(default=20, ge=1)
+    agent_model_attempt_limit: int = Field(default=0, ge=0)
     agent_tool_call_limit: int = Field(default=40, ge=1)
     private_daily_request_limit: int = Field(default=120, ge=1, le=10000)
     private_run_token_limit: int = Field(default=0, ge=0)
@@ -609,6 +610,7 @@ class EnvConfig:
     GITHUB_PAT: ClassVar[SecretStr]
 
     AGENT_MODULE_ENABLED: ClassVar[bool]
+    MESSAGE_IMAGE_TEXT_THRESHOLD: ClassVar[int]
     PRIVATE_HOOK_SECRET: ClassVar[SecretStr]
     PRIVATE_PYTHON_IMAGE: ClassVar[str]
     PRIVATE_PYTHON_USERS: ClassVar[list[int]]
@@ -640,6 +642,7 @@ class EnvConfig:
     AGENT_LLM_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_JOB_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_MODEL_CALL_LIMIT: ClassVar[int]
+    AGENT_MODEL_ATTEMPT_LIMIT: ClassVar[int]
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
     PRIVATE_DAILY_REQUEST_LIMIT: ClassVar[int]
     PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]

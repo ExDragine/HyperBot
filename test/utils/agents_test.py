@@ -43,7 +43,7 @@ def _capture_turn(monkeypatch):
 
     async def run(**kwargs):
         captured.update(kwargs)
-        return {"messages": [TurnMessage(type="ai", content="ok")]}
+        return {"messages": [TurnMessage(role="assistant", content="ok")]}
 
     monkeypatch.setattr(pydantic_runtime, "run_pydantic", run)
     return captured
@@ -208,10 +208,10 @@ async def test_extract_artifacts():
     media = UniMessage.image(url="https://example.com/image.png")
     response = {
         "messages": [
-            types.SimpleNamespace(type="tool", name="tool", artifact="payload"),
-            types.SimpleNamespace(type="tool", name="mcp", artifact={"structured_content": {"ok": True}}),
-            types.SimpleNamespace(type="tool", name="image", artifact=media),
-            types.SimpleNamespace(type="ai", content="ok"),
+            types.SimpleNamespace(role="tool", name="tool", artifact="payload"),
+            types.SimpleNamespace(role="tool", name="mcp", artifact={"structured_content": {"ok": True}}),
+            types.SimpleNamespace(role="tool", name="image", artifact=media),
+            types.SimpleNamespace(role="assistant", content="ok"),
         ]
     }
     result = await cognitive_mod.ChatEngine.extract_artifacts(response)
@@ -232,7 +232,7 @@ async def test_extract_artifacts_preserves_path_objects_in_media_segments(tmp_pa
     path = tmp_path / "media.bin"
     path.write_bytes(b"media")
     response = {"messages": [types.SimpleNamespace(
-        type="tool", name="send_media", artifact=[types.SimpleNamespace(type=kind, path=path)],
+        role="tool", name="send_media", artifact=[types.SimpleNamespace(type=kind, path=path)],
     )]}
 
     result = await cognitive_mod.ChatEngine.extract_artifacts(response)
@@ -247,7 +247,7 @@ async def test_extract_artifacts_accepts_neutral_tool_mapping_without_sdk_types(
     response = {
         "messages": [
             types.SimpleNamespace(
-                type="tool",
+                role="tool",
                 name="paint",
                 artifact={"kind": "image", "data": b"image", "mime_type": "image/png"},
             )
@@ -266,8 +266,8 @@ async def test_extract_artifacts_supports_all_native_media_kinds_without_platfor
     response = {
         "messages": [
             types.SimpleNamespace(
-                type="ai",
-                content_blocks=[
+                role="assistant",
+                content=[
                     {"type": "image", "base64": base64.b64encode(b"image").decode(), "mime_type": "image/png"},
                     {"type": "audio", "url": "https://example.test/audio.ogg"},
                     {"type": "video", "url": "https://example.test/video.mp4"},
@@ -296,10 +296,10 @@ async def test_extract_artifacts_includes_native_media_from_final_ai_message(mon
     )
     response = {
         "messages": [
-            types.SimpleNamespace(type="ai", content=[{"type": "image", "url": "https://example.test/a.png"}]),
+            types.SimpleNamespace(role="assistant", content=[{"type": "image", "url": "https://example.test/a.png"}]),
             types.SimpleNamespace(
-                type="ai",
-                content_blocks=[
+                role="assistant",
+                content=[
                     {"type": "text", "text": "done"},
                     {"type": "audio", "url": "https://example.test/a.mp3"},
                 ],
@@ -591,7 +591,7 @@ async def test_assistant_agent_parses_structured_response_from_ai_json_text(monk
         count: int
 
     result = assistant_mod.parse_structured_response_from_messages(
-        [TurnMessage(type="ai", content='{"title": "日报", "count": 2}')], StructuredPayload,
+        [TurnMessage(role="assistant", content='{"title": "日报", "count": 2}')], StructuredPayload,
     )
     assert result == StructuredPayload(title="日报", count=2)
 
@@ -660,7 +660,6 @@ async def test_chat_agent_sends_only_explicit_effort_when_chat_completions(monke
         "hi\n\n[图片已省略：当前模型不支持视觉输入]"
     )
     assert captured["state"]["audio_inputs"] == [b"audio"]
-    assert str(captured["config"]["configurable"]["thread_id"]) == str(runtime_mod.agent_thread_id("u1", 123))
 
 
 @pytest.mark.asyncio
@@ -702,13 +701,12 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
     assert ("hyperbot.message_context.v1" in captured["system_prompt"]) is (platform in (None, "qq"))
     assert "/memory/group-123/SOUL.md" not in captured["system_prompt"]
     assert captured["document"] is chat_engine.document_subagent
-    assert captured["context"].workspace_dir == captured["config"]["configurable"]["workspace_dir"]
     assert (tmp_path / "sandbox" / "workspaces" / "group-123").is_dir()
     assert (tmp_path / "sandbox" / "memory").is_dir()
-    assert captured["config"]["configurable"]["workspace_dir"] == str(
+    assert captured["context"].workspace_dir == str(
         tmp_path / "sandbox" / "workspaces" / "group-123"
     )
-    assert captured["config"]["configurable"]["group_member_role"] == "owner"
+    assert captured["context"].group_member_role == "owner"
     assert captured["context"] == cognitive_mod.AgentContext(
         user_id="u1",
         group_id=123,
@@ -827,7 +825,7 @@ async def test_chat_agent_uses_user_id_scoped_workspace_for_dm(monkeypatch, tmp_
     )
 
     workspace_key = runtime_mod.conversation_workspace_key("u1", None)
-    assert captured["config"]["configurable"]["workspace_dir"] == str(
+    assert captured["context"].workspace_dir == str(
         tmp_path / "sandbox" / "workspaces" / workspace_key
     )
     assert (tmp_path / "sandbox" / "workspaces" / workspace_key).is_dir()
@@ -910,17 +908,6 @@ async def test_chat_agent_passes_base_system_prompt_from_load_method(monkeypatch
     )
 
     assert captured["system_prompt"] == "base prompt"
-
-
-def test_agent_thread_id_isolated_by_group_and_user():
-    group_user = runtime_mod.agent_thread_id("u1", 123)
-    same_user_other_group = runtime_mod.agent_thread_id("u1", 456)
-    other_user_same_group = runtime_mod.agent_thread_id("u2", 123)
-    dm_user = runtime_mod.agent_thread_id("u1", None)
-
-    assert group_user != same_user_other_group
-    assert group_user != other_user_same_group
-    assert group_user != dm_user
 
 
 def test_conversation_workspace_key_isolated_by_scope():
@@ -1429,7 +1416,7 @@ def test_deepseek_search_fallback_preserves_prompt_and_local_tools():
             return Request(**(vars(self) | changes))
 
     local = types.SimpleNamespace(name="local_lookup")
-    request = Request(tools=[local], system_message=TurnMessage(type="system", content="Original system prompt"))
+    request = Request(tools=[local], system_message=TurnMessage(role="system", content="Original system prompt"))
     middleware = DeepSeekWebSearch()
     from pydantic_ai.exceptions import ModelServerError, RetryModelRequest
 
@@ -1449,12 +1436,12 @@ def test_deepseek_search_followup_preserves_history_and_user_text(schema):
     def context(user_id, text):
         envelope = {"schema": schema, "sender": {"user_id": user_id}}
         if schema == "hyperbot.qq_message.v1":
-            return TurnMessage(type="human", content=json.dumps({**envelope, "content": text}, ensure_ascii=False))
-        return TurnMessage(type="human", content=f"{json.dumps(envelope, ensure_ascii=False)}\n{text}")
+            return TurnMessage(role="user", content=json.dumps({**envelope, "content": text}, ensure_ascii=False))
+        return TurnMessage(role="user", content=f"{json.dumps(envelope, ensure_ascii=False)}\n{text}")
 
     topic = "恶魔叮的异色是什么颜色"
-    current = TurnMessage(type="human", content="@555\n找一下")
-    pinned = TurnMessage(type="human", content="排版说明", additional_kwargs={"context_source": "pinned_skill"})
+    current = TurnMessage(role="user", content="@555\n找一下")
+    pinned = TurnMessage(role="user", content="排版说明", context_source="pinned_skill")
     previous = [context("123", f"@555\n{topic}"), context("789", "另一个人的话题")]
 
     class Request(types.SimpleNamespace):
@@ -1474,10 +1461,10 @@ def test_deepseek_search_followup_preserves_history_and_user_text(schema):
 def test_skip_reply_updates_state_and_closes_model_loop():
     from utils.agents.pydantic_tools import EndTurn
 
-    runtime = types.SimpleNamespace(state={}, tool_call_id="call-1")
+    state = {}
     with pytest.raises(EndTurn):
-        cognitive_mod.skip_reply("not_addressed", runtime=runtime)
-    assert runtime.state["suppress_reply"] is True
+        cognitive_mod.skip_reply("not_addressed", state=state)
+    assert state["suppress_reply"] is True
 
 
 

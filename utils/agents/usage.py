@@ -6,9 +6,12 @@ import time
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from opentelemetry import trace
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.usage import RequestUsage
 
 from .context_tokens import context_breakdown
 
@@ -16,11 +19,29 @@ _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_to
 
 
 def _counts() -> dict[str, int]:
-    return dict.fromkeys((*_TOKEN_FIELDS, "model_calls", "model_errors", "usage_reported_calls"), 0)
+    return dict.fromkeys((*_TOKEN_FIELDS, "model_calls", "model_requests", "model_retries", "model_errors", "usage_reported_calls"), 0)
 
 
-def _count(value: Any) -> int:
-    return value if type(value) is int and value >= 0 else 0
+@dataclass(slots=True)
+class ModelAttempts:
+    """Per-agent dispatch cap, independent of SDK history and persistent Atlas charges."""
+
+    limit: int | None = None
+    step: int = 0
+    _last_step: int | None = None
+    _used: int = 0
+
+    def check(self) -> None:
+        if self.limit is not None and self._used >= self.limit:
+            raise UsageLimitExceeded(f"Model attempt limit reached ({self.limit})")
+
+    def start(self) -> bool:
+        """Reserve one provider call and return whether this is a retry of the same step."""
+        self.check()
+        self._used += 1
+        retry = self._last_step == self.step
+        self._last_step = self.step
+        return retry
 
 
 class RunUsage:
@@ -35,7 +56,7 @@ class RunUsage:
         self._tool_calls = 0
         self._tool_errors = 0
 
-    def start_model(self, run_id, component, model, messages, tools):
+    def start_model(self, run_id, component, model, messages, tools, *, retry: bool = False):
         try:
             estimate = context_breakdown(messages, tools, model)
         except Exception:
@@ -43,20 +64,22 @@ class RunUsage:
             estimate = None
         with self._lock:
             if run_id in self._pending:
-                return
+                return None
             key = (component, model)
-            call = {"component": component, "model": model, "estimated": estimate,
+            call = {"component": component, "model": model, "estimated": estimate, "retry": retry,
                     "input_tokens": None, "cache_read_tokens": None}
             self._calls.append(call)
             self._pending[run_id] = (key, call)
-            self._models.setdefault(key, _counts())["model_calls"] += 1
+            counts = self._models.setdefault(key, _counts())
+            counts["model_calls"] += 1
+            counts["model_retries" if retry else "model_requests"] += 1
             return estimate
 
     def event(self, kind, values):
         with self._lock:
             self._events.append({"kind": kind, **values})
 
-    def finish_model(self, run_id, usage, *, failed: bool) -> None:
+    def finish_model(self, run_id, usage: RequestUsage | None, *, failed: bool) -> None:
         with self._lock:
             pending = self._pending.pop(run_id, None)
             if pending is None:
@@ -64,18 +87,16 @@ class RunUsage:
             key, call = pending
             counts = self._models[key]
             counts["model_errors"] += int(failed)
-            if not isinstance(usage, dict):
+            if usage is None or usage.unmeasured_requests:
                 return
             counts["usage_reported_calls"] += 1
-            for field in ("input_tokens", "output_tokens", "total_tokens"):
-                counts[field] += _count(usage.get(field))
-            input_details = usage.get("input_token_details") or {}
-            output_details = usage.get("output_token_details") or {}
-            call["input_tokens"] = _count(usage.get("input_tokens"))
-            if "cache_read" in input_details:
-                call["cache_read_tokens"] = _count(input_details["cache_read"])
-            counts["cache_read_tokens"] += _count(call["cache_read_tokens"])
-            counts["reasoning_tokens"] += _count(output_details.get("reasoning"))
+            counts["input_tokens"] += usage.input_tokens
+            counts["output_tokens"] += usage.output_tokens
+            counts["total_tokens"] += usage.total_tokens
+            counts["cache_read_tokens"] += usage.cache_read_tokens
+            counts["reasoning_tokens"] += usage.output_reasoning_tokens
+            call["input_tokens"] = usage.input_tokens
+            call["cache_read_tokens"] = usage.cache_read_tokens
 
     def record_harness_tool(self, success: bool) -> None:
         with self._lock:
@@ -116,17 +137,14 @@ _current_usage: ContextVar[RunUsage | None] = ContextVar("hyperbot_run_usage", d
 
 
 @contextmanager
-def native_model_call(component, model_name, request):
+def native_model_call(component, model_name, messages, tools, *, retry: bool = False):
     """Include real SDK attempts, even when a provider falls back without web tools."""
     collector = _current_usage.get()
     if collector is None:
         yield lambda _: None
         return
     identity = object()
-    messages = ([request.system_message] if request.system_message else []) + list(request.messages)
-    if summary := getattr(getattr(request, "compaction", None), "content", None):
-        messages.append({"role": "system", "content": summary})
-    estimate = collector.start_model(identity, component, model_name, messages, request.tools)
+    estimate = collector.start_model(identity, component, model_name, messages, tools, retry=retry)
     span = trace.get_current_span()
     if estimate and span.is_recording():
         span.set_attribute("hyperbot.estimated_input_tokens", sum(estimate.values()))

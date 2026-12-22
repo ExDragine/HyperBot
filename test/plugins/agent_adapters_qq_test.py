@@ -160,7 +160,7 @@ def test_qq_message_adapter_maps_context_rows_and_keeps_history_order():
 
 def test_qq_message_adapter_normalizes_human_and_ai_history_roles():
     class HistoryRow:
-        type = "ai"
+        role = "assistant"
         content = "assistant reply"
         id = "run-1"
 

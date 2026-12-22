@@ -9,23 +9,21 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import _get_browser
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 TARGET_URL = "https://rocom.qq.com/"
 CALENDAR_DATA_INDEX = "4"
 NAV_SELECTOR = f'a.nav-item[data-index="{CALENDAR_DATA_INDEX}"]'
 
-httpx_client = get_http_client("nrc_event_calendar")
 
-
-@tool(response_format="content_and_artifact")
-async def get_nrc_event_calendar() -> tuple[str, UniMessage | None]:
+@tool
+async def get_nrc_event_calendar() -> ToolResult:
     """获取洛克王国 NRC 活动日历图片。
 
     触发关键词：活动日历、NRC活动、活动排期、rocom活动、近期活动、洛克王国活动
 
     Returns:
-        tuple[str, UniMessage | None]: (文字描述, 活动日历图片)
+        ToolResult: (文字描述, 活动日历图片)
     """
     browser = await _get_browser()
     page = await browser.new_page(viewport={"width": 1920, "height": 1080})
@@ -36,7 +34,7 @@ async def get_nrc_event_calendar() -> tuple[str, UniMessage | None]:
 
         nav_item = await page.wait_for_selector(NAV_SELECTOR, timeout=10000)
         if nav_item is None:
-            return ToolFailure("未找到活动日历导航项，页面结构可能已变更"), None
+            return ToolResult(ToolFailure("未找到活动日历导航项，页面结构可能已变更"), None)
 
         await nav_item.click()
         logger.info("NRC 活动日历：已点击活动日历导航项")
@@ -49,28 +47,28 @@ async def get_nrc_event_calendar() -> tuple[str, UniMessage | None]:
 
         img_element = await page.wait_for_selector(image_selector, timeout=10000)
         if img_element is None:
-            return ToolFailure("未找到活动日历图片，页面结构可能已变更"), None
+            return ToolResult(ToolFailure("未找到活动日历图片，页面结构可能已变更"), None)
 
         image_url = await img_element.get_attribute("src")
         if not image_url:
-            return ToolFailure("活动日历图片缺少 src 属性"), None
+            return ToolResult(ToolFailure("活动日历图片缺少 src 属性"), None)
 
         if image_url.startswith("//"):
             image_url = "https:" + image_url
 
         logger.info("NRC 活动日历图片链接: {}", image_url)
 
-        resp = await httpx_client.get(image_url)
+        resp = await get_http_client("nrc_event_calendar").get(image_url)
         resp.raise_for_status()
         image_bytes = resp.content
 
         logger.info("NRC 活动日历图片已下载，大小: {:.1f} KB", len(image_bytes) / 1024)
 
-        return "NRC 活动日历", UniMessage.image(raw=image_bytes)
+        return ToolResult("NRC 活动日历", UniMessage.image(raw=image_bytes))
 
     except Exception as e:
         logger.error(f"NRC 活动日历获取失败: {e}")
-        return ToolFailure("获取活动日历失败，请稍后再试。"), None
+        return ToolResult(ToolFailure("获取活动日历失败，请稍后再试。"), None)
 
     finally:
         await page.close()

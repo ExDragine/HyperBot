@@ -144,12 +144,11 @@ def _settings_delta(section: str, current: Mapping, updates: Mapping) -> dict:
             continue
         old = current.get(key)
         if isinstance(value, Mapping) and (value or isinstance(old, Mapping)):
-            value = _settings_delta(section, old if isinstance(old, Mapping) else {}, value)
-            if not value:
-                continue
-        elif key in current and value == old and isinstance(value, bool) == isinstance(old, bool):
-            continue
-        changes[key] = value
+            nested = _settings_delta(section, old if isinstance(old, Mapping) else {}, value)
+            if nested:
+                changes[key] = nested
+        elif key not in current or value != old or isinstance(value, bool) != isinstance(old, bool):
+            changes[key] = value
     return changes
 
 

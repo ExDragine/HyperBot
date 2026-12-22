@@ -19,6 +19,9 @@ sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
 from utils.agents.media_inputs import MediaInputs
+from utils.agents.pydantic_messages import _feedback
+from utils.agents.pydantic_tools import LocalResult
+from utils.agents.transcript import TurnMessage
 from utils.agent_context import AgentContext
 from utils.tool_registry import tool
 from utils.agents import inputs
@@ -35,6 +38,13 @@ def read_test_image() -> list:
     return [block]
 
 async def main():
+    receipt = TurnMessage(role="tool", name="read_test_image", tool_call_id="read-1",
+                          content=["kept", "removed"], artifact="local")
+    trimmed = pai.ToolReturnPart(tool_name="read_test_image", tool_call_id="read-1",
+                                 content=["kept"], metadata=LocalResult(receipt))
+    visible, = _feedback(trimmed)
+    assert "removed" not in visible.text and "kept" in visible.text and visible.artifact == "local"
+    assert receipt.content == ["kept", "removed"]
     model = scripted_model(observe=lambda names, parts: seen.append(parts), responses=[
         answer(content="", tool_calls=[{"name": "read_test_image", "args": {}, "id": "read-1"}]),
         answer(content="done"),
@@ -55,7 +65,7 @@ async def main():
     with Image.open(BytesIO(data)) as image:
         image.load()
         assert image.format == "JPEG"
-    original = next(message for message in result["messages"] if message.type == "tool")
+    original = next(message for message in result["messages"] if message.role == "tool")
     assert inline_media_bytes(original.content[0])[0] == raw.getvalue()
 asyncio.run(main())
 '''
@@ -116,7 +126,7 @@ async def main():
         assert notice in str(seen[2])
     assert [m.tool_call_id for m in seen[2] if isinstance(m, pai.ToolReturnPart)] == ["old", "new"]
     assert (root / "old.png").read_bytes()[:4] == b"\x89PNG"
-    assert [m.tool_call_id for m in result["messages"] if m.type == "tool"] == ["old", "new"]
+    assert [m.tool_call_id for m in result["messages"] if m.role == "tool"] == ["old", "new"]
 asyncio.run(main())
 '''
     result = subprocess.run(  # noqa: S603
@@ -157,7 +167,7 @@ sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 schema = native_tool(mod.get_message, None).tool_def.parameters_json_schema["properties"]
 assert {"include_attachments", "attachment_index"} <= schema.keys()
-assert "runtime" not in schema and "config" not in schema
+assert "context" not in schema and "state" not in schema
 
 root = Path("sandbox").resolve()
 memory = root / "memory/group-123"
@@ -170,7 +180,7 @@ async def download(bot, segment):
     downloads.append(segment["data"]["resource_id"])
     return original.getvalue()
 reply_context._download_milky_image = download
-mod.get_bot = lambda account=None: SimpleNamespace(self_id="999")
+mod.require_qq_bot = lambda context: SimpleNamespace(self_id="999")
 seen = []
 
 def observe(names, parts):
@@ -185,7 +195,8 @@ def observe(names, parts):
 replies = []
 
 async def main():
-    db = MessageDatabase()
+    from plugins.agent import storage
+    db = storage.messages_db = MessageDatabase()
     await db.insert(
         time=1000, msg_id=77, user_id=111, sender_user_id=111, bot_user_id=999,
         group_id=123, user_name="Alice", role="user", content="Alice's image",
@@ -202,10 +213,9 @@ async def main():
         }]), answer(content="placeholder"), answer(content="done"),
     ])
     model = scripted_model(replies, observe=observe)
-    context = AgentContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"))
+    context = AgentContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"), virtual_roots={"/memory/group-123/": str(memory)})
     result = await exercise(model, [mod.get_message], prompt="Explain Alice's image in message 77", memory=memory,
         policies=[MediaInputs("test", max_images=4, max_bytes=1024 * 1024)],
-        config={"configurable": {"user_id": "456", "group_id": 123, "virtual_roots": {"/memory/group-123/": str(memory)}}},
         context=context,
     )
     assert result["messages"][-1].text == "done" and len(seen) == 3

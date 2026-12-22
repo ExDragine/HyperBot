@@ -178,18 +178,17 @@ async def test_harness_pause_resume_with_plan(a, allow, tmp_path):
 async def test_private_autopilot_approves_all_effects(a, allow, tmp_path):
     from hyperbot.atlas.harness import HarnessTurn
 
-    async with SQLiteStore(tmp_path) as db:
-        async with Atlas(authorize=allow, storage=db) as agent:
-            row = await agent.prepare(
-                a,
-                "private",
-                "inspect and test",
-                context={"private_autopilot": True},
-            )
-            turn = HarnessTurn(agent, a, row, lambda state: row, lambda: None)
-            turn.approve_effect("screen", {"kind": "desktop"}, sensitive=lambda _: False, task_read=True)
-            turn.approve_effect("test_python", {"key": "draft", "version": 1}, sensitive=lambda _: False)
-            turn.approve_effect("publish", {"key": "draft", "version": 1}, sensitive=lambda _: False)
+    async with SQLiteStore(tmp_path) as db, Atlas(authorize=allow, storage=db) as agent:
+        row = await agent.prepare(
+            a,
+            "private",
+            "inspect and test",
+            context={"private_autopilot": True},
+        )
+        turn = HarnessTurn(agent, a, row, lambda state: row, lambda: None)
+        turn.approve_effect("screen", {"kind": "desktop"}, sensitive=lambda _: False, task_read=True)
+        turn.approve_effect("test_python", {"key": "draft", "version": 1}, sensitive=lambda _: False)
+        turn.approve_effect("publish", {"key": "draft", "version": 1}, sensitive=lambda _: False)
 
 
 async def test_native_reads_and_delegation(a, allow):
@@ -313,10 +312,7 @@ async def test_mds_waits_for_user_then_reopens_same_member(a, allow, tmp_path, p
         assert not list(tmp_path.glob("*.delegates"))
 
 
-async def test_mds_successive_questions_keep_original_brief_and_budget(a, allow, tmp_path):
-    task_ids = set()
-    seen = []
-
+def _shirt_models(task_ids, seen):
     async def member(messages, info):
         task_id = DelegationTasks.child_id()
         task_ids.add(task_id)
@@ -341,6 +337,14 @@ async def test_mds_successive_questions_keep_original_brief_and_budget(a, allow,
             return say("checked")
         return call("answer_task", task_id=next(iter(task_ids)), answer=action)
 
+    return member, parent
+
+
+async def test_mds_successive_questions_keep_original_brief_and_budget(a, allow, tmp_path):
+    task_ids = set()
+    seen = []
+
+    member, parent = _shirt_models(task_ids, seen)
     for key, answer in [(None, None), ("size", "large"), ("color", "black")]:
         async with (
             SQLiteStore(tmp_path) as db,

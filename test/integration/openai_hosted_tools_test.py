@@ -98,7 +98,7 @@ async def main():
         return await run_pydantic(
             model=model, system_prompt="Test", tools=[lookup], skill_tools=[],
             middleware=layers, native_search=True,
-            state=request, context=context, config={}, document=None, memory_dir=memory_dir, profile="qq",
+            state=request, context=context, document=None, memory_dir=memory_dir, profile="qq",
             allow_local_tools=True, reporter=None,
         )
     async with AsyncOpenAI(api_key="test-key", base_url="https://api.openai.com/v1",

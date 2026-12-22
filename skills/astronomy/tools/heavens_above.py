@@ -1,12 +1,10 @@
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
-
-httpx_client = get_http_client("heavens_above")
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-@tool(response_format="content_and_artifact")
-async def station_location(name) -> tuple[str, UniMessage | None]:
+@tool
+async def station_location(name) -> ToolResult:
     """
     获取空间站位置图像
 
@@ -20,7 +18,7 @@ async def station_location(name) -> tuple[str, UniMessage | None]:
     ENDPOINT = (
         f"https://www.heavens-above.com/orbitdisplay.aspx?icon=default&width=300&height=300&satid={stations[name]}"
     )
-    content = (await httpx_client.get(ENDPOINT)).content
+    content = (await get_http_client("heavens_above").get(ENDPOINT)).content
     if content:
-        return "空间站位置获取成功", UniMessage.image(raw=content)
-    return ToolFailure("空间站位置获取失败"), None
+        return ToolResult("空间站位置获取成功", UniMessage.image(raw=content))
+    return ToolResult(ToolFailure("空间站位置获取失败"), None)

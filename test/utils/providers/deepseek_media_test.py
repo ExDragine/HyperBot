@@ -44,7 +44,7 @@ def _wav() -> bytes:
 @pytest.mark.asyncio
 async def test_asr_posts_multipart_to_deepseek(monkeypatch):
     client = _Client(_Response({"text": "你好", "duration_ms": 1200}))
-    monkeypatch.setattr(deepseek_media, "_client", client)
+    monkeypatch.setattr(deepseek_media, "get_http_client", lambda _name, **_kwargs: client)
     monkeypatch.setattr(deepseek_media, "_credentials", lambda provider: ("https://api.deepseek.com", "key"))
 
     text, duration = await deepseek_media.transcribe_audio(b"OggS audio", provider="deepseek")
@@ -61,7 +61,7 @@ async def test_tts_posts_json_and_returns_wav_and_silk(monkeypatch):
     wav = _wav()
     client = _Client(_Response({}))
     client.response.content = wav
-    monkeypatch.setattr(deepseek_media, "_client", client)
+    monkeypatch.setattr(deepseek_media, "get_http_client", lambda _name, **_kwargs: client)
     monkeypatch.setattr(deepseek_media, "_credentials", lambda provider: ("https://api.deepseek.com", "key"))
     monkeypatch.setattr(deepseek_media, "_wav_to_silk", lambda payload: b"\x02#!SILK_V3voice")
 
@@ -78,7 +78,7 @@ async def test_tts_posts_json_and_returns_wav_and_silk(monkeypatch):
 @pytest.mark.asyncio
 async def test_ocr_posts_file_and_purpose(monkeypatch):
     client = _Client(_Response({"id": "ocr-1", "pages": [{"index": 0, "text": "正文"}]}))
-    monkeypatch.setattr(deepseek_media, "_client", client)
+    monkeypatch.setattr(deepseek_media, "get_http_client", lambda _name, **_kwargs: client)
     monkeypatch.setattr(deepseek_media, "_credentials", lambda provider: ("https://api.deepseek.com", "key"))
 
     result = await deepseek_media.ocr_file(b"pdf", "report.pdf", purpose="rich_layout_recognition")

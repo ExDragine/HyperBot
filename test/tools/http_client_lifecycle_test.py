@@ -1,5 +1,7 @@
 # ruff: noqa: S101
 
+from unittest.mock import Mock
+
 import pytest
 
 
@@ -14,42 +16,38 @@ def test_http_client_uses_httpx2_backend_and_exports_compatibility_types():
     assert registry.ConnectError.__module__.startswith("httpx2")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("skill", "module_name", "client_name", "client_attr"),
+    ("skill", "module_name"),
     [
-        ("astronomy", "heavens_above", "heavens_above", "httpx_client"),
-        ("weather-hazards", "satellite", "satellite", "httpx_client"),
-        ("space-weather", "space_weather", "space_weather", "httpx_client"),
-        ("space-weather", "mars_weather", "weather", "httpx_client"),
-        ("astronomy", "rocket", "rocket", "http_client"),
+        ("astronomy", "heavens_above"),
+        ("weather-hazards", "satellite"),
+        ("space-weather", "space_weather"),
+        ("space-weather", "mars_weather"),
+        ("astronomy", "rocket"),
     ],
 )
-async def test_tool_module_http_clients_use_registry(load_tool_module, skill, module_name, client_name, client_attr):
-    """验证工具模块通过 http_client 注册表获取客户端而非各自创建。"""
+def test_tool_import_defers_http_client_creation(load_tool_module, skill, module_name, monkeypatch):
     from utils import http_client as registry
 
+    monkeypatch.setattr(registry, "_clients", {})
     mod = load_tool_module(module_name, skill=skill)
-    client = getattr(mod, client_attr, None)
-
-    assert client is not None, f"{client_name}.{client_attr} is None"
-    assert registry.get_http_client(client_name) is client
+    assert mod.get_http_client is registry.get_http_client
+    assert not registry._clients
 
 
 def test_deepseek_balance_client_uses_registry():
     from utils.http_client import get_http_client
     from utils.providers.deepseek import balance
 
-    assert balance.httpx_client is get_http_client("deepseek_balance")
+    assert balance.get_http_client is get_http_client
 
 
 @pytest.mark.asyncio
-async def test_http_client_aclose_all_unifies_lifecycle():
+async def test_http_client_aclose_all_unifies_lifecycle(monkeypatch):
     """验证 aclose_all() 统一关闭所有注册客户端。"""
     from utils import http_client as registry
 
-    registry._clients.clear()
-    registry._aclose_all_called = False
+    monkeypatch.setattr(registry, "_clients", {})
 
     client_a = registry.get_http_client("test_a")
     client_b = registry.get_http_client("test_b")
@@ -62,3 +60,17 @@ async def test_http_client_aclose_all_unifies_lifecycle():
     assert len(registry._clients) == 0
 
     assert await registry.aclose_all() == []
+    replacement = registry.get_http_client("test_a")
+    assert replacement is not client_a
+    assert await registry.aclose_all() == ["test_a"]
+    assert replacement.is_closed
+
+def test_shared_shutdown_is_registered_once_per_driver():
+    from utils import http_client as registry
+
+    first, second = Mock(), Mock()
+    registry.register_http_shutdown(first)
+    registry.register_http_shutdown(first)
+    registry.register_http_shutdown(second)
+    for driver in (first, second):
+        driver.on_shutdown.assert_called_once_with(registry.aclose_all)

@@ -94,7 +94,7 @@ async def test_extraction_normalization_and_platform_history_share_parser(monkey
     async def no_network(*args, **kwargs):
         pytest.fail("card normalization must not download content or previews")
 
-    monkeypatch.setattr(message.httpx_client, "get", no_network)
+    monkeypatch.setattr(message.get_http_client("message"), "get", no_network)
     segments = [miniapp(), xmlcard()]
     text, images, audio, video = await message.message_extract(segments)
     assert (images, audio, video) == ([], [], [])

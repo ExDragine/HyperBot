@@ -218,11 +218,10 @@ def _runtime_artifact(value: object) -> AgentRuntimeMedia | None:
 
 
 def _runtime_artifacts(messages: object) -> tuple[AgentRuntimeMedia, ...]:
-    artifacts: list[AgentRuntimeMedia] = []
-    for segment in _iter_runtime_artifact_segments(messages):
-        if artifact := _runtime_artifact(segment):
-            artifacts.append(artifact)
-    return tuple(artifacts)
+    return tuple(
+        artifact for segment in _iter_runtime_artifact_segments(messages)
+        if (artifact := _runtime_artifact(segment)) is not None
+    )
 
 
 def _qq_group_id(conversation: ConversationRef | None) -> int | None:
@@ -317,7 +316,6 @@ class HyperBotRuntime:
             image_inputs=list(request.image_inputs or tuple(item.data for item in request.images)),
             audio_inputs=list(request.audio_inputs or tuple(item.data for item in request.audio)),
             video_inputs=list(request.video_inputs),
-            thread_id_override=request.session_id or workspace_key or None,
             progress_reporter=progress_reporter,
             user_text=request.prompt,
             allow_silent_reply=request.allow_silent_reply,

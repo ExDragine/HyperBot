@@ -110,15 +110,14 @@ def _session_history(session: Session, key: QqSessionKey, rows, trigger_time: in
     excluded = cancelled_sequences(session, key.bot_id, key.group_id, key.user_id, sequences)
     if key.group_id is not None:
         excluded.update(recalled_sequences(session, key.bot_id, key.group_id, sequences))
-    for turn, reply, content in inputs:
+    for turn, stored_reply, content in inputs:
         trigger = content["trigger"]
         if str(trigger.get("message_id")) in excluded:
             continue
         if str((trigger.get("quote") or {}).get("message_id")) in excluded:
             trigger.pop("quote", None)
         content["own_messages"] = [item for item in content["own_messages"] if str(item.get("message_id")) not in excluded]
-        if reply is not None and str(reply.msg_id) in excluded:
-            reply = None
+        reply = None if stored_reply is not None and str(stored_reply.msg_id) in excluded else stored_reply
         content["turn_status"] = turn.status
         if reply is not None:
             receipt = {"reply_row_id": reply.id, "delivered_at_ms": turn.delivered_at_ms}
@@ -145,8 +144,8 @@ def persist_session_reply(session: Session, trigger_id: int, message: Message, d
     if message.role != "assistant" or delivery_status not in {"delivered", "partial"}:
         raise ValueError("Only confirmed QQ assistant text can settle a turn")
     _transition(session, trigger_id, "sending", "settled", delivery_status=delivery_status, delivered_at_ms=message.time)
-    turn = session.get(QqSessionTurn, trigger_id)
-    key = session.get(QqSession, turn.session_id).key
+    turn = session.get_one(QqSessionTurn, trigger_id)
+    key = session.get_one(QqSession, turn.session_id).key
     if (message.bot_user_id, message.group_id) != (key.bot_id, key.group_id) or (
         key.group_id is None and message.user_id != key.user_id
     ):
@@ -167,13 +166,13 @@ def persist_session_reply(session: Session, trigger_id: int, message: Message, d
     turn.reply_message_id = reply.id
     if message.group_id is not None:
         link_group_reply(session, trigger_id, reply, message.time, text_sequences)
-    return MessageInsertResult(message_id=reply.id, time=reply.time, inserted=existing is None)
+    return MessageInsertResult(message_id=reply.persisted_id, time=reply.time, inserted=existing is None)
 
 
 def _transition(session: Session, trigger_id: int, expected: str, status: str, **values) -> None:
-    result = session.execute(
+    result = session.exec(
         update(QqSessionTurn)
-        .where(QqSessionTurn.trigger_message_id == trigger_id, QqSessionTurn.status == expected)
+        .where(col(QqSessionTurn.trigger_message_id) == trigger_id, col(QqSessionTurn.status) == expected)
         .values(status=status, **values)
     )
     if result.rowcount != 1:
@@ -211,9 +210,9 @@ class QqSessionStore:
                 ) != (key.bot_id, key.group_id, key.user_id):
                     raise ValueError("QQ trigger does not belong to this requester")
                 scope = {"bot_id": key.bot_id, "group_scope_id": key.group_id or 0, "user_id": key.user_id}
-                session.execute(insert(QqSession).values(**scope).on_conflict_do_nothing())
+                session.exec(insert(QqSession).values(**scope).on_conflict_do_nothing())
                 session_id = session.exec(select(QqSession.id).filter_by(**scope)).one()
-                result = session.execute(insert(QqSessionTurn).values(
+                result = session.exec(insert(QqSessionTurn).values(
                     session_id=session_id, trigger_message_id=trigger_id, queued_at_ms=_now_ms(), status="queued",
                 ).on_conflict_do_nothing(index_elements=["trigger_message_id"]))
                 close_ingress(session, original.platform_key)
@@ -228,13 +227,13 @@ class QqSessionStore:
         def write():
             with Session(self.engine, expire_on_commit=False) as session:
                 _transition(session, trigger_id, "queued", "running")
-                turn = session.get(QqSessionTurn, trigger_id)
-                if session.get(QqSession, turn.session_id).key != key:
+                turn = session.get_one(QqSessionTurn, trigger_id)
+                if session.get_one(QqSession, turn.session_id).key != key:
                     raise ValueError("QQ turn does not belong to this requester")
                 prior = session.exec(
                     select(QqSessionTurn, Message)
-                    .outerjoin(Message, QqSessionTurn.reply_message_id == Message.id)
-                    .where(QqSessionTurn.session_id == turn.session_id, QqSessionTurn.trigger_message_id < trigger_id,
+                    .outerjoin(Message, col(QqSessionTurn.reply_message_id) == Message.id)
+                    .where(QqSessionTurn.session_id == turn.session_id, col(QqSessionTurn.trigger_message_id) < trigger_id,
                            col(QqSessionTurn.input_json).is_not(None))
                     .order_by(col(QqSessionTurn.trigger_message_id).desc()).limit(limit)
                 ).all()
@@ -257,7 +256,8 @@ class QqSessionStore:
                 selected_sources = {seq for exchange in exchanges for seq in exchange.sources}
                 history.extend(exchange.message for exchange in exchanges if exchange.trigger_id not in personal)
                 sources.update(selected_sources)
-                if key.group_id is not None and (quote := current.get("quote")) and (hide_quote or quote.get("content")):
+                quote = current.get("quote")
+                if key.group_id is not None and isinstance(quote, dict) and quote and (hide_quote or quote.get("content")):
                     quoted_id = str(quote.get("message_id"))
                     selected_sources.add(quoted_id)
                     own = [item for item in own if str(item.get("message_id")) != quoted_id]
@@ -283,14 +283,14 @@ class QqSessionStore:
         rows = select(Message).where(
             Message.bot_user_id == key.bot_id, Message.group_id == key.group_id,
             Message.role == "user", Message.source_type == MESSAGE_SOURCE_TYPE_NORMAL,
-            Message.id > previous, Message.id < trigger_id,
+            col(Message.id) > previous, col(Message.id) < trigger_id,
             visible_qq_message(),
-            ~exists().where(QqIngress.platform_key == Message.platform_key, QqIngress.cancelled),
+            ~exists().where(col(QqIngress.platform_key) == Message.platform_key, col(QqIngress.cancelled)),
         ).order_by(col(Message.id).desc()).limit(limit)
         public = []
         if key.group_id is not None:
             floor = max((item.message_floor for item in group_boundaries(session, key.bot_id, key.group_id, key.user_id)), default=0)
-            rows = rows.where(Message.id > floor)
+            rows = rows.where(col(Message.id) > floor)
             public = _bounded_messages(session.exec(rows.where(Message.sender_user_id != key.user_id)), _GROUP_BACKGROUND_CHARS)
         own = _bounded_messages(session.exec(rows.where(Message.sender_user_id == key.user_id)), _OWN_BATCH_CHARS)
         return own, public
@@ -321,10 +321,10 @@ class QqSessionStore:
             with Session(self.engine) as session:
                 statement = update(QqSessionTurn)
                 if trigger_id is not None:
-                    statement = statement.where(QqSessionTurn.trigger_message_id == trigger_id)
-                failed = session.execute(statement.where(col(QqSessionTurn.status).in_(("queued", "running")))
+                    statement = statement.where(col(QqSessionTurn.trigger_message_id) == trigger_id)
+                failed = session.exec(statement.where(col(QqSessionTurn.status).in_(("queued", "running")))
                                          .values(status="failed")).rowcount
-                unknown = session.execute(statement.where(QqSessionTurn.status == "sending")
+                unknown = session.exec(statement.where(col(QqSessionTurn.status) == "sending")
                                           .values(status="unknown", delivery_status="unknown")).rowcount
                 session.commit()
                 return failed, unknown

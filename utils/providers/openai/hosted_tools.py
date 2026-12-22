@@ -25,10 +25,10 @@ _RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]+")
 def _current_outputs(messages):
     outputs = []
     for message in reversed(messages):
-        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("context_source"):
+        if getattr(message, "role", None) == "user" and not message.context_source:
             break
-        if getattr(message, "type", None) == "ai" and getattr(message, "response_metadata", {}).get("model_provider") == "openai":
-            outputs.append(message.content_blocks)
+        if getattr(message, "role", None) == "assistant" and message.provider == "openai":
+            outputs.append(message.blocks)
     return outputs[::-1]
 
 
@@ -92,7 +92,7 @@ class OpenAIHostedTools(HostedTools):
     def on_model_response(self, answer) -> None:
         # A timeout or cancellation can follow a billable server-side execution.
         reservation, self._reservation = self._reservation, None
-        if reservation and not any(block.get("type") == "image" for block in answer.content_blocks):
+        if reservation and not any(block.get("type") == "image" for block in answer.blocks):
             agent_paint_rate_limiter.release_unused(*reservation)
 
     async def additional_artifacts(self, model, messages) -> list[AgentArtifact]:

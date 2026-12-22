@@ -126,6 +126,57 @@ class Computer(TaskComponent):
 
         await self._db(a, delete)
 
+    def _reserve_operation(self, state, a, key, signature, mode, now, token):
+        row = state["operations"][key]
+        data = row["operation"]
+        if (
+            signature != row["signature"]
+            or signature != digest(a.owner, key, data, *([row["base"]] if "base" in row else []))
+            or row["expires"] <= now
+        ):
+            raise Stale("expired or changed operation")
+        if "base" in row and row["base"] != digest(state.get("desktop", {})):
+            raise Stale("workspace has changed")
+        if row["status"] != ("active" if mode == "refresh" else "pending"):
+            raise Conflict("operation not authorized")
+        if mode != "once" and data["kind"] != "page":
+            raise Denied("only page reads may be remembered")
+        if mode == "refresh" and now - row["last"] < 60:
+            raise Conflict("refresh cooldown")
+        row.update(status="running", token=token, last=now, calls=row["calls"] + 1)
+        return Operation.model_validate(data)
+
+    async def _invoke_operation(self, a, handler, operation, state, task):
+        files = None
+        async with asyncio.timeout(35):
+            if "base" in task:
+                snapshot = state.get("desktop", {})
+                if digest(snapshot) != task["base"]:
+                    raise Stale("workspace changed")
+                outcome = DesktopResult.model_validate(await invoke(handler, operation, snapshot))
+                files = fileset(outcome.files)
+                check_payload(a, files)
+                result = outcome.text
+            else:
+                result = await invoke(handler, operation)
+        if not isinstance(result, str) or not result.strip() or len(result) > 12000:
+            raise Denied("invalid result")
+        check_payload(a, result)
+        return result, files
+
+    def _commit_operation(self, s, row, files, result, mode, now):
+        if files is not None:
+            if digest(s.get("desktop", {})) != row["base"]:
+                raise Stale("workspace changed during operation")
+            s["desktop"] = files
+        row["receipt"] = dict(at=self.clock(), hash=digest(result))
+        row.update(status="done" if mode == "once" else "active", token=None)
+        if mode != "once":
+            if mode == "remember":
+                row["expires"] = now + 30 * 86400
+            row["snapshot"] = result
+        return result
+
     async def execute(self, a, key, *, signature, mode, handler):
         if mode not in {"once", "remember", "refresh"}:
             raise ValueError("mode")
@@ -135,24 +186,7 @@ class Computer(TaskComponent):
         token = uuid4().hex
 
         def reserve(state):
-            row = state["operations"][key]
-            data = row["operation"]
-            if (
-                signature != row["signature"]
-                or signature != digest(a.owner, key, data, *([row["base"]] if "base" in row else []))
-                or row["expires"] <= now
-            ):
-                raise Stale("expired or changed operation")
-            if "base" in row and row["base"] != digest(state.get("desktop", {})):
-                raise Stale("workspace has changed")
-            if row["status"] != ("active" if mode == "refresh" else "pending"):
-                raise Conflict("operation not authorized")
-            if mode != "once" and data["kind"] != "page":
-                raise Denied("only page reads may be remembered")
-            if mode == "refresh" and now - row["last"] < 60:
-                raise Conflict("refresh cooldown")
-            row.update(status="running", token=token, last=now, calls=row["calls"] + 1)
-            return Operation.model_validate(data)
+            return self._reserve_operation(state, a, key, signature, mode, now, token)
 
         await self.guard(a, "computer_run", id=key, signature=signature, mode=mode)
         operation = await self._db(a, reserve)
@@ -167,21 +201,7 @@ class Computer(TaskComponent):
             await self.guard(a, "computer_run", id=key, signature=signature, mode=mode)
             state = await self._db(a)
             task = active(state)
-            files = None
-            async with asyncio.timeout(35):
-                if "base" in task:
-                    snapshot = state.get("desktop", {})
-                    if digest(snapshot) != task["base"]:
-                        raise Stale("workspace changed")
-                    outcome = DesktopResult.model_validate(await invoke(handler, operation, snapshot))
-                    files = fileset(outcome.files)
-                    check_payload(a, files)
-                    result = outcome.text
-                else:
-                    result = await invoke(handler, operation)
-            if not isinstance(result, str) or not result.strip() or len(result) > 12000:
-                raise Denied("invalid result")
-            check_payload(a, result)
+            result, files = await self._invoke_operation(a, handler, operation, state, task)
             await self.guard(a, "computer_run", id=key, signature=signature, mode=mode)
         except Exception:
 
@@ -193,18 +213,7 @@ class Computer(TaskComponent):
             raise
 
         def commit(s):
-            row = active(s)
-            if files is not None:
-                if digest(s.get("desktop", {})) != row["base"]:
-                    raise Stale("workspace changed during operation")
-                s["desktop"] = files
-            row["receipt"] = dict(at=self.clock(), hash=digest(result))
-            row.update(status="done" if mode == "once" else "active", token=None)
-            if mode != "once":
-                if mode == "remember":
-                    row["expires"] = now + 30 * 86400
-                row["snapshot"] = result
-            return result
+            return self._commit_operation(s, active(s), files, result, mode, now)
 
         return await self._db(a, commit)
 
@@ -486,11 +495,7 @@ class DockerSession:
             raise Denied("session output limit")
         return f"exit {result.exit_code}\n" + result.stdout.strip()[:11000]
 
-    async def execute(self, operation):
-        from pydantic_ai.workspaces import WorkspaceRef
-
-        if operation.kind != "session" or operation.runtime != self.image:
-            raise Denied("session binding")
+    async def _find_session(self):
         # Resolve by trusted owner label only. Never use a ref supplied in a tool call.
         rc, text = await self._command(
             "ps",
@@ -503,6 +508,14 @@ class DockerSession:
         )
         if rc or len(text.splitlines()) > 1:
             raise Denied("ambiguous or unavailable session")
+        return text
+
+    async def execute(self, operation):
+        from pydantic_ai.workspaces import WorkspaceRef
+
+        if operation.kind != "session" or operation.runtime != self.image:
+            raise Denied("session binding")
+        text = await self._find_session()
         if not text and os.name == "posix":
             return await self._native(operation)
         if not text:

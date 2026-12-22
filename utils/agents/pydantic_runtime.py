@@ -17,9 +17,9 @@ from hyperbot import Denied
 from hyperbot.atlas.advanced import ADVANCED_TOOLS, PLANNING_TOOLS
 from hyperbot.atlas.delegation import CONTROL_TOOLS, BufferedModel, controlled_members
 from hyperbot.sessions import split_history
-from pydantic_ai import Agent, ToolReturn, UsageLimits
+from pydantic_ai import Agent, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, RetryOnModelErrors, ToolSearch
+from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
 from pydantic_ai.exceptions import ModelAPIError, ToolFailedError, ToolRetryError, UsageLimitExceeded
 from pydantic_ai.models import check_allow_model_requests
 from pydantic_ai.toolsets import WrapperToolset
@@ -28,28 +28,37 @@ from pydantic_ai.workspaces import ReadOnlyWorkspace, UnavailableWorkspace, Work
 from pydantic_ai_harness import FileSystem, Memory, Planning, Skills, SubAgent
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
 from pydantic_ai_harness.planning import InMemoryPlanStore, TaskStatus
+from pydantic_core import to_jsonable_python
 
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard
 from utils.progress_messages import subagent_message, tool_message
 from utils.providers.web_search import HostedTools
-from utils.tool_registry import REVIEWED_TOOLS, SENSITIVE_READS
+from utils.tool_registry import REVIEWED_TOOLS, SENSITIVE_READS, ToolSpec
 
 from .group_turn import GroupRun
 from .harness_controls import VerifyWorkspace, monitoring, report_skipped_skills, stale_files
 from .harness_workspace import HarnessWorkspace
 from .progress import ProgressEvent, emit_progress
-from .pydantic_messages import _feedback, _project, _prompt_message, request_model
-from .pydantic_tools import EndTurn, LocalResult, native_tool, reject_tool
+from .pydantic_messages import _feedback, _messages, _parameters, _project, _prompt_message
+from .pydantic_tools import EndTurn, LocalToolPolicy, native_tool, reject_tool, tool_succeeded
 from .qq_turn import current_turn
 from .sandbox_reads import RESERVED, install_reads, observe_reads
 from .session_context import qq_history
 from .tool_errors import AgentBudgetExceeded, ReadFailure
 from .transcript import TurnMessage
-from .usage import record_harness_tool
+from .usage import ModelAttempts, native_model_call, record_harness_tool
 
 _READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
+_NO_EFFECT_RESERVATION = ADVANCED_TOOLS | PLANNING_TOOLS | CONTROL_TOOLS | {
+    *_READ_TOOLS,
+    "ask_user", "ask_user_question", "delegate_task", "load_capability", "search_tools",
+    "read_memory", "search_memory", "read_tool_result", "grep_tool_result",
+    "propose_background", "propose_followup", "private_task_status", "apply_private_skill",
+    "propose_private_skill", "propose_routine", "routine_status", "propose_workflow", "propose_handoff",
+    "project_directory", "find_report", "read_procedure", "propose_computer", "read_private_tab",
+}
 _MEMORY_GUIDANCE = """记忆中的 MEMORY.md 对应当前会话的 SOUL.md，仅作可能过时的参考。
 仅在获得稳定、跨会话仍有价值的人设、互动偏好、关系或群体惯例时，用 write_memory 更新。
 不要记录临时状态、单次任务、猜测、凭证、私密 URL 或不必要的个人信息。
@@ -65,7 +74,7 @@ _API_KEY = re.compile(r"sk-[a-zA-Z0-9_-]{32,}")
 
 
 def _redact(message):
-    if message.type != "human":
+    if message.role != "user":
         return message
     content = message.content
     if isinstance(content, str):
@@ -84,13 +93,11 @@ def _redact(message):
 class _ModelInput:
     """An attempt-local view of the QQ transcript and disclosed functions."""
 
-    model: Any
-    messages: list
+    messages: list[TurnMessage]
     system_message: TurnMessage
     tools: list
     context: AgentContext
     compaction: pai.CompactionPart | None = None
-    retained: dict[str, pai.ModelResponse] | None = None
 
     def override(self, **changes):
         return replace(self, **changes)
@@ -99,12 +106,12 @@ class _ModelInput:
 class _Turn:
     def __init__(
         self, *, model, system_prompt, tools, skill_tools, middleware, state,
-        context, config, reporter, read_only_tools=frozenset(),
+        context, reporter, read_only_tools=frozenset(),
     ):
         self.model = model
-        self.originals: dict[str, pai.ModelResponse] = {}
+        self.attempts = ModelAttempts()
         self.component = "main"
-        self.answer = None
+        self.attempt: _ModelInput | None = None
         self.instructions = ""
         self.pending_input = True
         self.task_harness = None
@@ -113,12 +120,11 @@ class _Turn:
         self.sandbox_sources: dict[str, str] = {}
         self.scoped = None
         self.history = None
-        self.failure_hints: dict[tuple[str, str], str] = {}
+        self.failure_hints = {}
         self.initial_size = 0
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
         self.context = context
-        self.config = config
         self.reporter = reporter
         self.policies = middleware
         self.hosted = [item for item in middleware if isinstance(item, HostedTools)]
@@ -137,8 +143,8 @@ class _Turn:
         for skill in catalog.skills:
             if skill.name in self.pins:
                 self.state["messages"].append(TurnMessage(
-                    type="human", content=f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
-                    additional_kwargs={"context_source": "pinned_skill"},
+                    role="user", content=f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
+                    context_source="pinned_skill",
                 ))
             if skill.model_invocable or skill.name in self.pins:
                 # Harness validates the catalog but ignores HyperBot's include_tools
@@ -170,20 +176,13 @@ class _Turn:
             # Never relay arbitrary exception or MCP text, even with a reused call ID.
             hint = self.failure_hints.pop((part.tool_name, part.tool_call_id), None)
             if hint and hint == part.content:
-                feedback[0] = feedback[0].model_copy(update={
-                    "content": hint, "additional_kwargs": {"tool_retry": part.retry} if part.retry else {},
-                })
+                feedback[0] = feedback[0].model_copy(update={"content": hint})
             return feedback
         if self.task_harness and isinstance(part.metadata, dict) and (
             "prompt_injection" in part.metadata or "tool_call_judge" in part.metadata
             or part.metadata.get("origin") == "pydantic-ai-harness.tool_budgets.refusal.v1"
         ):
             feedback[0] = feedback[0].model_copy(update={"status": "error"})
-        if self.task_harness and isinstance(part.metadata, LocalResult) and isinstance(part.content, str):
-            # Preserve trusted artifact metadata without reintroducing a truncated tool return.
-            message = feedback[0]
-            if part.content != message.text:
-                feedback[0] = message.model_copy(update={"content": part.content})
         return feedback
 
     def _restore_child_history(self, messages):
@@ -191,7 +190,6 @@ class _Turn:
         for item in messages:
             if isinstance(item, pai.ModelResponse):
                 answer = _project(item, self.model.system)
-                self.originals[answer.id] = item
                 self.state["messages"].append(answer)
             else:
                 for part in item.parts:
@@ -222,67 +220,89 @@ class _Turn:
                     skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
                     additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
         # Keep tool responses together even when a file read also produced media.
-        additions.sort(key=lambda m: m.type != "tool")
+        additions.sort(key=lambda m: m.role != "tool")
         self.state["messages"].extend(additions)
         return "\n\n".join(instructions)
 
     def _compacted_view(self, messages):
         """Replay the retained parts by position. Tool IDs can be reused across requests."""
         projected = self.state["messages"][:self.initial_size]
-        retained = {}
+        seen_response = False
         for item in messages:
             if isinstance(item, pai.ModelResponse):
                 # Use the exact native response for reasoning signatures and provider IDs.
                 answer = _project(item, self.model.system)
-                retained[answer.id] = item
+                seen_response = True
                 projected.append(answer)
                 continue
             additions = []
             for part in item.parts:
                 if isinstance(part, pai.ToolReturnPart):
-                    # Never replay observation hooks, artifacts or the original LocalResult body.
-                    # The compactor may have replaced just one result in a parallel batch.
-                    if isinstance(part.metadata, LocalResult):
-                        original = part.metadata.message
-                        if part.content != original.text:
-                            part = replace(part, metadata=None)
                     additions.extend(_feedback(part))
                 elif isinstance(part, pai.UserPromptPart):
-                    if not retained and part.content == self.user_prompt:
+                    if not seen_response and part.content == self.user_prompt:
                         continue  # The original QQ input includes media, IDs and pinned skills.
                     additions.append(_prompt_message(part.content, "harness"))
-            projected.extend(sorted(additions, key=lambda m: m.type != "tool"))
-        return projected, retained
+            projected.extend(sorted(additions, key=lambda m: m.role != "tool"))
+        return projected
 
-    def prepare_attempt(self, messages, definitions):
-        history, messages = split_history(messages) if self.history else ([], messages)
+    def prepare_attempt(self, request_context):
+        # Harness instructions are complete here. Fold new receipts once per
+        # step, then re-evaluate hosted tools on every provider attempt.
+        messages = request_context.messages
+        if self.history:
+            _, messages = split_history(messages)
         if self.pending_input:
-            self.instructions = self._receive(messages)
+            self.instructions = self._receive(messages) or self.prompt
             self.pending_input = False
-        projected = self.state["messages"]
-        note = next((part for item in reversed(messages) if isinstance(item, pai.ModelRequest)
-                     for part in reversed(item.parts) if isinstance(part, pai.CompactionPart)), None)
-        retained = None
-        if note is not None:
-            projected, retained = self._compacted_view(messages)
-        instructions = self.instructions or self.prompt
+        params = request_context.model_request_parameters
+        instructions = self.instructions
         if self.file_verifier and self.file_verifier.conflicts:
             # QQ suppresses arbitrary retry text. Forward only the host's own fixed guidance.
             instructions += "\n\n" + self.file_verifier.retry_hint
         request = _ModelInput(
-            self.model, [_redact(item) for item in projected],
-            TurnMessage(type="system", content=instructions), list(definitions), self.context,
-            compaction=note, retained=retained,
+            self.state["messages"],
+            TurnMessage(role="system", content=instructions), list(params.function_tools), self.context,
         )
-        self.answer = None
-        if history and self.history:
-            request = self.history.prepare(history, request)
-        for policy in self.policies:
+        for policy in self.hosted:
             request = policy.prepare_request(request)
         if self.task_harness and self.task_harness.planning:
             request = request.override(tools=[t for t in request.tools if not isinstance(t, dict)])
         self.visible = {t.name for t in request.tools if not isinstance(t, dict)}
-        return request
+        self.attempt = request
+        params = _parameters(params, request.tools)
+        # Keep cache boundaries supplied by Harness. This hint only belongs
+        # to this attempt and must not become part of persistent history.
+        hint = request.system_message.text.removeprefix(self.instructions).strip()
+        if hint and params.instruction_parts is not None:
+            parts = [*params.instruction_parts, pai.InstructionPart(content=hint, dynamic=True)]
+            params = replace(params, instruction_parts=parts)
+        return replace(request_context, model_request_parameters=params)
+
+    def bounded_input(self, messages):
+        # The SDK compacts *after* prepare_model_request. Apply media limits
+        # and select QQ history against the actual retained message list.
+        history, live = split_history(messages) if self.history else ([], messages)
+        # The SDK can poll a suspended provider job within the same request.
+        # Its partial response isn't a completed transcript turn yet.
+        continuation = live[-1] if live and isinstance(live[-1], pai.ModelResponse) and live[-1].state == "suspended" else None
+        if continuation is not None:
+            live = live[:-1]
+        note = next((part for item in reversed(live) if isinstance(item, pai.ModelRequest)
+                     for part in reversed(item.parts) if isinstance(part, pai.CompactionPart)), None)
+        projected = self._compacted_view(live) if note is not None else self.state["messages"]
+        if self.attempt is None:
+            raise RuntimeError("Model request was not prepared")
+        request = self.attempt.override(messages=[_redact(item) for item in projected], compaction=note)
+        if history and self.history:
+            request = self.history.prepare(history, request)
+        for policy in self.policies:
+            if not isinstance(policy, HostedTools):
+                request = policy.prepare_request(request)
+        outgoing = _messages(request, live)
+        if continuation is not None:
+            outgoing.append(continuation)
+        return request, outgoing
 
     async def record(self, answer):
         for call in answer.tool_calls:
@@ -295,11 +315,11 @@ class _Turn:
         self.state["messages"].append(answer)
 
 
-class _TurnPolicy(AbstractCapability):
+class _TurnPolicy(LocalToolPolicy[_Turn]):
     """One disclosure snapshot per model step; never inherit a previous turn's grants."""
 
-    def __init__(self, turn):
-        self.turn = turn
+    def __init__(self, turn: _Turn):
+        super().__init__(turn)
         self.read_skills = set()
 
     def get_wrapper_toolset(self, toolset):
@@ -310,10 +330,13 @@ class _TurnPolicy(AbstractCapability):
         return CapabilityOrdering(position="innermost", wrapped_by=(RetryOnModelErrors,))
 
     async def before_model_request(self, ctx, request_context):
-        # The Harness still injects memory after this hook. Fold the final
-        # input once at the model boundary, including on a transport retry.
         self.turn.pending_input = True
         return request_context
+
+    async def prepare_model_request(self, ctx, request_context):
+        self.turn.attempts.check()
+        self.turn.attempts.step = ctx.run_step
+        return self.turn.prepare_attempt(request_context)
 
     async def on_model_request_error(self, ctx, *, request_context, error):
         if isinstance(error, ModelAPIError):
@@ -322,9 +345,7 @@ class _TurnPolicy(AbstractCapability):
         raise error
 
     async def after_model_request(self, ctx, *, request_context, response):
-        answer = self.turn.answer
-        if answer is None:
-            return response
+        answer = _project(response, request_context.model.system)
         for policy in self.turn.hosted:
             policy.on_model_response(answer)
         await self.turn.record(answer)
@@ -341,33 +362,30 @@ class _TurnPolicy(AbstractCapability):
             if t.name not in self.turn.registry or t.name in allowed
         ]
 
-    async def _reserve_effect(self, call):
-        scoped = current_turn(self.turn.context.user_id, self.turn.context.group_id)
-        if not scoped or not scoped.harness or self.turn.component != "main":
-            return
-        name = self.turn.sandbox_sources.get(call.tool_name, call.tool_name)
-        if name in scoped.managed or name in self.turn.read_only_tools or name in _READ_TOOLS or name in {
-            "ask_user", "ask_user_question", "delegate_task", "load_capability", "search_tools", "read_memory", "search_memory",
-            *PLANNING_TOOLS, *CONTROL_TOOLS,
-            "propose_background", "propose_followup", "private_task_status", "apply_private_skill", "propose_private_skill",
-            "propose_routine", "routine_status","propose_workflow","propose_handoff","project_directory","find_report","read_procedure", "propose_computer","read_private_tab",
-        }:
-            return
-        if name not in ADVANCED_TOOLS and name not in {"read_tool_result", "grep_tool_result"}:
-            from plugins.agent.private_learning import sensitive
-            preview = call.args_as_dict()
-            if self.turn.mcp and name in self.turn.mcp.tools:
-                preview = {"arguments": preview, "mcp_binding": self.turn.mcp.binding(name)}
-            scoped.harness.approve_effect(name, preview, sensitive=sensitive, defer=name not in self.turn.registry or name in self.turn.tools)
-            if name != call.tool_name:
-                # A sandbox MCP read still needs the original argument and binding checks.
-                return
-            await scoped.harness.reserve_effect(name, call.args_as_dict(), call_id=call.tool_call_id)
-            if self.turn.mcp and name in self.turn.mcp.tools:
-                self.turn.mcp.writes.add(call.tool_call_id)
-            return scoped.harness
+    async def _reserve_effect(self, scope, name, call, effect_args):
+        if not scope or not scope.harness or self.turn.component != "main":
+            return None
+        if name in scope.managed or name in self.turn.read_only_tools or name in _NO_EFFECT_RESERVATION:
+            return None
 
-    async def _dispatch(self, ctx, call, args, handler, reserved):
+        from plugins.agent.private_learning import sensitive
+
+        harness = scope.harness
+        mcp = self.turn.mcp
+        is_external = bool(mcp) and name in mcp.tools
+        preview = {"arguments": effect_args, "mcp_binding": mcp.binding(name)} if is_external else effect_args
+        harness.approve_effect(
+            name, preview, sensitive=sensitive, defer=name not in self.turn.registry or name in self.turn.tools,
+        )
+        if name != call.tool_name:
+            # Sandbox reads only need approval for their original arguments and binding.
+            return None
+        await harness.reserve_effect(name, effect_args, call_id=call.tool_call_id)
+        if is_external:
+            mcp.writes.add(call.tool_call_id)
+        return harness
+
+    async def _dispatch(self, ctx, call, args, handler, reserved, effect_args):
         try:
             return await handler(args)
         except (ToolFailedError, ToolRetryError) as error:
@@ -376,7 +394,7 @@ class _TurnPolicy(AbstractCapability):
             part = error.tool_failed if isinstance(error, ToolFailedError) else error.tool_retry
             hint = self.turn.failure_hints.get((call.tool_name, call.tool_call_id))
             if reserved and hint and hint == part.content:
-                await reserved.confirm_effect(call.tool_name, call.args_as_dict(), False)
+                await reserved.confirm_effect(call.tool_name, effect_args, False)
             raise
 
     async def wrap_tool_execute(self, ctx, *, call, tool_def, args, handler):
@@ -387,22 +405,27 @@ class _TurnPolicy(AbstractCapability):
         try:
             source = self.turn.sandbox_sources.get(name, name)
             if (source != name or name in self.turn.registry) and source not in self.turn.visible:
+                ctx.usage.incr(RunUsage(tool_calls=1))
                 return reject_tool(self.turn, ctx, name, "本轮未开放该工具，请先加载对应技能并核实权限。")
             scope = current_turn(self.turn.context.user_id, self.turn.context.group_id)
-            if isinstance(scope, GroupRun) and source in self.turn.registry and not scope.permits_call(call.args_as_dict()):
+            # Snapshot business values before a local tool can mutate a nested argument.
+            # External tools retain their own wire-format approval and resume contracts.
+            effect_args = to_jsonable_python(args) if isinstance(self.turn.registry.get(source), ToolSpec) else call.args_as_dict()
+            if isinstance(scope, GroupRun) and source in self.turn.registry and not scope.permits_call(effect_args):
+                ctx.usage.incr(RunUsage(tool_calls=1))
                 return reject_tool(self.turn, ctx, name, "只允许操作当前群。")
-            reserved = await self._reserve_effect(call)
-            result = await self._dispatch(ctx, call, args, handler, reserved)
-            # Older prompts can still read an installed SKILL.md explicitly.
-            # Only a successful read of that exact catalog path counts.
-            if name == "read_file" and isinstance(result, str):
-                if skill := self.turn.skill_paths.get(call.args_as_dict().get("path")):
-                    self.read_skills.add(skill)
-            success = True
-            if isinstance(result, ToolReturn) and isinstance(result.metadata, LocalResult):
-                success = result.metadata.message.status != "error"
+            reserved = await self._reserve_effect(scope, source, call, effect_args)
+            result = await self._dispatch(ctx, call, args, handler, reserved, effect_args)
+            # Only a successful read of the catalog path grants access to a skill.
+            if (
+                name == "read_file"
+                and isinstance(result, str)
+                and (skill := self.turn.skill_paths.get(call.args_as_dict().get("path")))
+            ):
+                self.read_skills.add(skill)
+            success = tool_succeeded(result)
             if reserved and not (self.turn.mcp and call.tool_call_id in self.turn.mcp.incomplete):
-                await reserved.confirm_effect(name, call.args_as_dict(), success)
+                await reserved.confirm_effect(name, effect_args, success)
             return result
         except EndTurn:
             success = True
@@ -433,22 +456,15 @@ class _NativeProvider(BufferedModel):
 
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
-        request = self.turn.prepare_attempt(messages, model_request_parameters.function_tools)
-        # SDKs prefer structured instructions over ModelRequest.instructions.
-        # Preserve Harness cache boundaries and add only the current attempt's policy.
-        parts = model_request_parameters.instruction_parts
-        if parts is not None:
-            hint = request.system_message.text.removeprefix(self.turn.instructions or self.turn.prompt).strip()
-            if hint:
-                model_request_parameters = replace(
-                    model_request_parameters, instruction_parts=[*parts, pai.InstructionPart(content=hint, dynamic=True)],
-                )
-        answer = await request_model(
-            request, parameters=model_request_parameters, settings=model_settings,
-            originals=self.turn.originals, component=self.turn.component,
-        )
-        self.turn.answer = answer
-        return self.turn.originals[answer.id]
+        request, history = self.turn.bounded_input(messages)
+        retry = self.turn.attempts.start()
+        inputs = [request.system_message, *request.messages]
+        if request.compaction and request.compaction.content:
+            inputs.append({"role": "system", "content": request.compaction.content})
+        with native_model_call(self.turn.component, self.model_name, inputs, request.tools, retry=retry) as finish:
+            response = await super().request(history, model_settings, model_request_parameters)
+            finish(response.usage)
+            return response
 
 
 def _provider(turn, *, child=False):
@@ -468,25 +484,29 @@ class _DelegateTools(WrapperToolset):
 class _MemberAgent(Agent[AgentContext, str]):
     """Each concurrent delegation owns its QQ transcript, including while awaiting an answer."""
 
-    def __init__(self, *, name, model, prompt, context, config, reporter, middleware=(), workspace=None):
+    def __init__(self, *, name, model, prompt, context, reporter, middleware=(), workspace=None):
         prompt += (
             "\n你只向主代理汇报。先核对现有材料。若仍受阻，调用 ask_parent 说明具体缺口和影响，"
             "收到主代理补充后沿用原任务和已核对的材料继续。不要直接询问用户、虚构答案或将补答视为授权。"
         )
         super().__init__(model, name=name, instructions=prompt, deps_type=AgentContext)
         self.child_options = {
-            "model": model, "system_prompt": prompt, "middleware": middleware, "context": context, "config": config, "reporter": reporter,
+            "model": model, "system_prompt": prompt, "middleware": middleware, "context": context, "reporter": reporter,
         }
         self.document_workspace = workspace
 
     async def run(self, *args, **kwargs):
         child = _Turn(**self.child_options, state={"messages": []}, tools=[], skill_tools=[])
+        if limits := kwargs.get("usage_limits"):
+            child.attempts.limit = limits.request_limit
         kwargs["model"] = _provider(child, child=True)
         capabilities: list[Any] = list(kwargs.get("capabilities") or ())
         if self.document_workspace is not None:
             kwargs["workspace"] = ReadOnlyWorkspace(Workspace(self.document_workspace))
             capabilities.extend([FileSystem(read_only=True, tools=_READ_TOOLS), stale_files()])
-        kwargs["capabilities"] = [*capabilities, _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring()]
+        kwargs["capabilities"] = [
+            *capabilities, RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
+        ]
         name = self.name or "子代理"
         info = {"name": name}
         await emit_progress(child.reporter, ProgressEvent("subagent_start", subagent_message(name), info))
@@ -496,8 +516,8 @@ class _MemberAgent(Agent[AgentContext, str]):
             await emit_progress(child.reporter, ProgressEvent("subagent_done", "子任务已结束", info))
 
 
-def _members(document, workspace, context, config, reporter, model, hosted):
-    options = {"model": document["model"] if document else model, "context": context, "config": config, "reporter": reporter}
+def _members(document, workspace, context, reporter, model, hosted):
+    options = {"model": document["model"] if document else model, "context": context, "reporter": reporter}
     if hosted:
         options["model"] = hosted.meter.model("member", options["model"])
     children = []
@@ -581,7 +601,7 @@ def _memory_capability(workspace, scoped, security, profile):
     return Memory(store=workspace.memory_store(), guidance=_MEMORY_GUIDANCE, **security)
 
 
-async def _harness_features(turn, workspace, scoped, capabilities, allow_local_tools, security, hosted, plan, profile, document, context, config, reporter, model):
+async def _harness_features(turn, workspace, scoped, capabilities, allow_local_tools, security, hosted, plan, profile, document, context, reporter, model):
     if hosted and hosted.row.get("file_versions") and (
         not allow_local_tools or not scoped.permits("workspace") or isinstance(scoped, GroupRun)
     ):
@@ -604,7 +624,7 @@ async def _harness_features(turn, workspace, scoped, capabilities, allow_local_t
             if memory := _memory_capability(workspace, scoped, security, profile):
                 capabilities.append(memory)
             if (document or hosted) and (not scoped or scoped.permits("team")):
-                capabilities.append(_members(document, workspace, context, config, reporter, model, hosted))
+                capabilities.append(_members(document, workspace, context, reporter, model, hosted))
 
 
 def _prepare_context(turn, context, scoped, session_window):
@@ -616,12 +636,12 @@ def _prepare_context(turn, context, scoped, session_window):
     turn.user_prompt = turn.state["messages"][-1].text
     if scoped and scoped.hints and not isinstance(scoped, GroupRun):
         turn.state["messages"].insert(-1, TurnMessage(
-            type="human", content=scoped.hints, additional_kwargs={"context_source": "private_learning"},
+            role="user", content=scoped.hints, context_source="private_learning",
         ))
 
 
 async def run_pydantic(
-    *, model, system_prompt, tools, skill_tools, middleware, state, context, config, document,
+    *, model, system_prompt, tools, skill_tools, middleware, state, context, document,
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
     session_window=None,
 ):
@@ -629,7 +649,7 @@ async def run_pydantic(
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
     )
-    blocked = config.get("configurable", {}).get("blocked_virtual_paths", ())
+    blocked = context.blocked_virtual_paths
     group = scoped if isinstance(scoped, GroupRun) else None
     if group:
         blocked = (*blocked, f"/memory/{Path(memory_dir).name}/SOUL.md")
@@ -639,7 +659,7 @@ async def run_pydantic(
     turn = _Turn(
         model=model, system_prompt=system_prompt, tools=tools if allow_local_tools else [],
         skill_tools=skill_tools if allow_local_tools else [], middleware=middleware,
-        state=state, context=context, config=config, reporter=reporter, read_only_tools=read_only_tools,
+        state=state, context=context, reporter=reporter, read_only_tools=read_only_tools,
     )
     _prepare_context(turn, context, scoped, session_window)
     hosted = scoped.harness if scoped else None
@@ -653,7 +673,7 @@ async def run_pydantic(
     if group:
         extra_names.add("search_group_memory")
         capabilities.append(group.capability)
-    await _harness_features(turn, workspace, scoped, capabilities, allow_local_tools, security, hosted, plan, profile, document, context, config, reporter, model)
+    await _harness_features(turn, workspace, scoped, capabilities, allow_local_tools, security, hosted, plan, profile, document, context, reporter, model)
     if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
         capabilities.append(ToolSearch(tools=names))
     toolsets = []
@@ -687,6 +707,7 @@ async def _drive(turn, scoped, context, workspace, toolsets, capabilities, allow
     )
     if isinstance(scoped, GroupRun):
         limits = scoped.capability.limits(EnvConfig.AGENT_MODEL_CALL_LIMIT, EnvConfig.AGENT_TOOL_CALL_LIMIT)
+    turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or limits.request_limit
     capabilities.append(turn.read_failure_reporter())
     if scoped and scoped.harness:
         if toolsets or scoped.harness.row.get("mcp"):
@@ -699,7 +720,7 @@ async def _drive(turn, scoped, context, workspace, toolsets, capabilities, allow
         install_reads(turn, scoped, workspace if allow_local_tools else None, tools)
         if pending := scoped.harness.row.get("deferred"):
             turn.visible = set(turn.tools)
-            turn.state["messages"].append(TurnMessage(type="ai", content="", tool_calls=[
+            turn.state["messages"].append(TurnMessage(role="assistant", content="", tool_calls=[
                 {"id": pending["id"], "name": pending["name"], "args": pending["args"]}
             ]))
         await scoped.harness.run_agent(

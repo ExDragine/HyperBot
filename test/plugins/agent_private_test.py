@@ -92,7 +92,7 @@ def qq(monkeypatch):
 
     monkeypatch.setattr(handlers, "HyperBotCore", lambda *_: Core())
     monkeypatch.setattr(handlers, "send_messages", send)
-    monkeypatch.setattr(handlers, "messages_db", SimpleNamespace(insert=insert))
+    monkeypatch.setattr(handlers.storage, "messages_db", SimpleNamespace(insert=insert))
     monkeypatch.setattr(private_learning.DecisionLLM, "structured", decide)
     state.run = run
     state.private = private_conversation
@@ -151,8 +151,8 @@ async def test_controls_and_capture_require_direct_text_and_delivery(qq):
 
 def tool_pair():
     return [
-        TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": "count", "args": {}}]),
-        TurnMessage(type="tool", name="count", tool_call_id="one", content="42"),
+        TurnMessage(role="assistant", content="", tool_calls=[{"id": "one", "name": "count", "args": {}}]),
+        TurnMessage(role="tool", name="count", tool_call_id="one", content="42"),
     ]
 
 
@@ -224,8 +224,8 @@ async def test_private_lookup_failure_and_unfinished_plan_have_distinct_outcomes
 )
 async def test_private_evidence_uses_workspace_paths(qq, path, usable):
     qq.observations = [
-        TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": "read_file", "args": {"path": path}}]),
-        TurnMessage(type="tool", name="read_file", tool_call_id="one", content="file body"),
+        TurnMessage(role="assistant", content="", tool_calls=[{"id": "one", "name": "read_file", "args": {"path": path}}]),
+        TurnMessage(role="tool", name="read_file", tool_call_id="one", content="file body"),
     ]
     await qq.run("请查证")
     assert qq.observations[0].tool_calls[0]["args"]["path"] == path
@@ -244,8 +244,8 @@ async def test_failed_web_read_does_not_trigger_another_query_during_review(qq, 
     read = AsyncMock()
     monkeypatch.setattr(private_sources, "read_public", read)
     qq.observations = [
-        TurnMessage(type="ai", content="", tool_calls=[{"id": "one", "name": name, "args": {}}]),
-        TurnMessage(type="tool", name=name, tool_call_id="one", status="error", content="stop"),
+        TurnMessage(role="assistant", content="", tool_calls=[{"id": "one", "name": name, "args": {}}]),
+        TurnMessage(role="tool", name=name, tool_call_id="one", status="error", content="stop"),
     ]
     await qq.run("请联网核实")
     read.assert_not_awaited()
@@ -1209,7 +1209,7 @@ async def test_private_clockwork_claim_is_idempotent_and_owner_only(qq, worker, 
     )
     manager = SimpleNamespace(begin_agent_delivery=Mock())
     bot = worker.bots["42"]
-    monkeypatch.setattr(handler, "get_bot", lambda _: bot)
+    monkeypatch.setattr(handler, "resolve_qq_bot", lambda _: bot)
     calls = []
 
     async def prompt(self, req):

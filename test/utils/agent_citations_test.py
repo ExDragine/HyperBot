@@ -22,9 +22,9 @@ LINK = f"[报告]({SOURCE})"
     ("参见[下载](https://example.com/download)", "", "参见[下载](https://example.com/download)〔1〕"),
 ])
 def test_compact_only_the_link_at_the_cited_position(before, after, expected):
-    message = {"content": before + after, "additional_kwargs": {"annotations": [
+    message = {"content": before + after, "annotations": [
         {"type": "url_citation", "url_citation": {"end_index": len(before), "url": SOURCE, "title": "出处"}},
-    ]}}
+    ]}
     assert cited_message(message) == (expected, (WebCitation("出处", SOURCE),))
 
 

@@ -12,7 +12,7 @@ from utils.tool_registry import ToolSpec
 
 from .harness_workspace import normalize_virtual_path
 from .private_turn import PrivateRun
-from .pydantic_tools import native_tool
+from .pydantic_tools import bind_local_tool
 from .tool_errors import invoke_tool
 
 _LOCAL = {
@@ -50,15 +50,8 @@ def _file(workspace):
 
 
 def _web(turn, spec):
-    # Reuse the normal argument validation, trusted context injection, retry and usage accounting.
-    tool = native_tool(spec, turn)
-
-    async def read(ctx: RunContext, /, **kwargs) -> Any:
-        result = await tool.function(ctx, **kwargs)
-        return _json(result.return_value.encode("utf-8"))
-
-    return Tool.from_schema(
-        read, _WEB[spec.name], spec.description, tool.function_schema.json_schema, takes_ctx=True, sequential=True
+    return bind_local_tool(
+        spec, turn, name=_WEB[spec.name], transform=lambda text: _json(text.encode("utf-8")),
     )
 
 

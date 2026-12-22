@@ -64,28 +64,9 @@ class Atlas(FollowUp, Coordinator):
             raise ValueError("Advanced capabilities require a native Harness")
         self.model = None
         self.request_limit, self.tool_limit = request_limit, tool_limit
-        if model is not None or review_model is not None:
-            from ..adapters.pydantic_ai import as_model
-            from .harness import Member
-
-            if review_model is not None:
-                verifier = as_model(review_model).callback("verifier")
-            if model is not None:
-                if not verifier:
-                    raise ValueError("Independent verifier required")
-                if any(not isinstance(m, Member) for m in (members or {}).values()):
-                    raise ValueError("Harness members require Member definitions")
-                self.model = as_model(model)
-                assess = assess or self.model.callback("assess")
-                model_version = digest(
-                    "harness-v1",
-                    model_version,
-                    self.model.name,
-                    as_model(review_model).name if review_model is not None else None,
-                    {k: (as_model(v.model).name, v.description) for k, v in (members or {}).items()},
-                    request_limit,
-                    tool_limit,
-                )
+        verifier, assess, model_version = self._configure_models(
+            model, review_model, verifier, assess, members, model_version
+        )
         self.context_guard = None
         if daily_limit < 0:
             raise ValueError("daily limit")
@@ -126,13 +107,13 @@ class Atlas(FollowUp, Coordinator):
                 )
                 if not parent["awaiting"] and not parent.get("held") and parent["task"]["status"] == "paused":
                     self._transition(s, parent, "queued")
-        if status in ("waiting", "blocked", "failed", "expired") or (
-            status == "completed" and r["notify"] == "all"
+        notify = r["notify"]
+        if (notify != "none" and status in ("waiting", "blocked", "failed", "expired")) or (
+            notify == "all" and status == "completed"
         ):
-            if r["notify"] != "none":
-                self._notice(
-                    s, t["id"], status, reason or t["result"] or str(t["questions"]), r.get("delivery_at", 0)
-                )
+            self._notice(
+                s, t["id"], status, reason or t["result"] or str(t["questions"]), r.get("delivery_at", 0)
+            )
 
     @property
     def runs(self):
@@ -255,6 +236,67 @@ class Atlas(FollowUp, Coordinator):
             )
         }
 
+    def _configure_models(self, model, review_model, verifier, assess, members, model_version):
+        request_limit, tool_limit = self.request_limit, self.tool_limit
+        if model is not None or review_model is not None:
+            from ..adapters.pydantic_ai import as_model
+            from .harness import Member
+
+            if review_model is not None:
+                verifier = as_model(review_model).callback("verifier")
+            if model is not None:
+                if not verifier:
+                    raise ValueError("Independent verifier required")
+                if any(not isinstance(m, Member) for m in (members or {}).values()):
+                    raise ValueError("Harness members require Member definitions")
+                self.model = as_model(model)
+                assess = assess or self.model.callback("assess")
+                model_version = digest(
+                    "harness-v1",
+                    model_version,
+                    self.model.name,
+                    as_model(review_model).name if review_model is not None else None,
+                    {k: (as_model(v.model).name, v.description) for k, v in (members or {}).items()},
+                    request_limit,
+                    tool_limit,
+                )
+        return verifier, assess, model_version
+
+    def _remove_task(self, s, id, t) -> None:
+        if t["status"] not in terminal:
+            raise Conflict("active task")
+        del s["tasks"][id]
+        s["artifacts"] = [x for x in s.get("artifacts", []) if x["id"] != id]
+        for project in s.get("projects", {}).values():
+            for bot in project.get("bots", {}).values():
+                bot["episodes"] = [e for e in bot["episodes"] if e["id"] != id]
+        s.setdefault("removed", []).append(id)
+        s["messages"] = [m for m in s.get("messages", []) if m["task"] != id and m.get("run_id") != id]
+
+    def _answer_task(self, r, answers):
+        t = r["task"]
+        if not answers:
+            raise Conflict("empty answer")
+        if (
+            t["status"] != "waiting"
+            or set(answers) != {q["id"] for q in t["questions"]}
+            or not all(isinstance(v, str) and v.strip() for v in answers.values())
+        ):
+            raise Conflict("question mismatch")
+        from .advanced import PLAN_APPROVAL
+
+        if PLAN_APPROVAL in answers:
+            if answers != {PLAN_APPROVAL: "批准"}:
+                raise Conflict("explicit approval required")
+            r["approved_plan"] = t["questions"][0]["question"]
+        if any(k.startswith(("action_", "step_")) and v != "批准" for k, v in answers.items()):
+            raise Conflict("explicit approval required")
+        for question in t["questions"]:
+            if question["id"].startswith("action_"):
+                r.setdefault("approved_actions", {})[question["id"]] = question["question"]
+        t["answers"].update(answers)
+        t["questions"] = []
+
     async def _control(self, a, id, action, answers=None):
         check_payload(a, answers)
         await self.guard(a, action, task_id=id)
@@ -263,18 +305,7 @@ class Atlas(FollowUp, Coordinator):
             r = s["tasks"][id]
             t = r["task"]
             if action == "remove":
-                if t["status"] not in terminal:
-                    raise Conflict("active task")
-                del s["tasks"][id]
-                s["artifacts"] = [x for x in s.get("artifacts", []) if x["id"] != id]
-                for project in s.get("projects", {}).values():
-                    for bot in project.get("bots", {}).values():
-                        bot["episodes"] = [e for e in bot["episodes"] if e["id"] != id]
-                s.setdefault("removed", []).append(id)
-                s["messages"] = [
-                    m for m in s.get("messages", []) if m["task"] != id and m.get("run_id") != id
-                ]
-                return
+                return self._remove_task(s, id, t)
             if answers and all(t["answers"].get(k) == v for k, v in answers.items()):
                 return Task.model_validate(t)
             if t["status"] in terminal:
@@ -282,27 +313,7 @@ class Atlas(FollowUp, Coordinator):
             if (r.get("held") or r.get("awaiting")) and action in {"resume", "answer"}:
                 raise Conflict("routine paused")
             if action == "answer":
-                if not answers:
-                    raise Conflict("empty answer")
-                if (
-                    t["status"] != "waiting"
-                    or set(answers) != {q["id"] for q in t["questions"]}
-                    or not all(isinstance(v, str) and v.strip() for v in answers.values())
-                ):
-                    raise Conflict("question mismatch")
-                from .advanced import PLAN_APPROVAL
-
-                if PLAN_APPROVAL in answers:
-                    if answers != {PLAN_APPROVAL: "批准"}:
-                        raise Conflict("explicit approval required")
-                    r["approved_plan"] = t["questions"][0]["question"]
-                if any(k.startswith(("action_", "step_")) and v != "批准" for k, v in answers.items()):
-                    raise Conflict("explicit approval required")
-                for question in t["questions"]:
-                    if question["id"].startswith("action_"):
-                        r.setdefault("approved_actions", {})[question["id"]] = question["question"]
-                t["answers"].update(answers)
-                t["questions"] = []
+                self._answer_task(r, answers)
             if action == "resume":
                 if t["status"] not in ("paused", "blocked"):
                     raise Conflict("not paused")
@@ -357,6 +368,25 @@ class Atlas(FollowUp, Coordinator):
         self.storage.start(a.owner, row)
         return await self._run_claimed(a, row, lease)
 
+    def _claim_ready(self, s, r, lease):
+        t = r["task"]
+        if r["version"] != self.version:
+            self._transition(s, r, "blocked", "configuration changed")
+            return r
+        if t["calls"] >= (self.request_limit if self.harness else 128) and not r["pending"]:
+            self._transition(s, r, "failed", "step budget")
+            return r
+        if t["delegated"] and (
+            not t["calls"] or r["retries"] or t["status"] == "running" or r.pop("restart", False)
+        ):
+            r["starts"] += 1
+            if r["starts"] > 16:
+                self._transition(s, r, "failed", "start budget")
+                return r
+        self._transition(s, r, "running")
+        lease.claim(r)
+        return r
+
     async def tick(self, a: AccessContext, task_id: str | None = None) -> Task | None:
         await self.guard(a, "claim", task_id=task_id)
         from ..core.lease import Lease
@@ -378,27 +408,50 @@ class Atlas(FollowUp, Coordinator):
                     continue
                 if t["due"] > now:
                     continue
-                if r["version"] != self.version:
-                    self._transition(s, r, "blocked", "configuration changed")
-                    return r
-                if t["calls"] >= (self.request_limit if self.harness else 128) and not r["pending"]:
-                    self._transition(s, r, "failed", "step budget")
-                    return r
-                if t["delegated"] and (
-                    not t["calls"] or r["retries"] or t["status"] == "running" or r.pop("restart", False)
-                ):
-                    r["starts"] += 1
-                    if r["starts"] > 16:
-                        self._transition(s, r, "failed", "start budget")
-                        return r
-                self._transition(s, r, "running")
-                lease.claim(r)
-                return r
+                return self._claim_ready(s, r, lease)
+            return None
 
         row = await self._db(a, claim, item=task_id, fields=("action_results", "mds"))
         if not row:
             return None
         return await self._run_claimed(a, row, lease)
+
+    async def _check_claim(self, a, row, task, active):
+        if task.run:
+            from ..runtime.runs import validate_run
+
+            state = await self._db(a)
+            active(state)
+            validate_run(state, a.owner, task.run, self.clock())
+            if task.run.caller:
+                parent = state.get("tasks", {}).get(task.run.caller, {})
+                if (
+                    task.id not in parent.get("awaiting", {})
+                    or parent["task"]["status"] != "paused"
+                    or parent.get("held")
+                ):
+                    raise Denied("caller withdrawn")
+                from .models import AgentRun as ParentRun
+
+                validate_run(state, a.owner, ParentRun.model_validate(parent["task"]["run"]), self.clock())
+        if self.context_guard and (row["context"] is not None):
+            await self.context_guard(a, task, row["context"])
+        await self.guard(
+            a,
+            "execute_grant" if task.delegated else "execute",
+            task_id=task.id,
+            signature=row["signature"],
+            until=task.deadline,
+        )
+
+    def _fail_claim(self, s, r, transient, reason):
+        if transient and r["retries"] < 3:
+            r["task"]["due"] = self.clock() + (5, 30, 120)[r["retries"]]
+            r["retries"] += 1
+            self._transition(s, r, "queued", reason)
+        else:
+            self._transition(s, r, "blocked", reason)
+        return Task.model_validate(r["task"])
 
     async def _run_claimed(self, a, row, lease):
         task = Task.model_validate(row["task"])
@@ -409,34 +462,7 @@ class Atlas(FollowUp, Coordinator):
             return lease.active(s["tasks"][task.id], task.id, task.deadline)
 
         async def check():
-            if task.run:
-                from ..runtime.runs import validate_run
-
-                state = await self._db(a)
-                active(state)
-                validate_run(state, a.owner, task.run, self.clock())
-                if task.run.caller:
-                    parent = state.get("tasks", {}).get(task.run.caller, {})
-                    if (
-                        task.id not in parent.get("awaiting", {})
-                        or parent["task"]["status"] != "paused"
-                        or parent.get("held")
-                    ):
-                        raise Denied("caller withdrawn")
-                    from .models import AgentRun as ParentRun
-
-                    validate_run(
-                        state, a.owner, ParentRun.model_validate(parent["task"]["run"]), self.clock()
-                    )
-            if self.context_guard and (row["context"] is not None):
-                await self.context_guard(a, task, row["context"])
-            await self.guard(
-                a,
-                "execute_grant" if task.delegated else "execute",
-                task_id=task.id,
-                signature=row["signature"],
-                until=task.deadline,
-            )
+            await self._check_claim(a, row, task, active)
 
         async def renew():
             await check()
@@ -460,134 +486,143 @@ class Atlas(FollowUp, Coordinator):
             reason = type(exc).__name__
 
             def fail(s):
-                r = active(s)
-                if transient and r["retries"] < 3:
-                    r["task"]["due"] = self.clock() + (5, 30, 120)[r["retries"]]
-                    r["retries"] += 1
-                    self._transition(s, r, "queued", reason)
-                else:
-                    self._transition(s, r, "blocked", reason)
-                return Task.model_validate(r["task"])
+                return self._fail_claim(s, active(s), transient, reason)
 
             return await self._db(a, fail)
 
+    async def _next_step(self, a, row, active, check, payload):
+        """A persisted step can be resumed without charging or replanning it."""
+        if row["pending"]:
+            return step_adapter.validate_python(row["pending"])
+
+        def count(s):
+            active(s)["task"]["calls"] += 1
+
+        await self._db(a, count)
+        task = row["task"]
+        task["calls"] += 1
+        if not self.executor:
+            raw = await invoke(self.planner, payload)
+        elif not task["steps"]:
+            raw = {"kind": "plan", "steps": [task["objective"]]}
+        elif not task["notes"]:
+            raw = {"kind": "advance", "note": await invoke(self.executor, payload)}
+        else:
+            raw = {"kind": "finish", "result": task["notes"][0]}
+        step = step_adapter.validate_python(raw)
+        check_payload(a, step.model_dump())
+        await check()
+        await self._db(a, lambda s: active(s).update(pending=step.model_dump()))
+        return step
+
+    @staticmethod
+    def _set_questions(task, questions):
+        ids = {q.id for q in questions}
+        if (
+            len(ids) != len(questions)
+            or ids.intersection(task["answers"])
+            or len(task["answers"]) + len(ids) > 16
+        ):
+            raise Conflict("questions")
+        task["questions"] = [q.model_dump() for q in questions]
+
+    async def _delegate_jobs(self, a, row, active, check, key, jobs):
+        task = row["task"]
+
+        async def run_job(job):
+            ref = digest(key, job.member)
+            await self.guard(a, "delegate", task_id=task["id"], member=job.member)
+            old = row["assignments"].get(ref)
+            if old and old["status"] == "completed":
+                return old
+            info = dict(key=ref, **job.model_dump(), status="running")
+            await self._db(a, lambda s: active(s)["assignments"].update({ref: info}))
+            history = [h for h in task["history"] if h.get("member") == job.member]
+            try:
+                summary = await invoke(self.members[job.member], deepcopy({**info, "history": history}))
+            except Exception:
+                await self._db(
+                    a, lambda s: active(s)["assignments"].update({ref: {**info, "status": "failed"}})
+                )
+                raise
+            if not isinstance(summary, str) or not summary.strip():
+                raise ValueError("member result")
+            await self.guard(a, "delegate", task_id=task["id"], member=job.member)
+            await check()
+            check_payload(a, summary)
+            info.update(status="completed", summary=summary)
+            await self._db(a, lambda s: active(s)["assignments"].update({ref: info}))
+            return info
+
+        tasks = [asyncio.create_task(run_job(job)) for job in jobs]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        task["history"].extend(worker.result() for worker in tasks)
+
+    async def _expand_task(self, a, row, active, check, step):
+        task = row["task"]
+        key = digest(a.owner, task["id"], task["calls"], step.model_dump())
+        if task["delegated"] or len(task["notes"]) >= len(task["steps"]):
+            raise Denied("cannot expand task")
+        if len(task["history"]) + (len(step.jobs) if step.kind == "delegate" else 1) > 16:
+            raise Conflict("collaboration limit")
+        if step.kind == "read":
+            if self.mode != "suggest":
+                raise Denied("observe only")
+            report = await self.report(
+                a,
+                key,
+                task["id"],
+                decision={"decision": "run", "action": step.model_dump(), "reason": step.reason},
+            )
+            if report["state"] != "completed":
+                raise Unconfirmed(key)
+            task["history"].append({"tool": step.tool, **report["receipt"]})
+        else:
+            if not isinstance(step, Delegate):
+                raise Conflict("delegate")
+            if len({j.member for j in step.jobs}) != len(step.jobs):
+                raise Conflict("duplicate member")
+            await self._delegate_jobs(a, row, active, check, key, step.jobs)
+
     async def _step(self, a, row, active, check):
-        t = row["task"]
+        task = row["task"]
         payload = deepcopy(
             {
-                **t,
+                **task,
                 "context": row["context"],
-                "tools": list(self.tools) if self.mode == "suggest" and not t["delegated"] else [],
-                "members": [] if t["delegated"] else list(self.members),
+                "tools": list(self.tools) if self.mode == "suggest" and not task["delegated"] else [],
+                "members": [] if task["delegated"] else list(self.members),
             }
         )
-        if not row["pending"]:
-
-            def count(s):
-                active(s)["task"]["calls"] += 1
-
-            await self._db(a, count)
-            t["calls"] += 1
-            if self.executor:
-                if not t["steps"]:
-                    raw = {"kind": "plan", "steps": [t["objective"]]}
-                elif not t["notes"]:
-                    raw = {"kind": "advance", "note": await invoke(self.executor, payload)}
-                else:
-                    raw = {"kind": "finish", "result": t["notes"][0]}
-            else:
-                raw = await invoke(self.planner, payload)
-            d = step_adapter.validate_python(raw)
-            check_payload(a, d.model_dump())
-            await check()
-            await self._db(a, lambda s: active(s).update(pending=d.model_dump()))
-        else:
-            d = step_adapter.validate_python(row["pending"])
-        key = digest(a.owner, t["id"], t["calls"], d.model_dump())
+        step = await self._next_step(a, row, active, check, payload)
         status, reason = "queued", ""
-        if d.kind == "plan" and not t["steps"]:
-            t["steps"] = d.steps
-        elif d.kind == "advance" and len(t["notes"]) < len(t["steps"]):
-            t["notes"].append(d.note)
-        elif d.kind == "ask":
-            ids = {q.id for q in d.questions}
-            if (
-                len(ids) != len(d.questions)
-                or ids.intersection(t["answers"])
-                or len(t["answers"]) + len(ids) > 16
-            ):
-                raise Conflict("questions")
+        if step.kind == "plan" and not task["steps"]:
+            task["steps"] = step.steps
+        elif step.kind == "advance" and len(task["notes"]) < len(task["steps"]):
+            task["notes"].append(step.note)
+        elif step.kind == "ask":
+            self._set_questions(task, step.questions)
             status = "waiting"
-            t["questions"] = [q.model_dump() for q in d.questions]
-        elif d.kind in ("delegate", "read"):
-            if t["delegated"] or len(t["notes"]) >= len(t["steps"]):
-                raise Denied("cannot expand task")
-            if len(t["history"]) + (len(d.jobs) if d.kind == "delegate" else 1) > 16:
-                raise Conflict("collaboration limit")
-            if d.kind == "read":
-                if self.mode != "suggest":
-                    raise Denied("observe only")
-                report = await self.report(
-                    a,
-                    key,
-                    t["id"],
-                    decision={"decision": "run", "action": d.model_dump(), "reason": d.reason},
-                )
-                if report["state"] != "completed":
-                    raise Unconfirmed(key)
-                t["history"].append({"tool": d.tool, **report["receipt"]})
-            else:
-                if not isinstance(d, Delegate):
-                    raise Conflict("delegate")
-                if len({j.member for j in d.jobs}) != len(d.jobs):
-                    raise Conflict("duplicate member")
-
-                async def run_job(j):
-                    ref = digest(key, j.member)
-                    await self.guard(a, "delegate", task_id=t["id"], member=j.member)
-                    old = row["assignments"].get(ref)
-                    if old and old["status"] == "completed":
-                        return old
-                    info = dict(key=ref, **j.model_dump(), status="running")
-                    await self._db(a, lambda s: active(s)["assignments"].update({ref: info}))
-                    history = [h for h in t["history"] if h.get("member") == j.member]
-                    try:
-                        summary = await invoke(self.members[j.member], deepcopy({**info, "history": history}))
-                    except Exception:
-                        await self._db(
-                            a, lambda s: active(s)["assignments"].update({ref: {**info, "status": "failed"}})
-                        )
-                        raise
-                    if not isinstance(summary, str) or not summary.strip():
-                        raise ValueError("member result")
-                    await self.guard(a, "delegate", task_id=t["id"], member=j.member)
-                    await check()
-                    check_payload(a, summary)
-                    info.update(status="completed", summary=summary)
-                    await self._db(a, lambda s: active(s)["assignments"].update({ref: info}))
-                    return info
-
-                jobs = [asyncio.create_task(run_job(j)) for j in d.jobs]
-                await asyncio.gather(*jobs, return_exceptions=True)
-                t["history"].extend(j.result() for j in jobs)
-        elif d.kind == "blocked":
-            status, reason = "blocked", d.reason
-        elif d.kind == "finish":
-            if not t["steps"] or len(t["steps"]) != len(t["notes"]):
+        elif step.kind in ("delegate", "read"):
+            await self._expand_task(a, row, active, check, step)
+        elif step.kind == "blocked":
+            status, reason = "blocked", step.reason
+        elif step.kind == "finish":
+            if not task["steps"] or len(task["steps"]) != len(task["notes"]):
                 status, reason = "blocked", "unfinished checklist"
-            elif await invoke(self.verifier, {**payload, "result": d.result}) is not True:
+            elif await invoke(self.verifier, {**payload, "result": step.result}) is not True:
                 status, reason = "blocked", "verification failed"
             else:
-                await self.guard(a, "candidate", task_id=t["id"])
+                await self.guard(a, "candidate", task_id=task["id"])
                 status = "completed"
-                t["result"] = d.result
+                task["result"] = step.result
         else:
             status, reason = "blocked", "inconsistent plan"
         await check()
 
         def commit(s):
             r = active(s)
-            r.update(task=t, pending=None, retries=0, restart=status == "waiting")
+            r.update(task=task, pending=None, retries=0, restart=status == "waiting")
             self._transition(s, r, status, reason)
             return Task.model_validate(r["task"])
 

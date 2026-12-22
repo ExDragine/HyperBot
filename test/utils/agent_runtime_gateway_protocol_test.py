@@ -48,7 +48,6 @@ async def test_runtime_maps_neutral_feishu_identity_without_group_semantics():
     assert captured["user_name"] == "Alice"
     assert captured["group_id"] is None
     assert captured["group_member_role"] == "member"
-    assert captured["thread_id_override"] == "feishu:tenant-1:thread:chat-1"
     assert captured["conversation"] is conversation
     assert captured["principal"] is principal
     assert captured["capabilities"] == frozenset({"common.weather"})
@@ -110,7 +109,6 @@ async def test_runtime_derives_platform_scoped_workspace_when_key_is_omitted():
     assert isinstance(workspace_key, str)
     assert workspace_key.startswith("workspace-h-")
     assert "/" not in workspace_key
-    assert captured["thread_id_override"] == workspace_key
 
 
 @pytest.mark.asyncio
@@ -163,7 +161,7 @@ async def test_runtime_prompt_drops_responses_reasoning_blocks():
             return {
                 "response": {
                     "messages": [
-                        TurnMessage(type="ai",
+                        TurnMessage(role="assistant",
                             content=[
                                 {
                                     "type": "reasoning",

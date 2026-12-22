@@ -4,7 +4,6 @@ import hashlib
 import logging
 import os
 import time
-import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast
 
@@ -29,10 +28,10 @@ from utils.llm_factory import (
 from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
-from utils.tool_registry import ToolContext, tool
+from utils.tool_registry import tool
 
 from .capture import detect_browser_capture_intent
-from .execution import current_run_id, managed_agent_turn
+from .execution import managed_agent_turn
 from .inputs import filter_messages_for_model_capabilities
 from .media_inputs import MediaInputs
 from .progress import (
@@ -42,7 +41,7 @@ from .progress import (
 )
 from .prompts import JobPrompt, PromptProfile
 from .prompts import load_system_prompt as compose_system_prompt
-from .runtime import agent_thread_id, conversation_workspace_key, normalize_workspace_key
+from .runtime import conversation_workspace_key, normalize_workspace_key
 from .session_context import QQ_TRIGGER_ID_PREFIX, compact_history
 from .subagents import build_document_spec
 from .tool_errors import WEB_SEARCH_TOOL_NAMES
@@ -124,9 +123,7 @@ def _native_media_artifact(block: object) -> AgentArtifact | None:
 
 
 def _ai_media_artifacts(message, *, final: bool):
-    blocks = getattr(message, "content_blocks", None)
-    if blocks is None:
-        blocks = getattr(message, "content", None)
+    blocks = getattr(message, "content", None)
     if not isinstance(blocks, (list, tuple)):
         return
     for block in blocks:
@@ -206,7 +203,7 @@ def _iter_tool_artifact_segments(value: object):
     platform type.
     """
 
-    if isinstance(value, AgentArtifact) or isinstance(value, Mapping):
+    if isinstance(value, (AgentArtifact, Mapping)):
         yield value
         return
     if isinstance(value, (str, bytes, bytearray)):
@@ -218,7 +215,6 @@ def _iter_tool_artifact_segments(value: object):
     yield value
 
 
-_DEFAULT_TOOL_RUNTIME = cast(ToolContext[AgentContext, AgentState], None)
 
 
 @tool
@@ -229,7 +225,7 @@ def skip_reply(
         "duplicate_or_stale",
         "would_interrupt",
     ],
-    runtime: ToolContext[AgentContext, AgentState] = _DEFAULT_TOOL_RUNTIME,
+    state: AgentState,
 ) -> Any:
     """在无需打扰群聊时结束本轮且不发送任何回复。
 
@@ -239,7 +235,7 @@ def skip_reply(
     """
     from .pydantic_tools import EndTurn
 
-    runtime.state["suppress_reply"] = True
+    state["suppress_reply"] = True
     raise EndTurn
 
 
@@ -310,6 +306,146 @@ class _LazyToolRegistry:
 agent_tools = _LazyToolRegistry()
 
 
+def _main_model_kwargs(
+    capability: str | None, *, workspace_key: str, uses_responses_api: bool, allow_native_web_search: bool,
+) -> dict[str, Any]:
+    reasoning = chat_reasoning_kwargs(
+        EnvConfig.ADVAN_MODEL,
+        EnvConfig.ADVAN_MODEL_PROVIDER,
+        EnvConfig.ADVANCED_REASONING_EFFORT if capability is None else capability,
+        responses_fallback=EnvConfig.AGENT_CAPABILITY if capability is None and uses_responses_api else None,
+    )
+    model_kwargs: dict = {
+        "model": EnvConfig.ADVAN_MODEL,
+        "streaming": False,
+        "max_retries": 0,
+        "timeout": EnvConfig.AGENT_LLM_TIMEOUT_SECONDS,
+        "provider": EnvConfig.ADVAN_MODEL_PROVIDER,
+        "tags": ["hyperbot:main"],
+        **reasoning,
+    }
+    if uses_responses_api:
+        model_kwargs["verbosity"] = "low"
+    model_kwargs.update(
+        _provider_request_overrides(
+            model=EnvConfig.ADVAN_MODEL,
+            provider=EnvConfig.ADVAN_MODEL_PROVIDER,
+            workspace_key=workspace_key,
+        )
+    )
+    model_kwargs["hosted_web"] = allow_native_web_search
+    return model_kwargs
+
+
+def _promote_common_tools(direct: list, deferred: list) -> tuple[list, list]:
+    """Offer common QQ operations immediately, leaving specialized skills on demand."""
+    metadata = getattr(agent_tools, "tool_metadata", {})
+    common, remaining = [], []
+    for item in deferred:
+        module = metadata.get(item.name, {}).get("module") if isinstance(metadata, dict) else None
+        if module in _QQ_COMMON_DEFAULT_MODULES or item.name in _QQ_COMMON_DEFAULT_NAMES:
+            common.append(item)
+        else:
+            remaining.append(item)
+    return (_merge_named_items(direct, common) if common else direct), remaining
+
+
+def _tool_snapshot(
+    selected_tools, *, profile: PromptProfile, native_search: bool, allow_local_tools: bool,
+    allow_silent_reply: bool, allowed_capture_tools, common_qq_tools: bool,
+) -> tuple[list, list]:
+    if not allow_local_tools:
+        return [], []
+    skill_tools = []
+    effective_tools = _stable_named_items(selected_tools)
+    if profile == "scheduled-task":
+        effective_tools = [tool for tool in effective_tools if tool.name != "send_plain_text"]
+    if allow_silent_reply:
+        effective_tools = _stable_named_items([*effective_tools, skip_reply])
+    # Apply after merging adapter overrides so broad QQ capabilities cannot re-add deferred tools.
+    split = getattr(agent_tools, "split_qq_tools", None)
+    if profile == "qq" and not native_search and callable(split):
+        effective_tools, skill_tools = split(effective_tools)
+    direct_tool_names = {tool.name for tool in effective_tools}
+    skill_tools = _merge_named_items(
+        skill_tools,
+        (tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names),
+    )
+    if profile == "qq" and common_qq_tools:
+        effective_tools, skill_tools = _promote_common_tools(effective_tools, skill_tools)
+    if allowed_capture_tools:
+        for restricted_tool in _stable_named_items(agent_tools.restricted_tools):
+            if restricted_tool.name in allowed_capture_tools:
+                effective_tools.append(restricted_tool)
+                logger.info(f"用户明确请求浏览器捕获工具，已暴露: {restricted_tool.name}")
+    else:
+        logger.debug("用户未请求截图/录屏，restricted 工具未暴露")
+    return effective_tools, skill_tools
+
+
+def _configure_web_search(
+    system_prompt: str, effective_tools: list, *, allow_native_web_search: bool, uses_responses_api: bool,
+):
+    supported, search_reason = native_web_search_support(
+        EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER,
+    )
+    search_middleware = None
+    if allow_native_web_search and supported:
+        search_middleware = native_web_search_middleware(EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER)
+        logger.info("主 Agent 已挂载服务端联网工具: %s", search_reason)
+    else:
+        system_prompt += standalone_web_search_hint({tool.name for tool in effective_tools})
+        if uses_responses_api and allow_native_web_search:
+            logger.warning("主 Agent 使用 Responses API，但未挂载服务端原生联网工具: %s", search_reason)
+        else:
+            logger.debug("当前请求未挂载服务端原生联网工具: %s", search_reason)
+    return system_prompt, search_middleware
+
+
+async def _session_inputs(messages, model, *, scoped, conversation: ConversationRef | None, group_id: int | None):
+    messages = filter_messages_for_model_capabilities(
+        messages,
+        EnvConfig.ADVAN_MODEL,
+        role="advanced",
+    )
+    current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
+    has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
+    session_window = None
+    if messages and (has_qq_history or scoped):
+        model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", "")) or {}
+        session_window = SessionWindow(
+            EnvConfig.SESSIONS.history_max_tokens, EnvConfig.SESSIONS.history_window_fraction,
+            model_profile.get("max_input_tokens"),
+        )
+        messages = [*compact_history(messages[:-1], messages[-1]), messages[-1]]
+    recalled_paths: list[str] = []
+    blocked_virtual_paths: list[str] = []
+    if conversation is not None and conversation.platform == "qq" and group_id is not None:
+        from utils.database import get_engine
+        from utils.database.qq_lifecycle import QqLifecycleStore
+
+        if has_qq_history:
+            recalled_paths = await QqLifecycleStore(get_engine()).recalled_attachment_paths(int(conversation.account_id), group_id)
+        blocked_virtual_paths = ["/conversation_history/", "/.qq-turn/", *recalled_paths]
+    return messages, session_window, tuple(blocked_virtual_paths)
+
+
+def _read_only_tools(available_tools: list) -> frozenset[str]:
+    from .private_turn import CHAT_HISTORY_TOOLS
+
+    names = set(WEB_SEARCH_TOOL_NAMES).union(CHAT_HISTORY_TOOLS)
+    if available_tools and callable(check := getattr(agent_tools, "is_read_only_tool", None)):
+        names.update(item.name for item in available_tools if check(item))
+    return frozenset(names)
+
+
+def _final_reply(transcript: list):
+    for message in reversed(transcript):
+        if getattr(message, "role", None) == "assistant":
+            return message
+    return reply("智能代理处理完成，但没有生成响应。")
+
+
 class ChatEngine:
     def __init__(self):
         self._component_revision = None
@@ -376,16 +512,16 @@ class ChatEngine:
 
         artifacts: list[AgentArtifact] = []
         response_messages = response.get("messages", [])
-        final_ai = next((msg for msg in reversed(response_messages) if getattr(msg, "type", None) == "ai"), None)
-        last_human = next((
+        final_assistant = next((msg for msg in reversed(response_messages) if getattr(msg, "role", None) == "assistant"), None)
+        last_user = next((
             i for i in reversed(range(len(response_messages)))
-            if getattr(response_messages[i], "type", None) == "human"
-            and not getattr(response_messages[i], "additional_kwargs", {}).get("context_source")
+            if getattr(response_messages[i], "role", None) == "user"
+            and not getattr(response_messages[i], "context_source", None)
         ), -1)
         for index, message in enumerate(response_messages):
-            if index > last_human and getattr(message, "type", None) == "ai":
-                artifacts.extend(_ai_media_artifacts(message, final=message is final_ai))
-            if getattr(message, "type", None) != "tool":
+            if index > last_user and getattr(message, "role", None) == "assistant":
+                artifacts.extend(_ai_media_artifacts(message, final=message is final_assistant))
+            if getattr(message, "role", None) != "tool":
                 continue
             raw_artifact = getattr(message, "artifact", None)
             if raw_artifact is None:
@@ -404,7 +540,7 @@ class ChatEngine:
         return artifacts
 
     @managed_agent_turn
-    async def chat_agent(  # noqa: C901
+    async def chat_agent(
         self,
         messages,
         user_id,
@@ -414,7 +550,6 @@ class ChatEngine:
         image_inputs: list[bytes] | None = None,
         audio_inputs: list[bytes] | None = None,
         video_inputs: list[bytes] | None = None,
-        thread_id_override: uuid.UUID | str | None = None,
         group_member_role: str | None = None,
         progress_reporter: ProgressReporter | None = None,
         user_text: str | None = None,
@@ -433,8 +568,9 @@ class ChatEngine:
         from .group_turn import GroupRun
         from .qq_turn import current_turn
 
-        qq = job_prompt is None and (conversation is None or conversation.platform == "qq")
-        scoped = current_turn(user_id, group_id) if qq else None
+        is_qq = conversation is None or conversation.platform == "qq"
+        profile: PromptProfile = job_prompt or ("qq" if is_qq else "chat")
+        scoped = current_turn(user_id, group_id) if profile == "qq" else None
         if scoped:
             allow_native_web_search = allow_native_web_search and scoped.permits("web")
         capture = allow_local_tools and (not scoped or scoped.allow_business("webpage_screenshot", False))
@@ -452,105 +588,28 @@ class ChatEngine:
             EnvConfig.ADVAN_MODEL,
             EnvConfig.ADVAN_MODEL_PROVIDER,
         )
-        reasoning = chat_reasoning_kwargs(
-            EnvConfig.ADVAN_MODEL,
-            EnvConfig.ADVAN_MODEL_PROVIDER,
-            EnvConfig.ADVANCED_REASONING_EFFORT if capability is None else capability,
-            responses_fallback=EnvConfig.AGENT_CAPABILITY if capability is None and uses_responses_api else None,
+        model_kwargs = _main_model_kwargs(
+            capability, workspace_key=workspace_key, uses_responses_api=uses_responses_api,
+            allow_native_web_search=allow_native_web_search,
         )
-        model_kwargs: dict = {
-            "model": EnvConfig.ADVAN_MODEL,
-            "streaming": False,
-            "max_retries": 0,
-            "timeout": EnvConfig.AGENT_LLM_TIMEOUT_SECONDS,
-            "provider": EnvConfig.ADVAN_MODEL_PROVIDER,
-            "tags": ["hyperbot:main"],
-            **reasoning,
-        }
-        if uses_responses_api:
-            model_kwargs["verbosity"] = "low"
-        model_kwargs.update(
-            _provider_request_overrides(
-                model=EnvConfig.ADVAN_MODEL,
-                provider=EnvConfig.ADVAN_MODEL_PROVIDER,
-                workspace_key=workspace_key,
-            )
-        )
-        model_kwargs["hosted_web"] = allow_native_web_search
         model = create_agent_model(**model_kwargs)
         working_dir = getattr(self, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox"))
-        thread_id = thread_id_override or agent_thread_id(user_id, group_id)
-        if not isinstance(thread_id, uuid.UUID):
-            thread_id = uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=str(thread_id))
         qq_group = conversation is not None and conversation.platform == "qq" and group_id is not None
         workspace_dir, memory_dir = prepare_workspace(working_dir, workspace_key)
-        profile: PromptProfile
-        if job_prompt is not None:
-            profile = job_prompt
-        else:
-            profile = "qq" if conversation is None or conversation.platform == "qq" else "chat"
         system_prompt = self.load_system_prompt(group_id) if profile == "qq" else self.load_system_prompt(profile=profile)
 
         native_search = allow_local_tools and provider_supports_tool_search(
             EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER,
         )
-        effective_tools = []
-        skill_tools = []
-        if allow_local_tools:
-            effective_tools = _stable_named_items(selected_tools)
-            if profile == "scheduled-task":
-                effective_tools = [tool for tool in effective_tools if tool.name != "send_plain_text"]
-            if allow_silent_reply:
-                effective_tools = _stable_named_items([*effective_tools, skip_reply])
-            # Apply after merging adapter overrides so broad QQ capabilities cannot re-add deferred tools.
-            split = getattr(agent_tools, "split_qq_tools", None)
-            if profile == "qq" and not native_search and callable(split):
-                effective_tools, skill_tools = split(effective_tools)
-            direct_tool_names = {tool.name for tool in effective_tools}
-            skill_tools = _merge_named_items(
-                skill_tools,
-                (tool for tool in getattr(agent_tools, "skill_tools", ()) if tool.name not in direct_tool_names),
-            )
-            # QQ chats have a complete user-owned QQ scope. Keep common
-            # platform tools in the first snapshot so a model does not need to
-            # discover a skill before handling a reminder, file, account or
-            # media request. Group management and professional skills remain
-            # on demand to keep the QA path focused.
-            is_qq_scope = group_id is None or (
-                conversation is not None and conversation.platform == "qq"
-            )
-            if profile == "qq" and is_qq_scope:
-                metadata = getattr(agent_tools, "tool_metadata", {})
-
-                def is_common_default(tool):
-                    module = metadata.get(tool.name, {}).get("module") if isinstance(metadata, dict) else None
-                    return module in _QQ_COMMON_DEFAULT_MODULES or tool.name in _QQ_COMMON_DEFAULT_NAMES
-
-                default_tools = [tool for tool in skill_tools if is_common_default(tool)]
-                if default_tools:
-                    effective_tools = _merge_named_items(effective_tools, default_tools)
-                    skill_tools = [tool for tool in skill_tools if not is_common_default(tool)]
-        if allowed_capture_tools:
-            for restricted_tool in _stable_named_items(agent_tools.restricted_tools):
-                if restricted_tool.name in allowed_capture_tools:
-                    effective_tools.append(restricted_tool)
-                    logger.info(f"用户明确请求浏览器捕获工具，已暴露: {restricted_tool.name}")
-        else:
-            logger.debug("用户未请求截图/录屏，restricted 工具未暴露")
-
-        supported, search_reason = native_web_search_support(
-            EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER,
+        effective_tools, skill_tools = _tool_snapshot(
+            selected_tools, profile=profile, native_search=native_search,
+            allow_local_tools=allow_local_tools, allow_silent_reply=allow_silent_reply,
+            allowed_capture_tools=allowed_capture_tools, common_qq_tools=group_id is None or qq_group,
         )
-        search_middleware = None
-        if allow_native_web_search and supported:
-            search_middleware = native_web_search_middleware(EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER)
-            logger.info("主 Agent 已挂载服务端联网工具: %s", search_reason)
-        else:
-            system_prompt += standalone_web_search_hint({tool.name for tool in effective_tools})
-            if uses_responses_api and allow_native_web_search:
-                logger.warning("主 Agent 使用 Responses API，但未挂载服务端原生联网工具: %s", search_reason)
-            else:
-                logger.debug("当前请求未挂载服务端原生联网工具: %s", search_reason)
+        system_prompt, search_middleware = _configure_web_search(
+            system_prompt, effective_tools, allow_native_web_search=allow_native_web_search,
+            uses_responses_api=uses_responses_api,
+        )
         document_subagent = None
         if group_qa:
             system_prompt += (
@@ -565,70 +624,24 @@ class ChatEngine:
                 "委派 document-agent，给出范围和目标，避免重复读取。"
             )
 
-        messages = filter_messages_for_model_capabilities(
-            messages,
-            EnvConfig.ADVAN_MODEL,
-            role="advanced",
+        messages, session_window, blocked_virtual_paths = await _session_inputs(
+            messages, model, scoped=scoped, conversation=conversation, group_id=group_id,
         )
-        current_id = messages[-1].get("id", "") if messages and isinstance(messages[-1], dict) else ""
-        has_qq_history = isinstance(current_id, str) and current_id.startswith(QQ_TRIGGER_ID_PREFIX)
-        from .private_turn import CHAT_HISTORY_TOOLS
-        session_window = None
-        if has_qq_history or scoped:
-            model_profile = catalog_model_profile(EnvConfig.ADVAN_MODEL, getattr(model, "system", "")) or {}
-            session_window = SessionWindow(
-                EnvConfig.SESSIONS.history_max_tokens, EnvConfig.SESSIONS.history_window_fraction,
-                model_profile.get("max_input_tokens"),
-            )
-            messages = [*compact_history(messages[:-1], messages[-1]), messages[-1]]
-        recalled_paths: list[str] = []
-        blocked_virtual_paths: list[str] = []
-        if qq_group:
-            from utils.database import get_engine
-            from utils.database.qq_lifecycle import QqLifecycleStore
-
-            if has_qq_history:
-                recalled_paths = await QqLifecycleStore(get_engine()).recalled_attachment_paths(int(conversation.account_id), group_id)
-            blocked_virtual_paths = ["/conversation_history/", "/.qq-turn/", *recalled_paths]
-        available_tools = [*effective_tools, *skill_tools]
-        is_read_only_tool = getattr(agent_tools, "is_read_only_tool", None) if available_tools else None
-        read_only_tools = [*WEB_SEARCH_TOOL_NAMES, *CHAT_HISTORY_TOOLS]
-        read_only_tools.extend(
-            tool.name for tool in available_tools
-            if callable(is_read_only_tool) and is_read_only_tool(tool)
-        )
-        middleware: list[Any] = []
-        if search_middleware is not None:
-            middleware.append(search_middleware)
+        read_only_tools = _read_only_tools([*effective_tools, *skill_tools])
         hosted_middleware = provider_hosted_tools_middleware(
             EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER, workspace_key=workspace_key,
         ) if allow_local_tools and (not scoped or scoped.scopes is None) else None
-        if hosted_middleware is not None:
-            middleware.append(hosted_middleware)
+        middleware = [policy for policy in (search_middleware, hosted_middleware) if policy is not None]
         middleware.append(MediaInputs(
             EnvConfig.ADVAN_MODEL, role="advanced",
             max_images=EnvConfig.MAX_INLINE_IMAGES, max_bytes=EnvConfig.MAX_INLINE_MEDIA_BYTES,
         ))
         start_time = time.time()
         logger.info("Agent 启动 runtime=pydantic_ai 思考等级: %s 用户: %s (ID: %s)",
-                    reasoning.get("reasoning_effort", "default"), user_name, user_id)
-        config: dict[str, Any] = {
-            "metadata": {"hyperbot_run_id": current_run_id.get()},
-            "configurable": {
-                "thread_id": thread_id,
-                **({"blocked_virtual_paths": blocked_virtual_paths} if blocked_virtual_paths else {}),
-                "user_id": user_id,
-                "group_id": group_id,
-                "group_member_role": group_member_role,
-                **({"bot_user_id": conversation.account_id} if conversation is not None and conversation.platform == "qq" else {}),
-                "workspace_dir": workspace_dir,
-                "virtual_roots": {
-                    f"/memory/{workspace_key}/": memory_dir,
-                    "/": workspace_dir,
-                },
-            }
-        }
+                    model_kwargs.get("reasoning_effort", "default"), user_name, user_id)
         runtime_context = AgentContext(
+            virtual_roots={f"/memory/{workspace_key}/": memory_dir},
+            blocked_virtual_paths=blocked_virtual_paths,
             user_id=str(user_id),
             group_id=group_id,
             group_member_role=group_member_role,
@@ -639,8 +652,6 @@ class ChatEngine:
         )
         input_data: Any = {
             "messages": messages,
-            "user_id": user_id,
-            "group_id": group_id,
             "image_inputs": image_inputs or [],
             "audio_inputs": audio_inputs or [],
             "video_inputs": video_inputs or [],
@@ -654,31 +665,21 @@ class ChatEngine:
         from .pydantic_runtime import run_pydantic
         response = await run_pydantic(
             model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
-            middleware=middleware, state=input_data, context=runtime_context, config=config,
+            middleware=middleware, state=input_data, context=runtime_context,
             document=document_subagent, memory_dir=memory_dir, profile=profile,
             session_window=session_window,
-            read_only_tools=frozenset(read_only_tools),
+            read_only_tools=read_only_tools,
             mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
             native_search=native_search,
             allow_local_tools=allow_local_tools, reporter=progress_reporter,
         )
-        if response is None:
-            response = {}
-        should_reply = not bool(response.get("suppress_reply", False))
-        artifacts = (
-            await ChatEngine.extract_artifacts(response) if should_reply else []
-        )
+        response = response or {}
+        transcript = response.get("messages", [])
+        should_reply = not response.get("suppress_reply", False)
+        artifacts = await ChatEngine.extract_artifacts(response) if should_reply else []
         if should_reply and hosted_middleware is not None:
-            artifacts.extend(await hosted_middleware.additional_artifacts(model, response.get("messages", [])))
-        ai_messages = [message for message in response.get("messages", []) if getattr(message, "type", None) == "ai"]
-        if should_reply:
-            final_response = (
-                ai_messages[-1]
-                if ai_messages
-                else reply("智能代理处理完成，但没有生成响应。")
-            )
-        else:
-            final_response = reply("")
+            artifacts.extend(await hosted_middleware.additional_artifacts(model, transcript))
+        final_response = _final_reply(transcript) if should_reply else reply("")
 
         processing_time = time.time() - start_time
         logger.info(f"Agent烤熟了~🥓 (耗时: {processing_time:.2f}s)")
@@ -689,7 +690,7 @@ class ChatEngine:
 
         return {
             "response": {"messages": result_messages(
-                response.get("messages", []), final_response, include_messages=include_messages, rich=profile == "qq"
+                transcript, final_response, include_messages=include_messages, rich=profile == "qq"
             )},
             "total_time": processing_time,
             "artifacts": artifacts,

@@ -88,8 +88,9 @@ class OpenAIDecisions:
             if name in answers:
                 raise ValueError("OpenAI Decisions 返回了重复的答案 ID")
             if answer["type"] == "refusal":
-                answer = {**answer, "reason": "OpenAI Decisions 拒绝回答此问题"}
-            answers[name] = answer
+                answers[name] = {**answer, "reason": "OpenAI Decisions 拒绝回答此问题"}
+            else:
+                answers[name] = answer
         return DecisionResult(
             answers=validate_answers(answers, questions),
             provider="openai:decisions",

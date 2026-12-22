@@ -15,14 +15,13 @@ from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import TEMPLATES_DIR, _get_browser
 from utils.reverse_geocode import reverse_geocode
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
 
 IMAGES_DIR = TEMPLATES_DIR / "images"
 
 API_URL = "https://mp.wztf121.com/data/wzweather/complex/currMerger.json"
 
-httpx_client = get_http_client("typhoon")
 
 _INTENSITY_KEYS = ["超强台风", "强台风", "台风", "强热带风暴", "热带风暴", "热带低压"]
 
@@ -89,7 +88,7 @@ def _get_icon_base64(level_key: str) -> str:
 async def _fetch_typhoon_data() -> list[dict] | None:
     try:
         ts = int(datetime.now().timestamp() * 1000)
-        resp = await httpx_client.get(API_URL, headers=API_HEADERS, params={"v": ts})
+        resp = await get_http_client("typhoon").get(API_URL, headers=API_HEADERS, params={"v": ts})
         resp.raise_for_status()
         data = resp.json()
         if not isinstance(data, list):
@@ -107,7 +106,7 @@ async def _fetch_latest_overlay(overlay_type: str) -> dict[str, Any] | None:
     if not config:
         return None
     try:
-        resp = await httpx_client.get(config["api_url"], headers=API_HEADERS)
+        resp = await get_http_client("typhoon").get(config["api_url"], headers=API_HEADERS)
         resp.raise_for_status()
         data = resp.json()
         if not isinstance(data, list) or len(data) == 0:
@@ -116,7 +115,7 @@ async def _fetch_latest_overlay(overlay_type: str) -> dict[str, Any] | None:
         img_url: str = latest["url"]
         name: str = latest["name"]
 
-        img_resp = await httpx_client.get(img_url, headers=IMG_HEADERS)
+        img_resp = await get_http_client("typhoon").get(img_url, headers=IMG_HEADERS)
         img_resp.raise_for_status()
         img_bytes = img_resp.content
 
@@ -409,10 +408,10 @@ async def _render_typhoon_images(targets: list[dict], overlay: str | None) -> tu
     return images, overlay_data
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_typhoon_info(
     typhoon_name: str | None = None, overlay: str | None = None
-) -> tuple[str, UniMessage | None]:
+) -> ToolResult:
     """查询当前活跃的台风信息。
 
     当用户询问「现在有什么台风」「台风路径」「xx台风」时调用此工具。
@@ -436,7 +435,7 @@ async def get_typhoon_info(
                  不传则不加图层。一次只接受一个值，传入多个视为无效。
     """
     if overlay is not None and overlay not in ("radar", "cloud"):
-        return (
+        return ToolResult(
             "一次只能叠加一种图层，雷达或云图二选一。"
             "请明确指定 overlay=\"radar\" 或 overlay=\"cloud\"，不要同时传两个。",
             None,
@@ -444,17 +443,17 @@ async def get_typhoon_info(
 
     data = await _fetch_typhoon_data()
     if data is None:
-        return ToolFailure("获取台风数据失败，请稍后再试"), None
+        return ToolResult(ToolFailure("获取台风数据失败，请稍后再试"), None)
 
     active = [t for t in data if t.get("is_current") == 1]
     if not active:
-        return "当前没有活跃的台风", None
+        return ToolResult("当前没有活跃的台风", None)
 
     if typhoon_name:
         target = _find_typhoon_by_name(active, typhoon_name)
         if target is None:
             names = "、".join(t.get("name", "?") for t in active)
-            return f"未找到台风「{typhoon_name}」。当前活跃台风：{names}", None
+            return ToolResult(f"未找到台风「{typhoon_name}」。当前活跃台风：{names}", None)
         targets = [target]
     else:
         targets = active
@@ -462,7 +461,7 @@ async def get_typhoon_info(
     images, overlay_data = await _render_typhoon_images(targets, overlay)
 
     if not images:
-        return ToolFailure("台风信息渲染失败，请稍后再试"), None
+        return ToolResult(ToolFailure("台风信息渲染失败，请稍后再试"), None)
 
     summary = _build_typhoon_summary(active, targets, overlay_data)
 
@@ -470,4 +469,4 @@ async def get_typhoon_info(
     for m in images[1:]:
         result_msg += m
 
-    return summary, result_msg
+    return ToolResult(summary, result_msg)

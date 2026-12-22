@@ -7,14 +7,14 @@ from typing import Any
 
 from apscheduler.events import EVENT_JOB_MISSED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from nonebot import get_bot, logger
-from sqlalchemy import text
+from nonebot import logger
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from utils.database import ensure_database_performance_indexes, validate_database_schema
 from utils.database.engine import _run_database
+from utils.milky_tools import resolve_qq_bot
 
 from .task_execution import TaskExecutor as TaskExecutor
 from .task_models import (
@@ -119,6 +119,8 @@ class TaskManager:
                 enabled=enabled,
                 misfire_grace_time=misfire_grace_time,
             )
+            if self.is_agent_task(task) and not (bot_user_id and str(bot_user_id).strip()):
+                raise ValueError("自动任务必须绑定机器人账号")
             session.add(task)
 
             for group_id in sorted(set(group_ids)):
@@ -240,12 +242,12 @@ class TaskManager:
         owner_user_id: str,
         target_type: str,
         target_id: str | int,
+        bot_user_id: str,
         description: str | None = None,
         enabled: bool = True,
         misfire_grace_time: int = 300,
         created_from: str = "tool",
         delivery_mode: str = "final",
-        bot_user_id: str | None = None,
     ) -> TaskConfig:
         """注册统一的用户自动任务。"""
         if target_type not in {"group", "user"} or not str(target_id).isascii() or not str(target_id).isdigit() or int(target_id) <= 0:
@@ -279,7 +281,7 @@ class TaskManager:
     def _write_transaction(self):
         # Lock before reading the task and roll back even if the commit itself fails.
         with Session(self.engine, expire_on_commit=False) as session, session.begin():
-            session.execute(text("BEGIN IMMEDIATE"))
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield session
 
     async def update_task_trigger(self, job_id: str, trigger_type: str, trigger_args: dict) -> bool:
@@ -342,7 +344,7 @@ class TaskManager:
         if len(groups) != 1:
             return False
         try:
-            available = await get_bot(account).get_group_list()
+            available = await resolve_qq_bot(account).get_group_list()
         except Exception as exc:
             logger.warning("无法核对自动任务目标群: {}", type(exc).__name__)
             return False
@@ -363,7 +365,7 @@ class TaskManager:
                 return False
             now = int(time.time())
             if self.is_agent_task(task):
-                if account != self._bound_account(session, job_id):
+                if not account or account != self._bound_account(session, job_id):
                     return False
                 metadata = session.exec(select(ScheduledTaskMetadata).filter_by(job_id=job_id)).first()
                 if not metadata or metadata.archived or metadata.target_type != "group" or len(groups) != 1:
@@ -560,7 +562,7 @@ class TaskManager:
     @staticmethod
     def _task_rows(session, enabled, keyword, owner_user_id, include_archived, job_id=None):
         statement = select(TaskConfig, ScheduledTaskMetadata).outerjoin(
-            ScheduledTaskMetadata, TaskConfig.job_id == ScheduledTaskMetadata.job_id
+            ScheduledTaskMetadata, col(TaskConfig.job_id) == col(ScheduledTaskMetadata.job_id)
         )
         if job_id is not None:
             statement = statement.where(TaskConfig.job_id == job_id)
@@ -592,14 +594,14 @@ class TaskManager:
         """Fetch a dashboard snapshot in two queries on one connection."""
         def read():
             with Session(self.engine) as session:
-                session.execute(text("BEGIN"))
+                session.connection().exec_driver_sql("BEGIN")
                 rows = self._task_rows(session, enabled, keyword, None, include_archived, job_id)
                 if not rows:
                     return []
                 groups = {task.job_id: [] for task, _ in rows}
                 mappings = select(TaskGroupMapping.job_id, TaskGroupMapping.group_id).where(
                     col(TaskGroupMapping.job_id).in_(list(groups))
-                ).order_by(TaskGroupMapping.group_id)
+                ).order_by(col(TaskGroupMapping.group_id))
                 for mapped_id, group_id in session.exec(mappings):
                     groups[mapped_id].append(group_id)
                 return [(task, groups[task.job_id], metadata) for task, metadata in rows]

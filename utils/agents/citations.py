@@ -16,13 +16,13 @@ _CLOSING_PAREN = {"(": ")", "（": "）"}
 _NATIVE_MARKER = re.compile(r"(?:\ue200cite(?:\ue202[^\ue200-\ue202\s]+)+\ue201|〔[1-9]\d*〕)$")
 _REQUEST_TOPIC = re.compile(
     r"引用|引证|引證|出处|出處|来源|來源|参考|參考|引文|脚注|註腳|注脚|依据|依據|文献|文獻|信源|援引|"
-    r"脚标|上标|编号|\b(?:cit(?:e|ing|ations?)|sources?|references?|footnotes?|bibliograph\w*|attribution)\b", re.I,
+    r"脚标|上标|编号|\b(?:cit(?:e|ing|ations?)|sources?|references?|footnotes?|bibliograph\w*|attribution)\b", re.IGNORECASE,
 )
 _DIRECT_REQUEST = re.compile(
     r"(?:请你?|麻烦)?(?:标注|标明|注明|列出|附上|提供|给出|带上|加上|使用|保留)"
     r"(?:来源|出处|引用(?:标记|编号)?|参考(?:来源|资料|文献))|"
     r"(?:please\s+)?(?:cite\s+(?:your|the)\s+sources|(?:include|provide|add|list)\s+"
-    r"(?:your\s+|the\s+)?(?:sources|references|citations))", re.I,
+    r"(?:your\s+|the\s+)?(?:sources|references|citations))", re.IGNORECASE,
 )
 _CITATION_QUESTION = {
     "show_citations": {
@@ -98,12 +98,9 @@ def _citation_offset(annotation, text: str) -> int:
 
 def _message_text_blocks(message: Any) -> Iterator[tuple[str, Any]]:
     if isinstance(message, Mapping):
-        content, extra = message.get("content"), message.get("additional_kwargs", {})
+        content, annotations = message.get("content"), message.get("annotations")
     else:
-        content, extra = getattr(message, "content", None), getattr(message, "additional_kwargs", {})
-    # Chat Completions puts citations beside the full text, including when it
-    # streams the text in several chunks. Responses carries them on text blocks.
-    annotations = extra.get("annotations") if isinstance(extra, Mapping) else None
+        content, annotations = message.content, None
     blocks = _text_blocks(content)
     if annotations:
         yield "".join(text for text, _ in blocks), annotations
@@ -144,10 +141,11 @@ def cited_message(message: Any, *, numbered: bool = True) -> tuple[str, tuple[We
     numbers: dict[str, int] = {}
     parts: list[str] = []
     for text, annotations in _message_text_blocks(message):
-        references = []
-        for annotation in annotations if isinstance(annotations, (list, tuple)) else ():
-            if (source := _web_citation(annotation)) is not None:
-                references.append((_citation_offset(annotation, text), source))
+        references = [
+            (_citation_offset(annotation, text), source)
+            for annotation in (annotations if isinstance(annotations, (list, tuple)) else ())
+            if (source := _web_citation(annotation)) is not None
+        ]
         by_offset: dict[int, dict[str, int]] = {}
         for end, source in sorted(references, key=lambda item: item[0]):
             if source.url not in numbers and len(sources) < _MAX_CITATIONS:
@@ -163,6 +161,6 @@ def cited_message(message: Any, *, numbered: bool = True) -> tuple[str, tuple[We
             if numbered:
                 segments.extend(f"〔{number}〕" for number in urls.values())
         parts.append("".join(segments) + text[start:])
-    metadata = message.get("response_metadata", {}) if isinstance(message, Mapping) else getattr(message, "response_metadata", {})
-    separator = "" if metadata.get("model_provider") == "anthropic" else "\n"
+    provider = message.get("provider") if isinstance(message, Mapping) else getattr(message, "provider", None)
+    separator = "" if provider == "anthropic" else "\n"
     return separator.join(parts), tuple(sources)

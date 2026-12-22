@@ -46,9 +46,9 @@ class PlatformEventStore:
             with self.engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
                 if status == "pending":
-                    count = conn.scalar(select(func.count()).select_from(events).where(
+                    count = conn.execute(select(func.count()).select_from(events).where(
                         events.c.status.in_(("pending", "evaluating", "executing")),
-                    ))
+                    )).scalar_one()
                     selected = "deferred" if count >= max_pending else status
                 else:
                     selected = status

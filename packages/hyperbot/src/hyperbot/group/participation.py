@@ -18,13 +18,13 @@ _CONTINUE = re.compile(
     r"^(?:继续|接着|再[加来帮查说]|补充|改成|换成|另外再|上面|刚才|刚刚|之前|continue\b)"
     r"|^(?:为什么|为啥|[^，。！？?\s]{1,8}呢)[?？]?$"
     r"|^(?:那|还有|这[个种项]|它).*(?:[?？]|呢|吗|怎么|如何|为什么|多少|哪|什么|能否|能不能)",
-    re.I,
+    re.IGNORECASE,
 )
-_ACCEPT = re.compile(r"(?:好[的啊]?|可以|开始|帮我做|行|go ahead|yes)[。.!！ ]*", re.I)
+_ACCEPT = re.compile(r"(?:好[的啊]?|可以|开始|帮我做|行|go ahead|yes)[。.!！ ]*", re.IGNORECASE)
 _ACK = re.compile(
     r"(?:好[的啊哒]?|可以了?|行|收到了?|明白了?|知道了|了解了?|谢谢[你啦啊]?|多谢|谢了|嗯+|哦+|哈+|ok|thanks?)"
     r"[。.!！~～，, ]*",
-    re.I,
+    re.IGNORECASE,
 )
 _RECENT = 180
 
@@ -105,6 +105,22 @@ def match(state: GroupState, actor: str, msg: GroupMessage, now: float) -> Topic
     return ranks[0][2]
 
 
+def _unaddressed(state, msg, text, opportunity, result):
+    profile = state.profile
+    if msg.reply_to:
+        return result("silent", "other_thread")
+    if profile.mode == "mention_only":
+        return result("silent", "mention")
+    if profile.mode == "auto":
+        if state.unattended >= profile.quiet_after or state.ignored >= 2:
+            return result("silent", "quiet")
+        if not opportunity:
+            return result("silent", "candidate")
+        if _OFFER_REQUEST.search(text):
+            return result("offer", "opportunity")
+    return None
+
+
 def decide(a: AccessContext, state: GroupState, msg: GroupMessage, now: float, opportunity=False):
     topic = match(state, a.identity.actor_id, msg, now)
     profile = state.profile
@@ -135,17 +151,9 @@ def decide(a: AccessContext, state: GroupState, msg: GroupMessage, now: float, o
     quoted_answer = topic and msg.reply_to and any(msg.reply_to in e.replies for e in topic.entries)
     continued = topic and (quoted_answer or _CONTINUE.search(text))
     if not msg.addressed and not continued:
-        if msg.reply_to:
-            return result("silent", "other_thread")
-        if profile.mode == "mention_only":
-            return result("silent", "mention")
-        if profile.mode == "auto":
-            if state.unattended >= profile.quiet_after or state.ignored >= 2:
-                return result("silent", "quiet")
-            if not opportunity:
-                return result("silent", "candidate")
-            if _OFFER_REQUEST.search(text):
-                return result("offer", "opportunity")
+        decision = _unaddressed(state, msg, text, opportunity, result)
+        if decision:
+            return decision
     if msg.task or (profile.mode == "every_message_task" and not continued):
         return result("task", "work")
     return result("answer", "continuation" if continued else "addressed" if msg.addressed else "opportunity")

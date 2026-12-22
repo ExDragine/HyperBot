@@ -63,7 +63,10 @@ pathlib.Path(os.environ['HYPERBOT_CONFIG']).write_text('config_version = 2\\n', 
 
 import nonebot
 nonebot.init(driver='nonebot.drivers.fastapi:Driver', log_level='WARNING')
-assert nonebot.load_plugin('plugins.{plugin}') is not None
+from unittest.mock import patch
+driver = nonebot.get_driver()
+with patch.object(driver, 'on_shutdown', wraps=driver.on_shutdown) as register:
+    assert nonebot.load_plugin('plugins.{plugin}') is not None
 
 if {plugin!r} == 'playground':
     from plugins.playground import commands
@@ -85,5 +88,6 @@ else:
     from plugins.clockwork import runtime, task_manager
     assert task_manager is runtime.task_manager_instance
     assert callable(runtime.init_task_system)
-    assert callable(runtime.shutdown_task_system)
+    from utils.http_client import aclose_all
+    assert sum(call.args == (aclose_all,) for call in register.call_args_list) == 1
 """)

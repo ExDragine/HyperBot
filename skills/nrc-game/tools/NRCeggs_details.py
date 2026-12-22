@@ -10,18 +10,12 @@ from nonebot import logger
 from utils.alconna import UniMessage
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
-from utils.tool_registry import ToolFailure, tool
+from utils.nrc_eggs import get_danzu_color, parse_danzu_names
+from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
-
-from ._nrc_common import (
-    get_danzu_color,
-    parse_danzu_names,
-)
 
 API_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxfdcaijiListByZjzl"
 IMAGE_BASE = "https://images.xiaopiaa.com/static/storage/"
-
-httpx_client = get_http_client("nrc_eggs")
 
 
 async def fetch_eggs_data(zj: str, zl: str, istc: str = "2") -> list[dict] | None:
@@ -30,7 +24,7 @@ async def fetch_eggs_data(zj: str, zl: str, istc: str = "2") -> list[dict] | Non
     API 响应结构: {"code": 0, "data": {"data": [...]}}，本函数提取内层列表。
     """
     try:
-        resp = await httpx_client.get(
+        resp = await get_http_client("nrc_eggs").get(
             API_URL,
             params={"zj": zj, "zl": zl, "istc": istc},
             headers=API_HEADERS,
@@ -163,8 +157,8 @@ def _summary_text(zj: str, zl: str, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-@tool(response_format="content_and_artifact")
-async def get_nrc_eggs_details(zj: str, zl: str) -> tuple[str, UniMessage | None]:
+@tool
+async def get_nrc_eggs_details(zj: str, zl: str) -> ToolResult:
     """查询洛克王国精灵蛋孵化结果。
 
     根据精灵蛋的直径（zj）和重量（zl）查询可能孵化的精灵信息。
@@ -175,14 +169,14 @@ async def get_nrc_eggs_details(zj: str, zl: str) -> tuple[str, UniMessage | None
         zl: 精灵蛋重量（单位：千克）
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 孵蛋结果截图)
+        ToolResult: (文字摘要, 孵蛋结果截图)
     """
     raw_data = await fetch_eggs_data(zj=zj, zl=zl)
     if raw_data is None:
-        return ToolFailure("获取孵蛋数据失败，请稍后重试"), None
+        return ToolResult(ToolFailure("获取孵蛋数据失败，请稍后重试"), None)
 
     if not raw_data:
-        return f"直径 {zj}、重量 {zl} 的精灵蛋未找到匹配的孵化结果", None
+        return ToolResult(f"直径 {zj}、重量 {zl} 的精灵蛋未找到匹配的孵化结果", None)
 
     items = _build_items(raw_data)
 
@@ -191,7 +185,7 @@ async def get_nrc_eggs_details(zj: str, zl: str) -> tuple[str, UniMessage | None
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
         summary = _summary_text(zj=zj, zl=zl, items=items)
-        return summary, UniMessage.image(raw=image)
+        return ToolResult(summary, UniMessage.image(raw=image))
     except Exception as e:
         logger.error(f"孵蛋查询渲染失败: {e}")
-        return _summary_text(zj=zj, zl=zl, items=items), None
+        return ToolResult(_summary_text(zj=zj, zl=zl, items=items), None)

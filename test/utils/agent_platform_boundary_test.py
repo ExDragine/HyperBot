@@ -52,9 +52,7 @@ def _scan_imports(path: Path, *, root: Path) -> list[str]:
         module_is_forbidden = node.level == 0 and _is_forbidden_module(node.module or "")
         for alias in node.names:
             imported_symbol = alias.asname or alias.name
-            if module_is_forbidden:
-                violations.append(f"{relative_path}:{node.lineno}: from {module} import {alias.name}")
-            elif alias.name in _FORBIDDEN_SYMBOLS or imported_symbol in _FORBIDDEN_SYMBOLS:
+            if module_is_forbidden or alias.name in _FORBIDDEN_SYMBOLS or imported_symbol in _FORBIDDEN_SYMBOLS:
                 violations.append(f"{relative_path}:{node.lineno}: from {module} import {alias.name}")
 
     return violations

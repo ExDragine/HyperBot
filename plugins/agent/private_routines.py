@@ -80,9 +80,8 @@ def schedule_label(spec):
 
 
 def validate(spec):
-    if spec.kind == "watch":
-        if not re.fullmatch(r"app:[\w-]{1,40}:[a-f0-9]{64}", spec.source):
-            public_url(spec.source)
+    if spec.kind == "watch" and not re.fullmatch(r"app:[\w-]{1,40}:[a-f0-9]{64}", spec.source):
+        public_url(spec.source)
     if spec.kind == "event":
         if spec.source == "cenc":
             if spec.minimum is None or not 3 <= spec.minimum <= 10:
@@ -399,7 +398,7 @@ async def publish_cenc(payload):
                 continue
             service = Routines(
                 storage=store,
-                authorize=lambda _, action, details: action == "routine_event" and details["topic"] == "cenc",
+                authorize=lambda access, action, details: action == "routine_event" and details["topic"] == "cenc",
             )
             if service.live(await store.task_state(owner)):
                 try:

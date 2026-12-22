@@ -2,7 +2,7 @@
 
 import time
 
-from nonebot import get_bot, get_bots, logger
+from nonebot import logger
 from nonebot.adapters.milky.message import MessageSegment
 from nonebot_plugin_alconna import Target, UniMessage
 
@@ -12,6 +12,7 @@ from utils.agents.message_envelope import build_agent_message_payload, serialize
 from utils.agents.runtime import conversation_workspace_key
 from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.message import outgoing_message_content, sanitize_outgoing_text
+from utils.milky_tools import resolve_qq_bot
 
 from .task_models import ScheduledTaskMetadata, TaskRunResult
 
@@ -50,7 +51,7 @@ def _require_agent_success(result) -> None:
         raise RuntimeError(message)
 
 
-async def run_agent_task(  # noqa: C901
+async def run_agent_task(
     job_id: str = "", *, claim_token: str | None = None, bot_user_id: str | None = None,
     manager=None, metadata: ScheduledTaskMetadata | None = None,
 ) -> TaskRunResult:
@@ -64,23 +65,33 @@ async def run_agent_task(  # noqa: C901
     if metadata.archived:
         raise RuntimeError(f"任务 {job_id} 已归档")
 
-    if bot_user_id is None:
-        bots = get_bots()
-        if len(bots) > 1:
-            raise RuntimeError("旧自动任务未绑定机器人账号，请使用目标账号重新创建")
-        bot_user_id = next(iter(bots), None)
-    bot = get_bot(bot_user_id) if bot_user_id else get_bot()
-    if (bot_user_id and metadata.target_type=="user" and metadata.delivery_mode=="final"
-            and str(metadata.target_id)==str(metadata.owner_user_id)):
+    if not bot_user_id:
+        raise RuntimeError("自动任务未绑定机器人账号，请使用目标账号重新创建")
+    bot = resolve_qq_bot(bot_user_id)
+    if (
+        metadata.target_type == "user"
+        and metadata.delivery_mode == "final"
+        and str(metadata.target_id) == str(metadata.owner_user_id)
+    ):
         from plugins.agent.private_worker import enqueue_clockwork
 
-        manager.begin_agent_delivery(job_id,claim_token,metadata.target_type,metadata.target_id)
-        key=await enqueue_clockwork(bot,job_id,claim_token,metadata)
+        manager.begin_agent_delivery(job_id, claim_token, metadata.target_type, metadata.target_id)
+        key = await enqueue_clockwork(bot, job_id, claim_token, metadata)
         return TaskRunResult(output_summary=f"已交给私聊 Atlas · {key}，执行与投递状态见 /atlas")
+    return await _run_direct_task(bot, job_id, bot_user_id, metadata, manager, claim_token)
+
+
+async def _run_direct_task(
+    bot,
+    job_id: str,
+    bot_user_id: str,
+    metadata: ScheduledTaskMetadata,
+    manager,
+    claim_token: str | None,
+) -> TaskRunResult:
     target = _target(metadata)
     group_id = int(metadata.target_id) if metadata.target_type == "group" else None
     owner_user_id = metadata.owner_user_id or str(metadata.target_id)
-    mention_user_id = metadata.owner_user_id
     now_ms = int(time.time() * 1000)
     messages = [
         {
@@ -108,7 +119,7 @@ async def run_agent_task(  # noqa: C901
         group_id=group_id,
         conversation=QqMessageAdapter(bot_user_id).conversation(
             group_id=group_id, user_id=metadata.target_id,
-        ) if bot_user_id else None,
+        ),
         workspace_key=conversation_workspace_key(owner_user_id, group_id),
         job_prompt="scheduled-task",
     ))
@@ -134,7 +145,7 @@ async def run_agent_task(  # noqa: C901
             await artifact.send(target=target, bot=bot)
             messages_sent += 1
         if send_text:
-            await _send_final_text(bot, metadata, target, final_text, mention_user_id)
+            await _send_final_text(bot, metadata, target, final_text, metadata.owner_user_id)
             messages_sent += 1
     except Exception as exc:
         logger.warning("任务 {} 投递中断: {}", job_id, type(exc).__name__)

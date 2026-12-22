@@ -72,22 +72,10 @@ def deepseek_web_calls(message):
         yield from (block for block in content if isinstance(block, dict) and block.get("type") == "web_search_call")
         yield from _messages_web_calls(content)
 
-    fields = getattr(message, "additional_kwargs", {})
-    for step in fields.get("server_tool_calls") or ():
-        if not isinstance(step, dict):
-            continue
-        for call in step.get("calls") or ():
-            if not isinstance(call, dict) or not isinstance(action := call.get("action"), dict):
-                continue
-            if "sources" in call:
-                action = {**action, "sources": call["sources"]}
-            yield {**call, "action": action}
-
 
 def _deepseek_web_result_unusable(message) -> bool:
-    metadata = message.response_metadata
     return (
-        (metadata.get("status") == "completed" or metadata.get("finish_reason") in {"stop", "end_turn"})
+        message.finish_reason in {"stop", "end_turn"}
         and not (message.text.strip() or message.tool_calls)
         and any(
             block.get("status") == "failed"
@@ -120,7 +108,7 @@ class DeepSeekWebSearch(WebSearch):
             if not isinstance(tool, dict) or tool.get("type") not in DEEPSEEK_WEB_TOOLS
         ]
         hint = _DEEPSEEK_WEB_FALLBACK_HINT
-        if TOOL_NAMES <= {_tool_name(tool) for tool in tools}:
+        if TOOL_NAMES.issubset(_tool_name(tool) for tool in tools):
             hint += SEARCH_PROMPT_HINT
         return self._with_tools_and_hint(request, tools, hint)
 

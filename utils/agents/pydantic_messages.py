@@ -20,7 +20,6 @@ from utils.media import inline_media_bytes, resolve_media, standard_media_block
 
 from .pydantic_tools import LocalResult
 from .transcript import TurnMessage
-from .usage import native_model_call
 
 
 def _content(message):
@@ -37,29 +36,62 @@ def _content(message):
     return parts or ""
 
 
-def _messages(request, originals):
+def _live_parts(messages):
+    for item in messages:
+        if isinstance(item, pai.ModelResponse):
+            yield item
+        else:
+            yield from (part for part in item.parts if isinstance(part, pai.ToolReturnPart))
+
+
+def _retained_response(native):
+    response = next(native, None)
+    if not isinstance(response, pai.ModelResponse):
+        raise ValueError("Missing native response in retained history")
+    return response
+
+
+def _bounded_receipt(part, msg):
+    if not isinstance(part, pai.ToolReturnPart) or (part.tool_name, part.tool_call_id) != (msg.name, msg.tool_call_id):
+        raise ValueError("Tool receipt does not match the retained SDK history")
+    # Keep typed tool kind, call identity, retry and deferred approval
+    # provenance. Only the sanitized, media-budgeted content may be sent.
+    outcome = "failed" if msg.status == "error" and part.outcome == "success" else part.outcome
+    return replace(part, content=_content(msg), outcome=outcome, metadata=None)
+
+
+def _messages(request, live=()):
+    """Preserve the SDK's native response and tool sequence, including repeated IDs.
+
+    Approved QQ history is prepended by the host. Only the trailing responses
+    originate in this SDK conversation and carry provider signatures.
+    """
+    offset = sum(msg.role == "assistant" for msg in request.messages) - sum(isinstance(m, pai.ModelResponse) for m in live)
+    if offset < 0:
+        raise ValueError("Native response history exceeds the projected transcript")
+    native = _live_parts(live)
     result = []
     # Preserve the native compaction marker and its provenance. Providers send
     # history from this marker onwards, so it must precede all retained turns.
     pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
-    if getattr(request, "retained", None) is not None:
-        originals = request.retained
     for msg in request.messages:
-        if msg.type == "ai":
+        if msg.role == "assistant":
             if pending:
                 result.append(pai.ModelRequest(parts=pending))
                 pending = []
-            result.append(originals.get(msg.id) or pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
-        elif msg.type == "tool":
-            retry = msg.additional_kwargs.get("tool_retry")
-            pending.append(pai.ToolReturnPart(
-                tool_name=msg.name or "", tool_call_id=msg.tool_call_id, content=_content(msg),
-                outcome="retried" if retry else "failed" if msg.status == "error" else "success", retry=retry,
-            ))
-        elif msg.type == "system":
+            if offset:
+                result.append(pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
+                offset -= 1
+            else:
+                result.append(_retained_response(native))
+        elif msg.role == "tool":
+            pending.append(_bounded_receipt(next(native, None), msg))
+        elif msg.role == "system":
             pending.append(pai.SystemPromptPart(msg.text))
-        elif msg.type == "human":
+        elif msg.role == "user":
             pending.append(pai.UserPromptPart(_content(msg)))
+    if next(native, None) is not None:
+        raise ValueError("Unconsumed native history after projection")
     result.append(pai.ModelRequest(parts=pending, instructions=request.system_message.text))
     return result
 
@@ -96,20 +128,28 @@ def _prompt_message(content, source):
             blocks.append(standard_media_block(media))
         elif isinstance(item, (str, pai.TextContent)):
             blocks.append(item if isinstance(item, str) else item.content)
-    return TurnMessage(type="human", content=blocks, additional_kwargs={"context_source": source})
+    return TurnMessage(role="user", content=blocks, context_source=source)
 
 
 def _feedback(part):
     if part.outcome == "success":
         if isinstance(part.metadata, LocalResult):
-            return [part.metadata.message]
-        text, extra = part.model_response_str_and_user_content()
-        result = [TurnMessage(type="tool", content=text, name=part.tool_name, tool_call_id=part.tool_call_id)]
+            receipt = part.metadata.message
+            # A Harness guard or compactor can replace only part of a
+            # multimodal return while leaving our original metadata intact.
+            # Preserve the local delivery artifact, never restore removed input.
+            if part.content == _content(receipt):
+                return [receipt]
+            text, extra = part.model_response_str_and_user_content()
+            result = [receipt.model_copy(update={"content": text})]
+        else:
+            text, extra = part.model_response_str_and_user_content()
+            result = [TurnMessage(role="tool", content=text, name=part.tool_name, tool_call_id=part.tool_call_id)]
         if extra:
             result.append(_prompt_message(extra, "harness"))
         return result
     # Validation retries may enumerate hidden tools or contain raw arguments.
-    return [TurnMessage(type="tool", content="工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
+    return [TurnMessage(role="tool", content="工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
                         tool_call_id=part.tool_call_id, status="error")]
 
 
@@ -149,29 +189,7 @@ def _project(response, system):
         blocks = [block for block in raw if block["type"] in {
             "text", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
         }]
-    usage = response.usage
     return TurnMessage(
-        type="ai", id=uuid4().hex, content=blocks, tool_calls=calls,
-        response_metadata={"model_provider": system, "finish_reason": response.finish_reason},
-        usage_metadata=usage_metadata(usage),
+        role="assistant", id=uuid4().hex, content=blocks, tool_calls=calls,
+        provider=system, finish_reason=response.finish_reason,
     )
-
-
-def usage_metadata(usage):
-    return {
-        "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-        "total_tokens": usage.total_tokens, "input_token_details": {"cache_read": usage.cache_read_tokens},
-        "output_token_details": {"reasoning": usage.details.get("reasoning_tokens", 0)},
-    }
-
-
-async def request_model(request, *, parameters, settings, originals, component):
-    model = request.model
-    history = _messages(request, originals)
-    params = _parameters(parameters, request.tools)
-    with native_model_call(component, model.model_name, request) as finish:
-        response = await model.request(history, settings, params)
-        answer = _project(response, model.system)
-        finish(answer.usage_metadata)
-        originals[answer.id] = response
-        return answer

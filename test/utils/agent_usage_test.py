@@ -3,17 +3,32 @@
 import asyncio
 
 import pytest
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.usage import RequestUsage
 
 from utils.agents import execution
 from utils.agents.execution import managed_agent_turn
-from utils.agents.usage import RunUsage, UsageRegistry, _current_usage
+from utils.agents.usage import ModelAttempts, RunUsage, UsageRegistry, _current_usage
+
+
+def test_retries_consume_attempt_budget_and_keep_zero_usage_distinct():
+    attempts = ModelAttempts(limit=2)
+    usage = RunUsage()
+    for index, unmeasured in enumerate((1, 0)):
+        usage.start_model(index, "main", "test", [], [], retry=attempts.start())
+        usage.finish_model(index, RequestUsage(unmeasured_requests=unmeasured), failed=False)
+    attempts.step += 1
+    with pytest.raises(UsageLimitExceeded):
+        attempts.start()
+    totals = usage.snapshot()
+    assert totals["model_requests"] == totals["model_retries"] == 1
+    assert totals["usage_missing_calls"] == totals["usage_reported_calls"] == 1
 
 
 def response(input_tokens=10, output_tokens=5):
-    return {
-        "input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens,
-        "input_token_details": {"cache_read": 4}, "output_token_details": {"reasoning": 2},
-    }
+    return RequestUsage(
+        input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=4, output_reasoning_tokens=2,
+    )
 
 
 def test_usage_counts_retries_and_missing_metadata_without_double_counting():

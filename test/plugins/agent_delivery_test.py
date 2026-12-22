@@ -55,7 +55,7 @@ async def test_delivered_reply_can_be_quoted_as_original_text(monkeypatch, group
         raise AssertionError("stored assistant source must not fetch or read rendered media")
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
-    monkeypatch.setattr(agent, "messages_db", database)
+    monkeypatch.setattr(agent.storage, "messages_db", database)
     monkeypatch.setattr(agent, "send_messages", send)
     event = SimpleNamespace(self_id="1", data=SimpleNamespace(
         peer_id=2, message_scene="group" if group_id is not None else "friend",
@@ -98,7 +98,7 @@ async def test_history_only_records_delivered_response_after_send(monkeypatch, d
         return DeliveryResult(attempted=1, sent=1) if delivered else DeliveryResult(attempted=1, errors=("fail",))
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", send)
     context = _context(agent)
 
@@ -123,7 +123,7 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [TurnMessage(type="ai", content=[
+            return {"response": {"messages": [TurnMessage(role="assistant", content=[
                 {"type": "reasoning", "text": "private"},
                 {"type": "text", "text": body, "annotations": [
                     {"type": "url_citation", "end_index": len(first_claim), "title": "出处", "url": source},
@@ -146,7 +146,7 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
         return DeliveryResult(attempted=1, sent=1, message_ids=(901,)) if links_delivered else DeliveryResult(attempted=1)
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", body_sender)
     monkeypatch.setattr("utils.message.send_plain_message", sources_sender)
 
@@ -186,7 +186,7 @@ async def test_artifact_only_failure_is_not_retried_or_persisted(monkeypatch):
         return DeliveryResult(attempted=1, sent=1)
 
     monkeypatch.setattr(agent, "chat_engine", Cognitive())
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr("utils.message.send_artifacts", send_artifacts)
     monkeypatch.setattr(agent, "send_messages", send_messages)
 
@@ -215,8 +215,7 @@ async def test_duplicate_event_stops_before_gateway_and_media_download(monkeypat
     async def reject(*_args, **_kwargs):
         raise AssertionError("duplicate event must not query history, download, or execute")
 
-    monkeypatch.setattr(agent, "get_bot", lambda _self_id: object())
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent.common, "finish", finish)
     monkeypatch.setattr(agent, "message_gateway", reject)
     monkeypatch.setattr(agent, "download_media", reject)
@@ -238,7 +237,7 @@ async def test_duplicate_event_stops_before_gateway_and_media_download(monkeypat
     )
 
     with pytest.raises(Finished):
-        await agent.handle_common(cast(Any, event))
+        await agent.handle_common(cast(Any, SimpleNamespace(self_id="1")), cast(Any, event))
 
 
 @pytest.mark.asyncio
@@ -272,7 +271,6 @@ async def test_same_group_members_share_generation_and_delivery_queue(monkeypatc
             context=context,
             history_messages=[],
             previous_reply_payload=None,
-            fetched_reply_payload=None,
             original_text=context.text,
         )
 

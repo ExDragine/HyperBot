@@ -93,14 +93,14 @@ async def invoke(prompt, pins=()):
         model=model, tools=[item for item in registry.direct_tools if item.name in DIRECT_TOOLS],
         skill_tools=tools, middleware=[], system_prompt="Inspect weather.",
         state={"messages":[{"role":"user","content":prompt}], "pinned_skills": pins},
-        context=AgentContext("test", None, None, workspace), config={"configurable":{"workspace_dir":workspace}},
+        context=AgentContext("test", None, None, workspace),
         document=None, memory_dir=memory, profile="qq", allow_local_tools=True, reporter=None,
     )
 
 async def main():
     result = await invoke("查地震")
     assert calls == [TARGET]
-    outputs = {message.tool_call_id: message for message in result["messages"] if message.type == "tool"}
+    outputs = {message.tool_call_id: message for message in result["messages"] if message.role == "tool"}
     assert outputs["before"].status == "error"
     assert outputs["balance"].status == outputs["ocr"].status == "error"
     assert "未配置 DeepSeek API Key" in outputs["balance"].content
@@ -110,12 +110,12 @@ async def main():
     assert outputs["after"].content == "earthquake-data"
     next_turn = await invoke("聊点别的")
     next_outputs = {
-        message.tool_call_id: message for message in next_turn["messages"] if message.type == "tool"
+        message.tool_call_id: message for message in next_turn["messages"] if message.role == "tool"
     }
     assert next_outputs["next-turn"].status == "error"
     assert calls == [TARGET]
     assert [m.name for m in result["messages"]
-            if m.type == "tool" and m.status == "success" and m.name in {"read_file", TARGET}] == ["read_file", TARGET]
+            if m.role == "tool" and m.status == "success" and m.name in {"read_file", TARGET}] == ["read_file", TARGET]
     await invoke("查雷达", [SKILL])
     await invoke("继续闲聊")
     assert [visible & declared for visible in visible_steps] == [

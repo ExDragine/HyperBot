@@ -242,13 +242,29 @@ async def test_authorized_snapshot_frozen_and_revocation_stops_resume(a, allow, 
         assert len(await agent.runs.artifacts(a)) == 1
 
 
-@pytest.mark.parametrize("with_members", [False, True])
-async def test_mailbox_fanout_wakeup_and_role_context(a, allow, with_members):
+def _mailbox_capabilities(with_members):
     from pydantic_ai import Agent
-    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
     from pydantic_ai_harness import SubAgent
 
     from hyperbot.atlas.delegation import BufferedModel, controlled_members
+
+    capabilities = []
+    if with_members:
+
+        async def local(messages, info):
+            return ModelResponse(parts=[TextPart("brief ready")])
+
+        analyst = Agent(BufferedModel(FunctionModel(local)), name="analyst")
+        capabilities.append(
+            controlled_members([SubAgent(analyst, name="analyst", description="draft", read_only=True)])
+        )
+
+    return capabilities
+
+
+@pytest.mark.parametrize("with_members", [False, True])
+async def test_mailbox_fanout_wakeup_and_role_context(a, allow, with_members):
+    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 
     seen = []
 
@@ -259,17 +275,7 @@ async def test_mailbox_fanout_wakeup_and_role_context(a, allow, with_members):
             seen.append(turn.task.run.bot)
             return "checked " + turn.task.run.bot
 
-        capabilities = []
-        if with_members:
-
-            async def local(messages, info):
-                return ModelResponse(parts=[TextPart("brief ready")])
-
-            analyst = Agent(BufferedModel(FunctionModel(local)), name="analyst")
-            capabilities.append(
-                controlled_members([SubAgent(analyst, name="analyst", description="draft", read_only=True)])
-            )
-
+        capabilities = _mailbox_capabilities(with_members)
         attempted_mixed = False
 
         async def model(messages, info):

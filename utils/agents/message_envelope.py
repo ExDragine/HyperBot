@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import json
 import zoneinfo
+from collections.abc import Mapping, Sequence
 from typing import NotRequired, TypedDict
 
 AGENT_CONTEXT_SCHEMA = "hyperbot.message_context.v1"
@@ -148,7 +149,7 @@ def build_agent_attachment_payload(
 def _message_content(
     content: str,
     *,
-    attachments: list[dict[str, object]] | None,
+    attachments: Sequence[Mapping[str, object]] | None,
     reply_to: dict[str, object] | None,
 ) -> str:
     if content.strip():
@@ -171,7 +172,7 @@ def build_agent_message_payload(
     msg_id: int | None = None,
     user_nickname: str | None = None,
     user_card: str | None = None,
-    attachments: list[dict[str, object]] | None = None,
+    attachments: Sequence[AgentAttachment] | None = None,
     reply_to: dict[str, object] | None = None,
     bot_user_id: int | str | None = None,
     directly_mentions_bot: bool = False,
@@ -270,6 +271,7 @@ __all__ = [
     "AGENT_CONTEXT_SCHEMA",
     "AGENT_MESSAGE_SCHEMA",
     "ATTACHMENT_ONLY_CONTEXT_MARKER",
+    "AgentAttachment",
     "DIRECT_MENTION_CONTEXT_MARKER",
     "EMPTY_MESSAGE_CONTEXT_MARKER",
     "REPLY_ONLY_CONTEXT_MARKER",

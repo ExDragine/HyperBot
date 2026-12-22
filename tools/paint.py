@@ -1,9 +1,9 @@
 import time
-from typing import Literal, cast
+from typing import Literal
 
 from nonebot import logger
 
-from utils.agent_context import AgentContext
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.configs import EnvConfig
@@ -12,22 +12,19 @@ from utils.paint_service import ImageOptionError, ImageOptions, paint
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.paint_service import agent_paint_rate_limiter as paint_rate_limiter
 from utils.tool_helpers import ToolStateView
-from utils.tool_registry import ToolConfig, ToolContext, ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 PaintMode = Literal["auto", "generate", "edit"]
-_DEFAULT_CONFIG = cast(ToolConfig, None)
-_DEFAULT_RUNTIME = cast(ToolContext[AgentContext, dict], None)
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def get_paint(
     prompt: str,
     mode: PaintMode = "auto",
     state: dict | None = None,
-    config: ToolConfig = _DEFAULT_CONFIG,
-    runtime: ToolContext[AgentContext, dict] = _DEFAULT_RUNTIME,
+    context: AgentContext = EMPTY_CONTEXT,
     options: ImageOptions | None = None,
-) -> tuple[str, AgentArtifact | UniMessage | None]:
+) -> ToolResult:
     """生成或编辑图片。
 
     成功返回的图片工件会由系统在本轮最终回复时自动发送。
@@ -49,19 +46,19 @@ async def get_paint(
     logger.info(f"🛠️ 调用工具: paint, 参数: mode={mode}, prompt_length={len(prompt)}")
 
     if EnvConfig.PAINT_MODULE_ENABLED is False:
-        return ToolFailure("绘画功能未启用"), None
-    if not has_media_tool_permission(config, runtime, policy=EnvConfig):
-        return ToolFailure(MEDIA_ACCESS_DENIED), None
+        return ToolResult(ToolFailure("绘画功能未启用"), None)
+    if not has_media_tool_permission(context, policy=EnvConfig):
+        return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
 
     state_view = ToolStateView(state)
     rate_limit = paint_rate_limiter.check(
-        state_view.user_id,
+        context.user_id or "tool",
         now=time.time(),
         max_requests=EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS,
         window_seconds=EnvConfig.PAINT_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
-        return ToolFailure(f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None
+        return ToolResult(ToolFailure(f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None)
 
     reference_images = []
     if mode != "generate":
@@ -69,16 +66,16 @@ async def get_paint(
             media.data for media in state_view.iter_media("image_url", "image_url", "data:image/")
         ]
     if mode == "edit" and not reference_images:
-        return ToolFailure("没有可编辑的图片，本次未生成图片。请在当前消息中附带图片或回复引用一张图片；不要用文生图替代改图。"), None
+        return ToolResult(ToolFailure("没有可编辑的图片，本次未生成图片。请在当前消息中附带图片或回复引用一张图片；不要用文生图替代改图。"), None)
 
     try:
         image = await paint(prompt, reference_images) if options is None else await paint(prompt, reference_images, options=options)
     except ImageOptionError as exc:
-        return ToolFailure(str(exc)), None
+        return ToolResult(ToolFailure(str(exc)), None)
     end_time = time.time()
     if not image:
         logger.warning(f"⚠️ 工具执行失败: paint (耗时: {end_time - start_time:.2f}s)")
-        return ToolFailure("图片生成失败"), None
+        return ToolResult(ToolFailure("图片生成失败"), None)
 
     output_format = options.output_format if options else "png"
     if output_format == "svg":
@@ -87,4 +84,4 @@ async def get_paint(
         result = UniMessage.image(raw=image)
     action = "编辑" if reference_images else "生成"
     logger.info(f"✅ 工具执行成功: paint (耗时: {end_time - start_time:.2f}s)")
-    return f"成功{action}图片，已加入本轮回复，将自动发送，无需再调用 send_image 或 send_file。提示词：{prompt}", result
+    return ToolResult(f"成功{action}图片，已加入本轮回复，将自动发送，无需再调用 send_image 或 send_file。提示词：{prompt}", result)

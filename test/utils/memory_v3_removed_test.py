@@ -23,7 +23,7 @@ async def test_chat_agent_does_not_import_or_append_memory_v3_context(monkeypatc
 
     async def run(**kwargs):
         captured.update(kwargs)
-        return {"messages": [types.SimpleNamespace(type="ai", content="ok", text="ok", artifact=None)]}
+        return {"messages": [types.SimpleNamespace(role="assistant", content="ok", text="ok", artifact=None)]}
 
     monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", run)
     monkeypatch.setattr(cognitive_mod, "create_agent_model", lambda **_kwargs: object())

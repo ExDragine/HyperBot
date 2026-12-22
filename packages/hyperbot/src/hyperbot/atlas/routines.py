@@ -158,6 +158,46 @@ def count_notice(s, now):
     s.update(notice_count=count + 1, notice_day=day, last_notice=now)
 
 
+async def _routine_source(row, spec: Routine, read) -> str:
+    if spec.kind == "event":
+        return row["events"][0]["text"]
+    if spec.kind != "watch":
+        return ""
+    source = await invoke(read, spec.source)
+    if not isinstance(source, str) or not source.strip() or len(source) > 12000:
+        raise Denied("invalid observation")
+    return source
+
+
+async def _review_observation(
+    a, row, spec: Routine, source: str, analyze, verify, recheck, engine
+) -> Bulletin | None:
+    previous = row.get("snapshot")
+    if spec.kind == "watch" and (previous is None or source == previous):
+        return None
+    if engine is not None and spec.kind != "watch":
+        return Bulletin(notify=True, quote=source[:160])
+
+    await recheck()
+    packet = {
+        "goal": spec.goal,
+        "kind": spec.kind,
+        "source": spec.source,
+        "text": source,
+        "previous": previous,
+    }
+    result = Bulletin.model_validate(await invoke(analyze, packet.copy()))
+    check_payload(a, result.model_dump())
+    if not result.notify:
+        return result
+    if not result.summary.strip() or (source and (not result.quote.strip() or result.quote not in source)):
+        raise Denied("missing evidence")
+    await recheck()
+    if await invoke(verify, {**packet, "result": result.model_dump()}) is not True:
+        raise Denied("rejected bulletin")
+    return result
+
+
 class Routines(TaskComponent):
     """One lease per job. Only verified results enter the existing Atlas inbox."""
 
@@ -336,13 +376,8 @@ class Routines(TaskComponent):
             return await self._run(a, row, spec, read, analyze, verify, engine)
         return None
 
-    async def _run(self, a, row, spec, read, analyze, verify, engine):
-        key, token = row["id"], uuid4().hex
-
-        async def check():
-            await self.guard(a, "routine_run", id=key, signature=row["signature"], spec=spec.model_dump())
-
-        await check()
+    async def _claim_routine(self, a, row, token):
+        key = row["id"]
 
         def claim(s):
             current = s.get("routines", {}).get(key)
@@ -351,7 +386,32 @@ class Routines(TaskComponent):
             current.update(lease=token, leased_until=self.clock() + 120)
             return True
 
-        if not await self._db(a, claim):
+        return await self._db(a, claim)
+
+    def _fail_routine(self, item):
+        item["failures"] += 1
+        item.update(lease=None, due=self.clock() + min(3600, 300 * item["failures"]))
+        if item["failures"] >= 3:
+            item["status"] = "paused"
+
+    async def _prepare_notice(self, a, row, spec, source, result, engine, recheck):
+        prepared = None
+        await recheck()
+        if engine is not None and result and result.notify:
+            if engine.storage is not self.storage:
+                raise Conflict("shared storage required")
+            prepared = await engine.prepare_routine(a, row, spec, source, result)
+            await recheck()
+        return prepared
+
+    async def _run(self, a, row, spec, read, analyze, verify, engine):
+        key, token = row["id"], uuid4().hex
+
+        async def check():
+            await self.guard(a, "routine_run", id=key, signature=row["signature"], spec=spec.model_dump())
+
+        await check()
+        if not await self._claim_routine(a, row, token):
             return None
 
         def current(s):
@@ -371,88 +431,57 @@ class Routines(TaskComponent):
         try:
             async with asyncio.timeout(100):
                 await recheck()
-                source = ""
-                if spec.kind == "event":
-                    source = row["events"][0]["text"]
-                elif spec.kind == "watch":
-                    source = await invoke(read, spec.source)
-                    if not isinstance(source, str) or not source.strip() or len(source) > 12000:
-                        raise Denied("invalid observation")
+                source = await _routine_source(row, spec, read)
                 check_payload(a, source)
-                previous = row.get("snapshot")
-                result = None
-                prepared = None
-                if engine is not None and spec.kind != "watch":
-                    result = Bulletin(notify=True, quote=source[:160])
-                elif spec.kind != "watch" or (previous is not None and source != previous):
-                    await recheck()
-                    packet = dict(
-                        goal=spec.goal, kind=spec.kind, source=spec.source, text=source, previous=previous
-                    )
-                    result = Bulletin.model_validate(await invoke(analyze, dict(packet)))
-                    check_payload(a, result.model_dump())
-                    if result.notify:
-                        if not result.summary.strip() or (
-                            source and (not result.quote.strip() or result.quote not in source)
-                        ):
-                            raise Denied("missing evidence")
-                        await recheck()
-                        if await invoke(verify, {**packet, "result": result.model_dump()}) is not True:
-                            raise Denied("rejected bulletin")
-                await recheck()
-                if engine is not None and result and result.notify:
-                    if engine.storage is not self.storage:
-                        raise Conflict("shared storage required")
-                    prepared = await engine.prepare_routine(a, row, spec, source, result)
-                    await recheck()
+                result = await _review_observation(a, row, spec, source, analyze, verify, recheck, engine)
+                prepared = await self._prepare_notice(a, row, spec, source, result, engine, recheck)
         except Exception:
 
             def failed(s):
-                item = current(s)
-                item["failures"] += 1
-                item.update(lease=None, due=self.clock() + min(3600, 300 * item["failures"]))
-                if item["failures"] >= 3:
-                    item["status"] = "paused"
+                self._fail_routine(current(s))
 
             await self._db(a, failed)
             raise
 
         def finish(s):
-            item = current(s)
-            now = self.clock()
-            if spec.kind == "event":
-                item["events"].pop(0)
-            if spec.kind == "watch":
-                item["snapshot"] = source
-            item.update(lease=None, due=spec.next_due(now), runs=item["runs"] + 1, failures=0, last_run=now)
-            if not result or not result.notify:
-                return False
-            fingerprint = digest(result.summary, result.quote)
-            if spec.kind == "watch" and item.get("last_result") == fingerprint:
-                return False
-            item["last_result"] = fingerprint
-            if prepared is not None:
-                return engine.agent.enqueue(s, prepared)
-            body = result.summary
-            if source:
-                body += f"\n{spec.source} · {result.quote}"
-            _append_notice(
-                s,
-                a.owner,
-                dict(
-                    id=uuid4().hex,
-                    task=key,
-                    status="routine",
-                    revision=item["version"],
-                    body=body,
-                    due=now,
-                    read=False,
-                    sent=False,
-                ),
-            )
-            return True
+            return self._settle_routine(s, a, current(s), spec, source, result, engine, prepared)
 
         return await self._db(a, finish)
+
+    def _settle_routine(self, s, a, item, spec, source, result, engine, prepared):
+        """Advance the schedule and enqueue the notice in one storage transaction."""
+        now = self.clock()
+        if spec.kind == "event":
+            item["events"].pop(0)
+        if spec.kind == "watch":
+            item["snapshot"] = source
+        item.update(lease=None, due=spec.next_due(now), runs=item["runs"] + 1, failures=0, last_run=now)
+        if not result or not result.notify:
+            return False
+        fingerprint = digest(result.summary, result.quote)
+        if spec.kind == "watch" and item.get("last_result") == fingerprint:
+            return False
+        item["last_result"] = fingerprint
+        if prepared is not None:
+            return engine.agent.enqueue(s, prepared)
+        body = result.summary
+        if source:
+            body += f"\n{spec.source} · {result.quote}"
+        _append_notice(
+            s,
+            a.owner,
+            dict(
+                id=uuid4().hex,
+                task=item["id"],
+                status="routine",
+                revision=item["version"],
+                body=body,
+                due=now,
+                read=False,
+                sent=False,
+            ),
+        )
+        return True
 
     async def interest(self, a, recommendation: Routine, *, receipt):
         """Count consented observations from different delivered turns, never raw conversation text."""
@@ -492,7 +521,7 @@ class Routines(TaskComponent):
         now = self.clock()
         state = await self._db(a)
         if not _delivery_allowed(state, now) or now - state.get("suggested", -86400) < 86400:
-            return
+            return None
         for key, entry in (await self.interests(a)).items():
             spec = entry["spec"]
             if len(entry["turns"]) < 2 or entry.get("offered"):
@@ -531,3 +560,4 @@ class Routines(TaskComponent):
                 )
 
             return await self._db(a, save)
+        return None

@@ -98,39 +98,6 @@ async def _receive(event: MessageEvent):
         ctx.should_finished()
 
 
-def test_command_prefixes_derive_from_one_alias_source():
-    assert playground.PAINT_PREFIXES == (
-        "/paint",
-        "paint",
-        "/画图",
-        "画图",
-        "/绘图",
-        "绘图",
-    )
-    assert playground.VIDEO_PREFIXES == (
-        "/video",
-        "video",
-        "/视频",
-        "视频",
-        "/生成视频",
-        "生成视频",
-    )
-    assert playground.PAINT_PREFIXES == playground._command_prefixes(
-        playground.PAINT_COMMAND, playground.PAINT_ALIASES
-    )
-    assert playground.VIDEO_PREFIXES == playground._command_prefixes(
-        playground.VIDEO_COMMAND, playground.VIDEO_ALIASES
-    )
-
-
-def test_strip_command_prefix_handles_aliases_and_case():
-    assert playground.strip_command_prefix("/paint a cat", playground.PAINT_PREFIXES) == "a cat"
-    assert playground.strip_command_prefix("画图 一只猫", playground.PAINT_PREFIXES) == "一只猫"
-    assert playground.strip_command_prefix("/PAINT a cat", playground.PAINT_PREFIXES) == "a cat"
-    assert playground.strip_command_prefix("paint", playground.PAINT_PREFIXES) == ""
-    assert playground.strip_command_prefix("hello", playground.PAINT_PREFIXES) == "hello"
-
-
 @pytest.mark.parametrize("policy, allowed", [
     ({"PAINT_WHITELIST_PERSON_LIST": [456]}, True),
     ({"PAINT_WHITELIST_GROUP_LIST": [123]}, False),
@@ -144,7 +111,8 @@ def test_private_media_permission_uses_user_whitelist(monkeypatch, policy, allow
 
 
 @pytest.mark.asyncio
-async def test_paint_command_generates_image(monkeypatch):
+@pytest.mark.parametrize("command", ["paint", "\u753b\u56fe", "\u7ed8\u56fe"])
+async def test_paint_command_generates_image(monkeypatch, command):
     sent = _install_message_spies(monkeypatch)
     captured = {}
 
@@ -161,7 +129,7 @@ async def test_paint_command_generates_image(monkeypatch):
     monkeypatch.setattr(playground, "paint", fake_paint, raising=False)
     monkeypatch.setattr(playground, "paint_rate_limiter", AllowLimiter(), raising=False)
 
-    await _receive(_event("/paint a cat"))
+    await _receive(_event(f"/{command} a cat"))
 
     assert captured == {"prompt": "a cat", "reference_images": []}
     assert sent == [("image", {"raw": b"image-bytes"})]

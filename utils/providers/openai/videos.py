@@ -20,8 +20,6 @@ from utils.http_client import get_http_client
 from utils.markdown_media import MAX_BYTES, PublicFetcher, failure_reason
 from utils.providers.openai import OPENAI_API_HOST, resolve_openai_base_url
 
-httpx_client = get_http_client("video_service")
-
 _PENDING_STATUSES = frozenset({"queued", "pending", "in_progress", "processing", "running", "generating"})
 _COMPLETED_STATUSES = frozenset({"completed", "succeeded", "success", "done", "ready"})
 
@@ -83,8 +81,7 @@ def _job_field(job: object, name: str, default: object = None) -> object:
     """Read a field from SDK models and the envelopes used by video gateways."""
     if isinstance(job, Mapping):
         if name in job and job[name] is not None:
-            value = job[name]
-            return value
+            return job[name]
         for envelope in (job.get("data"), job.get("video"), job.get("result"), job.get("output")):
             if isinstance(envelope, Mapping) and name in envelope:
                 return envelope[name]
@@ -244,7 +241,7 @@ def _inline_video(encoded: object) -> bytes | None:
 async def _fetch_video_url(url: str) -> bytes | None:
     try:
         fetcher = PublicFetcher(
-            httpx_client, Path("cache/video"), fake_ip_fallback=EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK,
+            get_http_client("video_service"), Path("cache/video"), fake_ip_fallback=EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK,
         )
         raw, _mime = await fetcher.get(url, limit=MAX_BYTES)
         return raw or None
@@ -261,8 +258,7 @@ async def _download_video_content_result(client: AsyncOpenAI, job_id: str | None
     except APIStatusError as exc:
         if exc.response.is_redirect and (location := exc.response.headers.get("location")):
             return None, urljoin(str(exc.request.url), location)
-        else:
-            logger.warning("视频网关内容接口返回 HTTP {}", exc.status_code)
+        logger.warning("视频网关内容接口返回 HTTP {}", exc.status_code)
     except Exception as exc:
         logger.warning("读取视频网关内容失败: {}", type(exc).__name__)
     return None, None

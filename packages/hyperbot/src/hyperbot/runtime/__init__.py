@@ -92,6 +92,55 @@ class HyperBot(Background):
     async def _process_job(self, a, payload, validate):
         return await self.run(access=a, **payload, _before_commit=validate)
 
+    async def _learning_context(self, a, task_id, objective, origin):
+        old = await self.agent._db(a)
+        record = old.get("tasks", {}).get(task_id)
+        context = record["context"] if record else {}
+        learning = "disabled"
+        if self.learning:
+            try:
+                if not record:
+                    prefs = await self.learning.begin(a, task_id, objective, origin)
+                    methods = await self.learning.methods(a, objective, origin, task_id)
+                    context = {"preferences": prefs, "skills": methods, "origin": origin}
+                personal = await self.learning.personal(a)
+                if task_id in personal.get("turns", {}):
+                    learning = "pending"
+            except Denied:
+                if context:
+                    raise
+        return context, learning
+
+    async def _review_task(self, a, task, context, goal, rules, result):
+        if context:
+            await self._context_guard(a, task, context)
+        if goal.simple and task.history:
+            goal = goal.model_copy(update={"simple": False})
+        session = await self.supervisor.open(a, goal, rules)
+        self._sessions[(a.owner, result.task_id)] = session
+        review = await session.review_candidate(task.result)
+        progress = await session.progress()
+        result = result.model_copy(
+            update=dict(
+                review=review,
+                candidate=task.result if review.allowed else None,
+                usage={**result.usage, **progress["usage"], "repairs": progress["repairs"]},
+                reason="" if review.allowed else review.code,
+                delivery="ready" if review.allowed else "paused",
+            )
+        )
+        return result, review
+
+    async def _bind_request(self, a, request_id, revision, binding):
+        def bind(s):
+            if revision < s.get("revision", 0):
+                raise Stale("old goal")
+            if revision == s.get("revision") and s["binding"] != binding:
+                raise Conflict("request changed")
+            s.update(binding=binding, revision=revision)
+
+        await self.storage.apply("tasks", digest(a.owner, request_id), bind)
+
     async def run(
         self,
         *,
@@ -123,30 +172,8 @@ class HyperBot(Background):
         task_id = digest(request_id, revision)
         binding = digest(goal.model_dump(), [r.model_dump() for r in rules], origin, background, deadline)
 
-        def bind(s):
-            if revision < s.get("revision", 0):
-                raise Stale("old goal")
-            if revision == s.get("revision") and s["binding"] != binding:
-                raise Conflict("request changed")
-            s.update(binding=binding, revision=revision)
-
-        await self.storage.apply("tasks", digest(a.owner, request_id), bind)
-        old = await self.agent._db(a)
-        record = old.get("tasks", {}).get(task_id)
-        context = record["context"] if record else {}
-        learning = "disabled"
-        if self.learning:
-            try:
-                if not record:
-                    prefs = await self.learning.begin(a, task_id, objective, origin)
-                    methods = await self.learning.methods(a, objective, origin, task_id)
-                    context = {"preferences": prefs, "skills": methods, "origin": origin}
-                personal = await self.learning.personal(a)
-                if task_id in personal.get("turns", {}):
-                    learning = "pending"
-            except Denied:
-                if context:
-                    raise
+        await self._bind_request(a, request_id, revision, binding)
+        context, learning = await self._learning_context(a, task_id, objective, origin)
         task = await self.agent.submit(
             a, task_id, objective, notify="none", context=context, delegated=background, deadline=deadline
         )
@@ -171,23 +198,7 @@ class HyperBot(Background):
                 await self.learning.finish(a, task_id, success=False)
                 result = result.model_copy(update={"learning": "failed"})
             return result
-        if context:
-            await self._context_guard(a, task, context)
-        if goal.simple and task.history:
-            goal = goal.model_copy(update={"simple": False})
-        session = await self.supervisor.open(a, goal, rules)
-        self._sessions[(a.owner, task_id)] = session
-        review = await session.review_candidate(task.result)
-        progress = await session.progress()
-        result = result.model_copy(
-            update=dict(
-                review=review,
-                candidate=task.result if review.allowed else None,
-                usage={**result.usage, **progress["usage"], "repairs": progress["repairs"]},
-                reason="" if review.allowed else review.code,
-                delivery="ready" if review.allowed else "paused",
-            )
-        )
+        result, review = await self._review_task(a, task, context, goal, rules, result)
         channel = delivery or self.delivery
         if review.allowed and channel:
             if _before_commit:

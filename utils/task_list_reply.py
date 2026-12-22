@@ -2,9 +2,13 @@
 
 import json
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from utils.markdown_rich import MAX_RICH_BLOCK_CHARS, MAX_UI_COMPONENTS
 from utils.message_catalog import CATALOG_ID
+
+if TYPE_CHECKING:
+    from utils.agents.transcript import TurnMessage
 
 TASK_LIST_MARKER = "[[我的自动任务]]"
 
@@ -39,24 +43,29 @@ def task_list_source(rows: list[dict[str, str]], fallback: str) -> str:
     return f"```a2ui-json\n{body}\n```" if len(body) <= MAX_RICH_BLOCK_CHARS else fallback
 
 
-def current_task_list(messages: Sequence[object], *, rich: bool) -> str:
+def current_task_list(messages: Sequence[TurnMessage | dict], *, rich: bool) -> str:
     for message in reversed(messages):
-        if isinstance(message, dict) and message.get("role") == "user":
+        if isinstance(message, dict):
+            if message.get("role") == "user":
+                break
+            continue
+        if message.role == "user" and not message.context_source:
             break
-        if getattr(message, "type", None) == "human" and not message.additional_kwargs.get("context_source"):
+        if message.role != "tool" or message.name != "list_my_scheduled_tasks":
+            continue
+        if message.status != "success":
             break
-        if getattr(message, "type", None) == "tool" and message.name == "list_my_scheduled_tasks":
-            if rich and message.status == "success" and isinstance(message.artifact, dict) and "tasks" in message.artifact:
-                return task_list_source(message.artifact["tasks"], str(message.content))
-            if message.status == "success" and isinstance(message.content, str):
-                return message.content
-            break
+        if rich and isinstance(message.artifact, dict) and "tasks" in message.artifact:
+            return task_list_source(message.artifact["tasks"], str(message.content))
+        if isinstance(message.content, str):
+            return message.content
+        break
     return "本轮没有可展示的自动任务列表。"
 
 
 def result_messages(messages: list, final, *, include_messages: bool, rich: bool) -> list:
     """Resolve the display request before the runtime discards intermediate tool messages."""
-    if getattr(final, "type", None) == "ai" and getattr(final, "text", "").strip() == TASK_LIST_MARKER:
+    if getattr(final, "role", None) == "assistant" and getattr(final, "text", "").strip() == TASK_LIST_MARKER:
         rendered = final.model_copy(update={"content": current_task_list(messages, rich=rich)})
         return [rendered if item is final else item for item in messages] if include_messages else [rendered]
     return messages if include_messages else [final]

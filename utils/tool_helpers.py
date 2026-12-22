@@ -17,15 +17,6 @@ class ToolStateView:
     state: dict | None
 
     @property
-    def user_id(self) -> str:
-        if not isinstance(self.state, dict):
-            return "tool"
-        user_id = self.state.get("user_id")
-        if user_id is None and isinstance(self.state.get("context"), dict):
-            user_id = self.state["context"].get("user_id")
-        return str(user_id or "tool")
-
-    @property
     def latest_user_content(self) -> Any:
         if not isinstance(self.state, dict) or not isinstance(self.state.get("messages"), list):
             return None
@@ -33,14 +24,14 @@ class ToolStateView:
             if isinstance(message, dict):
                 role = message.get("role")
                 content = message.get("content")
-                metadata = message.get("additional_kwargs", {})
+                source = message.get("context_source")
             else:
-                role = getattr(message, "role", None) or getattr(message, "type", None)
+                role = getattr(message, "role", None)
                 content = getattr(message, "content", None)
-                metadata = getattr(message, "additional_kwargs", {})
-            if isinstance(metadata, dict) and metadata.get("context_source") == "pinned_skill":
+                source = getattr(message, "context_source", None)
+            if source == "pinned_skill":
                 continue
-            if role in {"user", "human"}:
+            if role == "user":
                 return content
         return None
 

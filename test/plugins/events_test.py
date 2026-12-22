@@ -29,7 +29,7 @@ async def test_event_plugin_lifecycle_and_real_request_normalization(monkeypatch
     monkeypatch.setattr(runtime, "orchestrator", runner)
     monkeypatch.setattr(runtime, "tasks", [])
     monkeypatch.setattr(runtime, "ready", asyncio.Event())
-    monkeypatch.setattr(runtime, "get_bots", lambda: {})
+    monkeypatch.setattr(runtime, "get_bots", dict)
     await runtime.startup()
     try:
         event = FriendRequestEvent(time=123, self_id=100, data={

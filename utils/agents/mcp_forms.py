@@ -16,7 +16,7 @@ _RESTRICTED = re.compile(
     r"credential|oauth|credit.card|payment|cookie|\botp\b|\bpin\b|sk-[\w-]{16,}|"
     r"approv|consent|confirm|recipient|destination|https?://|"
     r"密码|口令|验证码|密钥|令牌|凭据|授权|审批|批准|同意|确认|银行卡|转账|支付|收款|收件人",
-    re.I,
+    re.IGNORECASE,
 )
 _UNSAFE_SCHEMA = re.compile(r'"(?:\$[^"]+|pattern|patternProperties|contentSchema)"\s*:')
 
@@ -72,14 +72,16 @@ def forms_for(requests):
     if not requests or len(requests) > 3:
         return None
     forms = []
-    for item in requests.values():
-        if isinstance(item, dict):
-            if item.get("method") != "elicitation/create":
+    for raw in requests.values():
+        if isinstance(raw, dict):
+            if raw.get("method") != "elicitation/create":
                 return None
             try:
-                item = wire.ElicitRequest.model_validate(item)
+                item = wire.ElicitRequest.model_validate(raw)
             except ValidationError:
                 return None
+        else:
+            item = raw
         if not isinstance(item, wire.ElicitRequest) or not (form := safe_form(item.params)):
             return None
         forms.append(form)

@@ -1,5 +1,4 @@
 # ruff: noqa: S101
-from types import SimpleNamespace
 
 import pytest
 
@@ -9,14 +8,14 @@ from utils.platform_authorization import require_bot_owner
 
 
 @pytest.mark.parametrize("owner", ["123", "milky:123"])
-def test_frozen_identity_takes_precedence_over_config(monkeypatch, owner):
+def test_only_owner_identity_is_authorized(monkeypatch, owner):
     from nonebot import get_driver
 
     monkeypatch.setattr(get_driver().config, "superusers", {owner})
     context = AgentContext(user_id="456", group_id=None, group_member_role=None, workspace_dir=".")
     with pytest.raises(ToolInputError):
-        require_bot_owner({"configurable": {"user_id": "123"}}, SimpleNamespace(context=context))
-    require_bot_owner({"configurable": {"user_id": "123"}})
+        require_bot_owner(context)
+    require_bot_owner(AgentContext(user_id='123'))
 
 
 @pytest.mark.asyncio
@@ -29,6 +28,6 @@ def test_frozen_identity_takes_precedence_over_config(monkeypatch, owner):
 ])
 async def test_normal_users_cannot_manage_bot_relationships(load_tool_module, monkeypatch, module, name, args):
     tool_module = load_tool_module(module)
-    monkeypatch.setattr(tool_module, "get_bot", lambda: pytest.fail("unauthorized tool accessed bot"))
-    result = await getattr(tool_module, name)(**args, config={"configurable": {"user_id": "not-owner"}})
+    monkeypatch.setattr(tool_module, "require_qq_bot", lambda _: pytest.fail("unauthorized tool accessed bot"))
+    result = await getattr(tool_module, name)(**args, context=AgentContext(user_id='not-owner'))
     assert "超级用户" in result

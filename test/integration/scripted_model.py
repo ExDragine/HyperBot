@@ -29,7 +29,7 @@ def scripted_model(responses, *, observe=None):
     return FunctionModel(respond, model_name="contract-model")
 
 
-async def exercise(model, tools, *, prompt="test", context=None, config=None, policies=None, memory=None):
+async def exercise(model, tools, *, prompt="test", context=None, policies=None, memory=None):
     from utils.agent_context import AgentContext
     from utils.agents.pydantic_runtime import run_pydantic
     from utils.agents.workspace import prepare_workspace
@@ -40,7 +40,7 @@ async def exercise(model, tools, *, prompt="test", context=None, config=None, po
     return await run_pydantic(
         model=model, tools=tools, skill_tools=[], system_prompt="stable prefix",
         middleware=policies or [], state={"messages": [{"role": "user", "content": prompt}]},
-        context=context, config=config or {}, document=None, memory_dir=memory,
+        context=context, document=None, memory_dir=memory,
         profile="qq", allow_local_tools=True, reporter=None,
     )
 

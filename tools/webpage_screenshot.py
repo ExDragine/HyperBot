@@ -10,10 +10,10 @@ from utils.browser_capture import screenshot
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports
 from utils.media import resolve_media, standard_media_block
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
-@tool(response_format="content_and_artifact")
+@tool
 async def webpage_screenshot(
     url: str,
     width: int = 1280,
@@ -23,7 +23,7 @@ async def webpage_screenshot(
     wait_until: str = "networkidle",
     timeout: int = 30000,
     ready_timeout: int = 15000,
-) -> tuple[str | list[dict], UniMessage | None]:
+) -> ToolResult:
     """对指定网页进行截图并返回图片。
 
     ⚠️ 仅在用户明确要求对指定网页截图时调用，包括：
@@ -45,7 +45,7 @@ async def webpage_screenshot(
         timeout: 导航超时毫秒数，默认 30000
 
     Returns:
-        tuple[str, UniMessage | None]: (文字摘要, 网页截图)
+        ToolResult: (文字摘要, 网页截图)
     """
     try:
         image_bytes = await screenshot(
@@ -67,7 +67,7 @@ async def webpage_screenshot(
                 {"type": "text", "text": summary},
                 standard_media_block(resolve_media(image_bytes, "image")),
             ]
-        return content, UniMessage.image(raw=image_bytes)
+        return ToolResult(content, UniMessage.image(raw=image_bytes))
     except Exception as e:
         logger.error(f"网页截图失败 [{url}]: {e}")
-        return ToolFailure("网页截图失败，请稍后再试。"), None
+        return ToolResult(ToolFailure("网页截图失败，请稍后再试。"), None)

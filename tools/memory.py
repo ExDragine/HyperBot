@@ -2,12 +2,11 @@ import datetime
 import zoneinfo
 from typing import Literal
 
-from nonebot import get_bot
-
+from utils.agent_context import AgentContext
 from utils.attachment_refs import format_attachment_refs, message_segments
 from utils.database import Message, MessageDatabase, resolve_message_sender_user_id
-from utils.milky_tools import configurable, format_messages
-from utils.tool_registry import ToolConfig, ToolFailure, tool
+from utils.milky_tools import ToolInputError, format_messages, input_error_text, require_peer, require_qq_bot
+from utils.tool_registry import ToolFailure, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -16,7 +15,11 @@ _MAX_MEMORY_MESSAGES = 1000
 _MIN_CONTENT_CHARS = 100
 _MAX_CONTENT_CHARS = 4000
 
-message_db = MessageDatabase()
+
+def _database() -> MessageDatabase:
+    from plugins.agent.storage import get_database
+
+    return get_database()
 
 
 def _parse_datetime_to_ms(value: str, *, end_of_day: bool = False) -> int:
@@ -49,6 +52,17 @@ def _parse_datetime_to_ms(value: str, *, end_of_day: bool = False) -> int:
     return int(parsed.timestamp() * 1000)
 
 
+def _search_window(start_date: str | None, end_date: str | None) -> tuple[int | None, int | None]:
+    try:
+        start = _parse_datetime_to_ms(start_date) if start_date else None
+        end = _parse_datetime_to_ms(end_date, end_of_day=True) if end_date else None
+    except ValueError as exc:
+        raise ToolInputError("日期格式错误，请使用 YYYY-MM-DD 或 ISO 8601 格式。") from exc
+    if start is not None and end is not None and end <= start:
+        raise ToolInputError("结束时间不能早于或等于开始时间。")
+    return start, end
+
+
 def _clean_optional_text(value: str | None) -> str | None:
     if value is None:
         return None
@@ -56,34 +70,25 @@ def _clean_optional_text(value: str | None) -> str | None:
     return cleaned or None
 
 
-def _current_scope(config: ToolConfig | None) -> tuple[int | None, int | None, str | None]:
-    cfg = configurable(config)
-    raw_user_id = cfg.get("user_id")
-    raw_group_id = cfg.get("group_id")
+def _current_scope(context: AgentContext) -> tuple[int | None, int | None, int]:
+    """Validate both the QQ conversation and its owning account before any lookup."""
     try:
-        user_id = int(raw_user_id) if raw_user_id not in (None, "") else None
-        group_id = int(raw_group_id) if raw_group_id not in (None, "") else None
-    except TypeError, ValueError:
-        return None, None, "用户上下文错误，无法读取聊天记忆。"
+        user_id = int(context.user_id) if context.user_id not in (None, "") else None
+        group_id = int(context.group_id) if context.group_id not in (None, "") else None
+    except (TypeError, ValueError) as exc:
+        raise ToolInputError("用户上下文错误，无法读取聊天记忆。") from exc
     if group_id is None and user_id is None:
-        return None, None, "缺少当前会话上下文，无法读取聊天记忆。"
-    return user_id, group_id, None
-
-
-def _current_bot_id(config: ToolConfig | None) -> tuple[int | None, str | None]:
-    """Read the account bound by the trusted runtime, never a tool argument."""
-    raw = configurable(config).get("bot_user_id")
-    if raw is None:
-        return None, None
+        raise ToolInputError("缺少当前会话上下文，无法读取聊天记忆。")
+    raw = context.bot_user_id
     try:
-        if isinstance(raw, bool):
+        if raw is None or isinstance(raw, bool):
             raise ValueError("invalid bot identity")
         bot_id = int(raw)
         if bot_id <= 0:
             raise ValueError("invalid bot identity")
-    except TypeError, ValueError:
-        return None, "机器人上下文错误，无法读取聊天记忆。"
-    return bot_id, None
+    except (TypeError, ValueError) as exc:
+        raise ToolInputError("机器人上下文错误，无法读取聊天记忆。") from exc
+    return user_id, group_id, bot_id
 
 
 def _truncate_content(content: str, limit: int) -> str:
@@ -91,6 +96,21 @@ def _truncate_content(content: str, limit: int) -> str:
     if len(cleaned) <= limit:
         return cleaned
     return f"{cleaned[: limit - 1]}…"
+
+
+def _format_message_line(msg: Message, content_max_chars: int, current_group_id: int | None) -> str:
+    timestamp = datetime.datetime.fromtimestamp(msg.time / 1000, tz=_SHANGHAI).strftime("%Y-%m-%d %H:%M:%S")
+    scope = f"群{msg.group_id}" if msg.group_id is not None else "私聊"
+    message_id = msg.msg_id if msg.msg_id is not None else "无"
+    name = msg.user_name or ("助手" if msg.role == "assistant" else str(msg.user_id))
+    role_label = "助手" if msg.role == "assistant" else "用户"
+    sender_user_id = resolve_message_sender_user_id(msg)
+    sender_label = str(sender_user_id) if sender_user_id is not None else "未知"
+    refs = format_attachment_refs(message_segments(msg.raw_segments_json)) if msg.group_id == current_group_id else ""
+    return (
+        f"- [{timestamp}] {scope} msg_id={message_id} user_id={sender_label} "
+        f"{role_label}({name}): {_truncate_content(msg.content, content_max_chars)}{refs}"
+    )
 
 
 def _format_search_results(
@@ -104,21 +124,7 @@ def _format_search_results(
 ) -> str:
     sort_label = "相关度" if sort == "relevance" else "时间倒序"
     lines = [f"找到 {len(messages)} 条聊天记录（{sort_label}，offset={offset}）："]
-    for msg in messages:
-        timestamp = datetime.datetime.fromtimestamp(msg.time / 1000, tz=_SHANGHAI).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        scope = f"群{msg.group_id}" if msg.group_id is not None else "私聊"
-        message_id = msg.msg_id if msg.msg_id is not None else "无"
-        name = msg.user_name or ("助手" if msg.role == "assistant" else str(msg.user_id))
-        role_label = "助手" if msg.role == "assistant" else "用户"
-        sender_user_id = resolve_message_sender_user_id(msg)
-        sender_label = str(sender_user_id) if sender_user_id is not None else "未知"
-        lines.append(
-            f"- [{timestamp}] {scope} msg_id={message_id} user_id={sender_label} "
-            f"{role_label}({name}): {_truncate_content(msg.content, content_max_chars)}"
-            + (format_attachment_refs(message_segments(msg.raw_segments_json)) if msg.group_id == current_group_id else "")
-        )
+    lines.extend(_format_message_line(msg, content_max_chars, current_group_id) for msg in messages)
     if len(messages) == limit and offset + len(messages) < _MAX_MEMORY_MESSAGES:
         lines.append(f"可能还有更多记录；下一页使用 offset={offset + len(messages)}。")
     if offset + len(messages) >= _MAX_MEMORY_MESSAGES:
@@ -130,27 +136,14 @@ def _format_recent_conversation(
     messages: list[Message], *, content_max_chars: int, current_group_id: int | None = None,
 ) -> str:
     lines = [f"当前会话最近 {len(messages)} 条消息（按时间从早到晚）："]
-    for msg in reversed(messages):
-        timestamp = datetime.datetime.fromtimestamp(msg.time / 1000, tz=_SHANGHAI).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        message_id = msg.msg_id if msg.msg_id is not None else "无"
-        name = msg.user_name or ("助手" if msg.role == "assistant" else str(msg.user_id))
-        role_label = "助手" if msg.role == "assistant" else "用户"
-        sender_user_id = resolve_message_sender_user_id(msg)
-        sender_label = str(sender_user_id) if sender_user_id is not None else "未知"
-        scope = f"群{msg.group_id}" if msg.group_id is not None else "私聊"
-        lines.append(
-            f"- [{timestamp}] {scope} msg_id={message_id} user_id={sender_label} "
-            f"{role_label}({name}): {_truncate_content(msg.content, content_max_chars)}"
-            + (format_attachment_refs(message_segments(msg.raw_segments_json)) if msg.group_id == current_group_id else "")
-        )
+    lines.extend(_format_message_line(msg, content_max_chars, current_group_id) for msg in reversed(messages))
     return "\n".join(lines)
 
 
-@tool(response_format="content")
+@tool
+@input_error_text
 async def get_recent_conversation(
-    config: ToolConfig,
+    context: AgentContext,
     limit: int = 10,
     content_max_chars: int = 400,
 ) -> str:
@@ -163,16 +156,11 @@ async def get_recent_conversation(
         limit: 返回的最近消息数，范围 1–100。
         content_max_chars: 每条消息最多返回字符数，范围 100–4000。
     """
-    user_id, group_id, context_error = _current_scope(config)
-    if context_error:
-        return ToolFailure(context_error)
-    bot_user_id, context_error = _current_bot_id(config)
-    if context_error:
-        return ToolFailure(context_error)
+    user_id, group_id, bot_user_id = _current_scope(context)
     query_limit = max(1, min(limit, 100))
     max_chars = max(_MIN_CONTENT_CHARS, min(content_max_chars, _MAX_CONTENT_CHARS))
     try:
-        messages = await message_db.search_messages(
+        messages = await _database().search_messages(
             group_id=group_id,
             user_id=user_id,
             content_query=None,
@@ -185,7 +173,7 @@ async def get_recent_conversation(
             limit=query_limit,
             offset=0,
             sort="time",
-            **({"bot_user_id": bot_user_id} if bot_user_id is not None else {}),
+            bot_user_id=bot_user_id,
         )
     except Exception as exc:
         return ToolFailure("最近对话读取失败，请稍后重试。", cause=exc)
@@ -194,9 +182,10 @@ async def get_recent_conversation(
     return _format_recent_conversation(messages, content_max_chars=max_chars, current_group_id=group_id)
 
 
-@tool(response_format="content")
-async def search_messages(  # noqa: C901
-    config: ToolConfig,
+@tool
+@input_error_text
+async def search_messages(
+    context: AgentContext,
     query: str | None = None,
     target_user_id: int | None = None,
     target_user_name: str | None = None,
@@ -237,24 +226,8 @@ async def search_messages(  # noqa: C901
     if sort == "relevance" and not content_query:
         return ToolFailure("relevance 排序需要提供 query。")
 
-    start_ms: int | None = None
-    end_ms: int | None = None
-    try:
-        if start_date:
-            start_ms = _parse_datetime_to_ms(start_date)
-        if end_date:
-            end_ms = _parse_datetime_to_ms(end_date, end_of_day=True)
-    except ValueError:
-        return ToolFailure("日期格式错误，请使用 YYYY-MM-DD 或 ISO 8601 格式。")
-    if start_ms is not None and end_ms is not None and end_ms <= start_ms:
-        return ToolFailure("结束时间不能早于或等于开始时间。")
-
-    current_user_id, group_id, context_error = _current_scope(config)
-    if context_error:
-        return ToolFailure(context_error)
-    bot_user_id, context_error = _current_bot_id(config)
-    if context_error:
-        return ToolFailure(context_error)
+    start_ms, end_ms = _search_window(start_date, end_date)
+    current_user_id, group_id, bot_user_id = _current_scope(context)
 
     query_limit = max(1, min(limit, _MAX_PAGE_SIZE))
     query_offset = max(0, min(offset, _MAX_OFFSET))
@@ -262,10 +235,10 @@ async def search_messages(  # noqa: C901
         return ToolFailure(f"单次记忆任务最多读取 {_MAX_MEMORY_MESSAGES} 条记录，请缩小查询范围。")
     query_limit = min(query_limit, _MAX_MEMORY_MESSAGES - query_offset)
     max_chars = max(_MIN_CONTENT_CHARS, min(content_max_chars, _MAX_CONTENT_CHARS))
-    resolved_sort = "relevance" if sort == "auto" and content_query else "time"
+    resolved_sort = "relevance" if content_query and sort != "time" else "time"
 
     try:
-        messages = await message_db.search_messages(
+        messages = await _database().search_messages(
             group_id=group_id,
             user_id=current_user_id,
             content_query=content_query,
@@ -278,7 +251,7 @@ async def search_messages(  # noqa: C901
             limit=query_limit,
             offset=query_offset,
             sort=resolved_sort,
-            **({"bot_user_id": bot_user_id} if bot_user_id is not None else {}),
+            bot_user_id=bot_user_id,
         )
     except Exception as exc:
         return ToolFailure("消息搜索失败，请稍后重试。", cause=exc)
@@ -294,9 +267,10 @@ async def search_messages(  # noqa: C901
     )
 
 
-@tool(response_format="content")
+@tool
+@input_error_text
 async def get_history_messages(
-    config: ToolConfig,
+    context: AgentContext,
     start_message_seq: int | None = None,
     limit: int = 10,
 ) -> str:
@@ -306,16 +280,11 @@ async def get_history_messages(
         start_message_seq: 可选起始消息序列号，用于继续向前分页。
         limit: 获取数量，范围 1–30。
     """
-    user_id, group_id, context_error = _current_scope(config)
-    if context_error:
-        return ToolFailure(context_error)
-    bot_user_id, context_error = _current_bot_id(config)
-    if context_error:
-        return ToolFailure(context_error)
+    _, group_id, _ = _current_scope(context)
     message_scene = "group" if group_id is not None else "friend"
-    peer_id = group_id if group_id is not None else user_id
+    peer_id = require_peer(message_scene, context=context)
+    bot = require_qq_bot(context)
     try:
-        bot = get_bot(str(bot_user_id)) if bot_user_id is not None else get_bot()
         messages, next_message_seq = await bot.get_history_messages(
             message_scene=message_scene,
             peer_id=peer_id,
@@ -326,6 +295,6 @@ async def get_history_messages(
         return ToolFailure("平台历史消息获取失败，请稍后重试。", cause=exc)
     if group_id is not None and str(getattr(bot, "self_id", "")).isdigit():
         sequences = [getattr(message, "message_seq", None) for message in messages]
-        recalled = await message_db.qq_lifecycle.recalled(int(bot.self_id), group_id, sequences)
+        recalled = await _database().qq_lifecycle.recalled(int(bot.self_id), group_id, sequences)
         messages = [message for message, sequence in zip(messages, sequences, strict=True) if str(sequence) not in recalled]
     return format_messages("当前会话历史消息", messages, next_message_seq)

@@ -45,7 +45,7 @@ async def test_deepseek_balance_tool_formats_balance(monkeypatch):
             captured["headers"] = headers
             return DummyResponse()
 
-    monkeypatch.setattr(balance, "httpx_client", DummyClient())
+    monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
     result = await mod.get_deepseek_api_balance()
 
@@ -88,7 +88,7 @@ async def test_deepseek_balance_tool_normalizes_configured_base_url(monkeypatch)
             captured["url"] = url
             return DummyResponse()
 
-    monkeypatch.setattr(balance, "httpx_client", DummyClient())
+    monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
     result = await mod.get_deepseek_api_balance()
 
@@ -105,7 +105,7 @@ async def test_deepseek_balance_tool_reports_http_error(monkeypatch):
         async def get(self, url, headers):
             raise ConnectError("network down")
 
-    monkeypatch.setattr(balance, "httpx_client", DummyClient())
+    monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
     result = await mod.get_deepseek_api_balance()
 
@@ -170,13 +170,15 @@ def test_mcp_example_only_uses_http_endpoints():
 
 @pytest.mark.asyncio
 async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
-    from utils.tool_registry import ToolSpec
+    from utils.tool_registry import ToolResult, ToolSpec
 
-    def make_tool(name, response_format="content_and_artifact"):
+    def make_tool(name):
         def run():
             pass
+        if name in {"get_static_china_radar", "aurora_live"}:
+            run.__annotations__["return"] = ToolResult
         run.__name__ = name
-        return ToolSpec(run, response_format)
+        return ToolSpec(run)
 
     package_name = "test_tools_grouping_pkg"
     tools_dir = Path(__file__).resolve().parents[2] / "tools"
@@ -185,11 +187,11 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
         "milky_file": types.SimpleNamespace(upload_group_file=make_tool("upload_group_file")),
         "milky_friend": types.SimpleNamespace(send_friend_nudge=make_tool("send_friend_nudge")),
         "milky_group": types.SimpleNamespace(set_group_name=make_tool("set_group_name")),
-        "milky_message": types.SimpleNamespace(get_message=make_tool("get_message", "content")),
-        "milky_system": types.SimpleNamespace(get_login_info=make_tool("get_login_info", "content")),
+        "milky_message": types.SimpleNamespace(get_message=make_tool("get_message")),
+        "milky_system": types.SimpleNamespace(get_login_info=make_tool("get_login_info")),
         "deepseek_search": types.SimpleNamespace(
-            search=make_tool("deepseek_web_search", "content"),
-            fetch=make_tool("deepseek_web_fetch", "content"),
+            search=make_tool("deepseek_web_search"),
+            fetch=make_tool("deepseek_web_fetch"),
         ),
         "aurora": types.SimpleNamespace(aurora_live=make_tool("aurora_live")),
         "ens_normal": types.SimpleNamespace(ens_normal=make_tool("ens_normal")),
@@ -200,22 +202,22 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
             get_fy4b_satellite_image=make_tool("get_fy4b_satellite_image"),
         ),
         "earthquake": types.SimpleNamespace(
-            get_china_earthquake=make_tool("get_china_earthquake", "content"),
-            get_usgs_significant_earthquakes=make_tool("get_usgs_significant_earthquakes", "content"),
+            get_china_earthquake=make_tool("get_china_earthquake"),
+            get_usgs_significant_earthquakes=make_tool("get_usgs_significant_earthquakes"),
         ),
         "radar": types.SimpleNamespace(
-            get_available_china_radar_areas=make_tool("get_available_china_radar_areas", "content"),
-            get_static_china_radar=make_tool("get_static_china_radar", "content_and_artifact"),
+            get_available_china_radar_areas=make_tool("get_available_china_radar_areas"),
+            get_static_china_radar=make_tool("get_static_china_radar"),
         ),
         "paint": types.SimpleNamespace(get_paint=make_tool("get_paint")),
         "video": types.SimpleNamespace(get_video=make_tool("get_video")),
         "memory": types.SimpleNamespace(
-            get_recent_conversation=make_tool("get_recent_conversation", "content"),
+            get_recent_conversation=make_tool("get_recent_conversation"),
             search_messages=make_tool("search_messages"),
             get_history_messages=make_tool("get_history_messages"),
         ),
-        "iching": types.SimpleNamespace(iching_divination=make_tool("iching_divination", "content")),
-        "unknown_local": types.SimpleNamespace(mystery_tool=make_tool("mystery_tool", "content")),
+        "iching": types.SimpleNamespace(iching_divination=make_tool("iching_divination")),
+        "unknown_local": types.SimpleNamespace(mystery_tool=make_tool("mystery_tool")),
     }
 
     skill_modules = {
@@ -256,8 +258,8 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     spec.loader.exec_module(module)
 
     monkeypatch.setattr(module, "provider_tools", lambda: (
-        (make_tool("get_deepseek_api_balance", "content"), True),
-        (make_tool("deepseek_ocr", "content"), True),
+        (make_tool("get_deepseek_api_balance"), True),
+        (make_tool("deepseek_ocr"), True),
     ))
     monkeypatch.setattr(module, "deepseek_search_available", lambda: True)
     assert module.agent_tools.direct_tools
@@ -292,7 +294,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
         "get_china_earthquake", "get_usgs_significant_earthquakes",
         "get_available_china_radar_areas", "iching_divination",
     }
-    assert not registry.is_read_only_tool(make_tool("get_china_earthquake", "content"))
+    assert not registry.is_read_only_tool(make_tool("get_china_earthquake"))
 
     message_tools = {tool.name for tool in registry.direct_tools_for(frozenset({"qq:message"}))}
     assert "send_image" in message_tools

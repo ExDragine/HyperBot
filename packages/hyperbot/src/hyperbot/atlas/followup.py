@@ -123,6 +123,7 @@ class FollowUp(TaskComponent):
 
             await self._db(a, sent)
             return receipt
+        return None
 
     async def chat(self, a, conversation, text, *, tz=None, target=None):
         await self.guard(a, "follow")
@@ -211,6 +212,30 @@ class FollowUp(TaskComponent):
 
         await self._db(a, update)
 
+    def _advance_followup(self, s, row, id, r, now, edge):
+        if s["follow"][id] != row:
+            return 0
+        if r["until"] is not None and now > r["until"]:
+            row["status"] = "expired"
+        else:
+            ob = s.get("observations", {}).get(r["target"], {})
+            status = ob.get("status")
+            if r["kind"] == "once":
+                edge = True
+            if r["kind"] == "deadline":
+                edge = status == "pending" and ob.get("eta") is not None and ob["eta"] <= now
+            if r["kind"] == "review":
+                edge = status == "returned"
+            if r["kind"] == "once" or status in ("resolved", "approved"):
+                row["status"] = "completed"
+            r["due"] += ((now - r["due"]) // r["interval"] + 1) * r["interval"]
+        fire = bool(edge and not row["edge"] and row["status"] != "expired")
+        if fire:
+            self._notice(s, id, "follow", r["label"])
+        row.update(edge=bool(edge), version=row["version"] + 1)
+        s["follow"][id] = row
+        return int(fire)
+
     async def pulse(self, a):
         count = 0
         for row in await self.followups(a):
@@ -232,28 +257,7 @@ class FollowUp(TaskComponent):
                 continue
 
             def advance(s, row=row, id=id, r=r, now=now, edge=edge):
-                if s["follow"][id] != row:
-                    return 0
-                if r["until"] is not None and now > r["until"]:
-                    row["status"] = "expired"
-                else:
-                    ob = s.get("observations", {}).get(r["target"], {})
-                    status = ob.get("status")
-                    if r["kind"] == "once":
-                        edge = True
-                    if r["kind"] == "deadline":
-                        edge = status == "pending" and ob.get("eta") is not None and ob["eta"] <= now
-                    if r["kind"] == "review":
-                        edge = status == "returned"
-                    if r["kind"] == "once" or status in ("resolved", "approved"):
-                        row["status"] = "completed"
-                    r["due"] += ((now - r["due"]) // r["interval"] + 1) * r["interval"]
-                fire = bool(edge and not row["edge"] and row["status"] != "expired")
-                if fire:
-                    self._notice(s, id, "follow", r["label"])
-                row.update(edge=bool(edge), version=row["version"] + 1)
-                s["follow"][id] = row
-                return int(fire)
+                return self._advance_followup(s, row, id, r, now, edge)
 
             count += await self._db(a, advance)
         return count

@@ -3,6 +3,8 @@ import types
 
 import pytest
 
+from utils.agent_context import AgentContext
+
 _GROUP_ANNOUNCEMENTS = [
     types.SimpleNamespace(
         announcement_id="ann-1",
@@ -62,10 +64,7 @@ def group_bot(load_tool_module, install_milky_bot):
 
 
 def _group_config(group_id=123, role="admin"):
-    configurable = {"group_id": group_id, "user_id": "42"}
-    if role is not None:
-        configurable["group_member_role"] = role
-    return {"configurable": configurable}
+    return AgentContext(group_id=group_id, user_id="42", group_member_role=role)
 
 
 _ADMIN_REQUIRED_MESSAGE = "只有目标群的群主或管理员才能执行此群管理操作。"
@@ -82,7 +81,7 @@ def test_group_tools_are_split_out_of_adapter(load_tool_module):
 async def test_group_management_uses_current_group_from_config(group_bot):
     group, bot = group_bot
 
-    result = await group.set_group_name(new_group_name="新群名", config=_group_config())
+    result = await group.set_group_name(new_group_name="新群名", context=_group_config())
 
     assert result == "已将群 123 的名称设置为：新群名"
     assert bot.calls == [("set_group_name", {"group_id": 123, "new_group_name": "新群名"})]
@@ -98,30 +97,20 @@ async def test_group_write_checks_live_requester_role(group_bot):
         return {"role": "member"}
 
     bot.get_group_member_info = downgraded
-    result = await group.set_group_name(new_group_name="新群名", config=_group_config())
+    result = await group.set_group_name(new_group_name="新群名", context=_group_config())
     assert result == _ADMIN_REQUIRED_MESSAGE
     assert checks == [{"group_id": 123, "user_id": 42, "no_cache": True}]
     assert bot.calls == []
 
 
 @pytest.mark.asyncio
-async def test_group_management_prefers_typed_runtime_context(group_bot):
-    from utils.agent_context import AgentContext
-
+async def test_group_management_uses_owner_context(group_bot):
     group, bot = group_bot
-    runtime = types.SimpleNamespace(
-        context=AgentContext(
-            user_id="42",
-            group_id=123,
-            group_member_role="owner",
-            workspace_dir="/workspace",
-        )
-    )
+    context = AgentContext("42", 123, "owner", "/workspace")
 
     result = await group.set_group_name(
         new_group_name="新群名",
-        config=_group_config(group_id=999, role="member"),
-        runtime=runtime,
+        context=context,
     )
 
     assert result == "已将群 123 的名称设置为：新群名"
@@ -133,7 +122,7 @@ async def test_group_management_allows_explicit_group_id(group_bot):
     group, bot = group_bot
 
     result = await group.set_group_member_mute(
-        group_id=456, user_id=789, duration=60, config=_group_config(group_id=456)
+        group_id=456, user_id=789, duration=60, context=_group_config(group_id=456)
     )
 
     assert result == "已将群 456 内用户 789 禁言 60 秒"
@@ -144,7 +133,7 @@ async def test_group_management_allows_explicit_group_id(group_bot):
 async def test_group_management_requires_group_context(group_bot):
     group, _bot = group_bot
 
-    result = await group.set_group_whole_mute(config={"configurable": {"group_id": None}})
+    result = await group.set_group_whole_mute(context=AgentContext(group_id=None))
 
     assert result == "缺少群号：请在群聊中使用，或显式传入 group_id。"
 
@@ -153,35 +142,35 @@ async def test_group_management_requires_group_context(group_bot):
 @pytest.mark.parametrize(
     "call_tool",
     [
-        lambda group: group.set_group_name(new_group_name="新群名", config=_group_config(role="member")),
+        lambda group: group.set_group_name(new_group_name="新群名", context=_group_config(role="member")),
         lambda group: group.set_group_avatar(
-            image_uri="https://example.com/avatar.png", config=_group_config(role="member")
+            image_uri="https://example.com/avatar.png", context=_group_config(role="member")
         ),
-        lambda group: group.set_group_member_card(user_id=789, card="小明", config=_group_config(role="member")),
+        lambda group: group.set_group_member_card(user_id=789, card="小明", context=_group_config(role="member")),
         lambda group: group.set_group_member_special_title(
             user_id=789,
             special_title="头衔",
-            config=_group_config(role="member"),
+            context=_group_config(role="member"),
         ),
-        lambda group: group.set_group_member_admin(user_id=789, is_set=True, config=_group_config(role="member")),
-        lambda group: group.set_group_member_mute(user_id=789, duration=60, config=_group_config(role="member")),
-        lambda group: group.set_group_whole_mute(is_mute=True, config=_group_config(role="member")),
-        lambda group: group.kick_group_member(user_id=789, config=_group_config(role="member")),
-        lambda group: group.send_group_announcement(content="公告", config=_group_config(role="member")),
-        lambda group: group.delete_group_announcement(announcement_id="ann-1", config=_group_config(role="member")),
-        lambda group: group.set_group_essence_message(message_seq=88, config=_group_config(role="member")),
-        lambda group: group.quit_group(config=_group_config(role="member")),
+        lambda group: group.set_group_member_admin(user_id=789, is_set=True, context=_group_config(role="member")),
+        lambda group: group.set_group_member_mute(user_id=789, duration=60, context=_group_config(role="member")),
+        lambda group: group.set_group_whole_mute(is_mute=True, context=_group_config(role="member")),
+        lambda group: group.kick_group_member(user_id=789, context=_group_config(role="member")),
+        lambda group: group.send_group_announcement(content="公告", context=_group_config(role="member")),
+        lambda group: group.delete_group_announcement(announcement_id="ann-1", context=_group_config(role="member")),
+        lambda group: group.set_group_essence_message(message_seq=88, context=_group_config(role="member")),
+        lambda group: group.quit_group(context=_group_config(role="member")),
         lambda group: group.accept_group_request(
             notification_seq=9001,
             notification_type="join_request",
             group_id=123,
-            config=_group_config(role="member"),
+            context=_group_config(role="member"),
         ),
         lambda group: group.reject_group_request(
             notification_seq=9002,
             notification_type="invited_join_request",
             group_id=123,
-            config=_group_config(role="member"),
+            context=_group_config(role="member"),
         ),
     ],
 )
@@ -200,8 +189,8 @@ async def test_privileged_group_tools_reject_when_role_context_is_missing_or_for
 ):
     group, bot = group_bot
 
-    missing_role = await group.set_group_whole_mute(config=_group_config(role=None))
-    other_group = await group.kick_group_member(user_id=789, group_id=456, config=_group_config(group_id=123))
+    missing_role = await group.set_group_whole_mute(context=_group_config(role=None))
+    other_group = await group.kick_group_member(user_id=789, group_id=456, context=_group_config(group_id=123))
 
     assert missing_role == _ADMIN_REQUIRED_MESSAGE
     assert other_group == _ADMIN_REQUIRED_MESSAGE
@@ -212,7 +201,7 @@ async def test_privileged_group_tools_reject_when_role_context_is_missing_or_for
 async def test_privileged_group_tools_allow_group_owner(group_bot):
     group, bot = group_bot
 
-    result = await group.set_group_whole_mute(config=_group_config(role="owner"))
+    result = await group.set_group_whole_mute(context=_group_config(role="owner"))
 
     assert result == "已开启群 123 的全员禁言"
     assert bot.calls == [("set_group_whole_mute", {"group_id": 123, "is_mute": True})]
@@ -222,8 +211,10 @@ async def test_privileged_group_tools_allow_group_owner(group_bot):
 async def test_set_group_avatar_converts_image_uri_for_milky(group_bot, tmp_path):
     group, bot = group_bot
     avatar_path = tmp_path / "avatar.png"
+    avatar_path.write_bytes(b"avatar")
 
-    result = await group.set_group_avatar(image_uri=avatar_path.as_uri(), config=_group_config())
+    context = AgentContext("42", 123, "admin", str(tmp_path))
+    result = await group.set_group_avatar(image_uri="file:///avatar.png", context=context)
 
     assert result == "已更新群 123 的头像"
     assert bot.calls == [("set_group_avatar", {"group_id": 123, "path": str(avatar_path)})]
@@ -233,13 +224,13 @@ async def test_set_group_avatar_converts_image_uri_for_milky(group_bot, tmp_path
 async def test_group_announcement_tools_call_milky_and_format_results(group_bot):
     group, bot = group_bot
 
-    listed = await group.get_group_announcements(config=_group_config())
+    listed = await group.get_group_announcements(context=_group_config())
     sent = await group.send_group_announcement(
         content="公告内容",
         image_uri="https://example.com/a.png",
-        config=_group_config(),
+        context=_group_config(),
     )
-    deleted = await group.delete_group_announcement(announcement_id="ann-1", config=_group_config())
+    deleted = await group.delete_group_announcement(announcement_id="ann-1", context=_group_config())
 
     assert "群 123 公告" in listed
     assert "ann-1" in listed
@@ -260,16 +251,16 @@ async def test_group_announcement_tools_call_milky_and_format_results(group_bot)
 async def test_group_essence_reaction_and_nudge_tools(group_bot):
     group, bot = group_bot
 
-    essence = await group.get_group_essence_messages(page_index=0, page_size=10, config=_group_config())
-    set_result = await group.set_group_essence_message(message_seq=88, is_set=True, config=_group_config())
+    essence = await group.get_group_essence_messages(page_index=0, page_size=10, context=_group_config())
+    set_result = await group.set_group_essence_message(message_seq=88, is_set=True, context=_group_config())
     reaction_result = await group.send_group_message_reaction(
         message_seq=88,
         reaction="351",
         reaction_type="face",
         is_add=False,
-        config=_group_config(),
+        context=_group_config(),
     )
-    nudge_result = await group.send_group_nudge(user_id=456, config=_group_config())
+    nudge_result = await group.send_group_nudge(user_id=456, context=_group_config())
 
     assert "群 123 精华消息" in essence
     assert "message_seq=88" in essence
@@ -300,17 +291,17 @@ async def test_group_notification_and_invitation_tools(group_bot, monkeypatch):
         notification_type="join_request",
         group_id=123,
         is_filtered=True,
-        config=_group_config(),
+        context=_group_config(),
     )
     rejected = await group.reject_group_request(
         notification_seq=9002,
         notification_type="invited_join_request",
         group_id=123,
         reason="不符合要求",
-        config=_group_config(),
+        context=_group_config(),
     )
-    invite_accepted = await group.accept_group_invitation(group_id=123, invitation_seq=77, config={"configurable": {"user_id": "456"}})
-    invite_rejected = await group.reject_group_invitation(group_id=123, invitation_seq=78, config={"configurable": {"user_id": "456"}})
+    invite_accepted = await group.accept_group_invitation(group_id=123, invitation_seq=77, context=AgentContext(user_id='456'))
+    invite_rejected = await group.reject_group_invitation(group_id=123, invitation_seq=78, context=AgentContext(user_id='456'))
 
     assert "群通知" in notifications
     assert "next_notification_seq=8999" in notifications

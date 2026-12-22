@@ -94,7 +94,7 @@ async def test_agent_failure_sends_one_notice_without_legacy_retry(agent, monkey
         async def insert(self, **kwargs):
             return None
 
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent), [])
     assert result is True
@@ -121,7 +121,7 @@ async def test_private_neutral_uses_neutral_delivery_scope(agent, monkeypatch):
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent, group_id=None), [])
     assert result is True
@@ -150,7 +150,7 @@ async def test_neutral_path_delivers_only_final_reply(agent, monkeypatch, group_
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent, group_id=group_id), [])
 
@@ -177,7 +177,7 @@ async def test_media_neutral_passes_current_downloads_through_neutral_message(ag
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(
         _context(agent, images=[b"image"], audio=[b"audio"], videos=[b"video"]), []
@@ -209,7 +209,7 @@ async def test_file_neutral_passes_current_staged_ref_through_neutral_message(ag
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(
         _context(agent, current_attachments=[{"kind": "file", "path": "/memory/report.txt", "file_name": "report.txt"}]),
@@ -239,7 +239,7 @@ async def test_recent_media_neutral_preserves_source_marker_and_parts(agent, mon
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(
         _context(
@@ -273,7 +273,7 @@ async def test_quote_neutral_maps_resolved_snapshot_and_media(agent, monkeypatch
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(
         _context(
@@ -313,7 +313,7 @@ async def test_history_failure_is_handled_without_legacy_retry(agent, monkeypatc
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "QqHistoryStore", FailedHistory)
-    monkeypatch.setattr(agent, "messages_db", SimpleNamespace())
+    monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace())
 
     async def send_notice(*_args, **_kwargs):
         return DeliveryResult(attempted=1, sent=1)
@@ -346,7 +346,7 @@ async def test_delivery_failure_is_handled_without_retry(agent, monkeypatch):
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent), [])
     assert result is False
@@ -371,7 +371,7 @@ async def test_empty_success_response_is_not_persisted(agent, monkeypatch):
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent), [])
     assert result is False
@@ -405,7 +405,7 @@ async def test_artifact_response_is_handled_without_legacy_retry(agent, monkeypa
         async def insert(self, **kwargs):
             return None
 
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
 
     result = await agent._run_qq_neutral(_context(agent), [])
     assert result is True
@@ -432,7 +432,7 @@ async def test_qq_orchestrator_honors_configured_history_limit(agent, monkeypatc
 
     monkeypatch.setattr(agent.EnvConfig, "QUERY_MESSAGE_NUMBERS", 100)
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args: Core())
-    monkeypatch.setattr(agent, "messages_db", Database())
+    monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", send)
     history = [{"role": "user", "content": str(index)} for index in range(100)]
     assert await agent._run_qq_neutral(_context(agent), history)
@@ -470,7 +470,7 @@ async def test_parallel_qq_policies_isolate_inherited_context(agent, monkeypatch
     sent = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_: Core())
     monkeypatch.setattr(agent, "send_messages", sent)
-    monkeypatch.setattr(agent, "messages_db", SimpleNamespace(insert=AsyncMock()))
+    monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace(insert=AsyncMock()))
     outer = PrivateRun("88", hints="another conversation")
     with private_run.set(outer):
         outcomes = await asyncio.gather(
