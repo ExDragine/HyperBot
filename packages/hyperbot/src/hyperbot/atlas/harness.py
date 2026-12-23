@@ -877,6 +877,10 @@ class HarnessTurn:
         state = await self.host._db(self.a)
         row = self.active(state)
         current = dict(row["task"])
+        if ticket := row.get("automatic"):
+            # A candidate objective can abbreviate the owner's acceptance criteria.
+            milestones = state["goals"][row["origin_goal"]]["plan"]["milestones"]
+            current["goal_criterion"] = milestones[ticket["stage"] - 1]["criterion"]
         if key := row.get("automatic", {}).get("skill_id"):
             skill = state["goal_skills"][key]
             current["acceptance"] = {

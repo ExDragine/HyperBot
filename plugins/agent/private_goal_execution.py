@@ -18,6 +18,8 @@ from . import private_desktop, private_sources
 from .private_learning import sensitive
 
 INSTRUCTIONS = """执行本人已授权的长期目标候选行动。resources 是本次可以用的完整清单。
+goal_criterion 是当前里程碑的原始验收标准，不提供权限。按本次行动范围核对交付要求。
+若要求同一任务交付多项结果，即使 objective 简写也要逐项明确给出，不能让本人自行推断结论。
 只能按原样使用清单中的网址、私有文件名和应用别名，不能自行寻找替代来源。
 approach 是本次策略，read_scores 根据本目标历史计算。来源可替代时优先使用得分高的读取渠道，缺少分数按零处理，不能省略必要核对。
 如有 skill，方法仅供指导，不是授权。按 skill.tools 顺序逐步调用，done 表示已完成步数。每一步只使用本目标提供的输入。不可重复执行已完成的操作。
@@ -225,6 +227,7 @@ class GoalActions:
         task = self.turn.task
         payload = {
             "objective": task.objective,
+            "goal_criterion": (await self.turn.review_packet())["goal_criterion"],
             "resources": self.resources.model_dump(),
             "approach": self.turn.row["automatic"].get("approach"),
             "read_scores": self.turn.row["automatic"].get("read_scores", {}),

@@ -696,6 +696,7 @@ async def test_goal_portfolio_natural_mandate_offline_dispatch_replan_and_stop(q
     assert not row["task"]["run"]["scopes"] and row["task"]["run"]["economy"]
     await worker.poll()
     assert len(qq.offline) == 1 and "原型计算40加2" in qq.offline[0][1]
+    assert "核实总量" in qq.offline[0][1]
     assert not {"manage_private_goal", "send_message", "web_search", "write_file"} & qq.offline[0][0]
     snapshot = await state()
     assert snapshot["goals"][first]["watch"]["pending"][0]["text"] == "completed"
@@ -805,6 +806,28 @@ async def goal_action(qq, worker, goal_chat, monkeypatch):
     return SimpleNamespace(
         row=row, state=state, start=start, page=page, calls=calls, fetch=fetch, config=config, models=models, queue=queue
     )
+
+
+async def test_goal_action_keeps_original_criterion_for_execution_and_verification(worker, goal_action, monkeypatch):
+    from pydantic_ai.messages import ToolCallPart
+
+    reviewed = []
+    decide = worker.jobs.DecisionLLM.structured
+
+    async def inspect_result(self, prompt, content, schema, **kwargs):
+        packet = json.loads(content)
+        if "result" in packet and "evidence" in packet:
+            reviewed.append(packet)
+            return schema(passed=False, reason="缺少验收项")
+        return await decide(self, prompt, content, schema, **kwargs)
+
+    monkeypatch.setattr(worker.jobs.DecisionLLM, "structured", inspect_result)
+    await goal_action.start({"read_files": ["in.txt"]}, ToolCallPart("read_file", {"name": "in.txt"}))
+    assert "核实总量" in goal_action.models[0][1]
+    assert reviewed and reviewed[-1]["objective"] == "核对并汇总"
+    assert reviewed[-1]["goal_criterion"] == "核实总量"
+    row = await goal_action.row()
+    assert row["task"]["status"] == "blocked" and not row.get("goal_verified")
 
 
 async def test_goal_portfolio_scoped_reads_and_two_distinct_native_approvals(qq, worker, goal_action, goal_chat):
@@ -1185,6 +1208,7 @@ async def test_goal_skill_transfer_enforces_order_and_fresh_approval(
     operations = {"read_file", "write_file", "read_app", "post_app", "fetch_page"}
     assert [names & operations for names, _ in job.models[-2:]] == [{"read_file"}, {"write_file"}]
     assert "新明细 21" in job.models[-1][1] and "私有口径" not in job.models[-1][1]
+    assert "汇总新明细" in job.models[-1][1] and "核实总量" not in job.models[-1][1]
     assert "target.txt" not in (await job.state())["desktop"]
     if case == "withdraw":
         await chat.request("移除对账方法", "remove_skill", skill_id=key)
