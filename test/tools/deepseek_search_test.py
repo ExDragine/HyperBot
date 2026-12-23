@@ -300,7 +300,7 @@ async def test_agent_search_uses_one_retry_budget_and_honors_stop(configured, mo
     client = install(monkeypatch, (503, {}), TimeoutError(), (502, {}), (429, {}), (200, {"results": []}))
     spec = load_tool_module("deepseek_search").deepseek_web_search
     turn = SimpleNamespace(state={}, failure_hints={}, read_only_tools={spec.name})
-    ctx = SimpleNamespace(deps=None, usage=RunUsage(), tool_call_id="search-1")
+    ctx = SimpleNamespace(deps=AgentContext(), usage=RunUsage(), tool_call_id="search-1")
     query = native_tool(spec, turn).function
     with pytest.raises(ReadFailure):
         await query(ctx, query="query")

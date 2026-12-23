@@ -1,9 +1,11 @@
 # ruff: noqa: S101
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from nonebot.adapters.milky.bot import Bot
+from nonebot.adapters.milky.event import MessageEvent
 from nonebot.adapters.milky.message import Message
 
 from plugins.clockwork import task_commands
@@ -65,8 +67,8 @@ def manager(monkeypatch):
 
 
 async def dispatch(text, user_id):
-    event = SimpleNamespace(get_user_id=lambda: user_id)
-    bot = SimpleNamespace(adapter=SimpleNamespace(get_name=lambda: "Milky"), config=SimpleNamespace(superusers={"milky:1"}))
+    event = Mock(spec=MessageEvent, get_user_id=lambda: user_id)
+    bot = Mock(spec=Bot, adapter=SimpleNamespace(get_name=lambda: "Milky"), config=SimpleNamespace(superusers={"milky:1"}))
     await task_commands.handle_task_command(bot, event, Message(text.partition(" ")[2]))
 
 

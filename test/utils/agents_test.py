@@ -713,6 +713,8 @@ async def test_chat_agent_uses_group_id_scoped_workspace(monkeypatch, tmp_path, 
         group_member_role="owner",
         workspace_dir=str(tmp_path / "sandbox" / "workspaces" / "group-123"),
         conversation=conversation,
+        virtual_roots={"/memory/group-123/": str(tmp_path / "sandbox" / "memory" / "group-123")},
+        blocked_virtual_paths=("/conversation_history/", "/.qq-turn/") if platform == "qq" else (),
     )
 
 
