@@ -47,6 +47,7 @@ async def test_qq_handler_passes_neutral_identity_and_capabilities(monkeypatch):
             return AgentRuntimeResult(text="", status="silent")
 
     monkeypatch.setattr(agent, "HyperBotRuntime", Runtime)
+    monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace())
     monkeypatch.setattr(agent.EnvConfig, "QQ_TEXT_CANARY_ENABLED", False)
     monkeypatch.setattr(agent, "chat_engine", object())
 
