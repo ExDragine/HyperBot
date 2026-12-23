@@ -93,11 +93,13 @@ async def credential(client, target):
     return target.get("bearer", "")
 
 
-async def request(target, body=None):
+async def request(target, body=None, *, check=None):
     async with AsyncClient(timeout=12, trust_env=False) as client:
         token = await credential(client, target)
         headers = {"Authorization": "Bearer " + token} if token else {}
         kwargs = {"json": body} if body is not None else {}
+        if check is not None:
+            await check()
         async with client.stream(
             "POST" if kwargs else "GET", target["url"], headers=headers, follow_redirects=False, **kwargs
         ) as response:

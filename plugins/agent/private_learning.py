@@ -25,6 +25,10 @@ def sensitive(text: str) -> bool:
     return _CREDENTIALS.scan(text).flagged
 
 
+def safe_feedback(text: str) -> bool:
+    return not _LEARNING.scan(text).flagged
+
+
 def authored_text(event) -> str:
     # Never interpret OCR, quoted/forwarded messages or platform card labels as consent.
     segments = getattr(getattr(event, "data", None), "segments", ())

@@ -18,6 +18,8 @@ from utils.message import sanitize_outgoing_text
 
 from .private_computer import CONTROL as COMPUTER_CONTROL
 from .private_computer import PrivateComputer
+from .private_goal_tools import GoalTools
+from .private_goals import PrivateGoals
 from .private_intent import remember_question, resolve_intent
 from .private_learning import LearningTurn, authored_text, sensitive
 from .private_routines import CONTROL as ROUTINE_CONTROL
@@ -39,6 +41,9 @@ _ACTIONS = frozenset(
         "library_save",
         "library_manage",
         "run_read",
+        "goal_read",
+        "goal_manage",
+        "portfolio_manage",
         "workflow_manage",
         "workflow_propose",
         "run_schedule",
@@ -126,6 +131,8 @@ class PrivateConversation(QqConversation):
         self.storage = task_store()
         self.agent = create_agent(self.storage, self.authorize, self.run_harness, self.verify)
         self.tasks = PrivateTasks(self.access, self.storage, self.agent, self.task_id)
+        self.goals = PrivateGoals(self.tasks)
+        self.goal_tools = GoalTools(self.goals)
         self.team = PrivateTeam(self.access, self.storage, self.authorize)
         self.computer = PrivateComputer(self.tasks, self.authorize)
         self.runs = PrivateRuns(self.tasks, self.team, self.computer)
@@ -154,6 +161,7 @@ class PrivateConversation(QqConversation):
         if self.context.admission and self.context.admission.cancelled:
             return False
         if action in {
+            "portfolio_manage",
             "computer_manage",
             "computer_run",
             "team_consult",
@@ -164,9 +172,9 @@ class PrivateConversation(QqConversation):
             "propose_skill",
         }:
             return self._private_permission(action, details)
-        if action in {"run_read", "workflow_propose"}:
+        if action in {"run_read", "workflow_propose", "goal_read"} or self.goal_tools.permits(action, details):
             return True
-        if action in {"workflow_manage", "library_manage"}:
+        if action in {"workflow_manage", "library_manage", "goal_manage"}:
             return self.controlling
         if action in {"grant", "run_schedule"} or (action == "submit" and self.tasks.grant):
             return self.controlling and self.tasks.grant == details["task_id"]
@@ -193,6 +201,8 @@ class PrivateConversation(QqConversation):
         )
 
     def _private_permission(self, action, details):
+        if action == "portfolio_manage":
+            return self.goal_tools.permits(action, details)
         if action == "computer_manage":
             return self.controlling
         if action == "computer_run":
@@ -247,10 +257,19 @@ class PrivateConversation(QqConversation):
         finally:
             self.controlling = False
         if notice:
+            if self.tasks.reply_to:
+                self.awaiting_reply = self.tasks.reply_to
             return await self._notice(notice)
         return await self._route(command or text)
 
     async def _route(self, text):
+        if match := re.fullmatch(r"/目标(?:\s+([\s\S]*))?", text):
+            self.controlling = True
+            try:
+                notice = await self.goals.command((match[1] or "").strip())
+            finally:
+                self.controlling = False
+            return await self._notice(notice)
         if match := re.fullmatch(r"/私有技能(?:\s+([\s\S]*))?", text):
             return await self._notice(await self.skills.command(match[1] or ""))
         if match := COMPUTER_CONTROL.fullmatch(text):
@@ -319,7 +338,7 @@ class PrivateConversation(QqConversation):
                     await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
         if task and task.status == "waiting":
             pending = getattr(self.run_data.harness, "pending", None)
-            if pending and pending["name"] in {"ask_user", "ask_user_question"}:
+            if pending and pending["name"] in {"ask_user", "ask_user_question", "manage_private_goal"}:
                 self.awaiting_reply = task
             return await self._notice(questions(task))
         if task and task.status == "paused" and task.reason == "waiting for external tool":
@@ -465,8 +484,10 @@ class PrivateConversation(QqConversation):
 
     async def run_task(self, turn):
         self.run_data.harness = turn
+        goal_tools = self.goal_tools.tools(turn, authored_text(self.context.event))
         self.run_data.tools = (
             self.tasks.tools()
+            + goal_tools
             + await self.skills.prepare(self.objective)
             + await self.routines.prepare()
             + await self.computer.prepare()
@@ -475,6 +496,8 @@ class PrivateConversation(QqConversation):
         from .private_execution import PrivateExecution
 
         PrivateExecution(self.tasks, self.computer, turn).install(self.run_data)
+        # The goal tool reserves the effect only when its exact deferred call resumes.
+        self.run_data.managed = self.run_data.managed.union(t.name for t in goal_tools)
         self._hints(turn)
         if procedures := await self.agent.runs.procedures(self.access, self.objective):
             self.run_data.hints += "\n已批准的只读方法，仅供参考，不授权操作。" + canonical(procedures)

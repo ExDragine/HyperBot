@@ -8,7 +8,7 @@ from hyperbot.atlas.advanced import PLAN_APPROVAL
 
 from utils.ens_common import CITY_COORDS
 
-from .private_tasks import TASK_STATES, questions
+from .private_tasks import TASK_STATES, goal_effect, questions
 
 # A restart or an intervening message loses the shortcut, never the durable /回答 route.
 _prompts: OrderedDict[str, tuple[str, int, float]] = OrderedDict()
@@ -68,10 +68,12 @@ def shortcut(text):
 
 
 def remember_question(owner, task):
-    if task.delegated or len(task.questions) != 1:
+    if (task.delegated and not goal_effect(task)) or len(task.questions) != 1:
         return
     q = task.questions[0]
-    if q.id == PLAN_APPROVAL or q.id.startswith(("action_", "step_", "mcp_", "login_")):
+    if not q.id.startswith("action_goal_") and (
+        q.id == PLAN_APPROVAL or q.id.startswith(("action_", "step_", "mcp_", "login_"))
+    ):
         return
     _prompts[owner] = (task.id, task.revision, time.monotonic() + 300)
     if len(_prompts) > 1024:
@@ -79,9 +81,17 @@ def remember_question(owner, task):
 
 
 def _answer(task, text):
-    if task.status != "waiting" or len(task.questions) != 1 or text in {"批准", "拒绝", "同意", "确认", "取消"}:
+    if task.status != "waiting" or len(task.questions) != 1:
         return ""
     q = task.questions[0]
+    if goal_effect(task):
+        return {"确认执行": "批准", "拒绝": "拒绝", "取消": "拒绝"}.get(text, "")
+    if q.id.startswith("action_goal_"):
+        if text in {"确认", "批准", "同意", "确认执行", "就这么办"}:
+            return "批准"
+        return "拒绝" if text in {"拒绝", "取消", "算了", "不确认"} else ""
+    if text in {"批准", "拒绝", "同意", "确认", "取消"}:
+        return ""
     if q.options:
         return text if text in q.options else ""
     if match := re.fullmatch(r"(?:我的)?回答是[：:]?\s*(.{1,128})", text):
@@ -113,16 +123,28 @@ async def _target(tasks, match):
     if op in {"取消", "暂停", "删除"}:
         return "", f"目标任务 {task.id} · {task.objective[:55]}\n确认{op}请发送 {command}"
     if op == "继续" and task.status == "waiting":
+        if goal_effect(task):
+            tasks.reply_to = task
         return "", questions(task)
     return command, ""
 
 
+async def _preview_goal_effect(tasks):
+    pending = [t for t in await tasks.agent.list(tasks.a) if goal_effect(t)]
+    if not pending:
+        return "当前没有待确认的目标操作。"
+    tasks.reply_to = pending[0]
+    return questions(pending[0])
+
+
 async def resolve_intent(tasks, text):
-    """Return an existing command or a clarification. Never infer an approval."""
+    """Resolve direct replies to the exact prompt delivered in the preceding turn."""
     prompt = _prompts.pop(tasks.a.owner, None)
     if not text or text.startswith("/") or "\n" in text or len(text) > 512:
         return "", ""
     plain = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?\s*", "", text).rstrip("。？！!? ")
+    if plain in {"查看待确认的目标操作", "查看待审批的目标操作"}:
+        return "", await _preview_goal_effect(tasks)
     match = _WHEN.fullmatch(plain) or _REMIND.fullmatch(plain)
     if match and (reminder := _reminder(match)):
         try:
@@ -134,12 +156,17 @@ async def resolve_intent(tasks, text):
     if match := _TARGET.fullmatch(plain):
         return await _target(tasks, match)
     if prompt and time.monotonic() < prompt[2]:
-        waiting = [t for t in await tasks.agent.list(tasks.a) if t.status == "waiting"]
-        if (
-            len(waiting) == 1
-            and (waiting[0].id, waiting[0].revision) == prompt[:2]
-            and (answer := _answer(waiting[0], text))
-        ):
-            tasks.reply_to = waiting[0]
+        waiting = [
+            t for t in await tasks.agent.list(tasks.a)
+            if t.status == "waiting" and (
+                t.id == prompt[0] or not t.questions or not t.questions[0].id.startswith("action_goal_")
+            )
+        ]
+        task = next((t for t in waiting if (t.id, t.revision) == prompt[:2]), None)
+        if not task or len(task.questions) != 1:
+            return "", ""
+        goal = task.questions[0].id.startswith("action_goal_")
+        if (goal or len(waiting) == 1) and (answer := _answer(task, text.rstrip("。！!") if goal else text)):
+            tasks.reply_to = task
             return f"/回答 {prompt[0]} {answer}", ""
     return "", ""

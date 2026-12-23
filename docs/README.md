@@ -24,6 +24,7 @@
 | [HyperBot 自研能力消融分析](hyperbot-ablation.md) | SDK 与私聊的七阶段收敛结果、历史对照及复现方法。 |
 | [HyperBot 第二轮消融分析](hyperbot-ablation-round2.md) | 六阶段收敛结果，包括工具失败、计划保存与审批、只读记忆、敏感扫描和跨轮防重对照。 |
 | [HyperBot 第三轮消融分析](hyperbot-ablation-round3.md) | SDK 纯文本方法的按需加载、私聊证据路径修复，以及保留跨轮预算、审查队列和投递许可的原因。 |
+| [HyperBot 第四轮消融分析](hyperbot-ablation-round4.md) | 长期目标的事件、调度、工具审批、策略学习和技能迁移对照，含派发时重复核验的改动。 |
 | [QQ 私聊 Atlas](atlas.md) | 日常对话、任务规划、后台执行、审批、学习与证据审查。 |
 | [HyperBot SDK](../packages/hyperbot/README.md) | 在 Python 项目中独立接入 Atlas、GroupAgent、自学习与监管模块。 |
 | [QQ 群聊 GroupAgent](group-agent.md) | 群档案、公开记忆、参与策略、多人话题、前台与后台任务及审批。 |

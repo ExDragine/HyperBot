@@ -92,7 +92,9 @@ def validate_run(state, owner, run, now):
                 raise Denied("source expired")
 
 
-def expire_links(s, key, action):
+def expire_links(s, key, action, now):
+    from ..goal_events import observe_task
+
     for item in s.get("tasks", {}).values():
         task = item["task"]
         if (task.get("run") or {}).get("routine") != key or task["status"] in terminal:
@@ -107,7 +109,9 @@ def expire_links(s, key, action):
         else:
             continue
         item["lease"] = None
+        previous = task["status"]
         task.update(status=status, revision=task["revision"] + 1)
+        observe_task(s, task, previous, now)
 
 
 def settle(s, owner, row, now):
@@ -382,7 +386,12 @@ class RunEngine(TaskComponent):
         def change(s):
             for x in s.get("artifacts", []):
                 if x["id"] == key:
+                    if x.get("feedback") == note:
+                        return
                     x["feedback"] = note
+                    from ..goals import artifact_feedback_changed
+
+                    artifact_feedback_changed(s, key, self.clock())
                     return
             raise Conflict("unknown report")
 

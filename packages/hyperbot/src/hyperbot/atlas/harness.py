@@ -228,7 +228,8 @@ class HarnessTurn:
             request_limit=self.host.request_limit, tool_calls_limit=self.host.tool_limit
         )
         usage = self.row.get("harness_usage", {})
-        requests = max(0, self.host.request_limit - usage.get("requests", 0))
+        cap = self.row.get("automatic", {}).get("limit", self.host.request_limit)
+        requests = max(0, min(cap, self.host.request_limit) - usage.get("requests", 0))
         tools = max(0, self.host.tool_limit - usage.get("tools", 0))
         # Pydantic AI counts a restored tool result in this new run. The original
         # call already consumed its durable slot, including when it was the last.
@@ -257,6 +258,10 @@ class HarnessTurn:
                 slots = counts.setdefault("tool_slots", {})
                 slots[category] = slots.get(category, 0) + 1
             if kind == "requests":
+                if row.get("automatic"):
+                    from ..portfolio import charge_request
+
+                    charge_request(s, row, self.host.clock())
                 if self.task.delegated and self.host.daily_limit:
                     day = int((self.host.clock() + 28800) // 86400)
                     meter = s.setdefault("meter", {})
@@ -279,6 +284,42 @@ class HarnessTurn:
             or any(0x202A <= ord(c) <= 0x202E or 0x2066 <= ord(c) <= 0x2069 for c in args)
         ):
             raise Denied("unsafe approval preview")
+        if ticket := self.row.get("automatic"):
+            # Only the deferred Pydantic call is eligible. Even an identical later call has no grant.
+            ctx = self.current_tool.get()
+            if not ctx or not self.native or not defer or not ticket.get("resources"):
+                raise Denied("automatic write requires a deferred tool")
+            key = (
+                "action_goal_effect_"
+                + digest(
+                    self.a.owner,
+                    self.task.id,
+                    ticket["grant"],
+                    ctx.tool_name,
+                    ctx.tool_call_id,
+                    name,
+                    arguments,
+                )[:24]
+            )
+            if ctx.tool_call_approved:
+                pending = self.row.get("deferred") or {}
+                if (
+                    not pending.get("approval")
+                    or pending["id"] != ctx.tool_call_id
+                    or pending["name"] != ctx.tool_name
+                    or pending["keys"] != [key]
+                    or self.task.answers.get(key) != "批准"
+                ):
+                    raise Denied("changed goal action")
+                return
+            if not self.single_call:
+                raise ModelRetry("Submit this write alone for owner approval.")
+            if len(args) > 820 or len(self.task.answers) >= 16:
+                raise Denied("goal action preview too long")
+            question = Question(
+                id=key, question=f"长期目标待确认 · {name}（仅本次）\n{args}", options=["批准", "拒绝"]
+            )
+            raise ApprovalRequired(metadata={"hyperbot_questions": [question.model_dump()]})
         key = "action_" + digest(self.a.owner, self.task.id, name, arguments)[:20]
         if self.task.answers.get(key) == "批准":
             return
@@ -836,6 +877,12 @@ class HarnessTurn:
         state = await self.host._db(self.a)
         row = self.active(state)
         current = dict(row["task"])
+        if key := row.get("automatic", {}).get("skill_id"):
+            skill = state["goal_skills"][key]
+            current["acceptance"] = {
+                "method": skill["method"],
+                "tools": skill["tools"],
+            }
         if row.get("replies"):
             current["team_replies"] = row["replies"]
         if self.task.run and self.task.run.workflow:
@@ -973,6 +1020,13 @@ class HarnessTurn:
 
         def complete(s):
             row = self.active(s)
+            if row.get("origin_goal"):
+                from ..goal_skills import trace
+
+                skill_id = row.get("automatic", {}).get("skill_id")
+                if skill_id and trace(row["task"]) != s["goal_skills"][skill_id]["tools"]:
+                    raise Denied("incomplete goal skill")
+                row["goal_verified"] = digest(self.a.owner, self.task.id, value)
             row["task"]["result"] = value
             if self.task.run and self.task.run.origin != "chat":
                 from ..runtime.runs import settle

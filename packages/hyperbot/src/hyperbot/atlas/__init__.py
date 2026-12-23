@@ -94,9 +94,14 @@ class Atlas(FollowUp, Coordinator):
 
     def _transition(self, s, r, status, reason=""):
         t = r["task"]
+        previous = t["status"]
         t.update(status=status, reason=reason, revision=t["revision"] + 1)
         r["lease"] = None
         r["events"].append([self.clock(), status, t["revision"]])
+        if s.get("goals"):
+            from ..goal_events import observe_task
+
+            observe_task(s, t, previous, self.clock())
         caller = (t.get("run") or {}).get("caller")
         if caller and status in terminal | {"blocked"}:
             parent = s["tasks"].get(caller)
@@ -114,6 +119,24 @@ class Atlas(FollowUp, Coordinator):
             self._notice(
                 s, t["id"], status, reason or t["result"] or str(t["questions"]), r.get("delivery_at", 0)
             )
+
+    @property
+    def goal_skills(self):
+        from ..goal_skills import GoalSkills
+
+        return GoalSkills(self)
+
+    @property
+    def portfolio(self):
+        from ..portfolio import GoalPortfolio
+
+        return GoalPortfolio(self)
+
+    @property
+    def goals(self):
+        from ..goals import GoalManager
+
+        return GoalManager(self)
 
     @property
     def runs(self):
@@ -262,9 +285,12 @@ class Atlas(FollowUp, Coordinator):
                 )
         return verifier, assess, model_version
 
-    def _remove_task(self, s, id, t) -> None:
+    def _remove_task(self, s, id, t, owner) -> None:
         if t["status"] not in terminal:
             raise Conflict("active task")
+        from ..goals import forget_task
+
+        forget_task(s, id, owner)
         del s["tasks"][id]
         s["artifacts"] = [x for x in s.get("artifacts", []) if x["id"] != id]
         for project in s.get("projects", {}).values():
@@ -305,11 +331,21 @@ class Atlas(FollowUp, Coordinator):
             r = s["tasks"][id]
             t = r["task"]
             if action == "remove":
-                return self._remove_task(s, id, t)
+                return self._remove_task(s, id, t, a.owner)
             if answers and all(t["answers"].get(k) == v for k, v in answers.items()):
                 return Task.model_validate(t)
             if t["status"] in terminal:
                 raise Conflict("terminal")
+            if action in {"answer", "resume"} and r.get("origin_goal"):
+                goal = s.get("goals", {}).get(r["origin_goal"])
+                if not goal or goal["status"] != "active":
+                    raise Conflict("goal suspended")
+                if r.get("automatic"):
+                    from ..portfolio import authorized
+
+                    now = self.clock()
+                    if now >= t["deadline"] or not authorized(s, a.owner, r, now):
+                        raise Conflict("goal authorization changed")
             if (r.get("held") or r.get("awaiting")) and action in {"resume", "answer"}:
                 raise Conflict("routine paused")
             if action == "answer":
@@ -408,6 +444,28 @@ class Atlas(FollowUp, Coordinator):
                     continue
                 if t["due"] > now:
                     continue
+                if r.get("automatic"):
+                    from ..portfolio import authorized
+
+                    if not authorized(s, a.owner, r, now):
+                        self._transition(s, r, "cancelled", "goal authorization changed")
+                        return r
+                    # Custom step callbacks do not participate in the Harness request meter.
+                    if self.model is None and self.harness is None:
+                        continue
+                    if (
+                        r["automatic"].get("resources") or r["automatic"].get("skill_id")
+                    ) and self.harness is None:
+                        # Only a host that can enforce each resource binding may run a scoped candidate.
+                        continue
+                    if any(
+                        other is not r
+                        and other.get("automatic")
+                        and other["task"]["status"] == "running"
+                        and other["until"] > now
+                        for other in s["tasks"].values()
+                    ):
+                        continue
                 return self._claim_ready(s, r, lease)
             return None
 
@@ -459,7 +517,13 @@ class Atlas(FollowUp, Coordinator):
             return task
 
         def active(s):
-            return lease.active(s["tasks"][task.id], task.id, task.deadline)
+            current = lease.active(s["tasks"][task.id], task.id, task.deadline)
+            if row.get("automatic"):
+                from ..portfolio import authorized
+
+                if not authorized(s, a.owner, current, self.clock()):
+                    raise Stale("goal authorization changed")
+            return current
 
         async def check():
             await self._check_claim(a, row, task, active)

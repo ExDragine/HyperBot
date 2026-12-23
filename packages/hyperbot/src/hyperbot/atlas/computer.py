@@ -67,7 +67,7 @@ class Computer(TaskComponent):
         await self.guard(a, "computer_read")
         return list((await self._db(a)).get("operations", {}).values())
 
-    async def apply_files(self, a, operation, revision, handler):
+    async def apply_files(self, a, operation, revision, handler, *, active=None):
         """Commit a task-approved terminal action against the exact approved file revision."""
         if operation.kind not in {"files", "terminal"}:
             raise Denied("file handler")
@@ -81,6 +81,8 @@ class Computer(TaskComponent):
         await self.guard(a, "task_files", signature=digest(operation.model_dump(), revision))
 
         def save(s):
+            if active is not None:
+                active(s)
             if digest(s.get("desktop", {})) != revision:
                 raise Stale("workspace changed")
             s["desktop"] = result.files

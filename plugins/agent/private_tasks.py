@@ -63,7 +63,21 @@ def task_store():
     return SQLiteStore(DIRECTORY)
 
 
+def goal_effect(task):
+    return (
+        task.delegated and task.status == "waiting" and len(task.questions) == 1
+        and task.questions[0].id.startswith("action_goal_effect_")
+    )
+
+
 def questions(task):
+    if goal_effect(task):
+        return (
+            f"{task.questions[0].question}\n\n请在 5 分钟内直接回复“确认执行”或“拒绝”。"
+            "如错过，可说“查看待确认的目标操作”。"
+        )
+    if len(task.questions) == 1 and task.questions[0].id.startswith("action_goal_"):
+        return f"{task.questions[0].question}\n\n请在 5 分钟内直接回复“确认”或“拒绝”。"
     items = [f"{q.id} · {q.question}" + (f"（{' / '.join(q.options)}）" if q.options else "") for q in task.questions]
     example = (
         "批准"
@@ -101,12 +115,25 @@ class PrivateAtlas(Atlas):
             body = f"跟进提醒 · {body}"
         elif status == "completed":
             body = f"后台任务 {task} 已完成\n{body}"
+            key = state["tasks"][task].get("origin_goal")
+            if key:
+                goal = state["goals"][key]
+                number = goal["links"][task]
+                if state["tasks"][task].get("automatic"):
+                    body = f"按长期目标授权自动执行 · {state['tasks'][task]['task']['objective'][:80]}\n{body}"
+                body += (
+                    f"\n\n「{goal['title']}」第 {number} 项待本人验收。\n"
+                    f"核对成果和标准后，可以直接说“用这份成果验收第 {number} 项”。"
+                )
         elif status == "waiting":
             from hyperbot.atlas.models import Task
 
             body = questions(Task.model_validate(state["tasks"][task]["task"]))
         else:
             body = f"后台任务 {task} {TASK_STATES.get(status, status)}。可发送 /atlas 查看 {task}。"
+            row = state["tasks"][task]
+            if row.get("automatic") and row.get("effects"):
+                body += "\n该任务已尝试写入。请先核对目标操作的回执及实际结果，避免重复提交。"
         super()._notice(state, task, status, body, due)
         if status != "follow":
             state["messages"][-1]["revision"] = state["tasks"][task]["task"]["revision"]
@@ -125,6 +152,7 @@ def create_agent(storage, authorize, harness, verifier):
         verifier=verifier,
         members=dict.fromkeys(MEMBERS),
         timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS,
+        daily_limit=EnvConfig.PRIVATE_DAILY_REQUEST_LIMIT,
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT,
         tool_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
         model_version=digest(
@@ -337,10 +365,16 @@ class PrivateTasks:
         if task.questions[0].id == PLAN_APPROVAL or task.questions[0].id.startswith(("action_", "step_")):
             if values == ["拒绝"]:
                 await self.agent.cancel(self.a, task.id)
+                if goal_effect(task):
+                    return "已拒绝这次操作并取消该自动任务。"
+                if task.questions[0].id.startswith("action_goal_"):
+                    return "已取消本次目标操作。"
                 from utils.agents.mcp_continuation import cancel_remote
 
                 notice = "已拒绝计划并取消任务。" if task.questions[0].id == PLAN_APPROVAL else "已拒绝操作并取消任务。"
                 return notice + await cancel_remote(self.agent, self.a, task.id)
+            if task.questions[0].id.startswith("action_goal_") and task != self.reply_to:
+                return "这次确认没有对应的上一条目标预览，请重新说明想做的变更。"
             if values != ["批准"]:
                 return questions(task)
         return await self.agent.answer(self.a, task.id, dict(zip((q.id for q in task.questions), values, strict=True)))

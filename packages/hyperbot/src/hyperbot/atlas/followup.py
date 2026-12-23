@@ -11,7 +11,7 @@ from pydantic import Field, model_validator
 from ..core import Conflict, Denied, Key, Model, Stale, Text, check_payload, digest, invoke
 from ..core.delivery import submit_once
 from .coordinator import TaskComponent
-from .routines import count_notice, notice_allowed
+from .routines import LIMITED_NOTICES, count_notice, notice_allowed
 
 
 class Rule(Model):
@@ -99,7 +99,7 @@ class FollowUp(TaskComponent):
             if msg["sent"] or (message_id is not None and msg["id"] != message_id):
                 continue
 
-            limited = msg["status"] in {"routine", "suggestion"}
+            limited = msg["status"] in LIMITED_NOTICES
             if limited and not notice_allowed(a.owner, await self._db(a), msg, self.clock()):
                 continue
 

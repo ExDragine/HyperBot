@@ -17,6 +17,17 @@ class EventQueueFull(Conflict):
     """The producer must retry later with the same event ID."""
 
 
+def next_local_time(now, minute, offset, *, weekdays=False, weekday=None):
+    """First matching wall-clock minute strictly after now, at a fixed UTC offset."""
+    day = int((now + offset * 60) // 86400)
+    while True:
+        due = day * 86400 + (minute - offset) * 60
+        dow = (day + 3) % 7
+        if due > now and (not weekdays or dow < 5) and (weekday is None or weekday == dow):
+            return due
+        day += 1
+
+
 class Routine(Model):
     scopes: list[Scope] = Field(default_factory=list, max_length=12)
     goal: Text = Field(max_length=1024)
@@ -48,13 +59,7 @@ class Routine(Model):
     def next_due(self, now):
         if self.at is None:
             return now + self.interval
-        offset = self.offset * 60
-        day = int((now + offset) // 86400)
-        while True:
-            due = day * 86400 + self.at * 60 - offset
-            if due > now and (not self.weekdays or (day + 3) % 7 < 5):
-                return due
-            day += 1
+        return next_local_time(now, self.at, self.offset, weekdays=self.weekdays)
 
 
 class Signal(Model):
@@ -120,7 +125,18 @@ def _delivery_allowed(state, now):
     return policy.permits(now, state.get("last_notice"), count, state.get("snooze", 0))
 
 
+LIMITED_NOTICES = {"routine", "suggestion", "goal_review"}
+
+
 def notice_allowed(owner, state, message, now):
+    if message["status"] == "goal_review":
+        from ..goals import review_current
+
+        return (
+            message["due"] <= now < message["due"] + 86400
+            and _delivery_allowed(state, now)
+            and review_current(state, message)
+        )
     row = state.get("routines", {}).get(message["task"])
     if message["status"] == "suggestion":
         return bool(
@@ -144,7 +160,7 @@ def _append_notice(state, owner, notice):
     # Bound repeated deliveries without evicting one-off tasks or their receipts.
     messages = state.setdefault("messages", [])
     messages.append(notice)
-    automated = [m["id"] for m in messages if m["status"] in {"routine", "suggestion"}]
+    automated = [m["id"] for m in messages if m["status"] in LIMITED_NOTICES]
     if len(automated) > 128:
         remove = set(automated[:-128])
         state["messages"] = [m for m in messages if m["id"] not in remove]
@@ -235,6 +251,11 @@ class Routines(TaskComponent):
             await self._db(a, defer)
 
     def live(self, state):
+        if any(
+            (g.get("schedule") or g.get("watch")) and g["status"] == "active"
+            for g in state.get("goals", {}).values()
+        ):
+            return True
         if state.get("initiative") and state.get("attention", {}).get("suggestions"):
             return True
         if state.get("attention", {}).get("suggestions") and any(
@@ -293,7 +314,7 @@ class Routines(TaskComponent):
         def change(s):
             from ..runtime.runs import expire_links
 
-            expire_links(s, key, action)
+            expire_links(s, key, action, self.clock())
             rows = s["routines"]
             row = rows[key]
             if action == "delete":
@@ -334,7 +355,9 @@ class Routines(TaskComponent):
         await self.guard(a, "routine_event", topic=event.topic)
 
         def enqueue(s):
-            count = 0
+            from ..goal_events import publish_goals
+
+            count = publish_goals(s, event, self.clock())
             for row in s.get("routines", {}).values():
                 spec = row["spec"]
                 if (
