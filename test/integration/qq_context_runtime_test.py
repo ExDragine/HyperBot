@@ -22,6 +22,11 @@ from utils.agents.session_context import QQ_TRIGGER_ID_PREFIX
 from utils.configs import EnvConfig
 from utils.database import MessageDatabase
 from tools import agent_tools
+from unittest.mock import Mock
+from utils import milky_tools
+bot = Mock(spec=milky_tools.Bot)
+bot.self_id = "99"
+milky_tools.get_bot = lambda account: bot if account == "99" else None
 
 seen = []
 def observe(names, parts):
@@ -65,6 +70,7 @@ async def main():
     assert all("get_recent_conversation" in names and "get_paint" in names for names,_ in seen)
     assert all("rich-markdown" not in str(m.content) for _,msgs in seen for m in msgs if isinstance(m, pai.UserPromptPart))
     assert "管理员" in str(seen[2][1][-1].content), seen[2][1][-1]
+    bot.set_group_name.assert_not_called()
     parts = [call["estimated"] for call in calls]
     assert parts[0]["history"] and parts[0]["tools"] and parts[0]["current"], parts
     assert parts[1]["tools"] > parts[0]["tools"] and parts[1]["skills"] > 0, parts

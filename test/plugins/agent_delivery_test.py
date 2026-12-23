@@ -274,8 +274,9 @@ async def test_same_group_members_share_generation_and_delivery_queue(monkeypatc
             original_text=context.text,
         )
 
+    monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace())
     first = asyncio.create_task(run(_context(agent)))
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), timeout=5)
     second = asyncio.create_task(run(replace(_context(agent), user_id="3", event_id=4)))
     try:
         await asyncio.sleep(0)

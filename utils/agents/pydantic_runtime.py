@@ -19,6 +19,7 @@ from hyperbot.atlas.delegation import CONTROL_TOOLS, BufferedModel, controlled_m
 from hyperbot.sessions import split_history
 from pydantic_ai import Agent, UsageLimits
 from pydantic_ai import messages as pai
+from pydantic_ai._capability_parts import render_capability_part
 from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
 from pydantic_ai.exceptions import ModelAPIError, ToolFailedError, ToolRetryError, UsageLimitExceeded
 from pydantic_ai.models import check_allow_model_requests
@@ -101,6 +102,19 @@ class _ModelInput:
 
     def override(self, **changes):
         return replace(self, **changes)
+
+
+def _harness_context(part):
+    if isinstance(part, pai.DataCapabilityPart):
+        # Keep the SDK source notice and untrusted data frame together on the user channel.
+        rendered = render_capability_part(part, inline_system=False)
+        return [_prompt_message(p.content, "harness") for p in rendered.parts]
+    # Arbitrary retry text can include private arguments. Only relay the SDK's pending-task reminder.
+    if isinstance(part, pai.RetryFeedbackPart) and isinstance(part.content, str) and re.fullmatch(
+        r"Answer task [a-f0-9]+ with answer_task or cancel it before finishing\.", part.content,
+    ):
+        return [_prompt_message(part.content, "harness")]
+    return []
 
 
 class _Turn:
@@ -197,6 +211,8 @@ class _Turn:
                         self.state["messages"].append(_prompt_message(part.content, "harness"))
                     elif isinstance(part, pai.ToolReturnPart):
                         self.state["messages"].extend(self._tool_feedback(part))
+                    else:
+                        self.state["messages"].extend(_harness_context(part))
 
     def _receive(self, messages):
         # Original user messages retain IDs, multimodal inputs and QQ history.
@@ -219,6 +235,8 @@ class _Turn:
                         continue
                     skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
                     additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
+                else:
+                    additions.extend(_harness_context(part))
         # Keep tool responses together even when a file read also produced media.
         additions.sort(key=lambda m: m.role != "tool")
         self.state["messages"].extend(additions)
