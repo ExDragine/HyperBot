@@ -2,6 +2,7 @@
 """Milky 1.3 application contracts using real adapter message types."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from nonebot.adapters.milky.event import GroupDisbandEvent
@@ -71,13 +72,24 @@ async def test_group_disband_passes_nudge_matcher_and_is_handled_without_reply(m
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
+    from plugins.agent import group_channel
     from plugins.agent import handlers as agent
     from plugins.playground import commands as playground
 
+    membership = AsyncMock(return_value=True)
+    db = SimpleNamespace(qq_lifecycle=SimpleNamespace(membership=membership))
+    monkeypatch.setattr(agent.storage, "messages_db", db)
+    monkeypatch.setattr(agent, "cancel_group_work", Mock())
+    monkeypatch.setattr(group_channel, "withdraw", AsyncMock())
+    monkeypatch.setattr(agent, "send_messages", AsyncMock())
     event = GroupDisbandEvent(time=123, self_id=999, data={"group_id": 123, "operator_id": 456})
     assert not await playground._is_nudge(event)
     assert await agent._is_session_notice(event)
     await agent.handle_session_notice(event)
+    membership.assert_awaited_once_with(999, 123, 0, 123, active=False)
+    agent.cancel_group_work.assert_called_once_with(999, 123, user_id=None)
+    group_channel.withdraw.assert_awaited_once_with(999, 123, actor=None, disband=True)
+    agent.send_messages.assert_not_awaited()
 
 
 @pytest.mark.asyncio

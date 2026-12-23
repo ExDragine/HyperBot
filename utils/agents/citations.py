@@ -100,7 +100,7 @@ def _message_text_blocks(message: Any) -> Iterator[tuple[str, Any]]:
     if isinstance(message, Mapping):
         content, annotations = message.get("content"), message.get("annotations")
     else:
-        content, annotations = message.content, None
+        content, annotations = getattr(message, "content", None), None
     blocks = _text_blocks(content)
     if annotations:
         yield "".join(text for text, _ in blocks), annotations

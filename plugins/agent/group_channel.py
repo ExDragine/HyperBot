@@ -102,6 +102,7 @@ class GroupChannel(GroupAccount):
         self.work = WORK.fullmatch(self.command or "")
         self.decision = self.message = None
         self.updates = []
+        self.call_text = ""
         self.consumed = False
         self.active = None
 

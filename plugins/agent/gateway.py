@@ -52,8 +52,6 @@ ACTIVE_TRIGGER_LOW_INFO_PHRASES = {
     "噢",
     "啊",
     "诶",
-    "在吗",
-    "在不在",
 }
 
 
@@ -95,6 +93,28 @@ def _active_trigger_content(plaintext: str, wake_words: list[str]) -> str:
         if text.startswith(wake_word):
             return text[len(wake_word) :].strip(ACTIVE_TRIGGER_STRIP_CHARS)
     return text.strip(ACTIVE_TRIGGER_STRIP_CHARS)
+
+
+def is_bare_call(segments: list[dict], bot_id: str | int, wake_words: list[str]) -> bool:
+    """Only a nickname or a real self-mention may stand in for a request."""
+    parts = []
+    mentioned = False
+    for segment in segments:
+        kind, data = segment.get("type"), segment.get("data", {})
+        if kind in {"text", "markdown"}:
+            parts.append(data.get("text" if kind == "text" else "content") or "")
+        elif kind == "mention" and str(data.get("user_id")) == str(bot_id):
+            mentioned = True
+        else:
+            return False
+    text = "".join(parts).strip().casefold()
+    punctuation = " ，,。.!！?？~～…、：:"
+    if mentioned and not text.strip(punctuation):
+        return True
+    return any(
+        word and text.startswith(word.casefold()) and not text[len(word.casefold()):].strip(punctuation)
+        for word in wake_words
+    )
 
 
 def _message_gateway_user_id(event: MessageEvent) -> int | str:
@@ -198,8 +218,11 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
         not EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE or group_id in EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST
     )
     if channel:
+        channel.call_text = channel.call_text or (
+            plaintext if active_triggered and is_bare_call(segments, event.self_id, wake_words) else ""
+        )
         return await channel.route(
-            plaintext, addressed=active_triggered, proactive=auto_reply_allowed,
+            channel.call_text or plaintext, addressed=active_triggered, proactive=auto_reply_allowed,
             opportunity=lambda: _reply_check_should_reply(group_id, plaintext, messages),
         )
     if active_triggered:

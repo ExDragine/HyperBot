@@ -1450,6 +1450,90 @@ async def test_process_agent_request_inlines_recent_history_image(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group", [False, True], ids=["private", "group"])
+@pytest.mark.parametrize(("text", "mention", "expected"), [
+    ("小白", False, "[用户叫了你一声]"),
+    ("小白？！", False, "[用户叫了你一声]"),
+    ("bOT", False, "[用户叫了你一声]"),
+    ("", True, "[用户叫了你一声]"),
+    ("小白 在吗", False, "在吗"),
+    ("小白，查天气", False, "查天气"),
+    ("小白 在不在？", False, "在不在？"),
+    ("看看这个", True, "@1\n看看这个"),
+    ("", False, None),
+    ("   ", False, None),
+    ("群昵称～", False, "群昵称～"),
+])
+async def test_qq_bare_call(monkeypatch, tmp_path, group, text, mention, expected):
+    import nonebot
+    from hyperbot.supervisor.models import Review
+    from nonebot.adapters.milky.bot import _check_at_me, _check_nickname
+
+    from utils.agent_protocol import AgentResponse
+
+    monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
+    from plugins.agent import gateway, group_channel, group_tasks, handlers, private_conversation
+
+    if group and text == "群昵称～":
+        expected = "[用户叫了你一声]"
+    names = ["小白", "Bot"]
+    incoming = _incoming_group_message(text) if group else _incoming_private_message(text)
+    if mention:
+        incoming.segments.insert(0, {"type": "mention", "data": {"user_id": 1}})
+    event = _gateway_message_event(incoming)
+    event.to_me = False
+    bot = types.SimpleNamespace(self_id="1", config=types.SimpleNamespace(nickname=names), send_group_message_reaction=_noop)
+    _check_at_me(bot, event)
+    _check_nickname(bot, event)
+    calls = []
+
+    class Core:
+        async def run(self, request, **kwargs):
+            calls.append(request.current)
+            return AgentResponse(text="在呢")
+
+    db = _InertMessagesDb()
+    monkeypatch.setattr(db, "insert", AsyncMock(return_value=None))
+    monkeypatch.setattr(handlers.storage, "messages_db", db)
+    monkeypatch.setattr(handlers, "HyperBotCore", lambda _: Core())
+    monkeypatch.setattr(handlers, "send_messages", AsyncMock(side_effect=_delivered))
+    monkeypatch.setattr(handlers.EnvConfig, "BOT_NICKNAMES", names)
+    monkeypatch.setattr(handlers.EnvConfig, "AGENT_MODULE_ENABLED", True)
+    monkeypatch.setattr(group_channel, "DIRECTORY", tmp_path / "group")
+    monkeypatch.setattr(gateway, "_get_wake_words", lambda _: ["群昵称"])
+    monkeypatch.setattr(gateway, "_reply_check_should_reply", AsyncMock(return_value=False))
+    for module in (group_tasks, private_conversation):
+        monkeypatch.setattr(module, "review", AsyncMock(return_value=Review(passed=True)))
+
+    await handlers.handle_common(bot, event)
+    gateway._reply_check_should_reply.assert_not_awaited()
+    if expected is None:
+        db.insert.assert_not_awaited()
+        assert not calls
+        handlers.send_messages.assert_not_awaited()
+        return
+    assert len(calls) == 1
+    assert calls[0].parts[0].text == expected
+    assert calls[0].mentions_agent is mention
+    handlers.send_messages.assert_awaited_once()
+    saved = db.insert.await_args_list[0].kwargs
+    if expected == "[用户叫了你一声]":
+        assert saved["content"] == ("@1" if mention else text)
+        assert json.loads(saved["raw_segments_json"]) == event.original_message.to_elements()
+
+
+@pytest.mark.parametrize("extra", ["image", "file", "record", "video", "reply", "forward", "face", "mention", "mention_all"])
+def test_qq_call_excludes_other_segments(monkeypatch, extra):
+    import nonebot
+
+    monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
+    from plugins.agent.gateway import is_bare_call
+
+    segments = [{"type": "text", "data": {"text": "小白"}}, {"type": extra, "data": {"user_id": 2}}]
+    assert not is_bare_call(segments, "1", ["小白"])
+
+
+@pytest.mark.asyncio
 async def test_process_agent_request_interprets_empty_text_as_user_calling_bot(monkeypatch):
     import nonebot
 
@@ -1464,6 +1548,7 @@ async def test_process_agent_request_interprets_empty_text_as_user_calling_bot(m
             return {"response": {"messages": [types.SimpleNamespace(text="在呢")]}, "uni_messages": []}
 
     monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
+    monkeypatch.setattr(agent.storage, "messages_db", _InertMessagesDb())
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "none")

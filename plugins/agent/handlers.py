@@ -38,6 +38,7 @@ from utils.agents import (
     run_serialized,
 )
 from utils.agents.message_envelope import (
+    EMPTY_MESSAGE_CONTEXT_MARKER,
     build_agent_attachment_payload,
     serialize_agent_payload,
 )
@@ -72,7 +73,7 @@ from .adapters import (
 )
 from .attachments import PendingAttachments, cleanup_staged_message_files, extract_message_files, stage_message_files
 from .document_parsing import parse_staged_files
-from .gateway import message_gateway
+from .gateway import is_bare_call, message_gateway
 from .message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
 from .monitoring import start_monitoring, stop_monitoring
 from .reply_context import (
@@ -159,6 +160,7 @@ class AgentRequestContext:
     reply_to: dict[str, object] | None = None
     reply_seq: int | None = None
     direct_mention: bool = False
+    call_only: bool = False
     message_id: int | None = None
     admission: QqAdmission | None = None
     delivery_started: bool = False
@@ -226,7 +228,7 @@ def _group_member_role(event: MessageEvent) -> str | None:
 
 def _allows_silent_reply(context: AgentRequestContext) -> bool:
     """Only opportunistic, non-addressed group turns may end silently."""
-    if context.group_id is None or context.direct_mention:
+    if context.group_id is None or context.direct_mention or context.call_only:
         return False
     is_tome = getattr(context.event, "is_tome", None)
     return not bool(is_tome()) if callable(is_tome) else True
@@ -292,6 +294,16 @@ async def _may_continue(context: AgentRequestContext) -> bool:
         return False
     sources = context.admission.sources
     return not sources or not await store.recalled(key.bot_id, context.group_id, sources)
+
+
+def _model_text(context: AgentRequestContext) -> str:
+    if context.call_only:
+        return EMPTY_MESSAGE_CONTEXT_MARKER
+    if context.text or not context.direct_mention:
+        return context.text
+    if context.images or context.audio or context.videos or context.attachments or context.reply_to or context.reply_seq:
+        return context.text
+    return EMPTY_MESSAGE_CONTEXT_MARKER
 
 
 def _qq_neutral_eligible(context: AgentRequestContext) -> bool:
@@ -429,7 +441,7 @@ async def _run_qq_neutral(
         group_id=context.group_id,
         user_id=context.user_id,
         user_name=context.user_name,
-        text=context.text or ("[用户叫了你一声]" if context.direct_mention else ""),
+        text=_model_text(context),
         created_at=datetime.fromtimestamp(context.msg_time / 1000, tz=UTC),
         role=_group_member_role(context.event),
         mentions_agent=context.direct_mention,
@@ -544,7 +556,7 @@ def _turn_trigger(context: AgentRequestContext) -> dict[str, object]:
         "message_id": str(context.event_id),
         "time_ms": context.msg_time,
         "sender": {"user_id": context.user_id, "display_name": context.user_name},
-        "content": (context.text or "[用户叫了你一声]")[:8_000],
+        "content": context.text[:8_000],
         "attachments": context.current_attachments[:12],
     }
     if context.reply_to:
@@ -851,9 +863,11 @@ async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqS
         ctx.group_channel = GroupChannel(
             ctx.event, key.group_id, ctx.user_id, ctx.event_id, ctx.reply_seq, _group_member_role(ctx.event),
         )
+        ctx.group_channel.call_text = ctx.text if ctx.call_only else ""
         scope.push_async_callback(ctx.group_channel.close)
         with ingress.set(ctx.group_channel):
             permitted = await message_gateway(ctx.event, history)
+        ctx.call_only = bool(ctx.group_channel.call_text)
     if not permitted:
         await common.finish()
 
@@ -990,6 +1004,22 @@ async def _enrich_incoming(
         ctx.text = f"{ctx.text}\n[以上附件来自用户刚才发送的历史消息]".strip()
 
 
+def _restore_call(event: MessageEvent) -> tuple[MessageEvent, bool]:
+    """Recover a nickname stripped in place by Milky without mutating other matchers' input."""
+    original = getattr(event, "original_message", None)
+    if not original:
+        return event, is_bare_call(event.data.segments, event.self_id, EnvConfig.BOT_NICKNAMES)
+    if any(part.type not in {"text", "markdown", "mention"} for part in original):
+        return event, False
+    source = original.to_elements()
+    if not is_bare_call(source, event.self_id, EnvConfig.BOT_NICKNAMES):
+        return event, False
+    if source == event.data.segments:
+        return event, True
+    data = event.data.model_copy(update={"segments": source})
+    return event.model_copy(update={"data": data}), True
+
+
 async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     db = storage.get_database()
     msg_time = time.time_ns() // 1_000_000
@@ -1000,7 +1030,10 @@ async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     user_name, nickname, card = sender_names_from_milky_message(event.data)
     group_id = event.data.group.group_id if event.data.group else None
     key = QqSessionKey(int(event.self_id), group_id, int(user_id))
+    event, call_only = _restore_call(event)
     segments = event.data.segments
+    if all(part.get("type") == "text" and not (part.get("data", {}).get("text") or "").strip() for part in segments):
+        return
     direct_mention = segments_directly_mention_user(segments, event.self_id)
     text, images, audio, videos = await message_extract(segments)
     files = extract_message_files(segments)
@@ -1008,7 +1041,7 @@ async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     ctx = AgentRequestContext(
         event=event, event_id=event.data.message_seq, msg_time=msg_time,
         user_id=user_id, user_name=user_name, user_nickname=nickname, user_card=card, group_id=group_id,
-        text=text, reply_seq=reply_seq, direct_mention=direct_mention, quoted_images=[], images=[], videos=[],
+        text=text, reply_seq=reply_seq, direct_mention=direct_mention, call_only=call_only, quoted_images=[], images=[], videos=[],
     )
     raw_text = _with_media_placeholders(_remove_structured_reply_marker(text, reply_seq), audio, videos)
     needs_forward = any(segment.get("type") == "forward" for segment in segments)
