@@ -63,7 +63,10 @@ policy = PortfolioPolicy(
         Allocation(goal_id=prototype_id, weight=5, daily_tasks=2),
         Allocation(goal_id=report_id, weight=3, daily_tasks=1),
     ],
-    days=7, daily_tasks=2, daily_requests=8, requests_per_task=4,
+    days=7,
+    daily_tasks=2,
+    daily_requests=8,
+    requests_per_task=4,
 )
 binding, goals = await atlas.portfolio.preview(access, policy)
 # Display the complete policy and current criteria. Only after explicit owner approval
