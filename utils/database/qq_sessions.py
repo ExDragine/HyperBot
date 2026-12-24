@@ -98,10 +98,43 @@ def _bounded_messages(rows, max_chars: int) -> list[dict[str, object]]:
     return list(reversed(messages))
 
 
+def _private_snapshot(raw):
+    """Validate the persisted envelope before reading any of its source IDs."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    trigger, own = data.get("trigger"), data.get("own_messages")
+    if not isinstance(trigger, dict) or not isinstance(own, list):
+        return None
+    if trigger.get("quote") is not None and not isinstance(trigger["quote"], dict):
+        return None
+    if not all(isinstance(item, dict) for item in own):
+        return None
+    return data
+
+
+def _history_inputs(key: QqSessionKey, rows):
+    inputs = []
+    for turn, reply in reversed(rows):
+        if key.group_id is None:
+            content = _private_snapshot(turn.input_json)
+            if content is None:
+                # Skip both halves. A reply without its trigger loses cancellation provenance.
+                logger.warning("QQ private snapshot skipped trigger_id=%s", turn.trigger_message_id)
+                continue
+        else:
+            content = json.loads(turn.input_json)
+        inputs.append((turn, reply, content))
+    return inputs
+
+
 def _session_history(session: Session, key: QqSessionKey, rows, trigger_time: int):
     history = []
     later_replies = []
-    inputs = [(turn, reply, json.loads(turn.input_json)) for turn, reply in reversed(rows)]
+    inputs = _history_inputs(key, rows)
     sequences = {
         str(item["message_id"])
         for _, _, content in inputs for item in _input_sources(content) if item.get("message_id") is not None
@@ -230,14 +263,26 @@ class QqSessionStore:
                 turn = session.get_one(QqSessionTurn, trigger_id)
                 if session.get_one(QqSession, turn.session_id).key != key:
                     raise ValueError("QQ turn does not belong to this requester")
-                prior = session.exec(
+                earlier = (
+                    QqSessionTurn.session_id == turn.session_id,
+                    col(QqSessionTurn.trigger_message_id) < trigger_id,
+                )
+                newest = col(QqSessionTurn.trigger_message_id).desc()
+                query = (
                     select(QqSessionTurn, Message)
                     .outerjoin(Message, col(QqSessionTurn.reply_message_id) == Message.id)
-                    .where(QqSessionTurn.session_id == turn.session_id, col(QqSessionTurn.trigger_message_id) < trigger_id,
-                           col(QqSessionTurn.input_json).is_not(None))
-                    .order_by(col(QqSessionTurn.trigger_message_id).desc()).limit(limit)
-                ).all()
-                previous = prior[0][0].trigger_message_id if prior else None
+                    .where(*earlier, col(QqSessionTurn.input_json).is_not(None)).order_by(newest).limit(limit)
+                )
+                if key.group_id is None:
+                    # A failed trigger still closes the input interval. Filtering it
+                    # before finding this boundary would reintroduce it as a supplement.
+                    previous = session.exec(
+                        select(QqSessionTurn.trigger_message_id).where(*earlier).order_by(newest).limit(1)
+                    ).first()
+                    prior = session.exec(query.where(QqSessionTurn.status != "failed")).all()
+                else:
+                    prior = session.exec(query).all()
+                    previous = prior[0][0].trigger_message_id if prior else None
                 own, public = self._interval(session, key, previous, trigger_id, limit)
                 turn.previous_trigger_id = previous
                 queued_at = turn.queued_at_ms

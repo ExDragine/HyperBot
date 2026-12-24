@@ -729,3 +729,84 @@ async def test_private_atlas_receives_only_approved_native_history(agent, databa
     assert seen[1].count("已确认") == 1 and seen[1].count("第一条") == 1
     assert "已确认" not in seen[2] and "第一条" not in seen[2]
     assert not list(tmp_path.rglob("conversations.sqlite"))
+
+
+@pytest.mark.parametrize("damage", ['{"trigger":', "null", '{"trigger":{},"own_messages":[null]}',
+                                    '{"trigger":{"quote":1},"own_messages":[]}'])
+async def test_private_history_recovers_past_broken_snapshot(database, damage, caplog):
+    key = QqSessionKey(99, None, 10)
+    store = database.qq_sessions
+
+    async def start(seq, text):
+        row = await _user(database, seq, text, group=None)
+        assert await store.enqueue(key, row)
+        context = await store.start(key, row, 2000, {"message_id": str(seq), "content": text}, limit=10)
+        return row, context
+
+    async def settle(row, seq, text):
+        await store.begin_delivery(row)
+        await database.insert(2100, seq, 10, None, "bot", "assistant", text, bot_user_id=99, session_trigger_id=row)
+
+    first, _ = await start(1, "valid")
+    await settle(first, 2, "keep")
+    broken, _ = await start(3, "private-original")
+    await settle(broken, 4, "orphan")
+    with Session(database.engine) as session:
+        session.get_one(QqSessionTurn, broken).input_json = damage
+        session.commit()
+    later, ctx = await start(5, "next")
+    assert [m.role for m in ctx.history] == ["user", "assistant"]
+    assert ctx.history[-1].content == "keep" and not ctx.own_messages
+    assert _turn_row(database, later).previous_trigger_id == broken
+    assert _turn_row(database, broken).input_json == damage
+    await settle(later, 6, "recovered")
+    _, ctx = await start(7, "again")
+    assert [m.content for m in ctx.history if m.role == "assistant"] == ["keep", "recovered"]
+    assert "private-original" not in caplog.text and "orphan" not in caplog.text
+
+
+@pytest.mark.parametrize("started", [True, False])
+async def test_interrupted_private_turn_is_not_replayed_after_restart(database, started):
+    key = QqSessionKey(99, None, 10)
+    previous = await _user(database, 10, "valid", group=None)
+    await database.qq_sessions.enqueue(key, previous)
+    await database.qq_sessions.start(key, previous, 900, {"content": "valid"}, limit=1)
+    await database.qq_sessions.begin_delivery(previous)
+    await database.insert(950, 11, 10, None, "bot", "assistant", "confirmed", bot_user_id=99, session_trigger_id=previous)
+    row = await _user(database, 1, "interrupted", group=None)
+    await database.qq_sessions.enqueue(key, row)
+    if started:
+        await database.qq_sessions.start(key, row, 1000, {"content": "interrupted"}, limit=10)
+    database.engine.dispose()
+    store = MessageDatabase().qq_sessions
+    await store.interrupt()
+    current = await _user(database, 2, "new", group=None)
+    await store.enqueue(key, current)
+    ctx = await store.start(key, current, 2000, {"content": "new"}, limit=1)
+    assert [m.role for m in ctx.history] == ["user", "assistant"]
+    assert ctx.history[-1].content == "confirmed" and not ctx.own_messages
+    assert _turn_row(database, current).previous_trigger_id == row
+    assert _turn_row(database, row).status == "failed"
+
+
+async def test_private_recovery_delivers_new_turn_once_without_retrying_failed_input(agent, database, monkeypatch):
+    key = QqSessionKey(99, None, 10)
+    calls = []
+
+    async def chat(messages, **kwargs):
+        calls.append(kwargs["user_text"])
+        assert "bad-input" not in str(messages)
+        return {"response": {"messages": [TurnMessage(role="assistant", content="ok")]}}
+
+    send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1, message_ids=(88,)))
+    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "send_messages", send)
+    previous = await _user(database, 41, "bad-input", group=None)
+    await database.qq_sessions.enqueue(key, previous)
+    await database.qq_sessions.start(key, previous, 1000, {"content": "bad-input"}, limit=10)
+    await database.qq_sessions.interrupt()
+    current = await _user(database, 42, "hello", group=None)
+    assert await _run(agent, key, current, 42, "hello")
+    assert calls == ["hello"]
+    send.assert_awaited_once()
+    assert _turn_row(database, current).status == "settled"
