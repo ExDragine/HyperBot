@@ -11,6 +11,8 @@ HyperBot QQ 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器
 - [跨目标技能](docs/atlas.md#跨目标技能)可以把经过验证且本人认可的方法用于其他目标。私聊说“把上次对账的方法提炼成技能”，核对适用条件、步骤和工具顺序后再启用。新目标使用自己的数据、预算和授权。
 - 群聊由 [GroupAgent](docs/group-agent.md) 处理，默认直接问答，引用回复可跨成员追问。发送 `/群助手` 查看设置，单独发送 `/群助手 执行 目标` 让 Atlas 执行指定任务。
 
+私聊或群聊中，单独喊机器人昵称或只 @ 机器人也能发起对话。希望机器人少插话时，群管理员可发送 `/群助手 模式 点名`。
+
 已有部署请在重启前核对[环境变量和存储挂载](docs/configuration.md#升级已有部署)。
 
 维护入口：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [变更记录](CHANGELOG.md) · [文档索引](docs/README.md)。设计文档描述当前边界或历史决策；具体行为以代码和测试为准。
@@ -52,7 +54,7 @@ message_gateway 门控（黑白名单 / @ / 唤醒词 / Decision LLM）
   ↓
 媒体下载 + 服务端安全审核
   ↓
-ConversationOrchestrator（平台中性编排）
+ConversationOrchestrator → QqConversation（私聊 Atlas / 群聊 GroupAgent）
   ↓
 HyperBotCore → HyperBotRuntime.run → ChatEngine.chat_agent()
   ↓
@@ -65,7 +67,7 @@ UniMessage 文本、图片、视频或文件回复
 
 - 先存储、后门控、再下载媒体，未触发回复的图片和视频不会被下载。
 - QQ 使用两级命名锁：`delivery:{workspace_key}` 覆盖生成、工件发送、最终回复和送达落库，`workspace:{workspace_key}` 覆盖同一 workspace 的 Agent 执行；顺序固定为 delivery → workspace。
-- 群聊按 `group-{group_id}` 共享 workspace 与 memory，私聊按 `dm-{user_id}` 隔离。
+- 工作区和附件按群号或私聊用户划分。群聊前台问答和显式任务共用本群的 Harness 长期笔记，按机器人账号和群号隔离。成员用 `/群助手 记住` 保存的公开记录另行管理。详见[会话与记忆](docs/agent-sessions.md#会话与长期记忆)。
 - 工具返回的 `UniMessage` 工件会被提取并直接发送，多媒体工件拆分后串行发送。
 
 完整消息路径、历史边界与投递语义见 [消息、上下文与投递边界](docs/message_flow.md)。

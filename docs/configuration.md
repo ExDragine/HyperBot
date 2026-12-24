@@ -212,7 +212,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | `DetectLoops` | 最近 10 次工具调用内，同一工具和参数出现 5 次时终止后续请求。同一批出现 5 次相同调用时在执行前拦截。详见[执行控制](agent-execution-controls.md)。 |
 | `Skills` | QQ 对话首轮直接提供媒体、提醒与自动任务、文件和账号工具。群聊仍用 `load_capability(id="qq-group")` 加载群管理技能，也支持用 `read_file` 读取相应的 `SKILL.md`。专业技能仍按需加载，工具权限在当前会话和执行时继续校验。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
-| `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊独立笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](group-agent.md)，不对文件工具开放。日报归档不注入会话记忆。 |
+| `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](group-agent.md)，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
 | `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。Atlas 托管的任务在等待用户补答时由 MDS 保留子任务历史。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
 
@@ -306,7 +306,7 @@ Dashboard 设置页通过 `/api/dashboard/settings/*` 读写 `env.toml`：
 
 - 私聊主笔记为 `cache/sandbox/memory/dm-{user_id}/SOUL.md`，群聊主笔记为 `cache/hyperbot/groups/notebooks/{scope}/SOUL.md`，其中 `scope` 由机器人账号和群号计算。Agent 逐步记录稳定偏好与群体惯例，笔记不能覆盖安全、权限和工具规范。
 - Agent 默认工作区是 `cache/sandbox/workspaces/{workspace_key}`；`/memory/{workspace_key}/` 映射到 memory 目录，`/skills/` 映射到仓库内置只读 Skill。
-- 消息图片和上传文件保存在 `cache/sandbox/memory/{workspace_key}/...`；历史图片可重新注入为模型输入。
+- 消息图片和上传文件保存在 `cache/sandbox/memory/{workspace_key}/...`；历史图片可重新注入为模型输入。群聊文件工具不能读取此目录下的 `SOUL.md`。
 - 当前版本使用带 `group-` / `dm-` 前缀的会话目录；启动不会移动历史裸 `{id}` 目录，旧部署需先用包含迁移工具的历史版本完成升级。
 - QQ 主 Agent 接收当前触发、区间背景和本人的近期轮次。所有群聊默认还可按引用或近期送达时间续接本群其他成员的公开问答。个人轮次和共享问答使用同一份历史预算。详见 [QQ 持久会话](agent-sessions.md)。
 

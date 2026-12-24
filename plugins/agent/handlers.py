@@ -851,6 +851,8 @@ async def _normalize_incoming(
 
 
 async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack):
+    # This snapshot informs the gateway. The queued turn loads its own
+    # session history, which may include a reply delivered while it waited.
     history = await db.prepare_message(
         key.user_id, key.group_id, query_numbers=EnvConfig.QUERY_MESSAGE_NUMBERS,
         before_time=ctx.msg_time, bot_user_id=key.bot_id,

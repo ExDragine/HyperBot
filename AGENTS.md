@@ -27,7 +27,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   │
   ├─ Phase 2: 消息存储 + 回复网关
   │    MessageDatabase.insert / replace_derived_messages
-  │    prepare_message 构造历史上下文
+  │    prepare_message 构造网关快照，群聊由 GroupChannel 接入 GroupAgent
   │    message_gateway 判断黑白名单、to_me、唤醒词、Decision LLM 辅助回复
   │    网关不通过 → common.finish()
   │
@@ -41,7 +41,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   └─ Agent 执行
        run_serialized(delivery:workspace) 按群/私聊排队，覆盖执行与发送
        _process_agent_request 开始 QQ 会话轮次并准备历史 → _run_qq_neutral
-       → ConversationOrchestrator（平台中性编排）→ HyperBotCore
+       → ConversationOrchestrator → QqConversation（私聊或群聊策略）→ HyperBotCore
        → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent
        managed_agent_turn 在 workspace 锁内管理初始化、超时、取消和结果
        run_pydantic → Agent.run → 工具调用 → extract_artifacts → send_artifacts/send_messages
@@ -49,7 +49,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 
 关键边界：
 - 网关在媒体下载前执行，避免未触发回复的图片/视频下载成本。
-- 当前消息写入 DB 后再准备历史，但 `prepare_message(..., before_time=msg_time)` 会排除当前消息，只把历史作为上下文。
+- 当前消息写入 DB 后再准备历史，但 `prepare_message(..., before_time=msg_time)` 会排除当前消息，执行时另由 qq_sessions 按轮次重建历史。
 - 同一群的不同成员共享 workspace 锁；不同群和不同私聊可并发。QQ 锁顺序是 `delivery:` → `workspace:`，不可反向嵌套。
 - 平台消息按机器人和会话去重；当前消息/引用/历史分别分配媒体预算，当前输入优先。
 - QQ 最终文本确认发送成功后才写入 assistant 历史；队列与投递失败规则见 `docs/message_flow.md`。
@@ -150,7 +150,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
   - 默认根目录为 `cache/sandbox/workspaces/{workspace_key}`
   - `/skills/`: 仓库内置 `skills/`，Agent 只读
   - `/memory/{workspace_key}/`: `cache/sandbox/memory/{workspace_key}`
-- 对每个 workspace，如果缺少 memory `SOUL.md`，会创建零字节空文件；群聊按 `group_id` 共享，私聊按 `user_id` 隔离。
+- 工作区准备阶段会补齐空的 `SOUL.md`。群聊附件目录中的同名文件仅作兼容占位，不能作为群笔记的回退来源。
 - `pydantic_runtime.py` 使用 `UsageLimits` 控制请求和工具预算，使用 `DetectLoops` 防止重复调用。按轮启用 `Skills`、`FileSystem`、`Planning`、`Memory`、`SubAgents` 和 `ToolSearch`。
 - 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - `RetryOnModelErrors` 处理瞬时模型错误。托管联网失败时优先按供应商策略在当前请求降级。只读工具异常返回脱敏提示，写操作和未分类工具异常终止当前轮次，禁止整轮重试。
@@ -161,7 +161,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 
 Prompt 加载链：
 - `ChatEngine.load_system_prompt()` 组合 `prompts/AGENTS.md` 的全局规范与入口专属说明。QQ 使用 `[bot].system_prompt` 基础人设、`prompts/qq.md` 和当前会话风格，`{name}` 按唤醒词注入。定时任务和日报归档使用各自的任务说明。
-- Harness 的 `Memory` 通过工作区将主笔记映射到 `/memory/{workspace_key}/SOUL.md`。日报归档不注入 SOUL。
+- Harness 的 `Memory` 按当轮权限挂载。群聊使用 `GroupRun.memory_store`，离线群任务和日报归档不注入 SOUL。
 - QQ 按需读取 rich-markdown 和 qq-a2ui，显式 pinned_skills 仍有效。无原生工具检索时，平台适配器的工具合并后再由 split_qq_tools 拆分，按 qq-group、qq-files、qq-account、qq-media、qq-tasks 的 include_tools 在当轮公开。
 - 固定技能由 `TurnMessage` 标记 `context_source=pinned_skill`，属于当轮操作说明。持久会话保存本人输入和确认送达的回复正文。
 - `/skills/rich-markdown/SKILL.md` 定义内容关系与基本 Markdown 组件语法；正文直接写 Markdown，按需插入 `::card`、分区、分栏、步骤或媒体，整条卡片或比较回复优先按 `/skills/qq-a2ui/SKILL.md` 编写 A2UI Express。该技能由官方 SDK 从静态组件目录生成。详细字段、数据与媒体契约位于其 `references/`；旧 ui JSON 契约位于 `references/legacy-ui.md`。短聊天与需要复制的回复保持文字，500 字转图规则只控制发送方式。
@@ -183,7 +183,7 @@ Prompt 加载链：
 
 附件和 Agent 文件路径：
 - 消息图片和上传文件保存在 `cache/sandbox/memory/{workspace_key}/...`。
-- workspace 动态人设保存在 `cache/sandbox/memory/{workspace_key}/SOUL.md`。
+- 私聊主笔记位于 `cache/sandbox/memory/dm-{user_id}/SOUL.md`。群笔记位于 `cache/hyperbot/groups/notebooks/{scope}/SOUL.md`，按机器人和群号隔离，文件工具不可见。
 - Agent 默认工作区在 `cache/sandbox/workspaces/{workspace_key}`。
 - 工具和回复里暴露给 Agent 的虚拟路径通常是 `/memory/{workspace_key}/...` 或 `/skills/...`。
 
@@ -277,7 +277,7 @@ Milky 群管理工具通过 `require_admin_group` 校验 `AgentContext.group_id`
 
 4. Browser capture 工具不是普通兜底工具。`webpage_screenshot` / `webpage_recording` 只有在 Decision LLM 判断用户明确要求网页外观/录屏时才暴露。
 
-5. 提示词分层：`prompts/AGENTS.md` 全局规范适用所有主 Agent 入口。QQ 基本人设来自 `env.toml`，消息信封和聊天工具说明在 `prompts/qq.md`。workspace `SOUL.md` 由 Memory middleware 注入，QQ 富文本决策技能按需读取，详细工作流与组件契约按需读取。
+5. 提示词分层：`prompts/AGENTS.md` 全局规范适用所有主 Agent 入口。QQ 基本人设来自 `env.toml`，消息信封和聊天工具说明在 `prompts/qq.md`。授权挂载的 `SOUL.md` 由 Memory 中间件注入，QQ 富文本决策技能按需读取，详细工作流与组件契约按需读取。
 
 6. 测试依赖 monkeypatch 和第三方 stub。插件测试通常先 patch `nonebot.require`，再延迟 import `plugins.agent.handlers`。
 
@@ -315,6 +315,7 @@ uv run --locked ruff check .
 
 ## Engineering Practice
 
+- 改动用户行为、配置或运行边界时，同步检查 README、对应设计文档和相关代码注释。注释优先解释权限、时序和回退条件。
 - 先读周围代码和相关测试，再改。
 - 变更范围限定在请求行为内，避免无关重构和格式化 churn。
 - 新增工具优先复用 `utils/milky_tools.py`、`utils/tool_helpers.py`、`utils/http_client.py` 的既有模式。

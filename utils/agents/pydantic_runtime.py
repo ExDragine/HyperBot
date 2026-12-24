@@ -611,6 +611,8 @@ def _memory_capability(workspace, scoped, security, profile):
     if profile == "daily-news" or (scoped and not scoped.permits("memory")):
         return None
     if isinstance(scoped, GroupRun):
+        # Offline group runs have no notebook. Falling back to the workspace
+        # would share notes across bot accounts serving the same group.
         if scoped.memory_store is None:
             return None
         from hyperbot.group import PUBLIC_SCANNER
@@ -670,6 +672,8 @@ async def run_pydantic(
     blocked = context.blocked_virtual_paths
     group = scoped if isinstance(scoped, GroupRun) else None
     if group:
+        # Keep attachments readable without exposing the legacy SOUL file,
+        # even when the group has disabled the Memory capability.
         blocked = (*blocked, f"/memory/{Path(memory_dir).name}/SOUL.md")
     elif scoped and not scoped.permits("memory"):
         blocked = (*blocked, "/memory")

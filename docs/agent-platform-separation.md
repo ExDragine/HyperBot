@@ -2,7 +2,11 @@
 
 状态：P0/P1/P2 基础边界、P3 工具能力注入和 QQ 生产切换已实施；飞书接入方案已文档化并保留为隔离参考，当前开发主线暂不继续扩展飞书。
 
-当前实现进度（2026-10-03）：
+## QQ 生产入口
+
+当前调用顺序见[QQ 前台轮次](architecture.md#qq-前台轮次)。`handlers.py` 在下载媒体前完成实际门控，编排层的 `QqReplyPolicy(allow_gateway_result)` 复用放行结果，避免重复请求 Decision。QQ 会话对象同时实现编排层所需的执行和投递接口，平台身份、话题选择和回执处理都留在宿主。
+
+## 迁移记录（2026-10-03）
 
 - P0 已落地：`utils/agent_protocol/` 提供平台无关值对象、Agent 请求/结果和应用端口，并有导入边界测试。
 - P1 已落地：`AgentRuntimeRequest`、`AgentContext` 和 `ChatEngine` 接受中性会话、参与者、能力和 workspace key，兼容旧的 QQ 调用形状。
@@ -258,7 +262,7 @@ class PlatformToolProvider(Protocol):
 - 群聊和私聊的回复策略；
 - 当前消息是否应被忽略。
 
-QQ 的 `message_gateway()` 迁移为 `QqReplyPolicy`。飞书可以实现不同的 mention、私聊和群聊规则。Agent Core 不应知道唤醒词或 `event.is_tome()`。
+QQ 通过 `QqReplyPolicy` 向编排层传递 `message_gateway()` 的放行结果。飞书可以实现不同的 mention、私聊和群聊规则。Agent Core 不应知道唤醒词或 `event.is_tome()`。
 
 ### 5.2 `HistoryStore`
 

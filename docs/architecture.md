@@ -5,7 +5,7 @@ Agent 与平台解耦的目标架构、统一消息协议、端口和迁移阶�
 
 ## SDK 和宿主
 
-HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 [HyperBot SDK](../packages/hyperbot/README.md) 的 `Atlas` 处理私聊，通过 `GroupAgent` 管理群聊。普通群聊问答直接运行 Pydantic AI。显式群任务复用 Atlas，并独立校验群权限。
+HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 [HyperBot SDK](../packages/hyperbot/README.md) 的 `Atlas` 处理私聊，通过 `GroupAgent` 管理群聊。普通群聊问答由宿主装配 Pydantic AI Harness。显式群任务复用 Atlas，并独立校验群权限。
 
 | 宿主组件 | 职责 |
 | --- | --- |
@@ -15,6 +15,13 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 
 | `AgentContext` / `AgentState` | 单轮身份、权限和工具输入 |
 | `HyperBotSettings` | 校验宿主配置 |
 
+### QQ 前台轮次
+
+1. [事件入口](../plugins/agent/handlers.py) 在下载媒体前调用回复网关。群聊由 `GroupChannel` 将点名、引用和群策略交给 GroupAgent。只有主动参与候选才调用网关提供的判断函数。
+2. 排队后，`ConversationOrchestrator` 通过 `QqHistoryStore` 加载本轮历史。[QqConversation](../plugins/agent/qq_conversation.py) 同时负责执行与投递，先核对机器人、会话、发言人和工作区，再由 `PrivateConversation` 或 `GroupConversation` 处理命令和模型请求。
+3. 调用模型时，宿主绑定本轮权限和笔记存储。群聊通过已校验的群身份挂载笔记，缺少挂载时跳过 Memory。工作区键只含群号，不能用来选择群笔记。具体路径见[会话与长期记忆](agent-sessions.md#会话与长期记忆)。
+4. 发送前由场景策略复核投递条件。确认送达后才处理回执，退出时释放本轮资源。失败与部分投递的结算见[消息投递边界](message_flow.md)。
+
 ## 插件组件归属
 
 插件拥有自己的事件处理、专属业务组件和静态资源。供多个入口使用的执行、存储、媒体、
@@ -22,7 +29,7 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 
 
 | 目录 | 组件 |
 |------|------|
-| `plugins/agent` | `handlers.py` 编排 QQ 事件；`message_normalizer.py` 展开消息段和转发；`reply_context.py` 处理引用；`chat_context.py` 分配上下文媒体预算；`gateway.py` 判断是否回复；`attachments.py` 暂存入站文件；`adapters/` 提供 QQ 与飞书平台适配器 |
+| `plugins/agent` | `handlers.py` 编排 QQ 事件；`message_normalizer.py` 展开消息段和转发；`reply_context.py` 处理引用；`chat_context.py` 分配上下文媒体预算；`gateway.py` 判断是否回复；`attachments.py` 暂存入站文件；`adapters/` 提供 QQ 平台适配器 |
 | `plugins/clockwork` | 定时任务实现、任务命令和执行历史；`daily_news` 只注册任务，处理器指向 `plugins.news.scheduler` |
 | `plugins/dashboard` | FastAPI Dashboard API（auth/status/tasks/messages/settings）与 `/dashboard` 静态前端 |
 | `plugins/news` | 主 Agent 日报的证据校验、`news.db` 归档、`templates/daily_news.*` 渲染和逐目标投递 |

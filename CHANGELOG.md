@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- QQ recognizes standalone nicknames and direct mentions in private and group chats.
+- Foreground group conversations and explicit tasks use Harness Memory scoped to the bot and group. Offline group jobs do not mount notebooks. See the [group guide](docs/group-agent.md).
 - Removed the ACP plugin, including the `/acp` command, external subagents, and the built-in stdio server.
 - HyperBot QQ (`hyperbot-qq`) uses Atlas for private conversations and GroupAgent for group questions. Use `/atlas` to manage private tasks.
 - Removed the former host and SDK aliases, command forwarding and environment variable fallbacks. Review the [upgrade notes](docs/configuration.md#升级已有部署) before restarting an existing installation.

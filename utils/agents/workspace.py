@@ -21,6 +21,8 @@ def prepare_workspace(working_dir: str, workspace_key: str) -> tuple[str, str]:
                 raise PermissionError("Invalid workspace directory")
     workspace_dir = ensure_dir(os.path.join(working_dir, "workspaces", workspace_key))
     memory_dir = ensure_dir(os.path.join(working_dir, "memory", workspace_key))
+    # QQ groups retain this placeholder for workspace compatibility. Their
+    # live notebook is mounted separately by HarnessWorkspace.group_memory_store.
     soul_md = os.path.join(memory_dir, "SOUL.md")
     if os.path.islink(soul_md):
         raise PermissionError("Invalid memory file")

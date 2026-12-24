@@ -221,6 +221,8 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
         channel.call_text = channel.call_text or (
             plaintext if active_triggered and is_bare_call(segments, event.self_id, wake_words) else ""
         )
+        # Let GroupAgent check topic and participation rules before spending
+        # a Decision call or reserving the group's proactive cooldown.
         return await channel.route(
             channel.call_text or plaintext, addressed=active_triggered, proactive=auto_reply_allowed,
             opportunity=lambda: _reply_check_should_reply(group_id, plaintext, messages),
