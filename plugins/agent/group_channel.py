@@ -1,6 +1,5 @@
 """QQ ingress and public group state. Nothing in the model can mint a group identity."""
 
-import asyncio
 import re
 from contextvars import ContextVar
 from pathlib import Path
@@ -8,6 +7,8 @@ from pathlib import Path
 from hyperbot import AccessContext, GroupAgent, GroupMessage, Identity, SQLiteStore
 
 from utils.agents.harness_workspace import HarnessWorkspace
+from utils.agents.runtime import run_bounded, run_serialized
+from utils.configs import EnvConfig
 
 from .private_learning import authored_text, sensitive
 from .qq_conversation import decision_model
@@ -60,7 +61,7 @@ async def withdraw(bot, group, **kwargs):
         agent = GroupAgent(storage=store, authorize=authorize)
         await agent.withdraw(actor, **kwargs)
         if kwargs.get("disband"):
-            await asyncio.to_thread(HarnessWorkspace.clear_group_memory, DIRECTORY, actor.scope)
+            await HarnessWorkspace.clear_group_memory(DIRECTORY, actor.scope)
 
 
 class GroupAccount:
@@ -72,6 +73,19 @@ class GroupAccount:
 
     def memory_store(self):
         return HarnessWorkspace.group_memory_store(DIRECTORY, self.access.scope)
+
+    async def run_topic(self, topic, operation):
+        room = self.access.scope
+        pool = f"qq-topics:{room}"
+        if not topic:
+            # Room-wide changes must not race an older permission snapshot.
+            return await run_serialized(pool, operation)
+
+        async def admitted():
+            return await run_bounded(pool, operation, limit=EnvConfig.GROUP_TOPIC_CONCURRENCY)
+
+        # A backlog on one topic must never occupy the other topics' slots.
+        return await run_serialized(f"qq-topic:{room}:{topic}", admitted)
 
     async def authorize(self, access, action, details) -> bool:
         if access != self.access:
@@ -142,6 +156,22 @@ class GroupChannel(GroupAccount):
             raise RuntimeError("group message not routed")
         return self.access.scope, self.decision.topic_id
 
+    async def run_queued(self, operation):
+        _, topic = self.key
+        if self.command is not None and not self.work:
+            # A resume/answer command has its own message ID but runs the
+            # original task. Resolve it before taking any execution slot.
+            parts = self.command.split(maxsplit=2)
+            if len(parts) >= 2 and parts[0] in {"继续", "回答", "查看", "暂停", "取消"}:
+                state = await self.agent.state(self.access)
+                topic = next((t.id for t in state.topics if t.task_id == parts[1]), None)
+            elif len(parts) >= 2 and parts[0] in {"静音", "恢复", "结束"}:
+                topic = parts[1]
+            else:
+                topic = None
+
+        return await self.run_topic(topic, operation)
+
     def start(self, admission):
         self.active = admission
         _live[self.key] = self
@@ -152,7 +182,7 @@ class GroupChannel(GroupAccount):
         await self.store.close()
 
     async def interrupt(self):
-        """Stop only a live, identified topic before waiting behind its delivery lock."""
+        """Stop only a live, identified topic before waiting behind its topic lock."""
         if not self.command:
             return
         op, _, key = self.command.partition(" ")

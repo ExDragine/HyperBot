@@ -271,6 +271,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 绘画限流 | `paint_rate_limit_max_requests` 3 次，`paint_rate_limit_window_seconds` 600 秒 |
 | 视频限流 | `video_rate_limit_max_requests` 1 次，`video_rate_limit_window_seconds` 900 秒 |
 | 视频轮询 | `video_poll_interval_seconds` 15 秒，`video_poll_timeout_seconds` 900 秒 |
+| [群聊话题并发](group-agent.md#话题并发) | `group_topic_concurrency` 默认 4，取值为 1–16 的整数。设为 1 可恢复单群串行执行。省略时使用默认值。 |
 | Agent 超时 | `agent_llm_timeout_seconds` 900 秒，`agent_job_timeout_seconds` 3600 秒 |
 
 ### `[notifications]`

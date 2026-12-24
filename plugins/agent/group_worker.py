@@ -159,7 +159,7 @@ async def poll_groups(database):
                 account = GroupAccount(row["bot"], row["group"], row["user"])
                 worker = Worker(account, key, row, database, bot)
                 async with account.store, worker.review.gate.supervisor:
-                    done = await worker.run()
+                    done = await account.run_topic(row["topic"], worker.run)
                 if done:
                     await store.apply(
                         "groups", INDEX, lambda s, k=key, r=row: s.pop(k, None) if s.get(k) == r else None

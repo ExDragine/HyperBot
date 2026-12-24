@@ -6,6 +6,7 @@
 
 | 字段 | 默认值 | 计数范围 |
 | --- | --- | --- |
+| [`group_topic_concurrency`](group-agent.md#话题并发) | 4 | 单个机器人在同一群并行处理的话题数，前后台共用，范围 1–16 |
 | `agent_model_call_limit` | 20 | 主代理单次运行的模型请求预算 |
 | `agent_model_attempt_limit` | 0 | 主代理单次运行的供应商调用尝试上限，包含重试。0 表示沿用本轮的模型请求上限 |
 | `agent_tool_call_limit` | 40 | 主代理单次运行的工具调用，包含子代理委托 |

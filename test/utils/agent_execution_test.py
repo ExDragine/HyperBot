@@ -67,7 +67,7 @@ async def test_cancellation_cleans_running_work_and_allows_next_turn():
 
 
 @pytest.mark.asyncio
-async def test_shared_group_workspace_serializes_different_members():
+async def test_unbound_group_workspace_serializes_different_members():
     active = set()
     overlap = []
 
@@ -162,4 +162,107 @@ async def test_cancellation_does_not_wait_for_progress_transport():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 1)
+    assert not _agent_locks
+
+
+def test_group_topic_limits():
+    from pydantic import ValidationError
+
+    from utils.configs import LimitConfig
+
+    EnvConfig.reload({"config_version": 2, "limits": {"group_topic_concurrency": 2}})
+    assert EnvConfig.GROUP_TOPIC_CONCURRENCY == 2
+    EnvConfig.reload({"config_version": 2})
+    assert EnvConfig.GROUP_TOPIC_CONCURRENCY == 4
+    for value in (0, 17, True, 1.5):
+        with pytest.raises(ValidationError):
+            LimitConfig.model_validate({"group_topic_concurrency": value})
+
+
+async def test_workspace_writer_waits_for_readers_and_cancellation_releases_slots():
+    from utils.agents.runtime import run_bounded
+
+    key = "workspace:group-123"
+    release = asyncio.Event()
+    order = []
+
+    async def hold():
+        order.append("read")
+        await release.wait()
+
+    async def mark(name):
+        order.append(name)
+
+    readers = [asyncio.create_task(run_bounded(key, hold, limit=2)) for _ in range(2)]
+    await asyncio.sleep(0)
+    waiting = asyncio.create_task(run_bounded(key, hold, limit=2))
+    writer = asyncio.create_task(run_serialized(key, lambda: mark("write")))
+    later = asyncio.create_task(run_bounded(key, lambda: mark("later"), limit=2))
+    await asyncio.sleep(0)
+    waiting.cancel()
+    readers[0].cancel()
+    for task in (waiting, readers[0]):
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert order == ["read", "read"]
+    release.set()
+    await asyncio.wait_for(asyncio.gather(readers[1], writer, later), 2)
+    assert order == ["read", "read", "write", "later"]
+    assert not _agent_locks
+
+
+async def test_group_notebook_rejects_stale_writes_across_independent_mounts(tmp_path):
+    from pydantic_ai_harness.memory import MemoryConflictError
+
+    from utils.agents.harness_workspace import HarnessWorkspace
+
+    scope = "a" * 64
+    stores = [HarnessWorkspace.group_memory_store(tmp_path, scope) for _ in range(2)]
+    path = "main/MEMORY.md"
+    await stores[0].write(path, "original", expected_version=None)
+    note = await stores[1].read(path, max_chars=100)
+    assert note is not None
+    results = await asyncio.gather(
+        *(store.write(path, f"update-{i}", expected_version=note.version) for i, store in enumerate(stores)),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, MemoryConflictError) for result in results) == 1
+    winner = next(i for i, result in enumerate(results) if not isinstance(result, BaseException))
+    final = await stores[0].read(path, max_chars=100)
+    assert final and final.content == f"update-{winner}"
+    await HarnessWorkspace.clear_group_memory(tmp_path, scope)
+    assert not (tmp_path / "notebooks" / scope).exists()
+    assert not _agent_locks
+
+
+async def test_group_notebook_cleanup_waits_for_cancelled_write(tmp_path, monkeypatch):
+    import threading
+
+    from utils.agents import harness_workspace as fs
+
+    scope = "b" * 64
+    store = fs.HarnessWorkspace.group_memory_store(tmp_path, scope)
+    entered, release = threading.Event(), threading.Event()
+    replace = fs.os.replace
+
+    def pause(source, target):
+        if target.name == "SOUL.md":
+            entered.set()
+            assert release.wait(5)
+        replace(source, target)
+
+    monkeypatch.setattr(fs.os, "replace", pause)
+    write = asyncio.create_task(store.write("main/MEMORY.md", "pending", expected_version=None))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        write.cancel()
+        clear = asyncio.create_task(fs.HarnessWorkspace.clear_group_memory(tmp_path, scope))
+        await asyncio.sleep(0)
+        assert not write.done() and not clear.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+    await asyncio.wait_for(clear, 3)
+    assert not (tmp_path / "notebooks" / scope).exists()
     assert not _agent_locks

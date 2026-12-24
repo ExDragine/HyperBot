@@ -66,7 +66,7 @@ UniMessage 文本、图片、视频或文件回复
 关键边界：
 
 - 先存储、后门控、再下载媒体，未触发回复的图片和视频不会被下载。
-- QQ 使用两级命名锁：`delivery:{workspace_key}` 覆盖生成、工件发送、最终回复和送达落库，`workspace:{workspace_key}` 覆盖同一 workspace 的 Agent 执行；顺序固定为 delivery → workspace。
+- 每群默认可同时处理 4 个话题。同一话题及同一成员的前台请求仍串行，独立话题可以先完成先回复。可在 `env.toml` 的 `[limits]` 下修改 `group_topic_concurrency`，详见[群聊并发](docs/group-agent.md#话题并发)。
 - 工作区和附件按群号或私聊用户划分。群聊前台问答和显式任务共用本群的 Harness 长期笔记，按机器人账号和群号隔离。成员用 `/群助手 记住` 保存的公开记录另行管理。详见[会话与记忆](docs/agent-sessions.md#会话与长期记忆)。
 - 工具返回的 `UniMessage` 工件会被提取并直接发送，多媒体工件拆分后串行发送。
 

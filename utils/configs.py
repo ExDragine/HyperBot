@@ -226,6 +226,7 @@ class LimitConfig(_FrozenConfig):
     video_poll_interval_seconds: int = Field(default=15, ge=1)
     video_poll_timeout_seconds: int = Field(default=900, ge=1)
     agent_llm_timeout_seconds: int = Field(default=900, ge=1)
+    group_topic_concurrency: int = Field(default=4, ge=1, le=16, strict=True)
     agent_job_timeout_seconds: int = Field(default=3600, ge=1)
     agent_model_call_limit: int = Field(default=20, ge=1)
     agent_model_attempt_limit: int = Field(default=0, ge=0)
@@ -640,6 +641,7 @@ class EnvConfig:
     VIDEO_POLL_INTERVAL_SECONDS: ClassVar[int]
     VIDEO_POLL_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_LLM_TIMEOUT_SECONDS: ClassVar[int]
+    GROUP_TOPIC_CONCURRENCY: ClassVar[int]
     AGENT_JOB_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_MODEL_CALL_LIMIT: ClassVar[int]
     AGENT_MODEL_ATTEMPT_LIMIT: ClassVar[int]

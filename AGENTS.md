@@ -39,7 +39,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   │    message_check 返回 Safe / Controversial / Unsafe
   │
   └─ Agent 执行
-       run_serialized(delivery:workspace) 按群/私聊排队，覆盖执行与发送
+       先等同一成员的前序请求，群聊按话题排队并取得群并发名额，私聊独占 delivery
        _process_agent_request 开始 QQ 会话轮次并准备历史 → _run_qq_neutral
        → ConversationOrchestrator → QqConversation（私聊或群聊策略）→ HyperBotCore
        → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent
@@ -50,7 +50,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 关键边界：
 - 网关在媒体下载前执行，避免未触发回复的图片/视频下载成本。
 - 当前消息写入 DB 后再准备历史，但 `prepare_message(..., before_time=msg_time)` 会排除当前消息，执行时另由 qq_sessions 按轮次重建历史。
-- 同一群的不同成员共享 workspace 锁；不同群和不同私聊可并发。QQ 锁顺序是 `delivery:` → `workspace:`，不可反向嵌套。
+- 群聊按成员顺序、话题锁、群并发名额依次进入。前台和后台通过 `GroupAccount.run_topic` 共用上限。只读群轮次可共享 workspace，其他调用独占。群笔记按目录串行校验版本和写入。群聊释放 workspace 后再取得 delivery 锁发送，私聊维持 delivery → workspace。详见 `docs/message_flow.md`。
 - 平台消息按机器人和会话去重；当前消息/引用/历史分别分配媒体预算，当前输入优先。
 - QQ 最终文本确认发送成功后才写入 assistant 历史；队列与投递失败规则见 `docs/message_flow.md`。
 - QQ 私聊和群聊只投递最终回复、媒体工件或必要的失败提示，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。

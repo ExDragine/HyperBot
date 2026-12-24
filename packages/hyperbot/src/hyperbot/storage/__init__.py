@@ -14,6 +14,10 @@ from pydantic_ai.conversation_store import ConversationStore, InMemoryConversati
 from ..core import Conflict, canonical
 from .parts import TaskParts, upgrade
 
+# Concurrent first connections can race SQLite's journal-mode transition
+# even with busy_timeout set. Only serialize the pragma, never the transaction.
+_journal_mode_lock = threading.Lock()
+
 
 class SQLiteStore:
     def __init__(
@@ -62,7 +66,8 @@ class SQLiteStore:
             )
             try:
                 db.execute("PRAGMA busy_timeout=5000")
-                db.execute("PRAGMA journal_mode=WAL")
+                with _journal_mode_lock:
+                    db.execute("PRAGMA journal_mode=WAL")
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 if version > (2 if name == "tasks" else 1):

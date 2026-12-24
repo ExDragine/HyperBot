@@ -17,7 +17,7 @@ from utils.agent_protocol import AgentArtifact
 from utils.configs import EnvConfig
 
 from .progress import ProgressEvent, emit_progress
-from .runtime import conversation_workspace_key, normalize_workspace_key, run_serialized
+from .runtime import conversation_workspace_key, normalize_workspace_key, run_bounded
 from .tool_errors import BUDGET_ERRORS, ToolExecutionUncertainError
 from .transcript import reply
 from .usage import collect_run_usage, usage_registry
@@ -95,6 +95,20 @@ async def _emit_failure_progress(reporter, event: ProgressEvent) -> None:
         logger.debug("Terminal progress notification timed out")
 
 
+def _workspace_limit(values):
+    """Only authenticated QQ group runs mount a read-only FileSystem."""
+    conversation = values.get("conversation")
+    group_id = values.get("group_id")
+    if group_id is None or values.get("job_prompt") or (conversation and conversation.platform != "qq"):
+        return 1
+    from .group_turn import group_run
+
+    group = group_run.get()
+    if group is None or group.group_id != group_id or group.user_id != str(values["user_id"]):
+        return 1
+    return EnvConfig.GROUP_TOPIC_CONCURRENCY
+
+
 def managed_agent_turn(function):
     """Apply one lifetime boundary around construction, execution and extraction.
 
@@ -121,9 +135,10 @@ def managed_agent_turn(function):
             outcome = "cancelled"
             error_code = None
             try:
-                result = await run_serialized(
+                result = await run_bounded(
                     f"workspace:{scope}",
                     lambda: function(*args, **kwargs),
+                    limit=_workspace_limit(values),
                     timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS,
                 )
                 result.update(

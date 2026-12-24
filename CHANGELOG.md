@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- QQ groups can run up to four independent topics concurrently by default. Set `[limits].group_topic_concurrency` to an integer from 1 to 16. Replies stay ordered within a topic and group notebook writes reject stale versions.
 - QQ recognizes standalone nicknames and direct mentions in private and group chats.
 - Foreground group conversations and explicit tasks use Harness Memory scoped to the bot and group. Offline group jobs do not mount notebooks. See the [group guide](docs/group-agent.md).
 - Removed the ACP plugin, including the `/acp` command, external subagents, and the built-in stdio server.

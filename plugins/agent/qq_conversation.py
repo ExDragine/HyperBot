@@ -73,6 +73,10 @@ class QqConversation(ABC):
         if self._closed or self._sending or self.request is None or target != self.target:
             raise Denied("invalid QQ delivery")
         self._sending = True
+        # Keep the permission check, all segments and the topic receipt together.
+        return await self.context.deliver(lambda: self._deliver(target, response))
+
+    async def _deliver(self, target, response):
         with bind_turn(None):
             gate = await self.before_send()
             if gate is not None:

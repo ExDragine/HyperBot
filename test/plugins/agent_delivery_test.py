@@ -241,7 +241,7 @@ async def test_duplicate_event_stops_before_gateway_and_media_download(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_same_group_members_share_generation_and_delivery_queue(monkeypatch):
+async def test_unrouted_group_turns_keep_exclusive_delivery_queue(monkeypatch):
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)

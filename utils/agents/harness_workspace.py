@@ -1,16 +1,19 @@
 """Filesystem-only Pydantic AI workspace. Host paths never enter the model's namespace."""
 
+import asyncio
 import hashlib
 import os
 import posixpath
 import shutil
 import tempfile
+from functools import wraps
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import anyio
 from pydantic_ai.workspaces import FileEntry, WorkspaceReadOnlyError
 from pydantic_ai_harness.memory import FileMemoryStore
 
+from .runtime import run_serialized
 from .workspace import PROJECT_ROOT
 
 
@@ -46,6 +49,43 @@ async def _io(operation, *args):
         raise type(exc)(exc.errno, exc.strerror) from None
 
 
+async def _commit_io(operation):
+    # Raw asyncio cancellation cannot stop an active filesystem thread.
+    # Keep the resource lock until the rename, unlink or cleanup has finished.
+    task = asyncio.create_task(_io(operation))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+def _notebook_operation(method):
+    @wraps(method)
+    async def guarded(self, *args, **kwargs):
+        return await run_serialized(self.lock_key, lambda: method(self, *args, **kwargs))
+
+    return guarded
+
+
+class _GroupMemoryStore(FileMemoryStore):
+    """All mounts of one notebook share the version check, update and receipt boundary."""
+
+    def __init__(self, root, workspace):
+        super().__init__(".", workspace=workspace)
+        self.lock_key = f"notebook:{root}"
+
+    # FileMemoryStore's own lock is per instance. Keep reads consistent with
+    # receipts and let its expected_version reject stale writes across turns.
+    read = _notebook_operation(FileMemoryStore.read)
+    write = _notebook_operation(FileMemoryStore.write)
+    delete = _notebook_operation(FileMemoryStore.delete)
+    get_operation = _notebook_operation(FileMemoryStore.get_operation)
+    list_paths = _notebook_operation(FileMemoryStore.list_paths)
+    list_child_paths = _notebook_operation(FileMemoryStore.list_child_paths)
+    search = _notebook_operation(FileMemoryStore.search)
+
+
 class HarnessWorkspace:
     """Expose exactly one conversation, its memory, and the read-only skill library.
 
@@ -79,10 +119,14 @@ class HarnessWorkspace:
         return _safe_child(directory.absolute(), ("notebooks", scope))
 
     @classmethod
-    def clear_group_memory(cls, directory: Path, scope: str):
+    async def clear_group_memory(cls, directory: Path, scope: str):
         root = cls._group_notebook(directory, scope)
-        if root.exists():
-            shutil.rmtree(root)
+
+        def clear():
+            if root.exists():
+                shutil.rmtree(root)
+
+        await run_serialized(f"notebook:{root}", lambda: _commit_io(clear))
 
     @classmethod
     def group_memory_store(cls, directory: Path, scope: str):
@@ -90,7 +134,7 @@ class HarnessWorkspace:
         # attachment mount, which is keyed by group number alone.
         root = cls._group_notebook(directory, scope)
         _safe_child(root, ("main",)).mkdir(parents=True, exist_ok=True)
-        return FileMemoryStore(".", workspace=cls(root, root, notebook=True))
+        return _GroupMemoryStore(root, cls(root, root, notebook=True))
 
     def memory_store(self):
         # Never let memory search enumerate attachments or recalled messages.
@@ -196,7 +240,7 @@ class HarnessWorkspace:
                 finally:
                     Path(staged.name).unlink(missing_ok=True)
 
-        await _io(write)
+        await _commit_io(write)
 
     async def revision(self, path: str) -> str | None:
         """Match FileSystem's content_hash without loading a whole file into memory."""
@@ -215,7 +259,7 @@ class HarnessWorkspace:
     async def make_dir(self, path: str) -> None:
         if normalize_virtual_path(path) == "/":
             return
-        await _io(lambda: self._path(path, write=True).mkdir(parents=True, exist_ok=True))
+        await _commit_io(lambda: self._path(path, write=True).mkdir(parents=True, exist_ok=True))
 
     async def remove(self, path: str) -> None:
-        await _io(lambda: self._path(path, write=True).unlink())
+        await _commit_io(lambda: self._path(path, write=True).unlink())

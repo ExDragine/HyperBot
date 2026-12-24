@@ -88,7 +88,7 @@ def room(monkeypatch, tmp_path):
                 user_name=user,
                 group_id=group,
                 msg_time=1000,
-                event_id=data.seq,
+                event_id=int(ch.seq),
                 reply_seq=reply,
                 text=text,
                 images=[],
@@ -480,3 +480,109 @@ async def test_qq_questions_reach_native_agent_without_a_task(room, monkeypatch)
         assert not {"delegate_task", "ask_user", "run_code", "add_task", "write_file", "set_group_name"} & names
     (topic,) = (await room.state()).topics
     assert topic.task_id is None and [entry.actor for entry in topic.entries] == ["7", "9"]
+
+
+@pytest.mark.parametrize("limit", [1, 2, 4])
+async def test_topic_capacity_and_serial_delivery(room, monkeypatch, limit):
+    from plugins.agent import handlers
+    from utils.agents.execution import managed_agent_turn
+    from utils.configs import EnvConfig
+
+    monkeypatch.setattr(EnvConfig, "GROUP_TOPIC_CONCURRENCY", limit)
+    entered, release = asyncio.Event(), asyncio.Event()
+    running = peak = sending = 0
+    send = handlers.send_messages
+
+    @managed_agent_turn
+    async def generate(user_id, group_id):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        if running == limit:
+            entered.set()
+        await release.wait()
+        running -= 1
+        return {"response": {"messages": []}, "uni_messages": [], "should_reply": True}
+
+    async def hook(scope):
+        assert (await generate(scope.user_id, scope.group_id))["status"] == "success"
+
+    async def deliver(*args):
+        nonlocal sending
+        sending += 1
+        assert sending == 1
+        await asyncio.sleep(0)
+        result = await send(*args)
+        sending -= 1
+        return result
+
+    room.hook = hook
+    monkeypatch.setattr(handlers, "send_messages", deliver)
+    questions = ("海洋潮汐", "星系演化", "铁路运输", "空气流动", "古代历史", "体育场馆")
+    tasks = [asyncio.create_task(room.run(q, user=str(i))) for i, q in enumerate(questions, 10)]
+    try:
+        await asyncio.wait_for(entered.wait(), 8)
+        assert len(room.calls) == limit
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert peak == limit and len(room.sent) == len(tasks)
+    assert len((await room.state()).topics) == len(tasks)
+
+
+async def test_busy_topic_does_not_block_another_topic(room, monkeypatch):
+    from utils.configs import EnvConfig
+
+    monkeypatch.setattr(EnvConfig, "GROUP_TOPIC_CONCURRENCY", 2)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hook(scope):
+        if scope.user_id == "7":
+            entered.set()
+            await release.wait()
+
+    room.hook = hook
+    first = asyncio.create_task(room.run("解释一下海浪"))
+    await asyncio.wait_for(entered.wait(), 5)
+    follow = asyncio.create_task(room.run("进一步解释一下", user="8", reply=1))
+    try:
+        await asyncio.wait_for(room.run("介绍一下火星", user="9"), 5)
+        assert [scope.user_id for scope in room.calls] == ["7", "9"]
+    finally:
+        release.set()
+        await asyncio.gather(first, follow)
+    assert [scope.user_id for scope in room.calls] == ["7", "9", "8"]
+    assert len((await room.state()).topics) == 2
+
+
+async def test_room_limit_is_scoped_and_cancelled_topic_releases_its_slot(room, monkeypatch):
+    from plugins.agent.group_channel import GroupAccount
+    from utils.agents.runtime import _agent_locks
+    from utils.configs import EnvConfig
+
+    monkeypatch.setattr(EnvConfig, "GROUP_TOPIC_CONCURRENCY", 1)
+    first = GroupAccount("42", 100, "7")
+    second = GroupAccount("42", 100, "8")
+    other = GroupAccount("42", 101, "7")
+    entered = asyncio.Event()
+
+    async def hold():
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def ready():
+        return True
+
+    async with first.store, second.store, other.store:
+        task = asyncio.create_task(first.run_topic("a", hold))
+        await asyncio.wait_for(entered.wait(), 2)
+        queued = asyncio.create_task(second.run_topic("b", ready))
+        try:
+            assert await asyncio.wait_for(other.run_topic("a", ready), 2)
+            assert not queued.done()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert await asyncio.wait_for(queued, 2)
+        assert not _agent_locks

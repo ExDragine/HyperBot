@@ -165,6 +165,13 @@ class AgentRequestContext:
     admission: QqAdmission | None = None
     delivery_started: bool = False
     group_channel: Any = None
+    topic_delivery_key: str | None = None
+
+    async def deliver(self, operation):
+        # Private and unrouted turns already hold the full delivery lock.
+        if self.topic_delivery_key is None:
+            return await operation()
+        return await run_serialized(self.topic_delivery_key, operation)
 
     @property
     def message_identity(self) -> dict[str, int]:
@@ -403,10 +410,8 @@ async def _send_qq_neutral_notice(context: AgentRequestContext, text: str) -> bo
         if not await _may_continue(context):
             return False
         reply_id = await _qq_reply_id_for_context(context)
-        delivery = await send_messages(
-            context.group_id,
-            reply_id,
-            {"messages": [agent_reply(text)]},
+        delivery = await context.deliver(
+            lambda: send_messages(context.group_id, reply_id, {"messages": [agent_reply(text)]})
         )
     except Exception as exc:
         logger.warning("QQ 中立路径错误提示发送失败: {}", type(exc).__name__)
@@ -610,7 +615,11 @@ async def _process_queued_agent_request(
             async with asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS):
                 if context.admission is not None:
                     await context.admission.wait()
-                await run_serialized(delivery_key, process)
+                if context.group_channel is not None and context.group_channel.decision is not None:
+                    context.topic_delivery_key = delivery_key
+                    await context.group_channel.run_queued(process)
+                else:
+                    await run_serialized(delivery_key, process)
         finally:
             if group_id is not None and reaction_started:
                 await _set_group_processing_reaction(bot, group_id, context.event_id, is_add=False)
@@ -621,8 +630,8 @@ async def _process_queued_agent_request(
         notice = "本轮处理超时，请稍后重试。" if started else "等待处理超时，本轮请求尚未开始，请稍后重试。"
         try:
             async with asyncio.timeout(15):
-                delivery = await send_messages(
-                    context.group_id, context.event_id, {"messages": [agent_reply(notice)]}
+                delivery = await context.deliver(
+                    lambda: send_messages(context.group_id, context.event_id, {"messages": [agent_reply(notice)]})
                 )
                 if delivery.errors:
                     logger.warning("会话超时提示未送达: {}", delivery.errors)
