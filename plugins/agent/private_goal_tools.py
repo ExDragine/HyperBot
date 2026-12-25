@@ -401,6 +401,8 @@ class GoalTools:
             scope = f"每天最多 {item.daily_tasks} 项" if item.daily_tasks else "仅建议"
             criterion = goal.plan.milestones[goal.current - 1].criterion
             lines.append(f"「{goal.title}」权重 {item.weight}/5 · {scope} · 第 {goal.current} 项「{criterion}」")
+            if item.cooperate:
+                lines.append("  · 自动组队，按需安排一至两人分析、一人独立复核，使用本目标只读材料，全部计入执行请求额度。")
             lines.extend("  · " + line for line in resources.get(goal.id, []))
         if any(item.daily_tasks for item in items):
             lines.extend(
@@ -425,10 +427,17 @@ class GoalTools:
             raise Conflict("already active")
         method = skill["method"]
         label = "启用私有目标技能" if activate else "移除私有目标技能，并取消使用它的在办自主任务"
+        team_lines = []
+        if plan := skill.get("organization"):
+            members = "、".join(plan[k] for k in ("lead", "specialist") if k in plan)
+            team_lines.append(f"计划分工（须另行授权组队） {members}，复核方式为{plan['review']}")
+            for key, owners in zip(skill["sources"], skill["source_assignments"], strict=True):
+                team_lines.append(f"来源 {key} 实际执行人（按工作项） " + "、".join(owners))
         preview = "\n".join(
             [
                 f"{label} · {method['goal']}",
                 "来源任务 " + "、".join(skill["sources"]),
+                *team_lines,
                 f"通过 {skill['passed']} 项离线检查 · {skill['approach']}",
                 "适用词 " + "、".join(method["triggers"]) + " · 排除词 " + "、".join(method["exclude"]),
                 "输入 " + method["inputs"],

@@ -89,6 +89,7 @@ class Offer(Model):
 class PersonalGoal(Model):
     # A view of the active grant for review only. Never persist a second authority on the goal.
     resources: GoalResources | None = Field(default=None, exclude=True)
+    cooperate: bool = Field(default=False, exclude=True)
     insights: dict = Field(default_factory=dict, exclude=True)
     skills: dict = Field(default_factory=dict, exclude=True)
     adaptive: bool = True
@@ -395,10 +396,10 @@ class GoalManager(TaskComponent):
         return state, goal, _tasks(state, goal)
 
     async def view(self, a, key):
-        from .portfolio import resources_for
+        from .portfolio import review_grant
 
         state, goal, tasks = await self._read(a, key)
-        goal = goal.model_copy(update={"resources": resources_for(state, a.owner, goal, self.clock())})
+        goal = goal.model_copy(update=review_grant(state, a.owner, goal, self.clock()))
         insights = profile(state, goal, tasks, goal.resources)
         skills = recall(state, a.owner, goal, goal.resources)
         return goal.model_copy(update={"insights": insights, "skills": skills}), tasks

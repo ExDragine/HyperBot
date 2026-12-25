@@ -451,3 +451,32 @@ def test_learning_cannot_promote_a_write_or_bypass_an_owner_action():
     ):
         candidate_plan = plan.model_copy(update={"candidates": [first, second]})
         assert optimize(candidate_plan, insights) == candidate_plan
+
+
+@pytest.mark.parametrize(("reads", "analysts", "minimum"), [(1, 1, 5), (2, 2, 7)])
+async def test_team_reserves_only_candidate_reads(a, allow, reads, analysts, minimum):
+    async with Atlas(authorize=allow, harness=allow, verifier=allow) as agent:
+        key = await goal(agent, a, "reconcile")
+        files = ["a.txt", "b.txt", "unused.txt"]
+        spec = PortfolioPolicy(
+            allocations=[
+                Allocation(
+                    goal_id=key, daily_tasks=1, resources=GoalResources(read_files=files), cooperate=True
+                )
+            ],
+            days=1,
+            daily_tasks=1,
+            requests_per_task=5,
+            daily_requests=5,
+        )
+        await configure(agent, a, spec)
+        active, _ = await agent.goals.view(a, key)
+        assert active.cooperate and "cooperate" not in active.model_dump()
+        await propose(
+            agent, a, key, "calculate", kind="tool", resources=GoalResources(read_files=files[:reads])
+        )
+        (item,) = (await agent.portfolio.view(a))["goals"]
+        assert (item["analysts"], item["minimum_requests"]) == (analysts, minimum)
+        assert bool(await agent.portfolio.dispatch(a)) == (minimum <= 5)
+        await configure(agent, a, None)
+        assert not (await agent.goals.view(a, key))[0].cooperate

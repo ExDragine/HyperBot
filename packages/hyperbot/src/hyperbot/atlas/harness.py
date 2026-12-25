@@ -229,7 +229,15 @@ class HarnessTurn:
         )
         usage = self.row.get("harness_usage", {})
         cap = self.row.get("automatic", {}).get("limit", self.host.request_limit)
-        requests = max(0, min(cap, self.host.request_limit) - usage.get("requests", 0))
+        reserve = 0
+        ticket = self.row.get("automatic", {})
+        if ticket.get("cooperate"):
+            from ..goal_team import team_budget
+
+            reserve = team_budget(
+                ticket.get("analysts", 2), ticket.get("reuse_team", False), ticket.get("mutual", False)
+            )
+        requests = max(0, min(cap, self.host.request_limit) - reserve - usage.get("requests", 0))
         tools = max(0, self.host.tool_limit - usage.get("tools", 0))
         # Pydantic AI counts a restored tool result in this new run. The original
         # call already consumed its durable slot, including when it was the last.
@@ -881,6 +889,20 @@ class HarnessTurn:
             # A candidate objective can abbreviate the owner's acceptance criteria.
             milestones = state["goals"][row["origin_goal"]]["plan"]["milestones"]
             current["goal_criterion"] = milestones[ticket["stage"] - 1]["criterion"]
+            if audit := row.get("goal_team", {}).get("audit"):
+                run = row["goal_team"]["cooperation"]
+                current["team_audit"] = dict(
+                    **audit,
+                    operations=run["topic"]["operations"],
+                    write_count=len(row.get("effects", {})),
+                    reviewer=run["reviewer"],
+                    reviewed_after_findings=run["final"] == run["jobs"][-1]["result"],
+                    findings=[
+                        dict(author=j["owner"], checks=j.get("peer"), evidence=j["result"])
+                        for j in run["jobs"]
+                        if j["owner"] != run["reviewer"]
+                    ],
+                )
         if key := row.get("automatic", {}).get("skill_id"):
             skill = state["goal_skills"][key]
             current["acceptance"] = {
@@ -1030,6 +1052,13 @@ class HarnessTurn:
                 skill_id = row.get("automatic", {}).get("skill_id")
                 if skill_id and trace(row["task"]) != s["goal_skills"][skill_id]["tools"]:
                     raise Denied("incomplete goal skill")
+                if row.get("automatic", {}).get("cooperate"):
+                    session = row.get("goal_team", {})
+                    if not value or session.get("approved") != digest(value):
+                        raise Denied("missing team verdict")
+                    row["organization"] = session["plan"]
+                    row["team_audit"] = session["audit"]
+                    del row["goal_team"]
                 row["goal_verified"] = digest(self.a.owner, self.task.id, value)
             row["task"]["result"] = value
             if self.task.run and self.task.run.origin != "chat":

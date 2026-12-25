@@ -67,6 +67,18 @@ async def offline_run(run):
             name, provider, EnvConfig.BASIC_REASONING_EFFORT if economy else EnvConfig.ADVANCED_REASONING_EFFORT
         ),
     )
+    if run.row.get("automatic", {}).get("cooperate"):
+        from .private_goal_team import review_team
+
+        draft = None if run.row.get("goal_team") else await _draft(run, model, scoped_goal)
+        if run.suspended:
+            return None
+        return await review_team(run, model, draft)
+    return await _draft(run, model, scoped_goal)
+
+
+async def _draft(run, model, scoped_goal):
+    task = run.task
     skill = await execution_method(run)
     if scoped_goal:
         from .private_goal_execution import GoalActions
@@ -91,6 +103,8 @@ async def verify_offline(task):
 
         return await verify_result(task)
     data = {k: task[k] for k in ("objective", "answers", "result")}
+    if task.get("team_audit"):
+        data["team_audit"] = task["team_audit"]
     if task.get("goal_criterion"):
         data["goal_criterion"] = task["goal_criterion"]
     if task.get("acceptance"):

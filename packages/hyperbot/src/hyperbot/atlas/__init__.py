@@ -95,6 +95,8 @@ class Atlas(FollowUp, Coordinator):
     def _transition(self, s, r, status, reason=""):
         t = r["task"]
         previous = t["status"]
+        if status in terminal:
+            r.pop("goal_team", None)
         t.update(status=status, reason=reason, revision=t["revision"] + 1)
         r["lease"] = None
         r["events"].append([self.clock(), status, t["revision"]])
@@ -454,7 +456,9 @@ class Atlas(FollowUp, Coordinator):
                     if self.model is None and self.harness is None:
                         continue
                     if (
-                        r["automatic"].get("resources") or r["automatic"].get("skill_id")
+                        r["automatic"].get("resources")
+                        or r["automatic"].get("skill_id")
+                        or r["automatic"].get("cooperate")
                     ) and self.harness is None:
                         # Only a host that can enforce each resource binding may run a scoped candidate.
                         continue

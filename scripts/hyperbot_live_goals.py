@@ -1,4 +1,4 @@
-"""Opt-in live Atlas goal test. Run .venv/bin/python -I scripts/hyperbot_live_goals.py --live.
+"""Opt-in live Atlas goal test. Run .venv/bin/python -I scripts/hyperbot_live_goals.py --live [--team | --dual].
 
 Uses the configured model endpoints and may incur charges. All account data,
 QQ receipts and owner approvals are synthetic. No QQ client is started.
@@ -33,7 +33,14 @@ user = "9217002"
 a = AccessContext(identity=Identity(realm_id="qq:" + bot.self_id, actor_id=user), scope_id="private:" + user)
 
 
+DUAL = "--dual" in sys.argv
+TEAM = "--team" in sys.argv or DUAL
+RESULTS = []
+
+
 def show(stage, **info):
+    if TEAM:
+        RESULTS.append({"stage": stage, **info})
     print(json.dumps({"stage": stage, **info}, ensure_ascii=False), flush=True)
 
 
@@ -70,6 +77,8 @@ async def create(agent, title, file):
         "六项必填：收入合计、支出合计、按期初余额加收入减支出算出的应有期末余额、账面期末余额、差额绝对值（含0）、一致或不一致的明确结论。"
         "在对话里交付即可，不要写文件或改账。"
     )
+    if DUAL:
+        request += "验收标准必须明确包含“交叉核验”，要求两名 AI 分析员各自计算并交叉核验后再由 AI 独立复核。"
     await agent.submit(a, key, request, notify="none")
     t = await agent.tick(a, key)
     check(t.status == "waiting", f"create: {t.status} {t.reason[:72]}")
@@ -180,11 +189,11 @@ async def account_loop(agent, store, index, skill):
     await agent.goals.schedule(a, key, ReviewSchedule(at=9 * 60))
     resources = GoalResources(read_files=[file])
     spec = PortfolioPolicy(
-        allocations=[Allocation(goal_id=key, daily_tasks=1, resources=resources)],
+        allocations=[Allocation(goal_id=key, daily_tasks=1, resources=resources, cooperate=TEAM)],
         days=1,
         daily_tasks=2,
-        daily_requests=24,
-        requests_per_task=12,
+        daily_requests=32 if TEAM else 24,
+        requests_per_task=16 if TEAM else 12,
     )
     binding, _ = await agent.portfolio.preview(a, spec)
     await agent.portfolio.configure(a, spec, expected=binding)
@@ -234,6 +243,25 @@ async def account_loop(agent, store, index, skill):
         output=task["result"],
     )
     check(task["status"] == "completed" and r.get("goal_verified"), "unverified task")
+    if TEAM:
+        audit = r["team_audit"]
+        usage = r["harness_usage"]
+        show(
+            "organization", plan=r["organization"], audit=audit, requests=usage["requests"],
+            roles=list(usage["model_roles"]),
+        )
+        check(ticket["analysts"] == (2 if DUAL else 1), "wrong team size")
+        check(("specialist" in r["organization"]) == DUAL, "wrong roles")
+        check(audit["as_planned"] and audit["assignments"][-1] == "复核", "unexpected handoff")
+        if DUAL:
+            for member in (r["organization"]["lead"], r["organization"]["specialist"]):
+                check(audit["assignments"].count(member) >= 2, "missing reciprocal check")
+        check(audit["reused"] == bool(skill) and audit["reviews"] >= 1, "team transfer failed")
+        check(usage["requests"] >= audit["requests"] + 2 and usage["requests"] <= ticket["limit"], "unmetered calls")
+        check(("team:组队" in usage["model_roles"]) == (not skill), "unexpected planner invocation")
+        if skill:
+            check(r["organization"] == goal.skills[skill]["organization"], "team plan changed")
+            check("north.txt" not in task["result"], "source file leak")
     check(trace(task) == ["read_file"] and not r.get("effects"), "wrong operation sequence")
     check(
         [e["goal_read"]["source"] for e in task["history"] if "goal_read" in e] == ["read_files:" + file],
@@ -297,6 +325,9 @@ async def distill(agent, source):
 
 async def scenario(agent, store):
     _, source = await account_loop(agent, store, 0, None)
+    if DUAL:
+        show("pass", source=source, analysts=2)
+        return
     skill = await distill(agent, source)
     _, target = await account_loop(agent, store, 1, skill)
     catalog = await agent.goal_skills.catalog(a)
@@ -358,11 +389,11 @@ async def main():
                 timeout=120,
             ) as agent,
         ):
-            await asyncio.wait_for(scenario(agent, store), timeout=420)
+            await asyncio.wait_for(scenario(agent, store), timeout=1200 if TEAM else 420)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["--live"]:
+    if sys.argv[1:] not in (["--live"], ["--live", "--team"], ["--live", "--dual"]):
         raise SystemExit("Pass --live to send the synthetic scenario to configured model providers.")
     os.environ["HYPERBOT_CONFIG"] = str(Path(os.getenv("HYPERBOT_CONFIG") or ROOT / "env.toml").resolve())
     os.environ["NICKNAME"] = '["HyperBot"]'
@@ -371,6 +402,12 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="hyperbot-live-goals-") as temp, chdir(temp):
         try:
             asyncio.run(main())
+            if TEAM:
+                (ROOT / "outputs").mkdir(exist_ok=True)
+                name = "dual" if DUAL else "team"
+                (ROOT / f"outputs/hyperbot-live-goal-{name}.json").write_text(
+                    json.dumps(RESULTS, ensure_ascii=False, indent=2)
+                )
         except AssertionError as exc:
             raise SystemExit(f"Goal check failed: {exc}") from None
         except Exception as exc:

@@ -237,9 +237,15 @@ class GoalActions:
             "plan": self.turn.row.get("plan", []),
             "evidence": [e for entry in task.history for e in entry.get("evidence", [])],
         }
+        instructions = INSTRUCTIONS
+        if self.turn.row["automatic"].get("cooperate"):
+            instructions += (
+                "本次由团队继续分析和独立验收。你负责直接调用清单中的必要读取工具并交付简短草稿。"
+                "不用内部计划、额外委派或代码执行，不重复读取。草稿须覆盖原始验收标准，保留依据。"
+            )
         with bind_turn(None):
             result = await self.turn.run_agent(
-                model, canonical(payload), instructions=INSTRUCTIONS, deps=None, tools=self.tools()
+                model, canonical(payload), instructions=instructions, deps=None, tools=self.tools()
             )
         if self.turn.suspended:
             return None

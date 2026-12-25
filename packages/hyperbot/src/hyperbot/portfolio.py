@@ -13,6 +13,7 @@ from .core import Denied, Key, Model, Stale, check_payload, digest
 from .goal_events import GoalEvent, GoalResources, GoalWatch, enqueue_event
 from .goal_learning import approach, profile, sources
 from .goal_skills import compatible, live_for, recall
+from .goal_team import team_budget
 from .goals import _active, _load, _save, _tasks, _trigger
 
 BEIJING = timezone(timedelta(hours=8))
@@ -20,6 +21,10 @@ BEIJING = timezone(timedelta(hours=8))
 
 class Allocation(Model):
     goal_id: Key
+    cooperate: bool = Field(
+        default=False,
+        description="Explicit opt-in to automatic team formation, one or two analysts and independent review. Read-only. Allow 4-5 requests plus one per read, one fewer for approved team reuse. Use 12-16 for follow-ups.",
+    )
     weight: int = Field(default=3, ge=1, le=5)
     daily_tasks: int = Field(ge=0, le=8, description="Zero means advice only, never delegate")
     resources: GoalResources | None = Field(
@@ -43,6 +48,15 @@ class PortfolioPolicy(Model):
             raise ValueError("individual quota exceeds total")
         if any(a.resources and not a.daily_tasks for a in self.allocations):
             raise ValueError("advisory goals cannot grant resources")
+        for item in self.allocations:
+            if item.cooperate:
+                if not item.daily_tasks or (
+                    item.resources and (item.resources.write_files or item.resources.post_apps)
+                ):
+                    raise ValueError("goal teams require read-only delegation")
+                floor = 1 + team_budget()  # Candidate reads and reusable roles are known only at dispatch.
+                if min(self.requests_per_task, self.daily_requests) < floor:
+                    raise ValueError("insufficient team request budget")
         return self
 
 
@@ -61,16 +75,24 @@ def _grant(state, owner, now):
     return None
 
 
-def _resources(grant, key, stage):
+def _allocation(grant, key, stage):
     if grant and grant["stages"].get(key) == stage:
-        for item in grant["policy"]["allocations"]:
-            if item["goal_id"] == key and item.get("resources"):
-                return GoalResources.model_validate(item["resources"])
+        return next((item for item in grant["policy"]["allocations"] if item["goal_id"] == key), {})
+    return {}
+
+
+def _resources(grant, key, stage):
+    if resources := _allocation(grant, key, stage).get("resources"):
+        return GoalResources.model_validate(resources)
     return None
 
 
-def resources_for(state, owner, goal, now):
-    return _resources(_grant(state, owner, now), goal.id, goal.current)
+def review_grant(state, owner, goal, now):
+    grant = _grant(state, owner, now)
+    return dict(
+        resources=_resources(grant, goal.id, goal.current),
+        cooperate=_allocation(grant, goal.id, goal.current).get("cooperate", False),
+    )
 
 
 def _run(resources):
@@ -149,6 +171,7 @@ def _rank(state, owner, now):
         allowed = _resources(grant, key, goal.current)
         candidate, hold = _candidate(goal, tasks, latest, now, recent, allowed)
         minimum_requests = 1
+        skill = None
         if candidate and candidate.skill_id:
             skill = recall(state, owner, goal, allowed, only=candidate.skill_id).get(candidate.skill_id)
             if skill and compatible(skill, candidate):
@@ -156,6 +179,24 @@ def _rank(state, owner, now):
                 minimum_requests += len(skill["tools"])
             else:
                 candidate, hold = None, "skill_unavailable"
+        cooperate = policy.get("cooperate", False)
+        analysts, reuse_team, mutual = 0, False, False
+        if cooperate and candidate:
+            reads = len(list(sources(candidate.resources)))
+            criterion = goal.plan.milestones[goal.current - 1].criterion
+            mutual = any(
+                term in criterion.casefold() for term in ("交叉核验", "交叉验证", "互查", "cross-check")
+            )
+            dual = (
+                mutual
+                or reads > 1
+                or candidate.strategy == "research"
+                or any(term in criterion for term in ("双人", "口径冲突", "风险评估", "高风险"))
+            )
+            analysts = 2 if dual else 1
+            plan = skill.get("organization") if skill else None
+            reuse_team = bool(plan) and ("specialist" in plan) == dual
+            minimum_requests = max(minimum_requests, 1 + reads) + team_budget(analysts, reuse_team, mutual)
         insights = profile(state, goal, tasks, allowed)
         method = approach(candidate) if candidate else None
         preferred = {
@@ -183,6 +224,10 @@ def _rank(state, owner, now):
                 approach=method,
                 skill_id=candidate.skill_id if candidate else None,
                 minimum_requests=minimum_requests,
+                analysts=analysts,
+                mutual=mutual,
+                reuse_team=reuse_team,
+                cooperate=cooperate,
                 samples=insights.get("overall", {}).get("samples", 0),
                 estimated_requests=insights.get("request_estimates", {}).get(method),
                 read_scores=preferred,
@@ -294,6 +339,10 @@ def authorized(state, owner, row, now):
         goal
         and grant
         and grant["id"] == ticket["grant"]
+        and ticket.get("cooperate", False)
+        == any(
+            item["goal_id"] == key and item.get("cooperate", False) for item in grant["policy"]["allocations"]
+        )
         and grant["stages"].get(key) == ticket["stage"]
         and (not ticket.get("skill_id") or live_for(state, owner, ticket["skill_id"], key))
         and goal["status"] == "active"
@@ -470,6 +519,9 @@ class GoalPortfolio(TaskComponent):
                     request_limit=e["limit"],
                     approach=e.get("approach"),
                     skill_id=e.get("skill_id"),
+                    cooperate=e.get("cooperate", False),
+                    organization=row.get("organization"),
+                    team_audit=row.get("team_audit"),
                     estimated_requests=e.get("estimated_requests"),
                     resources=e.get("resources"),
                     requests=row.get("harness_usage", {}).get("requests", 0),
@@ -524,6 +576,10 @@ class GoalPortfolio(TaskComponent):
                 stage=goal.current,
                 revision=saved.revision,
                 limit=selection["limit"],
+                cooperate=selection["cooperate"],
+                analysts=selection["analysts"],
+                mutual=selection["mutual"],
+                reuse_team=selection["reuse_team"],
                 objective=digest(task.objective),
                 resources=requested,
                 approach=selection["approach"],
@@ -542,6 +598,7 @@ class GoalPortfolio(TaskComponent):
                 score=selection["score"],
                 factors=selection["factors"],
                 limit=selection["limit"],
+                cooperate=selection["cooperate"],
                 fingerprint=_fingerprint(goal, task.objective),
                 resources=requested,
                 approach=selection["approach"],

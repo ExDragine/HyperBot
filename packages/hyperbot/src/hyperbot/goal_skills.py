@@ -26,6 +26,7 @@ WRITES = {"write_file", "post_app"}
 
 class SkillCheck(Model):
     passed: bool
+    reason: str = Field(default="", max_length=240)
     positive: Text = Field(max_length=180)
     unrelated: Text = Field(max_length=180)
     excluded: Text = Field(max_length=180)
@@ -80,27 +81,60 @@ def _example(state, owner, task_id):
         raise Conflict("unverified tool sequence")
     method = ticket.get("approach", "tool/general" if steps else "offline/general")
     signature = digest(key, task_id, proof, goal["links"][task_id], method, steps, feedback)
-    return dict(goal=key, task=task_id, approach=method, tools=steps, proof=signature)
+    example = dict(goal=key, task=task_id, approach=method, tools=steps, proof=signature)
+    if ticket.get("cooperate"):
+        from .goal_team import Organization, SmallOrganization
+
+        if not row.get("team_audit", {}).get("reviews"):
+            raise Conflict("unreviewed team")
+        plan = row["organization"]
+        schema = Organization if "specialist" in plan else SmallOrganization
+        roles = schema.model_validate(plan)
+        audit = row["team_audit"]
+        # Older checkpoints listed the lead and specialist first, in that order.
+        expected = [roles.lead] + ([roles.specialist] if isinstance(roles, Organization) else [])
+        if audit.get("as_planned", True) and audit["assignments"][: len(expected)] == expected:
+            example["organization"] = roles.model_dump()
+    return example
+
+
+def _pattern(example):
+    return example["approach"], tuple(example["tools"]), canonical(example.get("organization"))
 
 
 def _source_data(state, owner, ids):
     if not 1 <= len(ids) <= 4 or len(set(ids)) != len(ids):
         raise Conflict("select one to four distinct examples")
     examples = [_example(state, owner, key) for key in ids]
-    if len({(e["approach"], tuple(e["tools"])) for e in examples}) != 1:
+    if len({_pattern(e) for e in examples}) != 1:
         raise Conflict("different approaches or tool order")
     return examples
 
 
 def _live(state, owner, skill):
     try:
-        return all(_example(state, owner, e["task"]) == e for e in skill["examples"])
+        return all(
+            _example(state, owner, e["task"]) == e and e.get("organization") == skill.get("organization")
+            for e in skill["examples"]
+        )
     except Conflict:
         return False
 
 
+def _approval(state, item):
+    preview = dict(**_public(item), active=item["active"], sources=[e["task"] for e in item["examples"]])
+    if item.get("organization"):
+        preview["source_assignments"] = [
+            state["tasks"][key]["team_audit"]["assignments"] for key in preview["sources"]
+        ]
+    binding = digest(preview) if item.get("organization") else digest(_public(item), item["active"])
+    return binding, preview
+
+
 def _public(skill):
-    return {k: skill[k] for k in ("id", "method", "approach", "tools", "passed")}
+    return {
+        k: skill[k] for k in ("id", "method", "approach", "tools", "passed", "organization") if k in skill
+    }
 
 
 async def execution_method(turn):
@@ -209,6 +243,19 @@ def _materials(state, examples):
         sample["rationale"] = redact(sample["rationale"])[:160]
         sample["plan"] = [redact(step)[:240] for step in sample["plan"]]
     packet = dict(approach=examples[0]["approach"], tools=examples[0]["tools"], samples=samples)
+    if "organization" in examples[0]:
+        packet["organization"] = examples[0]["organization"]
+        packet["execution"] = [
+            dict(
+                parent_tasks=1,
+                operations=e["tools"],
+                writes=len(state["tasks"][e["task"]].get("effects", {})),
+                assignments=state["tasks"][e["task"]]["team_audit"]["assignments"],
+                reviewed=state["tasks"][e["task"]]["team_audit"]["reviews"],
+                accepted=e["task"] in state["goals"][e["goal"]]["accepted"],
+            )
+            for e in examples
+        ]
     # Only the source-side checker sees outcome excerpts. Neither drafts nor target goals get these.
     outcomes = [redact(state["tasks"][e["task"]]["task"]["result"])[:800] for e in examples]
     clean([packet, outcomes])
@@ -274,10 +321,12 @@ class GoalSkills(TaskComponent):
             except Conflict:
                 continue
             await self.guard(a, "inspect", task_id=key)
-            signature = (example["approach"], tuple(example["tools"]))
+            signature = _pattern(example)
             group = groups.setdefault(
                 signature, dict(approach=example["approach"], tools=example["tools"], sources=[])
             )
+            if "organization" in example:
+                group["organization"] = example["organization"]
             group["sources"].append(dict(goal=example["goal"], task=key))
         transfers = await self._transfers(a, state)
         skills = []
@@ -315,6 +364,9 @@ class GoalSkills(TaskComponent):
             counts["unhelpful"] += int(rating == "unhelpful")
             if status == "completed":
                 counts["completed"] += 1
+                audit = row.get("team_audit", {})
+                if audit.get("reused") and audit.get("as_planned", True):
+                    counts["team_reuses"] = counts.get("team_reuses", 0) + 1
                 counts["endorsed"] += int(rating == "helpful" if rating else task_id in goal["accepted"])
             elif status in {"expired", "failed", "blocked"}:
                 counts["failed"] += 1
@@ -342,7 +394,24 @@ class GoalSkills(TaskComponent):
             examples=examples,
             active=False,
         )
+        if "organization" in examples[0]:
+            draft["organization"] = examples[0]["organization"]
         evidence = {**packet, "outcomes": outcomes, "method": method}
+        if "organization" in draft:
+            # Source-only cross-check. Reuse exactly the read excerpts already passed to
+            # the task verifier, never fetch again or send excerpts to the composer.
+            excerpts = [
+                [
+                    masked.sub("[资源]", item["excerpt"])[:1500]
+                    for entry in state["tasks"][e["task"]]["task"]["history"]
+                    if entry.get("goal_read", {}).get("ok")
+                    for item in entry.get("evidence", [])
+                ]
+                for e in examples
+            ]
+            clean(excerpts)
+            check_payload(a, excerpts)
+            evidence["read_excerpts"] = excerpts
         review = SkillCheck.model_validate(await invoke(verify, deepcopy(evidence)))
         draft["passed"] = await _evaluate(draft, review)
         await self.guard(a, "goal_manage", operation="distill", sources=ids)
@@ -371,9 +440,7 @@ class GoalSkills(TaskComponent):
             raise Stale("skill unavailable")
         for e in item["examples"]:
             await self.guard(a, "inspect", task_id=e["task"])
-        return digest(_public(item), item["active"]), dict(
-            **_public(item), active=item["active"], sources=[e["task"] for e in item["examples"]]
-        )
+        return _approval(state, item)
 
     async def decide(self, a, key, *, activate: bool, expected):
         await self.guard(
@@ -384,10 +451,10 @@ class GoalSkills(TaskComponent):
 
         def change(s):
             item = s.get("goal_skills", {}).get(key)
-            if not item or digest(_public(item), item["active"]) != expected:
+            if not item or not _live(s, a.owner, item) or _approval(s, item)[0] != expected:
                 raise Stale("skill changed")
             if activate:
-                if not _live(s, a.owner, item) or item["active"]:
+                if item["active"]:
                     raise Stale("invalid evidence or already enabled")
                 item["active"] = True
             else:

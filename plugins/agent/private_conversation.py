@@ -573,6 +573,8 @@ class PrivateConversation(QqConversation):
             remember_question(self.access.owner, self.awaiting_reply)
 
     async def finish(self):
+        if self.team.reviewed and self.delivered and self.delivered == self.notice:
+            await self.team.finish(self.task_id)
         if self.delivered and not self.notice:
             await self.routines.record(authored_text(self.context.event))
             await self.team.finish(self.task_id)

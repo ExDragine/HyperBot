@@ -48,6 +48,7 @@ class ProjectTeam(TaskComponent):
                     id=uuid4().hex, name=role.name, brief=role.brief, enabled=True, core={}, episodes=[]
                 )
             team["roles"][role.name] = role.brief
+            team.pop("cooperation", None)
             team["version"] = uuid4().hex
 
         await self._db(a, update)
@@ -60,6 +61,7 @@ class ProjectTeam(TaskComponent):
             if member:
                 del teams[project]["roles"][member]
                 teams[project].get("bots", {}).pop(member, None)
+                teams[project].pop("cooperation", None)
                 teams[project]["version"] = uuid4().hex
             if not member or not teams[project]["roles"]:
                 del teams[project]
@@ -99,6 +101,7 @@ class ProjectTeam(TaskComponent):
                 bot["enabled"] = enabled is True
             if memory is not None:
                 self._update_memory(bot, memory)
+            team.pop("cooperation", None)
             team["version"] = uuid4().hex
 
         await self._db(a, update)
@@ -169,6 +172,12 @@ class ProjectTeam(TaskComponent):
                         dict(id=receipt.key, goal=discussion.topic[:160], result=note[:800]),
                     ]
             entry = dict(turn=receipt.key, topic=discussion.topic, notes=discussion.notes)
+            team.pop("cooperation", None)
             team.update(version=uuid4().hex, history=[*team["history"][-7:], entry])
 
         await self._db(a, save)
+
+    def cooperation(self, a, project):
+        from .cooperation import Cooperation
+
+        return Cooperation(self, a, project)

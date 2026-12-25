@@ -834,9 +834,10 @@ async def goal_action(qq, worker, goal_chat, monkeypatch):
 
     monkeypatch.setattr(worker.jobs, "create_agent_model", lambda **_: FunctionModel(respond))
 
-    async def start(resources, *parts):
+    async def start(resources, *parts, cooperate=False):
         async def decide(prompt, packet, schema):
             assert schema is GoalReplan
+            assert ("authorized_team" in packet) == cooperate
             assert all(packet["authorized_resources"][k] == v for k, v in resources.items())
             return GoalReplan.model_validate({
                 "assessment": "需要来源",
@@ -852,7 +853,7 @@ async def goal_action(qq, worker, goal_chat, monkeypatch):
         monkeypatch.setattr(private_goals, "_decide", decide)
         queue.extend(parts)
         policy = {
-            "allocations": [{"goal_id": "统计", "daily_tasks": 1, "resources": resources}],
+            "allocations": [{"goal_id": "统计", "daily_tasks": 1, "resources": resources, "cooperate": cooperate}],
             "days": 2, "daily_tasks": 1, "requests_per_task": 9,
         }
         preview = await goal_chat.request("按以下范围自动推进统计目标", "allocate", policy=policy)
@@ -2716,3 +2717,116 @@ async def test_private_reply_shortcut_never_authorizes_or_crosses_turns(qq, monk
     private_intent.remember_question("example", task)
     task.revision += 1
     assert await private_intent.resolve_intent(tasks, "苏州") == ("", "")
+
+
+async def test_private_cooperation_resume_delivery(qq, monkeypatch):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+
+    from plugins.agent import private_team
+
+    calls = []
+
+    async def work(packet, schema):
+        calls.append(packet["name"])
+        if schema is Verdict:
+            return Verdict(approved=True, report="核对成功")
+        return Finding(evidence="原始明细", followup="")
+
+    monkeypatch.setattr(private_team, "cooperate", work)
+    await qq.run("/团队 成员 报表 研究 检查数字")
+    await qq.run("/团队 成员 报表 复核 核算")
+    qq.success = False
+    await qq.run("/团队 协作 报表 计算样本")
+    assert qq.sent[-1] == "核对成功"
+    qq.success = True
+    await qq.run("/团队 查看 报表")
+    assert "计算样本" not in qq.sent[-1]
+    await qq.run("/团队 继续 报表", user="22")
+    assert "核对成功" not in qq.sent[-1]
+    await qq.run("/团队 继续 报表")
+    assert qq.sent[-1] == "核对成功"
+    await qq.run("/团队 查看 报表")
+    assert "计算样本" in qq.sent[-1]
+    assert calls == ["研究", "复核"]
+
+
+async def test_goal_team_approved_scope_and_budget(goal_action, goal_chat, worker, monkeypatch):
+    from hyperbot import PydanticAIModel
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import SmallOrganization
+    from pydantic_ai.messages import ToolCallPart
+
+    calls = []
+    audits = []
+    decide = worker.jobs.DecisionLLM.structured
+
+    async def inspect_result(self, prompt, content, schema, **kwargs):
+        packet = json.loads(content)
+        if "team_audit" in packet:
+            audits.append(packet["team_audit"])
+        return await decide(self, prompt, content, schema, **kwargs)
+
+    monkeypatch.setattr(worker.jobs.DecisionLLM, "structured", inspect_result)
+
+    async def generate(self, instruction, packet, schema):
+        calls.append(schema)
+        if schema is SmallOrganization:
+            assert set(packet) == {"objective", "criterion"}
+            return SmallOrganization(lead="证据核查", review="独立重算")
+        assert packet["topic"]["criterion"] == "核实总量"
+        assert len(packet["topic"]["evidence"]) == 1
+        assert "私有口径" in packet["topic"]["evidence"][0]["excerpt"]
+        if schema is Finding:
+            return Finding(evidence="核对无误", followup="")
+        return Verdict(approved=True, report="复核后交付 42")
+
+    monkeypatch.setattr(PydanticAIModel, "generate", generate)
+    preview = await goal_action.start(
+        {"read_files": ["in.txt"]}, ToolCallPart("read_file", {"name": "in.txt"}), cooperate=True
+    )
+    assert "自动组队" in preview
+    row = await goal_action.row()
+    assert row["task"]["status"] == "completed", row["task"]["reason"]
+    assert row["task"]["result"] == "复核后交付 42"
+    assert calls == [SmallOrganization, Finding, Verdict]
+    assert row["harness_usage"]["requests"] == 5
+    assert row["team_audit"]["assignments"] == ["证据核查", "复核"]
+    (audit,) = audits
+    assert audit["operations"] == ["read_file"] and audit["write_count"] == 0
+    assert audit["reviewed_after_findings"] and audit["reviewer"] == "复核"
+    assert audit["findings"] == [{"author": "证据核查", "checks": None, "evidence": "核对无误"}]
+    assert "findings" not in row["team_audit"]
+    await _check_organization_preview(goal_chat, row, monkeypatch)
+
+
+async def _check_organization_preview(chat, row, monkeypatch):
+    from hyperbot.goal_skills import SkillCheck
+    from hyperbot.learning.skills import Method
+
+    from plugins.agent import private_goals
+
+    source, task = row["origin_goal"], row["task"]["id"]
+    await chat.request("验收统计成果", "accept", goal_id=source, task_id=task)
+    await chat.say("确认")
+
+    async def decide(prompt, packet, schema):
+        assert "in.txt" not in str(packet)
+        assert packet["organization"] == row["organization"]
+        assert packet["execution"][0]["operations"] == ["read_file"]
+        if schema is Method:
+            assert "私有口径" not in str(packet)
+            return Method(
+                goal="检查总量", triggers=["总量"], exclude=["跳过"], inputs="记录",
+                steps=["只读获取记录", "检查合计"], stop="材料缺失", acceptance="数量一致",
+            )
+        assert schema is SkillCheck
+        assert "私有口径" in str(packet["read_excerpts"])
+        return SkillCheck(passed=True, positive="核对总量", unrelated="画图", excluded="跳过总量")
+
+    monkeypatch.setattr(private_goals, "_decide", decide)
+    await chat.say("提炼团队方法", "review_private_goal", goal_id=source, mode="distill", sources=[task])
+    draft = json.loads(chat.receipts[-1])
+    assert "私有口径" not in str(draft)
+    preview = await chat.request("启用组织技能", "activate_skill", skill_id=draft["id"])
+    assert "证据核查" in preview and "独立重算" in preview and "私有口径" not in preview
+    assert "实际执行人" in preview

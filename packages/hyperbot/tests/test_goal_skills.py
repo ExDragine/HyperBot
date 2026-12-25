@@ -28,9 +28,9 @@ CHECK = SkillCheck(
 )
 
 
-async def create(agent, a, title):
+async def create(agent, a, title, criterion="confirm totals"):
     goal = await agent.goals.draft(
-        a, title, GoalPlan(milestones=[Milestone(name="one", criterion="confirm totals")])
+        a, title, GoalPlan(milestones=[Milestone(name="one", criterion=criterion)])
     )
     return (await agent.goals.manage(a, goal.id, "confirm")).id
 
@@ -65,7 +65,13 @@ def replan(skill):
             reason="transfer",
             steps=[PlanItem(content="verify")],
             candidates=[
-                Candidate(step=1, objective="sum target", kind="offline", reason="apply", skill_id=skill)
+                Candidate(
+                    step=1,
+                    objective="sum target",
+                    kind="offline",
+                    reason="apply",
+                    skill_id=skill,
+                )
             ],
         ),
     )
@@ -255,3 +261,285 @@ async def test_dispatch_checks_only_the_selected_skill_before_and_after_authoriz
         with patch.object(goal_skills, "_live", wraps=goal_skills._live) as verify:
             assert await agent.portfolio.dispatch(a)
         assert [call.args[2]["id"] for call in verify.call_args_list] == [key, key]
+
+
+async def dispatch_team(agent, a, title, skill=None, *, limit=8, dual=True):
+    key = await create(agent, a, title, "双人 confirm totals" if dual else "confirm totals")
+    spec = PortfolioPolicy(
+        allocations=[Allocation(goal_id=key, daily_tasks=1, cooperate=True)],
+        days=1,
+        daily_tasks=6,
+        requests_per_task=limit,
+        daily_requests=32,
+    )
+    binding, _ = await agent.portfolio.preview(a, spec)
+    await agent.portfolio.configure(a, spec, expected=binding)
+    await agent.goals.review(a, key, lambda *_: replan(skill))
+    return key, await agent.portfolio.dispatch(a)
+
+
+async def test_organization_distill_reuse_and_withdraw(a, allow):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    calls = []
+    plan = Organization(lead="证据核查", specialist="数据核算", review="独立重算")
+
+    async def respond(packet, schema):
+        calls.append(schema)
+        if schema is Organization:
+            return plan
+        if schema is Finding:
+            assert "draft" not in packet["topic"] and not packet["evidence"]
+            return Finding(evidence="source evidence", followup="")
+        assert packet["topic"]["draft"] == "private values" and len(packet["evidence"]) == 2
+        return Verdict(approved=True, report="secret output")
+
+    async def execute(turn):
+        await turn.charge("requests", turn.host.request_limit)
+        return await GoalTeam(turn).run("private values", respond)
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        source, t = await dispatch_team(agent, a, "reconcile first")
+        assert (await agent.tick(a, t.id)).status == "completed"
+        assert calls == [Organization, Finding, Finding, Verdict]
+        book = agent.goal_skills
+        with pytest.raises(Conflict):
+            await propose(book, a, [t.id])
+        await agent.goals.accept(a, source, 1, t.id)
+        draft = await propose(book, a, [t.id])
+        assert draft["organization"] == plan.model_dump()
+        assert "source evidence" not in canonical(draft)
+        key = draft["id"]
+        token, _ = await book.preview(a, key)
+        await book.decide(a, key, activate=True, expected=token)
+        calls.clear()
+        target, t2 = await dispatch_team(agent, a, "reconcile second", key, limit=4)
+        assert (await agent.tick(a, t2.id)).status == "completed"
+        assert calls == [Finding, Finding, Verdict]
+        state = await agent.storage.task_state(a.owner)
+        assert state["tasks"][t2.id]["team_audit"]["reused"]
+        assert state["tasks"][t2.id]["harness_usage"]["requests"] == 4
+        assert "goal_team" not in state["tasks"][t2.id]
+        assert (await agent.portfolio.view(a))["usage"]["requests"] == 9
+        await agent.goals.feedback(a, source, t.id, GoalFeedback(rating="unhelpful"))
+        assert not (await agent.goals.view(a, target))[0].skills
+
+
+@pytest.mark.parametrize("mode", ["bypass", "budget", "change"])
+async def test_team_cannot_skip_or_replace_verdict(a, allow, mode):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    async def respond(packet, schema):
+        if schema is Organization:
+            return Organization(lead="风险分析", specialist="成果编排", review="逐项验收")
+        if schema is Finding:
+            return Finding(evidence="x", followup="extra" if mode == "budget" else "")
+        return Verdict(approved=True, report="approved")
+
+    async def execute(turn):
+        await turn.charge("requests", turn.host.request_limit)
+        if mode != "bypass":
+            await GoalTeam(turn).run("draft", respond)
+        return "altered"
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        _, t = await dispatch_team(agent, a, "demo", limit=5)
+        assert (await agent.tick(a, t.id)).status == "blocked"
+        state = await agent.storage.task_state(a.owner)
+        assert "goal_verified" not in state["tasks"][t.id]
+        if mode == "budget":
+            assert state["tasks"][t.id]["harness_usage"]["requests"] == 5
+
+
+def test_team_rejects_write_scope_and_unfunded_policy():
+    from hyperbot.goal_events import GoalResources
+
+    for resources, limit in [
+        (GoalResources(write_files=["report.txt"]), 12),
+        (GoalResources(post_apps=["send"]), 12),
+        (None, 2),
+    ]:
+        with pytest.raises(ValueError):
+            PortfolioPolicy(
+                allocations=[Allocation(goal_id="goal", daily_tasks=1, cooperate=True, resources=resources)],
+                days=1,
+                daily_tasks=1,
+                requests_per_task=limit,
+            )
+
+
+async def test_team_recovers_after_parent_retry_without_repeating_reads(a, allow, now):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    reads = []
+    calls = []
+
+    async def respond(packet, schema):
+        calls.append(schema)
+        if schema is Organization:
+            return Organization(lead="风险分析", specialist="成果编排", review="逐项验收")
+        if schema is Finding:
+            return Finding(evidence="validated", followup="")
+        if calls.count(Verdict) == 1:
+            raise ConnectionError
+        return Verdict(approved=True, report="complete")
+
+    async def execute(turn):
+        draft = None
+        if not turn.row.get("goal_team"):
+            reads.append(turn.task.id)
+            draft = "initial"
+        return await GoalTeam(turn).run(draft, respond)
+
+    async with Atlas(authorize=allow, clock=lambda: now[0], harness=execute, verifier=allow) as agent:
+        _, task = await dispatch_team(agent, a, "reconcile")
+        assert (await agent.tick(a, task.id)).status == "queued"
+        now[0] += 6
+        assert (await agent.tick(a, task.id)).status == "completed"
+        assert reads == [task.id]
+        assert calls == [Organization, Finding, Finding, Verdict, Verdict]
+        audit = (await agent.portfolio.view(a))["recent"][0]["team_audit"]
+        assert audit["requests"] == 5
+
+
+async def test_team_withdrawal_during_review_fences_all_members(a, allow):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    async def execute(turn):
+        async def respond(packet, schema):
+            if schema is Organization:
+                return Organization(lead="证据核查", specialist="数据核算", review="独立重算")
+            if schema is Finding:
+                return Finding(evidence="checked", followup="")
+            binding, _ = await agent.portfolio.preview(a, None)
+            await agent.portfolio.configure(a, None, expected=binding)
+            return Verdict(approved=True, report="stale")
+
+        return await GoalTeam(turn).run("draft", respond)
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        _, task = await dispatch_team(agent, a, "reconcile")
+        with pytest.raises(Stale):
+            await agent.tick(a, task.id)
+        row = (await agent.storage.task_state(a.owner))["tasks"][task.id]
+        assert row["task"]["status"] == "cancelled"
+        assert not {"goal_team", "organization", "goal_verified"}.intersection(row)
+
+
+async def test_small_team_exact_budget_and_size_mismatch(a, allow):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, SmallOrganization
+
+    calls = []
+
+    async def respond(packet, schema):
+        calls.append(schema)
+        if schema is SmallOrganization:
+            return SmallOrganization(lead="证据核查", review="逐项验收")
+        if schema is Finding:
+            return Finding(evidence="checked", followup="")
+        return Verdict(approved=True, report="secret output")
+
+    async def execute(turn):
+        assert turn.remaining_limits().request_limit == 1
+        await turn.charge("requests", turn.host.request_limit)
+        return await GoalTeam(turn).run("private values", respond)
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        source, task = await dispatch_team(agent, a, "reconcile small", limit=4, dual=False)
+        assert (await agent.tick(a, task.id)).status == "completed"
+        assert calls == [SmallOrganization, Finding, Verdict]
+        await agent.goals.accept(a, source, 1, task.id)
+        book = agent.goal_skills
+        draft = await propose(book, a, [task.id])
+        assert "specialist" not in draft["organization"]
+        key = draft["id"]
+        token, _ = await book.preview(a, key)
+        await book.decide(a, key, activate=True, expected=token)
+        calls.clear()
+        _, target = await dispatch_team(agent, a, "reconcile next", key, limit=3, dual=False)
+        assert (await agent.tick(a, target.id)).status == "completed"
+        assert calls == [Finding, Verdict]
+        _, held = await dispatch_team(agent, a, "reconcile complex", key, limit=4)
+        assert held is None
+        report = await agent.portfolio.view(a)
+        item = next(r for r in report["goals"] if r["title"] == "reconcile complex")
+        assert item["minimum_requests"] == 5 and not item["reuse_team"]
+
+
+async def test_handoff_learns_method_without_crediting_absent_specialist(a, allow):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    async def respond(packet, schema):
+        if schema is Organization:
+            return Organization(lead="证据核查", specialist="数据核算", review="独立重算")
+        if schema is Finding:
+            if packet["name"] == "数据核算":
+                raise TimeoutError
+            return Finding(evidence="checked", followup="")
+        return Verdict(approved=True, report="secret output")
+
+    async def execute(turn):
+        return await GoalTeam(turn).run("private values", respond)
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        source, task = await dispatch_team(agent, a, "reconcile handoff")
+        assert (await agent.tick(a, task.id)).status == "completed"
+        audit = (await agent.portfolio.view(a))["recent"][0]["team_audit"]
+        assert audit["assignments"] == ["证据核查", "证据核查", "复核"]
+        assert not audit["as_planned"]
+        await agent.goals.accept(a, source, 1, task.id)
+        draft = await propose(agent.goal_skills, a, [task.id])
+        assert "organization" not in draft
+
+
+async def test_mutual_checks_are_budgeted_blind_and_distinct(a, allow):
+    from hyperbot.atlas.cooperation import Finding, Verdict
+    from hyperbot.goal_team import GoalTeam, Organization
+
+    checks = []
+    attempts = []
+
+    async def respond(packet, schema):
+        if schema is Organization:
+            return Organization(lead="证据核查", specialist="数据核算", review="独立重算")
+        if schema is Verdict:
+            assert len(packet["evidence"]) == 4
+            return Verdict(approved=True, report="approved")
+        name = packet["name"]
+        if packet["task"].startswith("对照原始材料"):
+            assert {e["author"] for e in packet["evidence"]} == {"证据核查", "数据核算"}
+            checks.append(name)
+            return Finding(evidence="cross-checked", followup="")
+        assert "draft" not in packet["topic"] and not packet["evidence"] and not packet["board"]
+        attempts.append(name)
+        if name == "数据核算" and attempts.count(name) == 1:
+            raise TimeoutError
+        return Finding(evidence="calculation", followup="")
+
+    async def execute(turn):
+        assert turn.remaining_limits().request_limit == 2
+        await turn.charge("requests", turn.host.request_limit)
+        return await GoalTeam(turn).run("draft", respond)
+
+    async with Atlas(authorize=allow, harness=execute, verifier=allow) as agent:
+        key = await create(agent, a, "check", "交叉核验")
+        spec = PortfolioPolicy(
+            allocations=[Allocation(goal_id=key, daily_tasks=1, cooperate=True)],
+            daily_tasks=1,
+            days=1,
+            requests_per_task=8,
+        )
+        binding, _ = await agent.portfolio.preview(a, spec)
+        await agent.portfolio.configure(a, spec, expected=binding)
+        await agent.goals.review(a, key, lambda *_: replan(None))
+        assert (await agent.portfolio.view(a))["goals"][0]["minimum_requests"] == 7
+        task = await agent.portfolio.dispatch(a)
+        assert (await agent.tick(a, task.id)).status == "completed"
+        assert attempts.count("数据核算") == 2
+        assert sorted(checks) == sorted(["证据核查", "数据核算"])
