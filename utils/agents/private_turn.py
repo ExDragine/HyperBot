@@ -46,8 +46,11 @@ class PrivateRun(HarnessRun):
     """Private scheduled delivery with an explicit set of capabilities."""
 
 
+@dataclass
 class PrivateChatRun(PrivateRun):
     """Foreground private message with its own provider deadline and retry budget."""
+
+    input_text: str | None = None
 
 
 private_run: ContextVar[PrivateRun | None] = ContextVar("qq_private_run", default=None)

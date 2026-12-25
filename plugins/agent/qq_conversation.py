@@ -49,7 +49,7 @@ class QqConversation:
         ):
             raise PermissionError("QQ identity mismatch or reused turn")
         if ctx.group_id is None:
-            self.scope = PrivateChatRun(actor, decision_factory=decision_model)
+            self.scope = PrivateChatRun(actor, decision_factory=decision_model, input_text=ctx.text)
         else:
             self.scope = GroupRun(actor, ctx.group_id, bot_id=bot, addressed=not request.allow_silent_reply)
         if _RETIRED.match(ctx.text.strip()):

@@ -16,15 +16,13 @@ from typing import Any
 from uuid import uuid4
 
 import yaml
-from pydantic_ai import Agent, UsageLimits
+from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai._capability_parts import render_capability_part
 from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelTimeoutError,
-    ToolFailedError,
-    ToolRetryError,
     UsageLimitExceeded,
 )
 from pydantic_ai.models import CompletedStreamedResponse, check_allow_model_requests
@@ -57,10 +55,18 @@ from .harness_workspace import HarnessWorkspace
 from .private_turn import PrivateChatRun
 from .progress import ProgressEvent, emit_progress
 from .pydantic_messages import _feedback, _messages, _parameters, _project, _prompt_message
-from .pydantic_tools import EndTurn, LocalToolPolicy, native_tool, reject_tool, tool_succeeded
+from .pydantic_tools import (
+    EndTurn,
+    LocalToolPolicy,
+    charge_tool_attempt,
+    native_tools,
+    read_failure_reporter,
+    reject_tool,
+    tool_succeeded,
+)
 from .qq_turn import scope_for_profile
 from .session_context import qq_history, split_history
-from .tool_errors import AgentBudgetExceeded, ReadFailure
+from .tool_errors import AgentBudgetExceeded
 from .transcript import TurnMessage
 from .usage import ModelAttempts, native_model_call, record_harness_tool
 
@@ -153,7 +159,7 @@ class _Turn:
         self.scoped = None
         self.history = None
         self.failure_hints = {}
-        self.inputs = ()
+        self.inputs: tuple[TurnMessage, ...] = ()
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
         self.context = context
@@ -164,6 +170,7 @@ class _Turn:
         self.registry = {**{t.name: t for t in skill_tools}, **self.tools}
         self.visible = set()
         self.local_enabled = True
+        self.recovering = False
         self.read_only_tools = read_only_tools
         self.user_prompt = ""
         self.pins = set(state.get("pinned_skills", ()))
@@ -191,16 +198,6 @@ class _Turn:
                 if raw.startswith(b"---") and end >= 0:
                     names = _declared_tools(raw[3:end])
                     self.skill_names[skill.name] = names.intersection(self.registry)
-
-    def read_failure_reporter(self):
-        from pydantic_ai_harness import ReportToolErrors
-
-        def format_error(ctx, info):
-            reason = str(info.error)
-            self.failure_hints[info.name, info.tool_call_id] = reason
-            return reason
-
-        return ReportToolErrors(exceptions=(ReadFailure,), format_error=format_error)
 
     def _tool_feedback(self, part):
         feedback = _feedback(part)
@@ -233,11 +230,17 @@ class _Turn:
 
     def _input_view(self, live):
         """Pair each transient budget view with its native source, even for reused call IDs."""
-        rows = [(msg, None) for msg in self.inputs]
+        rows: list[tuple[TurnMessage, pai.ModelResponse | pai.ToolReturnPart | None]] = [(msg, None) for msg in self.inputs]
         first = True
         for item in live:
             if isinstance(item, pai.ModelResponse):
-                rows.append((_project(item, self.model.system), item))
+                # Budget text and calls only. Keep native files, citations, thinking and
+                # provider signatures on the response without rebuilding delivery artifacts.
+                view = TurnMessage(
+                    role="assistant", content=item.text or "",
+                    tool_calls=[{"name": c.tool_name, "args": c.args_as_dict(), "id": c.tool_call_id} for c in item.tool_calls],
+                )
+                rows.append((view, item))
                 first = False
                 continue
             extra = []
@@ -249,7 +252,8 @@ class _Turn:
                 elif isinstance(part, pai.UserPromptPart):
                     if first and self.inputs and part.content == self.user_prompt:
                         continue
-                    extra.append(_prompt_message(part.content, "harness"))
+                    skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
+                    extra.append(_prompt_message(part.content, "skill" if skill else "harness"))
                 else:
                     extra.extend(_harness_context(part))
             rows.extend((msg, None) for msg in extra)
@@ -257,7 +261,7 @@ class _Turn:
 
     def closing(self, settings):
         return (
-            self.attempts.last or (settings or {}).get("tool_choice") == "none"
+            self.recovering or self.attempts.last or (settings or {}).get("tool_choice") == "none"
         )
 
     def prepare_attempt(self, request_context):
@@ -398,12 +402,7 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
                 if not self.turn.scoped.permits_call(values):
                     ctx.usage.incr(RunUsage(tool_calls=1))
                     return reject_tool(self.turn, ctx, name, "只允许操作当前群。")
-            try:
-                result = await handler(args)
-            except (ToolFailedError, ToolRetryError):
-                # Native usage counts successful returns only. Charge failed attempts too.
-                ctx.usage.incr(RunUsage(tool_calls=1))
-                raise
+            result = await charge_tool_attempt(ctx, handler, args)
             # Only a successful read of the catalog path grants access to a skill.
             if (
                 name == "read_file"
@@ -525,7 +524,7 @@ class _MemberAgent(Agent[AgentContext, str]):
             capabilities.extend([FileSystem(read_only=True, tools=_READ_TOOLS), stale_files()])
         kwargs["capabilities"] = [
             *capabilities, RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
-            *execution_controls(getattr(child.model, "context_window", None)),
+            *execution_controls(getattr(child.model, "context_window", None)), read_failure_reporter(child),
         ]
         name = self.name or "子代理"
         info = {"name": name}
@@ -681,15 +680,41 @@ async def run_pydantic(
 
 async def _drive(turn, context, workspace, toolsets, capabilities):
     conversation = turn.history.conversation if turn.history else None
-    tools = [native_tool(t, turn) for t in turn.registry.values()]
+    task = None
+    scoped = turn.scoped
+    if (
+        isinstance(scoped, PrivateChatRun) and scoped.input_text is not None and context.bot_user_id
+        and turn.local_enabled and EnvConfig.PRIVATE_TASK_PERSISTENCE
+    ):
+        from .private_tasks import PrivateTask
+
+        task = PrivateTask.for_chat(context.bot_user_id, scoped.user_id, _API_KEY.sub("[API key]", scoped.input_text))
+        if notice := await task.prepare():
+            turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
+            return
+        if task.conversation is not None:
+            turn.inputs = ()
+            turn.history = None
+            turn.recovering = task.recovery
+            turn.local_enabled = not task.recovery
+        capabilities.extend(task.capabilities())
+    tools = native_tools(turn.registry.values(), turn)
     limits = UsageLimits(
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
     )
     reserve = EnvConfig.PRIVATE_MODEL_RETRY_RESERVE if isinstance(turn.scoped, PrivateChatRun) else 0
     turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or (EnvConfig.AGENT_MODEL_CALL_LIMIT + reserve)
-    capabilities.append(turn.read_failure_reporter())
+    capabilities.append(read_failure_reporter(turn))
     agent = Agent(
         _provider(turn), instructions=turn.prompt, deps_type=AgentContext,
         tools=tools, toolsets=toolsets, capabilities=capabilities,
+        output_type=[str, DeferredToolRequests] if task else str,
     )
-    await agent.run(turn.user_prompt, conversation=conversation, deps=context, workspace=workspace, usage_limits=limits)
+    if task:
+        notice = await task.run(
+            agent, turn.user_prompt, conversation, deps=context, workspace=workspace, usage_limits=limits,
+        )
+        if notice:
+            turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
+    else:
+        await agent.run(turn.user_prompt, conversation=conversation, deps=context, workspace=workspace, usage_limits=limits)

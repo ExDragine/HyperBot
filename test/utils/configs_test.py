@@ -570,3 +570,15 @@ def test_vendor_profile_fields_must_be_tables():
     assert "safety_check" not in EnvConfig.LLM_PROVIDERS["openai"]
     with pytest.raises((ValidationError, ValueError), match="必须是 table"):
         parse_config({"config_version": 2, "providers": {"deepseek": {"safety_check": "high"}}})
+
+
+
+def test_harness_tool_budgets_and_private_tasks():
+    from utils.configs import LimitConfig
+
+    assert LimitConfig().agent_tool_budgets["delegate_task"] == 4
+    assert LimitConfig(agent_tool_budgets={}).agent_tool_budgets == {}
+    assert LimitConfig(agent_tool_budgets={"custom": 2}).agent_tool_budgets == {"custom": 2}
+    assert not LimitConfig(private_task_persistence=False).private_task_persistence
+    with pytest.raises(ValidationError, match="agent_tool_budgets"):
+        LimitConfig(agent_tool_budgets={"custom": 0})

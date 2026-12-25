@@ -227,12 +227,16 @@ class LimitConfig(_FrozenConfig):
     agent_model_call_limit: int = Field(default=20, ge=1)
     agent_model_attempt_limit: int = Field(default=0, ge=0)
     agent_tool_budgets: dict[str, PositiveInt] = Field(default_factory=lambda: {
-        "web_search": 8, "read_url": 12, "search_messages": 5, "get_recent_conversation": 5,
+        "web_search": 8, "read_url": 12, "deepseek_web_search": 8, "deepseek_web_fetch": 12,
+        "web_search_exa": 8, "web_fetch_exa": 12, "tavily_search": 8, "tavily_extract": 12,
+        "search_messages": 5, "get_recent_conversation": 5, "get_history_messages": 5,
+        "send_plain_text": 3, "send_private_message": 3, "send_group_message": 3,
         "get_paint": 3, "get_video": 2, "delegate_task": 4,
     })
     agent_tool_call_limit: int = Field(default=40, ge=1)
     private_queue_timeout_seconds: int = Field(default=0, ge=0)
     private_model_retry_reserve: int = Field(default=4, ge=0)
+    private_task_persistence: bool = True
     private_run_token_limit: int = Field(default=0, ge=0)
     private_run_usd_limit: float = Field(default=0, ge=0, allow_inf_nan=False)
 
@@ -651,6 +655,7 @@ class EnvConfig:
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
     PRIVATE_QUEUE_TIMEOUT_SECONDS: ClassVar[int]
     PRIVATE_MODEL_RETRY_RESERVE: ClassVar[int]
+    PRIVATE_TASK_PERSISTENCE: ClassVar[bool]
     PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]
     PRIVATE_RUN_USD_LIMIT: ClassVar[float]
     SESSIONS: ClassVar[SessionConfig]
