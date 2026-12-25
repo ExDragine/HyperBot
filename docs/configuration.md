@@ -241,6 +241,10 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊另外预留 `private_model_retry_reserve` 次尝试。详见[私聊执行](agent-execution-controls.md#私聊执行)。
 
+`agent_tool_budgets` 是工具名到正整数上限的表。显式填写会替换整张默认表，`{}` 仅关闭单工具限制。默认值见 [env.toml.example](../env.toml.example)，具体计数见[原生执行控制](agent-execution-controls.md#原生执行控制)。
+
+`private_task_persistence` 默认开启，在 `cache/harness-tasks/` 写入私聊检查点及待答问题。关闭后不提供提问续答和手动恢复。部署前请核对[存储范围及清理行为](agent-sessions.md#私聊续答与恢复)。
+
 `private_run_token_limit` 和 `private_run_usd_limit` 分别限制私聊本轮的 token 和美元用量，0 表示不启用该项。启用美元限额后，无法定价的模型会触发错误。
 绘画/视频限流与轮询、Agent 单轮超时、总任务超时、主图模型与工具调用预算。字段默认值与计数范围见 [Agent 执行控制](agent-execution-controls.md)。
 
