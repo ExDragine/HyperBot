@@ -43,7 +43,7 @@ async def track(self, *args, **kwargs):
     return await run(self, *args, **kwargs)
 Agent.run = track
 def observe(names, parts):
-    observed.append([("user" if isinstance(p,pai.UserPromptPart) else "assistant", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart))])
+    observed.append([("user" if isinstance(p,pai.UserPromptPart) else "assistant", p.content) for p in parts if isinstance(p,(pai.UserPromptPart,pai.TextPart)) and not str(p.content).startswith("<system>Budget remaining:")])
 
 cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, responses=[answer(content='final')])
 

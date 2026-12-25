@@ -45,7 +45,14 @@ from utils.providers.web_search import HostedTools
 from utils.tool_registry import REVIEWED_TOOLS, ToolSpec
 
 from .group_turn import GroupRun
-from .harness_controls import VerifyWorkspace, monitoring, private_chat_controls, report_skipped_skills, stale_files
+from .harness_controls import (
+    VerifyWorkspace,
+    execution_controls,
+    monitoring,
+    private_chat_controls,
+    report_skipped_skills,
+    stale_files,
+)
 from .harness_workspace import HarnessWorkspace
 from .private_turn import PrivateChatRun
 from .progress import ProgressEvent, emit_progress
@@ -60,6 +67,7 @@ from .usage import ModelAttempts, native_model_call, record_harness_tool
 _READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
 _FINAL_ANSWER = "这是最后一次回答机会。仅根据已有证据给出最终答复，明确说明未完成的部分，不再调用工具。"
 _HARNESS_NAMES = {
+    "search_work_log", "read_work_log", "ask_user_question",
     "write_plan", "add_task", "remove_task", "update_task_status", "update_task_statuses",
     "add_subtask", "set_dependency", "read_plan", "get_available_tasks",
     "list_tasks", "check_task", "answer_task", "message_task", "cancel_task",
@@ -155,6 +163,7 @@ class _Turn:
         self.tools = {t.name: t for t in tools}
         self.registry = {**{t.name: t for t in skill_tools}, **self.tools}
         self.visible = set()
+        self.local_enabled = True
         self.read_only_tools = read_only_tools
         self.user_prompt = ""
         self.pins = set(state.get("pinned_skills", ()))
@@ -247,7 +256,7 @@ class _Turn:
         return rows
 
     def closing(self, settings):
-        return isinstance(self.scoped, PrivateChatRun) and (
+        return (
             self.attempts.last or (settings or {}).get("tool_choice") == "none"
         )
 
@@ -365,6 +374,8 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
         return response
 
     async def prepare_tools(self, ctx, tool_defs):
+        if not self.turn.local_enabled:
+            return []
         allowed = set(self.turn.tools)
         for name in self.turn.pins.union(ctx.loaded_capability_ids, self.read_skills):
             allowed.update(self.turn.skill_names.get(name, ()))
@@ -514,6 +525,7 @@ class _MemberAgent(Agent[AgentContext, str]):
             capabilities.extend([FileSystem(read_only=True, tools=_READ_TOOLS), stale_files()])
         kwargs["capabilities"] = [
             *capabilities, RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
+            *execution_controls(getattr(child.model, "context_window", None)),
         ]
         name = self.name or "子代理"
         info = {"name": name}
@@ -578,8 +590,7 @@ async def _harness_features(turn, workspace, capabilities, allow_local_tools, pr
     if isinstance(scoped, PrivateChatRun):
         scanner = ArtifactScanner()
         judged = tuple(name for name in turn.registry if name in REVIEWED_TOOLS)
-        window = (turn.history.window.input_window if turn.history else None) or turn.model.context_window
-        capabilities.extend(private_chat_controls(window, judged, scoped.decision_factory))
+        capabilities.extend(private_chat_controls(judged, scoped.decision_factory))
     if allow_local_tools or turn.pins:
         skills = (
             Skills("/skills", scanner=scanner)
@@ -636,11 +647,16 @@ async def run_pydantic(
         state=state, context=context, reporter=reporter, read_only_tools=read_only_tools,
     )
     turn.scoped = scoped
+    turn.local_enabled = allow_local_tools
     _prepare_context(turn, context, session_window)
-    window = session_window.input_window if session_window else None
+    window = session_window.input_window if session_window else getattr(model, "context_window", None)
     capabilities: list[Any] = [
         RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn),
         repetition_guard((*read_only_tools, *_READ_TOOLS)), *monitoring(window),
+        *execution_controls(
+            window, private=isinstance(scoped, PrivateChatRun),
+            log=allow_local_tools and profile == "qq" and isinstance(scoped, (PrivateChatRun, GroupRun)),
+        ),
     ]
     await _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter)
     if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):

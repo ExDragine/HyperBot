@@ -81,7 +81,7 @@ async def main():
     assert result['error_code'] == 'budget_exceeded', result
     assert result['usage']['model_calls'] == 1, result
     assert result['usage']['input_tokens'] == 10, result
-    assert calls == ['lookup'], calls
+    assert calls == [], calls  # The final request cannot dispatch tools.
 
     calls.clear()
     EnvConfig.AGENT_MODEL_CALL_LIMIT = 5

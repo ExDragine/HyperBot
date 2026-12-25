@@ -140,7 +140,9 @@ async def main():
     ]), answer("finished"))
     assert len(calls) == 4, calls
     assert calls[1][0] == {"ask_parent", "read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
-    assert "sample-note" in str(calls[2][1][-1].content) and "document result" in str(calls[3][1][-1].content)
+    def last_tool(parts):
+        return str(next(part.content for part in reversed(parts) if isinstance(part, pai.ToolReturnPart)))
+    assert "sample-note" in last_tool(calls[2][1]) and "document result" in last_tool(calls[3][1])
     assert "subagent_start" in events and "subagent_done" in events
     assert result["usage"]["model_calls"] == 4, result["usage"]
     assert result["usage"]["tool_calls"] == 2, result["usage"]
@@ -231,12 +233,12 @@ async def main():
     await run(answer("", tool_calls=[call("write_file", "save", path="/local.txt", content="workspace-data")]),
               answer("", tool_calls=[call("read_file", "fetch", path="/local.txt")]), answer("read"))
     assert (directory / "local.txt").read_text() == "workspace-data"
-    assert "workspace-data" in str(calls[-1][1][-1].content)
+    assert "workspace-data" in last_tool(calls[-1][1])
 
     await run(answer("", tool_calls=[call("write_file", "deny", path="/memory/dm-123/SOUL.md", content="bad")]),
               answer("denied"))
     assert "stable-preference" in soul.read_text()
-    assert str(directory.resolve()) not in str(calls[-1][1][-1].content)
+    assert str(directory.resolve()) not in last_tool(calls[-1][1])
 
     await run(answer("{}"), job_prompt="daily-news", pinned_skills=("daily-news",),
               allow_local_tools=False, allow_native_web_search=False)

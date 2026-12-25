@@ -74,24 +74,24 @@ def monitoring(window=None):
     ]
 
 
-def private_chat_controls(window, judged, decision_factory):
+def execution_controls(window, *, private=False, log=False):
     """Run-local limits and safety checks without task storage or a final review call."""
     from pydantic_ai_harness import (
-        Permissions,
         PromptInjectionDefender,
         ReportRemainingBudget,
         SpendLimits,
-        ToolCallJudge,
+        ToolBudgets,
         ToolOutputLimits,
+        WorkLog,
         WrapUpAtLimits,
     )
     from pydantic_ai_harness.compaction import SlidingWindowCompaction
-    from pydantic_ai_harness.permissions import PermissionRule
     from pydantic_ai_harness.spend_limits import Budget
     from pydantic_ai_harness.tool_output_limits import Band, Truncate
+    from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 
-    usd = EnvConfig.PRIVATE_RUN_USD_LIMIT
-    tokens = EnvConfig.PRIVATE_RUN_TOKEN_LIMIT
+    usd = EnvConfig.PRIVATE_RUN_USD_LIMIT if private else 0
+    tokens = EnvConfig.PRIVATE_RUN_TOKEN_LIMIT if private else 0
     budgets = []
     if usd or tokens:
         budgets.append(Budget(usd=Decimal(str(usd)) if usd else None, tokens=tokens or None, window="run"))
@@ -105,6 +105,19 @@ def private_chat_controls(window, judged, decision_factory):
         ToolOutputLimits(bands=[Band(over=16000, action=Truncate())]),
         PromptInjectionDefender(block_high_risk=True),
     ]
+    if EnvConfig.AGENT_TOOL_BUDGETS:
+        controls.append(ToolBudgets(per_tool=dict(EnvConfig.AGENT_TOOL_BUDGETS)))
+    if log:
+        # A fresh store per foreground turn, including concurrent topics in one room.
+        controls.append(WorkLog(InMemoryWorkLogStore(), record_text=False))
+    return controls
+
+
+def private_chat_controls(judged, decision_factory):
+    from pydantic_ai_harness import Permissions, ToolCallJudge
+    from pydantic_ai_harness.permissions import PermissionRule
+
+    controls = []
     denied = ["execute", "shell", "run_shell"]
     if judged:
         try:

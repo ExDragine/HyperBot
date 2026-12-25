@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 import dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, SecretStr, model_validator
 
 from utils.event_policy import EventConfig
 from utils.providers import adapter_protocol, default_profiles, infer_adapter, validate_profile_fields
@@ -226,6 +226,10 @@ class LimitConfig(_FrozenConfig):
     agent_job_timeout_seconds: int = Field(default=3600, ge=1)
     agent_model_call_limit: int = Field(default=20, ge=1)
     agent_model_attempt_limit: int = Field(default=0, ge=0)
+    agent_tool_budgets: dict[str, PositiveInt] = Field(default_factory=lambda: {
+        "web_search": 8, "read_url": 12, "search_messages": 5, "get_recent_conversation": 5,
+        "get_paint": 3, "get_video": 2, "delegate_task": 4,
+    })
     agent_tool_call_limit: int = Field(default=40, ge=1)
     private_queue_timeout_seconds: int = Field(default=0, ge=0)
     private_model_retry_reserve: int = Field(default=4, ge=0)
@@ -643,6 +647,7 @@ class EnvConfig:
     AGENT_JOB_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_MODEL_CALL_LIMIT: ClassVar[int]
     AGENT_MODEL_ATTEMPT_LIMIT: ClassVar[int]
+    AGENT_TOOL_BUDGETS: ClassVar[dict[str, int]]
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
     PRIVATE_QUEUE_TIMEOUT_SECONDS: ClassVar[int]
     PRIVATE_MODEL_RETRY_RESERVE: ClassVar[int]
