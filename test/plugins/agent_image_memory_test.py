@@ -1466,13 +1466,12 @@ async def test_process_agent_request_inlines_recent_history_image(monkeypatch):
 ])
 async def test_qq_bare_call(monkeypatch, tmp_path, group, text, mention, expected):
     import nonebot
-    from hyperbot.supervisor.models import Review
     from nonebot.adapters.milky.bot import _check_at_me, _check_nickname
 
     from utils.agent_protocol import AgentResponse
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
-    from plugins.agent import gateway, group_channel, group_tasks, handlers, private_conversation
+    from plugins.agent import gateway, handlers
 
     if group and text == "群昵称～":
         expected = "[用户叫了你一声]"
@@ -1499,11 +1498,8 @@ async def test_qq_bare_call(monkeypatch, tmp_path, group, text, mention, expecte
     monkeypatch.setattr(handlers, "send_messages", AsyncMock(side_effect=_delivered))
     monkeypatch.setattr(handlers.EnvConfig, "BOT_NICKNAMES", names)
     monkeypatch.setattr(handlers.EnvConfig, "AGENT_MODULE_ENABLED", True)
-    monkeypatch.setattr(group_channel, "DIRECTORY", tmp_path / "group")
     monkeypatch.setattr(gateway, "_get_wake_words", lambda _: ["群昵称"])
     monkeypatch.setattr(gateway, "_reply_check_should_reply", AsyncMock(return_value=False))
-    for module in (group_tasks, private_conversation):
-        monkeypatch.setattr(module, "review", AsyncMock(return_value=Review(passed=True)))
 
     await handlers.handle_common(bot, event)
     gateway._reply_check_should_reply.assert_not_awaited()
@@ -1659,7 +1655,6 @@ async def test_gateway_approved_message_routes_directly_to_agent(monkeypatch):
 
     sent_messages = []
     stored_messages = []
-    sanitized_messages = []
     calls = {"agent": 0}
 
     class DummyMessagesDb:
@@ -1685,16 +1680,11 @@ async def test_gateway_approved_message_routes_directly_to_agent(monkeypatch):
     async def fake_message_gateway(_event, _messages):
         return True
 
-    async def fake_sanitize(text):
-        sanitized_messages.append(text)
-        return text
-
     monkeypatch.setattr(agent.storage, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
     monkeypatch.setattr("utils.message.UniMessage", _recording_unimessage(sent_messages))
     monkeypatch.setattr(agent, "message_extract", fake_message_extract)
     monkeypatch.setattr(agent, "message_gateway", fake_message_gateway)
-    monkeypatch.setattr(agent, "sanitize_outgoing_text", fake_sanitize)
     monkeypatch.setattr(agent, "send_messages", _delivered)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "IMAGE_ENABLED", True)
@@ -1711,7 +1701,6 @@ async def test_gateway_approved_message_routes_directly_to_agent(monkeypatch):
 
     assert calls["agent"] == 1
     assert sent_messages == []
-    assert sanitized_messages == ["ok"]
     assert stored_messages == ["ok"]
 
 
@@ -1902,13 +1891,13 @@ async def test_process_agent_request_leaves_main_model_effort_to_cognitive(monke
 
 
 @pytest.mark.asyncio
-async def test_process_agent_request_sanitizes_final_response(monkeypatch):
+async def test_process_agent_request_persists_delivered_final_text(monkeypatch):
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
     from plugins.agent import handlers as agent
 
-    captured = {"sent": None, "stored": None, "checked": None}
+    captured = {"sent": None, "stored": None}
 
     class DummyMessagesDb:
         async def prepare_message(self, *_args, **_kwargs):
@@ -1920,11 +1909,7 @@ async def test_process_agent_request_sanitizes_final_response(monkeypatch):
 
     class DummyCognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [types.SimpleNamespace(text="unsafe final")]}, "uni_messages": []}
-
-    async def fake_sanitize(text):
-        captured["checked"] = text
-        return "这段回复被拦住了"
+            return {"response": {"messages": [types.SimpleNamespace(text="最终答复")]}, "uni_messages": []}
 
     async def fake_send_messages(_group_id, _message_id, response):
         captured["sent"] = agent.outgoing_message_content(response["messages"][-1])
@@ -1932,7 +1917,6 @@ async def test_process_agent_request_sanitizes_final_response(monkeypatch):
 
     monkeypatch.setattr(agent.storage, "messages_db", DummyMessagesDb())
     monkeypatch.setattr(agent, "chat_engine", DummyCognitive())
-    monkeypatch.setattr(agent, "sanitize_outgoing_text", fake_sanitize)
     monkeypatch.setattr(agent, "send_messages", fake_send_messages)
     monkeypatch.setattr("utils.message.send_artifacts", _delivered)
     monkeypatch.setattr(agent.EnvConfig, "AGENT_CAPABILITY", "high")
@@ -1952,9 +1936,7 @@ async def test_process_agent_request_sanitizes_final_response(monkeypatch):
 
     await agent._process_agent_request(context)
 
-    assert captured["checked"] == "unsafe final"
-    assert captured["sent"] == "这段回复被拦住了"
-    assert captured["stored"] == "这段回复被拦住了"
+    assert captured["sent"] == captured["stored"] == "最终答复"
 
 
 @pytest.mark.asyncio
@@ -1994,13 +1976,7 @@ async def test_agent_startup_cleans_cached_files_and_schedules_daily_job(monkeyp
     assert kwargs["id"] == agent.CACHE_CLEANUP_JOB_ID
     assert kwargs["hour"] == 4
     assert kwargs["timezone"] is SHANGHAI
-    func, trigger, kwargs = calls[2]
-    assert func is agent.run_private_jobs and trigger == "interval"
-    assert kwargs["id"] == "hyperbot_private_atlas" and kwargs["max_instances"] == 1
-    func, trigger, kwargs = calls[3]
-    assert func is agent.run_group_jobs and trigger == "interval"
-    assert kwargs["id"] == "hyperbot_group_agent" and kwargs["max_instances"] == 1
-    assert len(calls) == 4
+    assert len(calls) == 2
 
 
 @pytest.mark.asyncio

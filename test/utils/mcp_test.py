@@ -1,15 +1,45 @@
 # ruff: noqa: S101
-"""Exercise the real HTTP MCP stack in an isolated process."""
+"""Check local read grants and the native HTTP MCP toolset."""
 
 import json
 import subprocess
 import sys
 from pathlib import Path
 
+import mcp_types as wire
+
+from utils.mcp import BridgeClient
+
+
+def test_mcp_reads_require_both_grants_and_no_remote_tasks():
+    def spec(name, annotations=None, mode=None):
+        return wire.Tool.model_validate(
+            {
+                "name": name,
+                "inputSchema": {"type": "object"},
+                "annotations": annotations,
+                "execution": {"taskSupport": mode} if mode else None,
+            }
+        )
+
+    read = {"readOnlyHint": True}
+    tools = [
+        spec("trusted", read),
+        spec("not_listed", read),
+        spec("no_hint"),
+        spec("write", {"readOnlyHint": False}),
+        spec("contradictory", {**read, "destructiveHint": True}),
+        spec("task", read, "optional"),
+        spec("job", read, "required"),
+    ]
+    entry = {"url": "http://127.0.0.1/mcp", "sandbox_reads": [t.name for t in tools if t.name != "not_listed"]}
+    assert list(BridgeClient(entry, tools).sandbox_reads) == ["trusted"]
+
 
 def test_native_http_mcp_transport_and_cross_loop_tool_call(tmp_path):
     script = """
 import asyncio
+import json
 import socket
 import sys
 import threading
@@ -85,8 +115,24 @@ try:
     assert not first.client.sandbox_reads
     Path("env.toml").write_text("config_version=2" + chr(10))
     mcp_client._load_and_validate = load_config
-    from test.integration.sandbox_reads_case import exercise_sandbox
-    asyncio.run(exercise_sandbox(entry))
+
+    async def check_read_grant():
+        mcp_client._native_servers = None
+        config = Path("mcp.json")
+        with config.open("x", encoding="utf-8") as stream:
+            json.dump({"local": {**entry, "sandbox_reads": ["echo"]}}, stream)
+        client = (await mcp_client.native_mcp_toolsets(set()))[0].client
+        answer = await client.sandbox_read("echo", {"value": "permitted"})
+        assert "permitted" in str(answer) and "preserved" in str(answer)
+        config.write_text(json.dumps({"local": entry}), encoding="utf-8")
+        try:
+            await client.sandbox_read("echo", {"value": "after revocation"})
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("MCP read grant was not rechecked")
+
+    asyncio.run(check_read_grant())
     for name in ["stdio", "sse"]:
         try:
             build_mcp_toolset({"transport": name, "url": "http://127.0.0.1/mcp"})
@@ -119,17 +165,3 @@ def test_exa_example_uses_direct_streamable_http():
     assert config["exa"]["url"] == "https://mcp.exa.ai/mcp?tools=web_search_exa,web_search_advanced_exa"
     assert config["exa"]["startup_timeout_seconds"] == 60
     assert "command" not in config["exa"]
-
-
-def test_native_mcp_continuation(tmp_path):
-    isolated = tmp_path / "standalone"
-    isolated.mkdir()
-    root = Path(__file__).resolve().parents[2]
-    result = subprocess.run(  # noqa: S603 - local fixture with loopback-only MCP server
-        [sys.executable, str(root / "test/integration/mcp_continuation_case.py"), str(root)],
-        cwd=isolated,
-        capture_output=True,
-        text=True,
-        timeout=75,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr

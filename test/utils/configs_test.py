@@ -1,6 +1,7 @@
 # ruff: noqa: S101, S105
 
 import tomllib
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -29,35 +30,45 @@ def test_agent_runtime_defaults_to_native_and_rejects_typos():
         parse_config({"config_version": 2, "agent": {"runtime": "pyndatic"}})
 
 
-def test_retired_middleware_settings_are_ignored_without_mutating_input():
-    from utils.configs import parse_config
+def test_retired_settings_are_ignored_without_mutating_existing_config():
+    from utils.configs import EnvConfig, parse_config
 
-    config = {
-        "config_version": 2,
+    retired = {
+        "agent": {
+            "atlas_enabled": True,
+            "private_hook_secret": "retired",
+            "private_python_image": "unused",
+            "private_python_users": [1],
+            "tool_long_text_forward_threshold": 500,
+        },
         "features": {"answer_rubric_enabled": True, "answer_rubric_max_iterations": 2},
-        "limits": {"agent_ptc_call_limit": 20, "agent_tool_call_limit": 17},
+        "limits": {
+            "agent_ptc_call_limit": 20,
+            "group_topic_concurrency": 2,
+            "private_review_timeout_seconds": 1,
+            "private_review_input_tokens": 1024,
+            "private_daily_request_limit": 20,
+        },
     }
+    config = {"config_version": 2, **deepcopy(retired)}
+    config["agent"]["message_image_text_threshold"] = 800
+    config["limits"]["agent_tool_call_limit"] = 17
+    original = deepcopy(config)
     settings = parse_config(config)
-    assert "answer_rubric_enabled" not in settings.features.model_dump()
-    assert "answer_rubric_max_iterations" not in settings.features.model_dump()
-    assert "agent_ptc_call_limit" not in settings.limits.model_dump()
-    assert settings.limits.agent_tool_call_limit == 17
-    assert config["features"]["answer_rubric_enabled"] is True
-    assert config["limits"]["agent_ptc_call_limit"] == 20
-
-
-def test_retired_forward_threshold_allows_existing_agent_config():
-    from utils.configs import parse_config
-
-    agent = {"tool_long_text_forward_threshold": 500, "message_image_text_threshold": 800}
-    settings = parse_config({"config_version": 2, "agent": agent})
+    assert config == original
+    assert settings.agent.runtime == "pydantic_ai"
     assert settings.agent.message_image_text_threshold == 800
-    assert "tool_long_text_forward_threshold" not in settings.agent.model_dump()
-    assert agent["tool_long_text_forward_threshold"] == 500
+    assert settings.limits.agent_tool_call_limit == 17
+    for section, fields in retired.items():
+        parsed = getattr(settings, section)
+        assert fields.keys().isdisjoint(parsed.model_dump())
+        for key in fields:
+            assert not hasattr(parsed, key)
+            assert not hasattr(EnvConfig, key.upper())
 
 
 @pytest.mark.parametrize("section", ["features", "limits", "agent"])
-def test_retired_middleware_compatibility_keeps_unknown_fields_strict(section):
+def test_unknown_config_fields_remain_strict(section):
     from utils.configs import parse_config
 
     with pytest.raises(ValidationError, match="extra_forbidden"):

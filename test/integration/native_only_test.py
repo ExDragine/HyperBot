@@ -15,6 +15,7 @@ from unittest.mock import patch
 def test_dependency_lock_is_native_only():
     root = Path(__file__).resolve().parents[2]
     packages = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))["package"]
+    assert all(p["name"] != "hyperbot" for p in packages)
     removed = ("deepagents", "langchain", "langgraph", "langsmith", "agentevals")
     assert not [p["name"] for p in packages if p["name"].startswith(removed)]
 
@@ -29,7 +30,7 @@ def test_native_only():
 
 class NoGraphImports:
     def find_spec(self, fullname, path, target=None):
-        if fullname.startswith(("deepagents", "langchain", "langgraph", "langsmith")):
+        if fullname.partition(".")[0] == "hyperbot" or fullname.startswith(("deepagents", "langchain", "langgraph", "langsmith")):
             raise ModuleNotFoundError(fullname)
         return
 
@@ -40,10 +41,9 @@ async def exercise():
     nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
     assert nonebot.load_plugin("plugins.agent") is not None
     assert nonebot.load_plugin("plugins.news") is not None
-    # The private entry is lazy and must also work without graph dependencies.
-    from plugins.agent.private_conversation import PrivateConversation
+    from plugins.agent.qq_conversation import QqConversation
 
-    assert callable(PrivateConversation)
+    assert callable(QqConversation)
 
     from pydantic import BaseModel
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart

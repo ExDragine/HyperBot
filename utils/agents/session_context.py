@@ -1,19 +1,118 @@
 """Limit model-facing QQ dialogue history by complete turns."""
 
+import hashlib
 import json
 import math
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
+from itertools import pairwise
+from typing import TypeVar
 
-from hyperbot import GroupContext, SessionKey, SessionWindow
-from hyperbot.core import digest
 from pydantic_ai import Conversation
 from pydantic_ai import messages as pai
+from pydantic_ai.messages import ModelMessage, ModelRequest, TextPart, UserPromptPart
 
 from .context_tokens import message_tokens, text_tokens, tool_tokens
-from .group_turn import GroupRun
 from .transcript import TurnMessage
 from .usage import current_input_margin
 
 QQ_TRIGGER_ID_PREFIX = "qq:session:trigger:"
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class SessionWindow:
+    """Fit complete turns, reserving space for an explicitly referenced turn first."""
+
+    max_tokens: int = 4000
+    window_fraction: float = 0.1
+    input_window: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_tokens < 0 or not 0 < self.window_fraction <= 1:
+            raise ValueError("invalid session window")
+
+    def available(self, *, reserved_tokens: int = 0) -> int:
+        if reserved_tokens < 0:
+            raise ValueError("negative reservation")
+        window = self.input_window
+        if not isinstance(window, int) or window <= 0:
+            return min(self.max_tokens, 8000)
+        return max(0, min(self.max_tokens, int(window * self.window_fraction), window - reserved_tokens))
+
+    def select(
+        self,
+        messages: Sequence[T],
+        *,
+        starts_turn: Callable[[T], bool],
+        tokens: Callable[[T], int],
+        reserved_tokens: int = 0,
+        margin: float = 1.0,
+        preferred: Callable[[T], bool] | None = None,
+    ) -> list[T]:
+        if not math.isfinite(margin) or margin < 1:
+            raise ValueError("invalid token margin")
+        remaining = int(self.available(reserved_tokens=reserved_tokens) / margin)
+        starts = [i for i, item in enumerate(messages) if starts_turn(item)]
+        order = list(pairwise([*starts, len(messages)]))
+        order.reverse()
+        priority = next((turn for turn in order if preferred and preferred(messages[turn[0]])), None)
+        if priority:
+            order.remove(priority)
+            order.insert(0, priority)
+        selected = []
+        for start, end in order:
+            costs = [tokens(item) for item in messages[start:end]]
+            if any(cost < 0 for cost in costs):
+                raise ValueError("negative token count")
+            cost = sum(costs)
+            if cost > remaining:
+                if (start, end) == priority:
+                    continue
+                break
+            selected.append((start, end))
+            remaining -= cost
+        return [item for start, end in sorted(selected) for item in messages[start:end]]
+
+
+@dataclass(kw_only=True)
+class _PriorPrompt(UserPromptPart):
+    source_id: str | None = None
+
+
+@dataclass(kw_only=True)
+class _PriorAnswer(TextPart):
+    source_id: str | None = None
+
+
+def split_history(
+    messages: Iterable[ModelMessage],
+) -> tuple[list[_PriorPrompt | _PriorAnswer], list[ModelMessage]]:
+    """Separate the host's revocable text from live steps, even in merged model requests.
+
+    A request can merge with its neighbour and lose its metadata. Native part subclasses
+    keep their provenance in memory through merges and copies, off the wire.
+    """
+    history: list[_PriorPrompt | _PriorAnswer] = []
+    current: list[ModelMessage] = []
+    for message in messages:
+        prior = [part for part in message.parts if isinstance(part, (_PriorPrompt, _PriorAnswer))]
+        if not prior:
+            current.append(message)
+            continue
+        history.extend(prior)
+        if len(prior) != len(message.parts):
+            if isinstance(message, ModelRequest):
+                current.append(
+                    replace(message, parts=[p for p in message.parts if not isinstance(p, _PriorPrompt)])
+                )
+            else:
+                current.append(
+                    replace(message, parts=[p for p in message.parts if not isinstance(p, _PriorAnswer)])
+                )
+    return history, current
 
 
 def compact_history(messages, current):
@@ -52,21 +151,30 @@ def _compact_turn(message, late):
         return message
 
 
+def _quoted_exchange(item: TurnMessage) -> bool:
+    """Only QQ-generated group records can claim priority over newer turns."""
+    if not (item.id or "").startswith("qq:group:turn:"):
+        return False
+    try:
+        data = json.loads(item.text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("source") == "qq_group_exchange" and data.get("selection") == "quote"
+
+
 class QqHistory:
     """Map approved QQ records to native history, isolated from this turn's receipts."""
 
-    def __init__(self, conversation: Conversation, window: SessionWindow, model: str, topic: GroupContext | None = None):
+    def __init__(self, conversation: Conversation, window: SessionWindow, model: str):
         self.conversation = conversation
         self.window = window
         self.model = model
-        self.topic = topic
-        self.quoted_id = f"qq:group:turn:{topic.quoted_id}" if topic and topic.quoted_id else None
 
     def prepare(self, parts, request):
         history = [
             TurnMessage(
                 role="user" if isinstance(part, pai.UserPromptPart) else "assistant",
-                content=part.content, id=f"qq:group:turn:{part.source_id}" if self.topic else part.source_id,
+                content=part.content, id=part.source_id,
             )
             for part in parts
         ]
@@ -77,8 +185,7 @@ class QqHistory:
         margin = current_input_margin(self.model)
         history = self.window.select(
             history, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, self.model),
-            reserved_tokens=math.ceil(reserved * margin) + 4096, margin=margin,
-            preferred=(lambda item: item.id == self.quoted_id) if self.quoted_id else None,
+            reserved_tokens=math.ceil(reserved * margin) + 4096, margin=margin, preferred=_quoted_exchange,
         )
         shared = [item for item in history if (item.id or "").startswith("qq:group:turn:")]
         if shared:
@@ -91,26 +198,22 @@ class QqHistory:
         return request.override(messages=[*history, *request.messages])
 
 
-def qq_history(messages, context, scoped, window: SessionWindow, model: str):
-    """Consume prior messages once. Topic history comes from GroupAgent's authorized public view."""
-    if isinstance(scoped, GroupRun) and scoped.capability.conversation is not None:
-        return QqHistory(scoped.capability.conversation, window, model, scoped.capability)
-    key = scoped.session_key if scoped else None
-    if key is None:
-        # Legacy QQ callers can enter the core without an Atlas/GroupAgent scope.
-        ref = context.conversation
-        key = SessionKey(
-            scope=digest("qq", ref.account_id if ref else None, context.group_id, context.user_id), thread="legacy",
-        )
+def qq_history(messages, context, window: SessionWindow, model: str):
+    """Only the QQ database supplies history. Never reuse a previous provider conversation."""
+    ref = context.conversation
+    identity = (ref.account_id if ref else None, context.group_id, context.user_id)
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     prior = [
         item for item in messages
         if item.role in {"user", "assistant"} and item.context_source != "pinned_skill"
     ]
-    conversation = key.project(
-        pai.ModelRequest(parts=[pai.UserPromptPart(item.text)], metadata={"id": item.id})
-        if item.role == "user" else pai.ModelResponse(parts=[pai.TextPart(item.text)], metadata={"id": item.id})
-        for item in window.select(
-            prior, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, model),
-        )
-    )
-    return QqHistory(conversation, window, model)
+    history = []
+    for item in window.select(
+        prior, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, model),
+        preferred=_quoted_exchange,
+    ):
+        if item.role == "user":
+            history.append(pai.ModelRequest(parts=[_PriorPrompt(item.text, source_id=item.id)]))
+        else:
+            history.append(pai.ModelResponse(parts=[_PriorAnswer(item.text, source_id=item.id)]))
+    return QqHistory(Conversation(conversation_id=key, messages=history), window, model)

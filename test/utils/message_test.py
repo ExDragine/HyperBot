@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import types
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,7 +15,7 @@ from utils import message as message_module
 
 async def _message_gateway(event: object, messages: list[Any]) -> bool:
     """Adapt structurally complete test doubles to the concrete adapter event type."""
-    return await gateway_module.message_gateway(cast(Any, event), messages)
+    return await gateway_module.message_gateway(cast(Any, event), AsyncMock(return_value=messages))
 
 
 class DummyUniMessage:
@@ -103,7 +104,7 @@ async def test_final_reply_gate_fails_closed_on_invalid_or_ambiguous_answers(mon
         return DecisionResult(answer, "test", 0)
 
     monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
-    assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", [])
+    assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", AsyncMock(return_value=[]))
 
 
 @pytest.mark.asyncio
@@ -112,7 +113,7 @@ async def test_final_reply_gate_stays_silent_on_provider_failure(monkeypatch):
         raise TimeoutError("provider timed out")
 
     monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
-    assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", [])
+    assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", AsyncMock(return_value=[]))
 
 
 class DummyReplyCheckDb:
@@ -1022,11 +1023,11 @@ async def test_reply_check_serializes_concurrent_messages_per_group(monkeypatch)
     monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
     check = gateway_module._reply_check_should_reply
     async with asyncio.TaskGroup() as tasks:
-        first = tasks.create_task(check(5, "没网了", []))
+        first = tasks.create_task(check(5, "没网了", AsyncMock(return_value=[])))
         try:
             await asyncio.wait_for(started.wait(), timeout=2)
-            assert not await check(5, "换了网线也不行", [])
-            assert await check(6, "掉线了", [])
+            assert not await check(5, "换了网线也不行", AsyncMock(return_value=[]))
+            assert await check(6, "掉线了", AsyncMock(return_value=[]))
         finally:
             release.set()
     assert first.result()
@@ -1044,17 +1045,17 @@ async def test_reply_check_intervals_are_per_group_and_depend_on_decision(monkey
 
     monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
     check = gateway_module._reply_check_should_reply
-    assert not await check(5, "  ", [])
-    assert not await check(5, "今天大家一起讨论了几个新的项目", [])
-    assert await check(6, "没网了", [])
+    assert not await check(5, "  ", AsyncMock(return_value=[]))
+    assert not await check(5, "今天大家一起讨论了几个新的项目", AsyncMock(return_value=[]))
+    assert await check(6, "没网了", AsyncMock(return_value=[]))
     now += 14
-    assert not await check(5, "没网了", [])
+    assert not await check(5, "没网了", AsyncMock(return_value=[]))
     now += 1
-    assert await check(5, "没网了", [])
+    assert await check(5, "没网了", AsyncMock(return_value=[]))
     now += 119
-    assert not await check(5, "救命", [])
+    assert not await check(5, "救命", AsyncMock(return_value=[]))
     now += 1
-    assert await check(5, "救命", [])
+    assert await check(5, "救命", AsyncMock(return_value=[]))
 
 
 @pytest.mark.asyncio

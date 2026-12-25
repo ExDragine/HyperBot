@@ -23,7 +23,7 @@ def _run(tmp_path, script):
 def test_message_components_import_without_registering_plugins(tmp_path):
     _run(tmp_path, """
 import sys
-from plugins.agent import attachments, chat_context, gateway, message_normalizer, reply_context
+from plugins.agent import attachments, gateway, message_normalizer, reply_context
 import plugins.toolbox
 assert 'plugins.agent.handlers' not in sys.modules
 assert 'plugins.toolbox.settings' not in sys.modules

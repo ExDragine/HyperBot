@@ -88,6 +88,22 @@ async def test_unbound_group_workspace_serializes_different_members():
 
 
 @pytest.mark.asyncio
+async def test_missing_agent_result_is_a_single_failed_turn():
+    attempts = []
+
+    @managed_agent_turn
+    async def turn(messages, user_id, user_name):
+        attempts.append(user_id)
+        return None
+
+    result = await turn([], "7", "Member")
+    assert attempts == ["7"]
+    assert result["status"] == "failed" and result["error"] == "TypeError"
+    assert result["usage"]["model_calls"] == 0
+    assert not _agent_locks
+
+
+@pytest.mark.asyncio
 async def test_initialization_failure_is_reported_without_provider_secrets(monkeypatch):
     from utils.agents import cognitive
 
@@ -165,49 +181,36 @@ async def test_cancellation_does_not_wait_for_progress_transport():
     assert not _agent_locks
 
 
-def test_group_topic_limits():
-    from pydantic import ValidationError
-
-    from utils.configs import LimitConfig
-
-    EnvConfig.reload({"config_version": 2, "limits": {"group_topic_concurrency": 2}})
-    assert EnvConfig.GROUP_TOPIC_CONCURRENCY == 2
-    EnvConfig.reload({"config_version": 2})
-    assert EnvConfig.GROUP_TOPIC_CONCURRENCY == 4
-    for value in (0, 17, True, 1.5):
-        with pytest.raises(ValidationError):
-            LimitConfig.model_validate({"group_topic_concurrency": value})
-
-
-async def test_workspace_writer_waits_for_readers_and_cancellation_releases_slots():
-    from utils.agents.runtime import run_bounded
-
+@pytest.mark.asyncio
+async def test_serial_queue_preserves_fifo_after_waiter_cancellation_and_timeout():
     key = "workspace:group-123"
     release = asyncio.Event()
+    entered = asyncio.Event()
     order = []
 
     async def hold():
-        order.append("read")
+        entered.set()
         await release.wait()
 
     async def mark(name):
         order.append(name)
+        return name
 
-    readers = [asyncio.create_task(run_bounded(key, hold, limit=2)) for _ in range(2)]
-    await asyncio.sleep(0)
-    waiting = asyncio.create_task(run_bounded(key, hold, limit=2))
-    writer = asyncio.create_task(run_serialized(key, lambda: mark("write")))
-    later = asyncio.create_task(run_bounded(key, lambda: mark("later"), limit=2))
-    await asyncio.sleep(0)
-    waiting.cancel()
-    readers[0].cancel()
-    for task in (waiting, readers[0]):
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(run_serialized(key, hold))
+        await entered.wait()
+        first = tasks.create_task(run_serialized(key, lambda: mark("first")))
+        waiting = tasks.create_task(run_serialized(key, lambda: mark("cancelled")))
+        last = tasks.create_task(run_serialized(key, lambda: mark("last")))
+        await asyncio.sleep(0)
+        waiting.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
-    assert order == ["read", "read"]
-    release.set()
-    await asyncio.wait_for(asyncio.gather(readers[1], writer, later), 2)
-    assert order == ["read", "read", "write", "later"]
+            await waiting
+        with pytest.raises(TimeoutError):
+            await run_serialized(key, lambda: mark("expired"), timeout=0.01)
+        assert not order
+        release.set()
+    assert order == [first.result(), last.result()] == ["first", "last"]
     assert not _agent_locks
 
 

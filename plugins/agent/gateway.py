@@ -2,6 +2,7 @@
 
 import re
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,9 @@ from utils.decision import LLMDecisionProvider, score_reply_gate
 
 from . import storage
 
+type HistoryLoader = Callable[[int], Awaitable[list[dict[str, Any]]]]
+
+REPLY_CHECK_HISTORY_LIMIT = 4
 REPLY_CHECK_INTERVAL_SECONDS = 15
 REPLY_CHECK_GROUP_COOLDOWN_SECONDS = 120
 REPLY_CHECK_ACTIVE_GROUP_WINDOW_SECONDS = 60
@@ -141,7 +145,7 @@ async def _reply_check_group_is_active(group_id: int, now_ms: int) -> bool:
     return message_count > REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT
 
 
-async def _reply_check_should_reply(group_id: int, plaintext: str, messages: list) -> bool:
+async def _reply_check_should_reply(group_id: int, plaintext: str, load_history: HistoryLoader) -> bool:
     if not plaintext.strip() or time.monotonic() < _reply_check_next_at.get(group_id, 0):
         return False
 
@@ -151,9 +155,10 @@ async def _reply_check_should_reply(group_id: int, plaintext: str, messages: lis
     try:
         if await _reply_check_group_is_active(group_id, int(time.time() * 1000)):
             return False
+        messages = await load_history(REPLY_CHECK_HISTORY_LIMIT)
         history = [
             {"role": conv.get("role", "user"), "content": _reply_check_content_text(conv.get("content", ""))}
-            for conv in messages[-4:]
+            for conv in messages[-REPLY_CHECK_HISTORY_LIMIT:]
         ]
         prompt = Path(__file__).resolve().parent / "prompts" / "reply_check.md"
         with open(prompt, encoding="utf-8") as f:
@@ -181,7 +186,7 @@ async def _active_trigger_should_reply(plaintext: str, wake_words: list[str]) ->
     return compact_text not in ACTIVE_TRIGGER_LOW_INFO_PHRASES
 
 
-async def message_gateway(event: MessageEvent, messages: list) -> bool:
+async def message_gateway(event: MessageEvent, load_history: HistoryLoader) -> bool:
     group_id = event.data.group.group_id if event.data.group else 0
     user_id = _message_gateway_user_id(event)
     if _message_gateway_blocked_by_access_policy(group_id, user_id):
@@ -203,16 +208,11 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
 
         current = ingress.get()
         channel = current if current and current.event is event else None
-        if channel and channel.command is not None:
-            # The command body may itself describe when to stay silent.
-            return await channel.route(plaintext, addressed=True)
         # Honor explicit requests for silence even without a mention.
         compact = re.sub(r"[\W_]+", "", _active_trigger_content(plaintext, wake_words))
         if any(keyword in compact for keyword in ACTIVE_TRIGGER_STOP_KEYWORDS):
             return False
-        # A quoted acceptance is checked against the actual invitation in the SDK.
-        quoted_yes = channel and channel.reply and plaintext.strip(ACTIVE_TRIGGER_STRIP_CHARS) in {"好", "好的"}
-        if active_triggered and not quoted_yes and not await _active_trigger_should_reply(plaintext, wake_words):
+        if active_triggered and not await _active_trigger_should_reply(plaintext, wake_words):
             return False
     auto_reply_allowed = group_id not in EnvConfig.AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST and (
         not EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE or group_id in EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST
@@ -221,16 +221,15 @@ async def message_gateway(event: MessageEvent, messages: list) -> bool:
         channel.call_text = channel.call_text or (
             plaintext if active_triggered and is_bare_call(segments, event.self_id, wake_words) else ""
         )
-        # Let GroupAgent check topic and participation rules before spending
-        # a Decision call or reserving the group's proactive cooldown.
+        # Only eligible, unaddressed messages may spend a proactive reply check.
         return await channel.route(
-            channel.call_text or plaintext, addressed=active_triggered, proactive=auto_reply_allowed,
-            opportunity=lambda: _reply_check_should_reply(group_id, plaintext, messages),
+            addressed=active_triggered, proactive=auto_reply_allowed,
+            opportunity=lambda: _reply_check_should_reply(group_id, plaintext, load_history),
         )
     if active_triggered:
         return True
     if group_id != 0 and auto_reply_allowed:
-        return await _reply_check_should_reply(group_id, plaintext, messages)
+        return await _reply_check_should_reply(group_id, plaintext, load_history)
     return False
 
 

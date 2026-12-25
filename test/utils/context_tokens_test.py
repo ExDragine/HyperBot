@@ -4,11 +4,11 @@
 import json
 
 import pytest
-from hyperbot import SessionWindow
 from pydantic_ai.usage import RequestUsage
 
 from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
-from utils.agents.session_context import compact_history
+from utils.agents.session_context import SessionWindow, compact_history, qq_history, split_history
+from utils.agents.transcript import TurnMessage
 from utils.agents.usage import RunUsage, UsageRegistry
 
 
@@ -53,6 +53,21 @@ def test_history_limits_keep_complete_pairs_and_honor_overrides():
 
     assert fits(pair * 3, 50) == pair
     assert not fits(pair, 40)
+
+
+def test_quoted_group_exchange_survives_qq_history_trimming():
+    from types import SimpleNamespace
+
+    quoted = json.dumps({"source": "qq_group_exchange", "selection": "quote"})
+    messages = [
+        TurnMessage(role="user", content=quoted, id="qq:group:turn:8"),
+        TurnMessage(role="user", content=quoted, id="qq:session:turn:9:input"),
+    ]
+    context = SimpleNamespace(conversation=None, user_id="7", group_id=3)
+    window = SessionWindow(message_tokens(messages[0], "unknown"))
+    view = qq_history(messages, context, window, "unknown")
+    parts, _ = split_history(view.conversation.messages)
+    assert [part.source_id for part in parts] == ["qq:group:turn:8"]
 
 
 def test_callback_accounts_per_call_without_retaining_contents_or_counting_cache_twice():

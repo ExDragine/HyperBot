@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+- QQ loads up to four previous messages only when evaluating an unsolicited group reply. Queued turns still read their own session history.
+- Clockwork user jobs now use the same restricted tool set for all targets and delivery modes. The dispatcher handles delivery.
+- Simplified per-key execution locks, consolidated QQ media budgeting and cached static skill tool declarations without sharing permissions across turns.
+
 - Private QQ turns skip failed requests and malformed history snapshots without clearing valid conversation history or retrying prior actions.
-- QQ groups can run up to four independent topics concurrently by default. Set `[limits].group_topic_concurrency` to an integer from 1 to 16. Replies stay ordered within a topic and group notebook writes reject stale versions.
+- Removed the standalone HyperBot SDK and Atlas task workers. Private and group messages now run directly through Pydantic AI Harness with QQ history. Old task files stay on disk and are no longer processed.
 - QQ recognizes standalone nicknames and direct mentions in private and group chats.
-- Foreground group conversations and explicit tasks use Harness Memory scoped to the bot and group. Offline group jobs do not mount notebooks. See the [group guide](docs/group-agent.md).
+- Group replies run serially per bot and group. Group conversations use Harness Memory scoped to the bot and group. See the [group guide](docs/message_flow.md#群聊).
 - Removed the ACP plugin, including the `/acp` command, external subagents, and the built-in stdio server.
-- HyperBot QQ (`hyperbot-qq`) uses Atlas for private conversations and GroupAgent for group questions. Use `/atlas` to manage private tasks.
-- Removed the former host and SDK aliases, command forwarding and environment variable fallbacks. Review the [upgrade notes](docs/configuration.md#升级已有部署) before restarting an existing installation.
+- Removed the former host aliases, command forwarding and environment variable fallbacks. Review the [upgrade notes](docs/configuration.md#升级已有部署) before restarting an existing installation.
 - Reorganized the documentation: `README.md` is now a concise project entry
   point, `docs/README.md` indexes every document by audience, and the detailed
   configuration material moved to `docs/configuration.md`. Historical design and review documents now live under

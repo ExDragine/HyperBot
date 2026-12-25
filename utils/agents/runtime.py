@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
 
 from utils.agent_protocol import normalize_workspace_key
 
@@ -22,54 +21,29 @@ def conversation_workspace_key(user_id: str | int, group_id: int | None) -> str:
 
 @dataclass
 class _LockEntry:
-    lock: asyncio.Lock
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     users: int = 0
-    active: int = 0
-    changed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 _agent_locks: dict[tuple[asyncio.AbstractEventLoop, str], _LockEntry] = {}
 
 
-async def run_serialized(
+async def run_serialized[T](
     lock_key: str,
-    operation: Callable[[], Awaitable],
+    operation: Callable[[], Awaitable[T]],
     *,
     timeout: float | None = None,
-):
-    """Run exclusively, including against shared users of the same key."""
-    return await run_bounded(lock_key, operation, limit=1, timeout=timeout)
-
-
-async def run_bounded(
-    lock_key: str,
-    operation: Callable[[], Awaitable],
-    *,
-    limit: int,
-    timeout: float | None = None,
-):
-    """FIFO admission per event loop. A limit of one drains readers and excludes new ones."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
+) -> T:
+    """Serialize one key per event loop. The timeout includes the FIFO wait."""
     key = (asyncio.get_running_loop(), str(lock_key))
-    entry = _agent_locks.setdefault(key, _LockEntry(asyncio.Lock()))
+    entry = _agent_locks.get(key)
+    if entry is None:
+        entry = _agent_locks[key] = _LockEntry()
+    # Count waiters before yielding so cancellation never detaches a live lock.
     entry.users += 1
     try:
-        async with asyncio.timeout(timeout):
-            # Only the head waiter checks capacity. Keep the turnstile closed
-            # for an exclusive operation so later readers cannot starve a writer.
-            async with entry.lock:
-                while entry.active >= limit:
-                    entry.changed.clear()
-                    await entry.changed.wait()
-                if limit == 1:
-                    return await cast(Awaitable[Any], operation())
-                entry.active += 1
-            try:
-                return await cast(Awaitable[Any], operation())
-            finally:
-                entry.active -= 1
-                entry.changed.set()
+        async with asyncio.timeout(timeout), entry.lock:
+            return await operation()
     finally:
         entry.users -= 1
         if not entry.users:

@@ -1,11 +1,8 @@
 # HyperBot QQ 运行与维护边界
 
-Agent 与平台解耦的目标架构、统一消息协议、端口和迁移阶段见
-[Agent 与平台解耦设计](agent-platform-separation.md)。本文描述当前运行边界；解耦设计文档描述未来实施边界。
+## QQ 宿主与原生 Harness
 
-## SDK 和宿主
-
-HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 [HyperBot SDK](../packages/hyperbot/README.md) 的 `Atlas` 处理私聊，通过 `GroupAgent` 管理群聊。普通群聊问答由宿主装配 Pydantic AI Harness。显式群任务复用 Atlas，并独立校验群权限。
+HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。私聊与群聊共用 Pydantic AI 的 `Agent.run`，每次触发创建新 Agent。QQ 会话表保存历史和投递回执，Harness 提供当前轮的工具、技能和记忆。
 
 | 宿主组件 | 职责 |
 | --- | --- |
@@ -17,8 +14,8 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 
 
 ### QQ 前台轮次
 
-1. [事件入口](../plugins/agent/handlers.py) 在下载媒体前调用回复网关。群聊由 `GroupChannel` 将点名、引用和群策略交给 GroupAgent。只有主动参与候选才调用网关提供的判断函数。
-2. 排队后，`ConversationOrchestrator` 通过 `QqHistoryStore` 加载本轮历史。[QqConversation](../plugins/agent/qq_conversation.py) 同时负责执行与投递，先核对机器人、会话、发言人和工作区，再由 `PrivateConversation` 或 `GroupConversation` 处理命令和模型请求。
+1. [事件入口](../plugins/agent/handlers.py) 在下载媒体前调用回复网关。群聊通过 `GroupChannel` 判断点名，按配置对主动参与候选调用 Decision。
+2. 排队后，`ConversationOrchestrator` 通过 `QqHistoryStore` 加载本轮历史。[QqConversation](../plugins/agent/qq_conversation.py) 核对机器人、会话、发言者和工作区，绑定私聊或群聊权限。
 3. 调用模型时，宿主绑定本轮权限和笔记存储。群聊通过已校验的群身份挂载笔记，缺少挂载时跳过 Memory。工作区键只含群号，不能用来选择群笔记。具体路径见[会话与长期记忆](agent-sessions.md#会话与长期记忆)。
 4. 发送前由场景策略复核投递条件。确认送达后才处理回执，退出时释放本轮资源。失败与部分投递的结算见[消息投递边界](message_flow.md)。
 
@@ -29,7 +26,7 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 
 
 | 目录 | 组件 |
 |------|------|
-| `plugins/agent` | `handlers.py` 编排 QQ 事件；`message_normalizer.py` 展开消息段和转发；`reply_context.py` 处理引用；`chat_context.py` 分配上下文媒体预算；`gateway.py` 判断是否回复；`attachments.py` 暂存入站文件；`adapters/` 提供 QQ 平台适配器 |
+| `plugins/agent` | `handlers.py` 编排 QQ 事件；`message_normalizer.py` 展开消息段和转发；`reply_context.py` 处理引用；`gateway.py` 判断是否回复；`attachments.py` 暂存入站文件；`adapters/` 提供 QQ 平台适配器 |
 | `plugins/clockwork` | 定时任务实现、任务命令和执行历史；`daily_news` 只注册任务，处理器指向 `plugins.news.scheduler` |
 | `plugins/dashboard` | FastAPI Dashboard API（auth/status/tasks/messages/settings）与 `/dashboard` 静态前端 |
 | `plugins/news` | 主 Agent 日报的证据校验、`news.db` 归档、`templates/daily_news.*` 渲染和逐目标投递 |
@@ -39,7 +36,7 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。它通过 
 | `utils` | Agent 执行引擎、DB、模型路由、媒体服务、消息提取、渲染和发送 |
 
 `agent`、`toolbox` 和 `news` 的包入口只在 NoneBot 插件加载上下文中注册命令和生命周期钩子。
-普通导入 `plugins.agent.chat_context` 等组件不会注册 QQ 事件；NoneBot 应通过插件加载器加载
+普通导入 `plugins.agent.message_normalizer` 等组件不会注册 QQ 事件；NoneBot 应通过插件加载器加载
 包入口，测试事件逻辑时则显式引用对应 handler/command 模块。
 
 插件资源路径相对于模块文件解析，切换进程工作目录后仍可读取。
@@ -51,23 +48,24 @@ QQ、用户定时任务和日报使用 `HyperBotRuntime.run(AgentRuntimeRequest)
 `ChatEngine.chat_agent()` 保留为兼容入口，执行同样的生命周期管理。
 
 1. 入口构造请求、可信用户/群身份及投递目标。
-2. `plugins/agent/chat_context.py` 分配当前消息、引用和历史的媒体预算。
+2. QQ 入口通过 `QqMessageAdapter` 归一化当前消息、引用和附件，`HyperBotCore` 将它们转换为模型输入。
 3. `utils/agents/execution.py` 从构建模型开始管理整轮执行，应用总超时和 workspace 锁。
-4. `cognitive.py` 准备本轮模型、消息和权限。`pydantic_runtime.py` 通过 `Agent.run` 执行，按需启用技能、文件系统、记忆、规划、MCP 和只读文档子代理。
+4. `cognitive.py` 准备本轮模型、消息和权限。[MediaInputs](../utils/agents/media_inputs.py) 按模型能力和剩余预算处理内联媒体。`pydantic_runtime.py` 通过 `Agent.run` 执行，按需启用技能、文件系统、记忆、规划、MCP 和只读文档子代理。
 5. 入口使用 `utils/delivery.py` 的投递结果决定是否记录已发送回复。
+
+技能加载使用 Harness 本轮扫描的只读清单。进程最多缓存 128 份 YAML 头部对应的工具名集合。声明变更后，下一轮使用新内容。每轮重新与已授权的工具取交集，技能的可见状态只在当前轮生效。
 
 ## 群聊并发与共享资源
 
-[GroupChannel](../plugins/agent/group_channel.py) 使用 GroupAgent 已选定的话题编号。继续任务或回答补充问题时，先从群状态查找原任务所属的话题。前台与后台均先取得话题锁，再进入按机器人和群号划分的并发队列。没有具体话题的群管理命令独占该队列。
+[GroupChannel](../plugins/agent/group_channel.py) 按机器人和群号串行执行已通过网关的请求。等待过程中收到撤回、退群或解散通知会取消关联请求。
 
 | 资源 | 并发边界 |
 | --- | --- |
-| 工作区 | 已绑定身份的 QQ 群轮次使用只读文件工具，可并行读取。同一工作区的定时任务和未绑定群身份的调用独占执行。写入者排到队首后，后来的读者必须等待。 |
+| 工作区 | 同一工作区的运行互斥。群聊文件工具只读，群笔记通过独立的记忆存储访问。 |
 | 群长期笔记 | 按笔记目录串行读取、检索、更新、删除及解散清理。写入时将版本校验、内容替换和操作回执放在同一临界区。版本过期时存储层拒绝写入，Harness 会重读最新内容并重新应用变更。连续冲突时交给模型重试。 |
-| 群话题和公开记忆 | SQLite 事务更新群状态。进程内首次并发建连时，单独串行设置 WAL，避免多个连接同时切换日志模式。 |
-| 群回复 | 模型执行结束后再取投递锁，将权限复核、工件、正文与群话题回执一起处理。QQ 持久轮次按触发消息单独结算。 |
+| 群回复 | 模型执行完成后取得投递锁，连续发送工件和正文。QQ 持久轮次按触发消息单独结算。 |
 
-[运行时队列](../utils/agents/runtime.py) 按事件循环和资源键管理等待者。正常返回、异常、超时和取消都会释放名额，最后一位使用者退出后移除队列。私聊仍在投递锁内取得独占工作区。
+[run_serialized](../utils/agents/runtime.py) 为每个事件循环和资源键维护一把 FIFO 锁，超时覆盖等待和执行。正常返回、异常或取消都会释放锁，最后一位使用者退出后移除记录。私聊取得投递锁后重新计算执行期限，再取得工作区锁。
 
 ## 结果和错误
 
@@ -91,7 +89,7 @@ QQ、用户定时任务和日报使用 `HyperBotRuntime.run(AgentRuntimeRequest)
 
 导入 MCP 加载模块不会读取 `mcp.json` 或连接服务器。`native_mcp_toolsets()` 按需发现工具，缓存工具清单，每轮建立独立的 Pydantic AI `MCPToolset`。各服务独立超时，发现失败后至少间隔 60 秒再按需重试。配置移除或变更的服务停止提供旧工具，新增配置在重启后生效。
 
-托管调用通过 FastMCP 的会话接口接收表单和任务句柄。Atlas 在当前任务的租约内保存续接状态，通过 Harness 原生提问、审批和 Pydantic AI 的延后工具结果恢复模型流程。远端任务用 `ToolTask` 查询和取消，在 `input_required` 时核对原问题再提交 `tasks/update`。详见 [MCP 补答与远端任务](atlas.md#mcp-补答与远端任务)。
+MCP 远端表单请求一律拒绝。只读通道在调用前检查本地授权、参数和服务端工具声明，详见[配置说明](configuration.md#只读-mcp)。
 
 发现日志包含服务名、工具数量或错误类型／HTTP 状态，不输出远端异常中的 URL 和凭据。
 MCP 接入统一为 Streamable HTTP：每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，

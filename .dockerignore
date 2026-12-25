@@ -2,12 +2,6 @@
 .github
 .codegraph
 .venv
-packages/hyperbot/.venv
-packages/hyperbot/dist
-packages/hyperbot/.pytest_cache
-packages/hyperbot/pytest-of-*
-packages/hyperbot/.ruff_cache
-packages/hyperbot/**/__pycache__
 agent-systems-*.zip
 dist
 node_modules

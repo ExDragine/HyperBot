@@ -105,15 +105,7 @@ async def test_plain_text_rejects_empty_text_or_invalid_context(load_tool_module
 
 
 @pytest.mark.asyncio
-async def test_plain_text_applies_output_safety_and_does_not_retry_on_failure(
-    load_tool_module, monkeypatch,
-):
-    from utils import message as delivery
-
-    async def sanitize(text):
-        assert text == "original"
-        return "blocked"
-
+async def test_plain_text_preserves_original_and_does_not_retry_on_failure(load_tool_module, monkeypatch):
     calls = []
 
     class Bot:
@@ -122,12 +114,11 @@ async def test_plain_text_applies_output_safety_and_does_not_retry_on_failure(
             raise RuntimeError("platform rejected")
 
     message = load_tool_module("milky_message")
-    monkeypatch.setattr(delivery, "sanitize_outgoing_text", sanitize)
     monkeypatch.setattr(message, "require_qq_bot", lambda context: Bot())
     with pytest.raises(RuntimeError, match="platform rejected"):
         await message.send_plain_text("original", context=_config())
     assert len(calls) == 1
-    assert calls[0]["message"] == "blocked"
+    assert calls[0]["message"] == "original"
 
 
 def _echoed_message(kwargs):

@@ -1,6 +1,6 @@
 # 文档索引
 
-本页收录 HyperBot QQ 和 HyperBot SDK 的项目文档。项目入口和快速开始见 [README](../README.md)。`env.toml.example` 用于快速启动，完整字段由 [配置参考](configuration.md) 和 `utils/configs.py` 说明。新增 `docs/*.md` 时请同时在此登记。
+本页收录 HyperBot QQ 的项目文档。项目入口和快速开始见 [README](../README.md)。`env.toml.example` 用于快速启动，完整字段由 [配置参考](configuration.md) 和 `utils/configs.py` 说明。新增 `docs/*.md` 时请同时在此登记。
 
 ## 入门
 
@@ -18,16 +18,9 @@
 | 文档 | 说明 |
 | --- | --- |
 | [运行与维护边界](architecture.md) | 当前运行边界：插件组件归属、请求生命周期、结果与错误、初始化、持久化和验证入口。 |
-| [Agent 与平台解耦设计](agent-platform-separation.md) | 目标架构、统一领域模型、应用层端口、Conversation Orchestrator、迁移阶段与飞书方案。 |
-| [消息、上下文与投递边界](message_flow.md) | 消息归一化、存储、门控与媒体下载顺序，当前请求/历史边界、两级队列锁和投递结果。 |
+| [消息流程](message_flow.md) | 消息归一化、回复门控、历史和媒体、排队与投递回执。 |
+| [群聊](message_flow.md#群聊) | 点名、主动参与、跨成员追问、工具权限和撤回处理。 |
 | [Agent 执行控制](agent-execution-controls.md) | 主代理模型与工具调用预算、用量统计口径、工具错误分类和 Decision 结构化输出策略。 |
-| [HyperBot 自研能力消融分析](hyperbot-ablation.md) | SDK 与私聊的七阶段收敛结果、历史对照及复现方法。 |
-| [HyperBot 第二轮消融分析](hyperbot-ablation-round2.md) | 六阶段收敛结果，包括工具失败、计划保存与审批、只读记忆、敏感扫描和跨轮防重对照。 |
-| [HyperBot 第三轮消融分析](hyperbot-ablation-round3.md) | SDK 纯文本方法的按需加载、私聊证据路径修复，以及保留跨轮预算、审查队列和投递许可的原因。 |
-| [HyperBot 第四轮消融分析](hyperbot-ablation-round4.md) | 长期目标的事件、调度、工具审批、策略学习和技能迁移对照，含派发时重复核验的改动。 |
-| [QQ 私聊 Atlas](atlas.md) | 日常对话、任务规划、后台执行、审批、学习与证据审查。 |
-| [HyperBot SDK](../packages/hyperbot/README.md) | 在 Python 项目中独立接入 Atlas、GroupAgent、自学习与监管模块。 |
-| [QQ 群聊 GroupAgent](group-agent.md) | 群档案、公开记忆、参与策略、多人话题、前台与后台任务及审批。 |
 | [QQ 持久会话](agent-sessions.md) | 群内个人会话、轮次合并、投递结算、重启恢复和观测指标。 |
 | [DeepSeek 网页搜索](deepseek-web-search.md) | 主模型服务端搜索与网页读取的配置、证据字段和验收测试。 |
 | [Provider 协议](providers.md) | `ChatAdapter` / `Vendor` 两个角色、`Route`、协议方法和新增供应商的步骤。 |
@@ -59,14 +52,9 @@
 | [SQLite 消息搜索维护](database-search.md) | FTS5 external-content 索引的搜索接口、一致性检查与维护脚本用法。 |
 | [消息身份与历史迁移退役](database-identity-migration.md) | `Message.id` 与时间的语义、当前数据库结构要求、旧备份恢复和验证命令。 |
 | [数据库维护脚本](../scripts/database_maintenance.py) | `diagnose` 检查 FTS/schema，`maintain` 执行 optimize、重建与可选 WAL checkpoint。 |
-| [代码健康审计](reports/code-health-audit-2026-10-18.md) | 2026-10-18 的代码健康盘点：可清理的死代码、可维护性热点、兼容层判定、测试缺口与建议处理顺序（一次性快照）。 |
 
-## 历史归档
+## 历史设计与报告
 
-| 文档 | 说明 |
-| --- | --- |
-| [归档目录说明](archive/README.md) | 归档用途、维护约定，以及哪些文档不再按当前代码维护。 |
-| [Checkpointer 实施计划](archive/checkpointer-plan.md) | 旧进程内会话缓存的历史实施计划。当前行为见 [QQ 持久会话](agent-sessions.md)。 |
-| [新闻模块、Exa MCP 与日志检查](archive/news-mcp-review.md) | 2026-09-20 的历史审查记录，保留问题复现证据和修复范围；当前运维语义见 [新闻插件运维](news-plugin.md)。 |
+旧会话方案、平台适配设计和评审记录统一见[历史归档](archive/README.md)。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

@@ -1,10 +1,12 @@
 # Agent 与平台解耦设计
 
+> 这份归档保留了平台迁移时的设计与验收计划。现行 QQ 入口、运行时和权限说明见[运行架构](../architecture.md)与[消息流程](../message_flow.md)。
+
 状态：P0/P1/P2 基础边界、P3 工具能力注入和 QQ 生产切换已实施；飞书接入方案已文档化并保留为隔离参考，当前开发主线暂不继续扩展飞书。
 
 ## QQ 生产入口
 
-当前调用顺序见[QQ 前台轮次](architecture.md#qq-前台轮次)。`handlers.py` 在下载媒体前完成实际门控，编排层的 `QqReplyPolicy(allow_gateway_result)` 复用放行结果，避免重复请求 Decision。QQ 会话对象同时实现编排层所需的执行和投递接口，平台身份、话题选择和回执处理都留在宿主。
+当前调用顺序见[QQ 前台轮次](../architecture.md#qq-前台轮次)。`handlers.py` 在下载媒体前完成实际门控，编排层的 `QqReplyPolicy(allow_gateway_result)` 复用放行结果，避免重复请求 Decision。QQ 会话对象同时实现编排层所需的执行和投递接口，平台身份、历史选择和回执处理都留在宿主。
 
 ## 迁移记录（2026-10-03）
 
@@ -33,9 +35,9 @@
 
 ## 1. 背景与当前边界
 
-当前项目已经有一个可复用的运行入口：[`utils/agents/runtime_gateway.py`](../utils/agents/runtime_gateway.py)。但请求模型仍包含 `group_id`、`group_member_role` 等 QQ 概念，Agent 输出还会转换为 `UniMessage`。
+当前项目已经有一个可复用的运行入口：[`utils/agents/runtime_gateway.py`](../../utils/agents/runtime_gateway.py)。但请求模型仍包含 `group_id`、`group_member_role` 等 QQ 概念，Agent 输出还会转换为 `UniMessage`。
 
-QQ 入口 [`plugins/agent/handlers.py`](../plugins/agent/handlers.py) 同时负责：
+QQ 入口 [`plugins/agent/handlers.py`](../../plugins/agent/handlers.py) 同时负责：
 
 - Milky 事件解析和消息归一化；
 - 回复门控、唤醒词和群聊策略；
@@ -43,7 +45,7 @@ QQ 入口 [`plugins/agent/handlers.py`](../plugins/agent/handlers.py) 同时负�
 - 历史读取、Agent 执行、session 租约；
 - 文本/媒体投递以及已送达消息落库。
 
-消息发送逻辑 [`utils/message.py`](../utils/message.py) 也同时包含 Markdown 渲染、内容安全、`UniMessage` 构造和 Milky 投递。
+消息发送逻辑 [`utils/message.py`](../../utils/message.py) 也同时包含 Markdown 渲染、内容安全、`UniMessage` 构造和 Milky 投递。
 
 这使得增加飞书时容易出现以下问题：
 
@@ -401,7 +403,7 @@ get_bot()
 MessageDatabase
 ```
 
-当前 [`utils/agents/cognitive.py`](../utils/agents/cognitive.py) 中的多媒体工件提取产生 `AgentArtifact`，由 QQ/飞书 Delivery 负责把内联字节、URL 或本地路径转换为平台消息。
+当前 [`utils/agents/cognitive.py`](../../utils/agents/cognitive.py) 中的多媒体工件提取产生 `AgentArtifact`，由 QQ/飞书 Delivery 负责把内联字节、URL 或本地路径转换为平台消息。
 
 ## 8. 工具和能力注册
 
@@ -548,7 +550,7 @@ QqToolProvider
 
 已完成第一步：`tools/__init__.py` 为 QQ/Milky 模块提供 capability 元数据和按能力筛选的 direct 快照；显式传入 `qq`、`platform:qq` 或 `qq:tools` 时开放完整 QQ 工具，细分能力可只开放消息、文件、好友、群管理或系统工具。空 capability 仍保持旧调用的全量行为。
 
-QQ `handlers.py` 通过 `AgentRuntimeRequest` 注入中性身份和 `platform:qq` 能力。群聊和私聊的当前输入及近期轮次进入 `ConversationOrchestrator`。会话由 QQ 入口持久化，确认送达的正文在同一事务中关联到触发轮次。网关在媒体下载前执行，近期附件按独立字段传入。平台工具提供器选出的工具会继续传入 runtime，和能力快照中的同名工具只保留一份。详见 [QQ 持久会话](agent-sessions.md)。
+QQ `handlers.py` 通过 `AgentRuntimeRequest` 注入中性身份和 `platform:qq` 能力。群聊和私聊的当前输入及近期轮次进入 `ConversationOrchestrator`。会话由 QQ 入口持久化，确认送达的正文在同一事务中关联到触发轮次。网关在媒体下载前执行，近期附件按独立字段传入。平台工具提供器选出的工具会继续传入 runtime，和能力快照中的同名工具只保留一份。详见 [QQ 持久会话](../agent-sessions.md)。
 
 ### P4：飞书最小闭环（暂缓，作为参考设计）
 

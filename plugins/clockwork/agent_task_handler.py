@@ -8,10 +8,13 @@ from nonebot_plugin_alconna import Target, UniMessage
 
 from plugins.agent.adapters.qq import QqMessageAdapter, qq_artifact_messages
 from utils.agents import ChatEngine
+from utils.agents.group_turn import GroupRun
 from utils.agents.message_envelope import build_agent_message_payload, serialize_agent_payload
+from utils.agents.private_turn import SCHEDULED_SCOPES, PrivateRun
+from utils.agents.qq_turn import bind_turn
 from utils.agents.runtime import conversation_workspace_key
 from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
-from utils.message import outgoing_message_content, sanitize_outgoing_text
+from utils.message import outgoing_message_content
 from utils.milky_tools import resolve_qq_bot
 
 from .task_models import ScheduledTaskMetadata, TaskRunResult
@@ -73,12 +76,19 @@ async def run_agent_task(
         and metadata.delivery_mode == "final"
         and str(metadata.target_id) == str(metadata.owner_user_id)
     ):
-        from plugins.agent.private_worker import enqueue_clockwork
+        from plugins.agent.private_account import allowed
 
-        manager.begin_agent_delivery(job_id, claim_token, metadata.target_type, metadata.target_id)
-        key = await enqueue_clockwork(bot, job_id, claim_token, metadata)
-        return TaskRunResult(output_summary=f"已交给私聊 Atlas · {key}，执行与投递状态见 /atlas")
-    return await _run_direct_task(bot, job_id, bot_user_id, metadata, manager, claim_token)
+        user = str(metadata.target_id)
+        if not claim_token or not allowed(bot, user, metadata.prompt):
+            raise PermissionError("私聊定时任务不可用")
+    # A scheduler firing never inherits a foreground turn or its platform permissions.
+    owner = str(metadata.owner_user_id or metadata.target_id)
+    scope = (
+        GroupRun(owner, int(metadata.target_id), bot_id=bot_user_id, scheduled=True)
+        if metadata.target_type == "group" else PrivateRun(owner, scopes=SCHEDULED_SCOPES)
+    )
+    with bind_turn(scope):
+        return await _run_direct_task(bot, job_id, bot_user_id, metadata, manager, claim_token)
 
 
 async def _run_direct_task(
@@ -91,7 +101,7 @@ async def _run_direct_task(
 ) -> TaskRunResult:
     target = _target(metadata)
     group_id = int(metadata.target_id) if metadata.target_type == "group" else None
-    owner_user_id = metadata.owner_user_id or str(metadata.target_id)
+    owner_user_id = str(metadata.owner_user_id or metadata.target_id)
     now_ms = int(time.time() * 1000)
     messages = [
         {
@@ -130,10 +140,9 @@ async def _run_direct_task(
     response = result.get("response") or {}
     response_messages = response.get("messages") or []
     output_summary = outgoing_message_content(response_messages[-1]).strip() if response_messages else ""
-    final_text = await sanitize_outgoing_text(output_summary)
     artifacts = result.get("artifacts", result.get("uni_messages", [])) or []
     native_messages = qq_artifact_messages(artifacts) if artifacts and metadata.delivery_mode != "none" else []
-    send_text = metadata.delivery_mode == "final" and final_text
+    send_text = metadata.delivery_mode == "final" and output_summary
     if not send_text and not native_messages:
         return TaskRunResult(output_summary=output_summary[:1000] or None)
 
@@ -145,7 +154,7 @@ async def _run_direct_task(
             await artifact.send(target=target, bot=bot)
             messages_sent += 1
         if send_text:
-            await _send_final_text(bot, metadata, target, final_text, metadata.owner_user_id)
+            await _send_final_text(bot, metadata, target, output_summary, metadata.owner_user_id)
             messages_sent += 1
     except Exception as exc:
         logger.warning("任务 {} 投递中断: {}", job_id, type(exc).__name__)

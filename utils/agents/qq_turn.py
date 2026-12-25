@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 
 from .group_turn import GroupRun, group_run
-from .private_turn import PrivateRun, private_run
+from .private_turn import SCHEDULED_SCOPES, PrivateRun, private_run
 
 
 @contextmanager
@@ -27,4 +27,13 @@ def current_turn(user_id, group_id):
         scope.user_id != str(user_id) or getattr(scope, "group_id", None) != group_id
     ):
         raise ValueError("group turn identity mismatch" if group_id is not None else "private turn identity mismatch")
+    return scope
+
+
+def scope_for_profile(profile, user_id, group_id):
+    if profile not in {"qq", "scheduled-task"}:
+        return None
+    scope = current_turn(user_id, group_id)
+    if profile == "scheduled-task" and (scope is None or scope.scopes != SCHEDULED_SCOPES):
+        raise PermissionError("Scheduled task requires a restricted QQ scope")
     return scope

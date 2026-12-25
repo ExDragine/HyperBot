@@ -88,7 +88,7 @@
 **明确保留（有文档/测试/数据依赖，不应按死代码删除）**
 
 - ACP v1/v2 双协议：`docs/acp.md`、`plugins/acp/README.md`、两套协议测试与 `frontier_acp.py` 兼容入口。
-- 飞书边界参考实现：`plugins/agent/adapters/feishu*.py` + `plugins/agent/feishu*.py` 共约 1.2k 行，未挂载、仅契约测试；`docs/agent-platform-separation.md` 明确声明保留。
+- 飞书边界参考实现：`plugins/agent/adapters/feishu*.py` + `plugins/agent/feishu*.py` 共约 1.2k 行，未挂载、仅契约测试；[当时的平台适配设计](../archive/agent-platform-separation.md) 明确声明保留。
 - `signal_*` 旧配置别名、`qq_text_canary_enabled`、`test_group_id`、`daily_news` 旧 handler 迁移包装、Dashboard 明文密码迁移兼容、DB 旧记录/旧附件字段。
 - 默认关闭但已接线的休眠功能（sessions / Laya / speech recognition）。
 

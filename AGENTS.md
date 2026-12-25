@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-HyperBot QQ 是基于 NoneBot2 和 Milky 适配器的 AI QQ 聊天机器人。消息经归一化、存储、门控和内容安全检查后，由 Pydantic AI 的 `Agent.run` 驱动对话和工具调用。Harness 提供工作区、技能、记忆、规划与文档委派。
+HyperBot QQ 是基于 NoneBot2 和 Milky 适配器的 AI QQ 聊天机器人。消息经归一化、存储和回复门控后，由 Pydantic AI 的 `Agent.run` 驱动对话和工具调用。Harness 提供工作区、技能、记忆、规划与文档委派。
 
 **技术栈**: Python 3.14+、NoneBot2/FastAPI、nonebot-adapter-milky、nonebot_plugin_alconna、Pydantic AI/Harness、SQLModel/SQLite FTS、APScheduler、Playwright、Pillow。
 
@@ -27,7 +27,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   │
   ├─ Phase 2: 消息存储 + 回复网关
   │    MessageDatabase.insert / replace_derived_messages
-  │    prepare_message 构造网关快照，群聊由 GroupChannel 接入 GroupAgent
+  │    GroupChannel 跟踪触发和撤回，只有群聊主动回复判断按需读取最多 4 条历史
   │    message_gateway 判断黑白名单、to_me、唤醒词、Decision LLM 辅助回复
   │    网关不通过 → common.finish()
   │
@@ -35,11 +35,8 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   │    download_media 并行解析 lazy 媒体
   │    insert_media 将图片/语音/视频写入 cache/sandbox/memory/{workspace}/...
   │
-  ├─ Phase 4: 内容安全和群反应
-  │    message_check 返回 Safe / Controversial / Unsafe
-  │
   └─ Agent 执行
-       先等同一成员的前序请求，群聊按话题排队并取得群并发名额，私聊独占 delivery
+       等待同一成员的前序请求，群聊按机器人和群号排队，私聊独占 delivery
        _process_agent_request 开始 QQ 会话轮次并准备历史 → _run_qq_neutral
        → ConversationOrchestrator → QqConversation（私聊或群聊策略）→ HyperBotCore
        → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent
@@ -49,9 +46,9 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 
 关键边界：
 - 网关在媒体下载前执行，避免未触发回复的图片/视频下载成本。
-- 当前消息写入 DB 后再准备历史，但 `prepare_message(..., before_time=msg_time)` 会排除当前消息，执行时另由 qq_sessions 按轮次重建历史。
-- 群聊按成员顺序、话题锁、群并发名额依次进入。前台和后台通过 `GroupAccount.run_topic` 共用上限。只读群轮次可共享 workspace，其他调用独占。群笔记按目录串行校验版本和写入。群聊释放 workspace 后再取得 delivery 锁发送，私聊维持 delivery → workspace。详见 `docs/message_flow.md`。
-- 平台消息按机器人和会话去重；当前消息/引用/历史分别分配媒体预算，当前输入优先。
+- 群聊主动回复判断按需调用 `prepare_message(..., before_time=msg_time)`。执行时由 qq_sessions 按轮次重建历史，缺少持久化触发 ID 时才回退到普通历史。
+- 群聊由 GroupChannel 按机器人和群号串行执行，释放 workspace 后再取 delivery 锁发送。私聊按 delivery → workspace 的顺序取得锁。禁止在 workspace 内反向获取投递锁。
+- 平台消息按机器人和会话去重；当前消息、引用和历史共用媒体预算，当前输入优先。
 - QQ 最终文本确认发送成功后才写入 assistant 历史；队列与投递失败规则见 `docs/message_flow.md`。
 - QQ 私聊和群聊只投递最终回复、媒体工件或必要的失败提示，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。
 
@@ -63,7 +60,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 
 | 模块 | 职责 |
 |------|------|
-| `plugins/agent` | 核心对话入口：消息提取、引用上下文、文件暂存、DB 写入、回复门控、内容安全、Agent 调度、回复发送 |
+| `plugins/agent` | 核心对话入口：消息提取、引用上下文、文件暂存、DB 写入、回复门控、Agent 调度、回复发送 |
 | `plugins/events` | 四类 Milky 申请事件：独立持久化收件箱、规则/受限决策、执行校验与恢复；默认只记录，`/events` 仅超级用户私聊管理，详见 `docs/platform-events.md` |
 | `plugins/clockwork` | APScheduler 定时任务系统：内置任务、用户自动任务、任务命令、执行历史；只负责注册 `daily_news` 任务，处理器位于 `plugins.news` |
 | `plugins/dashboard` | FastAPI Dashboard：`/api/dashboard/*` API、`/dashboard` 静态前端、JWT 鉴权、状态/消息/设置/任务管理 |
@@ -73,7 +70,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 | `plugins/wolfx` | Wolfx CENC 地震预警：`cenc_client.py` 维护 WebSocket 长连接与重连，`cenc_handler.py` 去重、渲染并推送 |
 
 `plugins/agent` 的 `handlers.py` 负责事件编排；`message_normalizer.py`、`reply_context.py`、
-`chat_context.py`、`gateway.py`、`attachments.py` 分别负责归一化、引用、媒体预算、回复门控和附件暂存。
+`gateway.py`、`attachments.py` 分别负责归一化、引用、回复门控和附件暂存。模型请求的媒体预算由 `utils/agents/media_inputs.py` 执行。
 Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常见展示字段，提取来源、标题、摘要和 HTTP(S) 链接并标记为未核实用户数据；当前消息、引用、转发和平台历史工具共用此解析，不自动下载封面或链接正文，失败保留未解析提示。
 `plugins/agent/adapters/` 提供 QQ 适配器；`adapters/__init__.py` 只加载纯 facade，不注册 matcher。
 `plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，模型和设置列表、VE 参数菜单与 `/task` 查询共用 `utils/command_cards.py` 的 A2UI 卡片和纯文本回退，简短操作回执直接发文本。
@@ -95,8 +92,8 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 | `agents/execution.py` / `agents/runtime_gateway.py` | 内置 Agent 的统一请求/结果、运行 ID、超时和取消边界 |
 | `delivery.py` | 不可变投递结果 |
 | `database/qq_sessions.py` / `agents/session_context.py` | QQ 持久轮次、投递结算及跨轮历史预算 |
-| `message.py` | 共享消息段提取、媒体下载、内容安全、Markdown/图片回复渲染和投递 |
-| `configs.py` | `EnvConfig`：从 `env.toml` 读取模型、端点、密钥、功能开关、Dashboard、内容安全配置 |
+| `message.py` | 共享消息段提取、媒体下载、Markdown/图片回复渲染和投递 |
+| `configs.py` | `EnvConfig`：从 `env.toml` 读取模型、端点、密钥、功能开关和 Dashboard 配置 |
 | `llm_factory.py` | 解析供应商 profile 与协议为 `Route`，经 `providers/` 注册表分发模型构造和能力判断；自身不含供应商分支 |
 | `decision_llm.py` / `signal_llm.py` | 轻量结构化 Decision LLM 调用；后者仅保留兼容导出，用于回复门控、浏览器捕获意图等判断 |
 | `markdown_render.py` | Markdown → 图片，使用本地 Mermaid/ECharts/KaTeX/Prism 渲染增强内容，适配 QQ 文本/图片发送 |
@@ -134,10 +131,11 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 
 ## Agent Construction
 
-`packages/hyperbot` 是独立的 HyperBot SDK。QQ 私聊由 [Atlas](docs/atlas.md) 处理，`/atlas` 管理任务。群聊由 [GroupAgent](docs/group-agent.md) 处理，默认走轻量问答，用户显式发起任务时复用 Atlas。两者的授权、存储和任务队列各自隔离。
+QQ 私聊与[基础群聊](docs/message_flow.md#群聊) 共用 `QqConversation`，按当轮身份绑定 `PrivateChatRun` 或 `GroupRun`。历史由 QQ 会话表提供，使用 Pydantic AI 原生 `Conversation` 和 Harness。群聊只读访问工作区，按机器人和群号挂载群笔记。
 
 `ChatEngine.chat_agent()` 的关键行为：
 - 构造函数不创建模型或连接 MCP。首轮初始化组件，`EnvConfig.REVISION` 变化后在下一轮重建。
+- Clockwork 的 `scheduled-task` 必须绑定受限的 QQ 身份，群聊、私聊及静默模式仅允许联网、领域技能和媒体生成，由调度器投递。
 - QQ、定时任务和日报共用 `HyperBotRuntime` 与 `chat_agent()`。本分支仅使用 Pydantic AI，不提供运行时切换。
 - 使用 `EnvConfig.ADVAN_MODEL` 创建主对话模型；`assistant_agent()` 默认使用 `EnvConfig.BASIC_MODEL`，决策判断使用 `EnvConfig.DECISION_MODEL`。
 - 在 `[models]` 中用 `advanced_reasoning_effort` 和 `basic_reasoning_effort` 分别设置主模型和辅助模型的思考强度。两项均支持 `responses` 和 `chat_completions`。辅助 Agent、文档子代理和逆地理编码共用辅助模型设置。
@@ -155,7 +153,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 - 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - `RetryOnModelErrors` 处理瞬时模型错误。托管联网失败时优先按供应商策略在当前请求降级。只读工具异常返回脱敏提示，写操作和未分类工具异常终止当前轮次，禁止整轮重试。
 - 主代理的逻辑请求、实际调用尝试和工具预算分别由 `[limits].agent_model_call_limit`、`agent_model_attempt_limit` 和 `agent_tool_call_limit` 控制。尝试上限为 0 时，前台私聊使用剩余请求数加 `private_model_retry_reserve`，其他入口沿用请求上限。文档子代理有独立预算。
-- 前台私聊等待准入和投递锁、执行、最终核验分别计时。最后一次主模型请求仅允许收尾。上下文压缩限本轮，核验必须绑定完整候选、证据和目标。详见 `docs/agent-execution-controls.md`。
+- 前台私聊分别计算排队和执行期限。最后一次主模型请求仅允许收尾。敏感工具调用前检查权限，发送前检查本轮文件版本。详见 `docs/agent-execution-controls.md`。
 - QQ 按机器人、群号和用户号保存个人轮次及两次触发之间的本人补充。所有群默认按引用或近期送达时间跨成员续接本群同一机器人的公开问答。每轮创建独立 Agent，确认送达的正文、回执索引和轮次原子落库。详见 `docs/agent-sessions.md`。
 - `managed_agent_turn` 收集模型请求和工具用量，成功/失败返回 `usage`，取消也保留进程内统计；Dashboard `/api/dashboard/status/usage` 返回最近 100 轮无正文记录。详见 `docs/agent-execution-controls.md`。
 - `HarnessWorkspace` 禁止写入内置 skills 路径。
@@ -164,6 +162,7 @@ Prompt 加载链：
 - `ChatEngine.load_system_prompt()` 组合 `prompts/AGENTS.md` 的全局规范与入口专属说明。QQ 使用 `[bot].system_prompt` 基础人设、`prompts/qq.md` 和当前会话风格，`{name}` 按唤醒词注入。定时任务和日报归档使用各自的任务说明。
 - Harness 的 `Memory` 按当轮权限挂载。群聊使用 `GroupRun.memory_store`，离线群任务和日报归档不注入 SOUL。
 - QQ 按需读取 rich-markdown 和 qq-a2ui，显式 pinned_skills 仍有效。无原生工具检索时，平台适配器的工具合并后再由 split_qq_tools 拆分，按 qq-group、qq-files、qq-account、qq-media、qq-tasks 的 include_tools 在当轮公开。
+- 从 Harness 本轮扫描的技能文件读取 `metadata.include_tools`。只缓存静态声明，每轮按实际注册的工具重新取交集。
 - 固定技能由 `TurnMessage` 标记 `context_source=pinned_skill`，属于当轮操作说明。持久会话保存本人输入和确认送达的回复正文。
 - `/skills/rich-markdown/SKILL.md` 定义内容关系与基本 Markdown 组件语法；正文直接写 Markdown，按需插入 `::card`、分区、分栏、步骤或媒体，整条卡片或比较回复优先按 `/skills/qq-a2ui/SKILL.md` 编写 A2UI Express。该技能由官方 SDK 从静态组件目录生成。详细字段、数据与媒体契约位于其 `references/`；旧 ui JSON 契约位于 `references/legacy-ui.md`。短聊天与需要复制的回复保持文字，500 字转图规则只控制发送方式。
 - `plugins/agent/prompts/reply_check.md` 用于群聊是否应主动回复的 Decision LLM 判断。
@@ -248,7 +247,7 @@ from utils.agents import assistant_agent  # 放在函数内，避免循环依赖
 }
 ```
 
-`_process_agent_request()` 准备并记录 QQ 会话轮次，然后把请求交给 `_run_qq_neutral()`。内容安全清洗由 `_QqNeutralCore` 完成，媒体工件和最终文本/图片回复由 `QqDelivery` 经中立投递端口发送。确认送达的正文与轮次结算在同一个事务提交。发送函数返回 `DeliveryResult`，生成成功和送达成功分别判断。
+`_process_agent_request()` 准备并记录 QQ 会话轮次，然后把请求交给 `_run_qq_neutral()`。普通文本沿用模型供应商的内容策略，本地不做独立分类或改写。媒体工件和最终文本/图片回复由 `QqDelivery` 经中立投递端口发送。确认送达的正文与轮次结算在同一个事务提交。发送函数返回 `DeliveryResult`，生成成功和送达成功分别判断。
 
 ### 输出发送规则
 
@@ -301,7 +300,7 @@ uv run --locked ruff check .
 测试规模以 `--collect-only` 输出为准，覆盖：
 - Agent 消息主流程和图片/文件记忆
 - `ChatEngine`、LLM 路由、进度事件
-- 消息提取、网关、内容安全、Markdown 渲染
+- 消息提取、网关、权限与投递、Markdown 渲染
 - SQLite schema、索引、FTS、附件清理、历史检索
 - Milky 平台工具、媒体工具、ENS/天气/天文/占卜工具
 - clockwork 定时任务和 Dashboard API

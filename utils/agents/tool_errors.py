@@ -127,7 +127,6 @@ def _has_slot(ctx):
 
 
 async def _retry(ctx, name, attempt, delay):
-    from .qq_turn import turn_for_chat
     from .usage import record_harness_tool
 
     if not _has_slot(ctx):
@@ -138,9 +137,6 @@ async def _retry(ctx, name, attempt, delay):
         return False
     # The SDK accounts for the final success. Intermediate failures are invisible to it.
     ctx.usage.incr(RunUsage(tool_calls=1))
-    scoped = turn_for_chat(getattr(ctx.deps, "group_id", None))
-    if scoped and (harness := scoped.harness):
-        await harness.charge("tools", harness.host.tool_limit, category="read_retry")
     record_harness_tool(False)
     return True
 

@@ -8,7 +8,9 @@
 
 | 文件 | 状态与归档原因 |
 | --- | --- |
-| [checkpointer-plan.md](checkpointer-plan.md) | 《有界 Checkpointer 与会话重建实施计划》，设计基线及实现日期 2026-09-10，已实施、默认关闭。实际启用方式、配置和运行边界已由 [QQ 会话缓存](../agent-sessions.md) 维护；本文件保留设计背景、预算划分、验收清单和后续范围。 |
+| [平台适配设计](agent-platform-separation.md) | QQ 切换到中性编排的迁移记录和飞书方案。当前调用顺序见[运行架构](../architecture.md#qq-前台轮次)。 |
+| [会话缓存计划](checkpointer-plan.md) | 2026-09-10 的进程内缓存设计。当前轮次和历史恢复见[QQ 持久会话](../agent-sessions.md)。 |
+| [代码健康审计](../reports/code-health-audit-2026-10-18.md) | 2026-10-18 的代码和测试盘点，保留当时的风险判断与维护建议。 |
 | [news-mcp-review.md](news-mcp-review.md) | 2026-09-20 的新闻模块、Exa HTTP MCP 与日志检查记录。文中“待修复”问题已在后续合并中处理，保留原始复现证据与修复范围供回溯；当前新闻配置与投递语义见 [新闻插件运维](../news-plugin.md)。 |
 
 ## 维护约定

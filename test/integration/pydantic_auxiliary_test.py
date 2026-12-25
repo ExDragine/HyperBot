@@ -31,7 +31,6 @@ from utils.configs import EnvConfig
 from utils.decision import LLMDecisionProvider
 from utils.reverse_geocode import reverse_geocode
 from utils.signal_llm import DecisionLLM, SignalLLM
-from utils.structured_llm import structured_call
 from utils.tool_registry import ToolFailure, tool
 
 class Answer(BaseModel):
@@ -86,10 +85,6 @@ async def main():
             assert (await client.structured("classify", "test", Answer, method=method)).value == 2
             if method != "function_calling":
                 assert calls[-1]["response_format"]["type"] == ("json_object" if method=="json_mode" else method)
-        replies.append('{"value":8}')
-        result = await structured_call(model="gpt-4o", provider="worker", schema=Answer, system_prompt="news",
-                                       user_prompt="extract", timeout=5)
-        assert result.value == 8
         replies.append("中文译文")
         assert await assistant_agent("translate", "document") == "中文译文"
         replies.append("东海")
@@ -104,10 +99,10 @@ async def main():
         assert result["messages"][2].text == "trusted-result-42"
         assert result["messages"][-1].text == "verified"
         assert "trusted-result-42" in str(calls[-1]["messages"])
-        assert not replies and len(calls) == 12
+        assert not replies and len(calls) == 11
         assert all("thinking" not in request for request in calls[3:])
         snapshot = usage.snapshot()
-        assert snapshot["model_calls"] == len(calls) and snapshot["input_tokens"] == 120, snapshot
+        assert snapshot["model_calls"] == len(calls) and snapshot["input_tokens"] == len(calls) * 10, snapshot
         assert snapshot["tool_calls"] == 1, snapshot
         assert {"assistant","decision","signal"} <= {item["component"] for item in snapshot["models"]}
         assert "untrusted" not in str(snapshot)

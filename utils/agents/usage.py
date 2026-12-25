@@ -24,7 +24,7 @@ def _counts() -> dict[str, int]:
 
 @dataclass(slots=True)
 class ModelAttempts:
-    """Per-agent dispatch cap, independent of SDK history and persistent Atlas charges."""
+    """Count actual provider attempts for the current agent run."""
 
     limit: int | None = None
     step: int = 0

@@ -5,7 +5,7 @@ import os
 import re
 import time
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
@@ -24,7 +24,6 @@ from nonebot_plugin_apscheduler import scheduler
 
 from utils.agent_orchestration import ConversationOrchestrator, TurnOutcome, TurnStatus
 from utils.agent_protocol import (
-    AgentRequest,
     AgentResponse,
     ConversationRef,
     DeliveryReceipt,
@@ -54,10 +53,8 @@ from utils.database.schema import platform_message_key
 from utils.media import resolve_media
 from utils.message import (
     download_media,
-    message_check,  # noqa: F401  # deprecated compatibility export; provider-side safety is authoritative
     message_extract,
     outgoing_message_content,  # noqa: F401  # re-exported: tests and callers read it from this module
-    sanitize_outgoing_text,
     send_messages,
 )
 from utils.speech_recognition import transcribe_message_audio
@@ -165,14 +162,13 @@ class AgentRequestContext:
     admission: QqAdmission | None = None
     delivery_started: bool = False
     group_channel: Any = None
-    topic_delivery_key: str | None = None
-    private_deadline: asyncio.Timeout | None = field(default=None, repr=False)
+    group_delivery_key: str | None = None
 
     async def deliver(self, operation):
         # Private and unrouted turns already hold the full delivery lock.
-        if self.topic_delivery_key is None:
+        if self.group_delivery_key is None:
             return await operation()
-        return await run_serialized(self.topic_delivery_key, operation)
+        return await run_serialized(self.group_delivery_key, operation)
 
     @property
     def message_identity(self) -> dict[str, int]:
@@ -237,6 +233,8 @@ def _group_member_role(event: MessageEvent) -> str | None:
 def _allows_silent_reply(context: AgentRequestContext) -> bool:
     """Only opportunistic, non-addressed group turns may end silently."""
     if context.group_id is None or context.direct_mention or context.call_only:
+        return False
+    if context.group_channel and context.group_channel.addressed:
         return False
     is_tome = getattr(context.event, "is_tome", None)
     return not bool(is_tome()) if callable(is_tome) else True
@@ -336,24 +334,6 @@ def _qq_neutral_eligible(context: AgentRequestContext) -> bool:
         or context.current_attachments
         or context.recent_attachments
     )
-
-
-class _QqNeutralCore:
-    """Sanitize the neutral response before the QQ delivery port sends it."""
-
-    def __init__(self, core: HyperBotCore) -> None:
-        self._core = core
-
-    async def run(self, request: AgentRequest, *, tools=(), progress_reporter=None) -> AgentResponse:
-        if progress_reporter is None:
-            response = await self._core.run(request, tools=tools)
-        else:
-            response = await self._core.run(request, tools=tools, progress_reporter=progress_reporter)
-        sanitized = await sanitize_outgoing_text(response.text)
-        sanitized_text = sanitized or ""
-        if sanitized_text == response.text:
-            return response
-        return replace(response, text=sanitized_text)
 
 
 class _QqNeutralDelivery(QqDelivery):
@@ -478,7 +458,7 @@ async def _run_qq_neutral(
         )
 
     delivery = _QqNeutralDelivery(context=context, trigger_id=trigger_id, text_sender=send_text)
-    core = _QqNeutralCore(HyperBotCore(HyperBotRuntime(cognitive=chat_engine)))
+    core = HyperBotCore(HyperBotRuntime(cognitive=chat_engine))
     async with AsyncExitStack() as scope:
         from .qq_conversation import conversation_for
 
@@ -613,7 +593,6 @@ async def _process_queued_agent_request(
             if (end := deadline.when()) is not None and now >= end:
                 raise TimeoutError
             deadline.reschedule(now + job_timeout)
-            context.private_deadline = deadline
         started = True
         if group_id is not None and _qq_neutral_eligible(context):
             reaction_started = True
@@ -627,12 +606,11 @@ async def _process_queued_agent_request(
                 if context.admission is not None:
                     await context.admission.wait()
                 if context.group_channel is not None and context.group_channel.decision is not None:
-                    context.topic_delivery_key = delivery_key
+                    context.group_delivery_key = delivery_key
                     await context.group_channel.run_queued(process)
                 else:
                     await run_serialized(delivery_key, process)
         finally:
-            context.private_deadline = None
             if group_id is not None and reaction_started:
                 await _set_group_processing_reaction(bot, group_id, context.event_id, is_add=False)
     except TimeoutError:
@@ -689,8 +667,7 @@ async def _run_agent_turn(
         _ens_prefix.set("")
 
     if context.group_channel:
-        await context.group_channel.interrupt()
-        context.group_channel.forward(context)
+        context.group_channel.attach(context.admission)
     await _process_queued_agent_request(context, history_messages, bot=bot)
 
 
@@ -721,27 +698,6 @@ async def on_startup():
             logger.warning("消息附件维护失败: {}: {}", type(exc).__name__, exc)
 
     add_daily_job(scheduler, CACHE_CLEANUP_JOB_ID, run_daily_cache_cleanup)
-    scheduler.add_job(
-        run_private_jobs, "interval", seconds=15, id="hyperbot_private_atlas",
-        replace_existing=True, max_instances=1, coalesce=True,
-    )
-
-    scheduler.add_job(
-        run_group_jobs, "interval", seconds=15, id="hyperbot_group_agent",
-        replace_existing=True, max_instances=1, coalesce=True,
-    )
-
-
-async def run_group_jobs():
-    from .group_worker import poll_groups
-
-    await poll_groups(storage.get_database())
-
-
-async def run_private_jobs():
-    from .private_worker import poll_private
-
-    await poll_private(storage.get_database())
 
 
 async def run_daily_cache_cleanup() -> None:
@@ -880,24 +836,24 @@ async def _normalize_incoming(
 
 
 async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack):
-    # This snapshot informs the gateway. The queued turn loads its own
-    # session history, which may include a reply delivered while it waited.
-    history = await db.prepare_message(
-        key.user_id, key.group_id, query_numbers=EnvConfig.QUERY_MESSAGE_NUMBERS,
-        before_time=ctx.msg_time, bot_user_id=key.bot_id,
-    )
+    async def load_history(limit: int):
+        return await db.prepare_message(
+            key.user_id, key.group_id, query_numbers=min(limit, EnvConfig.QUERY_MESSAGE_NUMBERS),
+            before_time=ctx.msg_time, bot_user_id=key.bot_id,
+        )
+
     if key.group_id is None:
-        permitted = await message_gateway(ctx.event, history)
+        permitted = await message_gateway(ctx.event, load_history)
     else:
         from .group_channel import GroupChannel, ingress
 
         ctx.group_channel = GroupChannel(
-            ctx.event, key.group_id, ctx.user_id, ctx.event_id, ctx.reply_seq, _group_member_role(ctx.event),
+            ctx.event, key.group_id, ctx.user_id, ctx.event_id, ctx.reply_seq,
         )
         ctx.group_channel.call_text = ctx.text if ctx.call_only else ""
         scope.push_async_callback(ctx.group_channel.close)
         with ingress.set(ctx.group_channel):
-            permitted = await message_gateway(ctx.event, history)
+            permitted = await message_gateway(ctx.event, load_history)
         ctx.call_only = bool(ctx.group_channel.call_text)
     if not permitted:
         await common.finish()
@@ -907,7 +863,10 @@ async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqS
         scope.push_async_callback(_close_qq_turn, ctx.message_id, enqueue)
         if not await asyncio.shield(enqueue):
             await common.finish()
-    return history
+        # The queued turn reads its own session after earlier replies have settled.
+        return []
+    # Stores without a persistent trigger cannot start a QQ session.
+    return await load_history(EnvConfig.QUERY_MESSAGE_NUMBERS)
 
 
 async def _load_incoming_assets(

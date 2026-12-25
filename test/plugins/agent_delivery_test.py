@@ -342,7 +342,9 @@ async def test_private_queue_has_its_own_deadline_through_delivery_lock(monkeypa
     send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
 
     async def process(ctx, _history):
-        started.append(ctx.private_deadline.when() - asyncio.get_running_loop().time())
+        # Execution has a fresh budget and can outlive the queue limit.
+        await asyncio.sleep(0.08)
+        started.append(ctx)
         return True
 
     monkeypatch.setattr(agent, "_process_agent_request", process)
@@ -353,8 +355,8 @@ async def test_private_queue_has_its_own_deadline_through_delivery_lock(monkeypa
     await agent.run_serialized(key, lambda: agent._process_queued_agent_request(context, [], bot=object()))
     assert not started and "等待处理超时" in str(send.await_args)
     await agent._process_queued_agent_request(context, [], bot=object())
-    assert len(started) == 1 and 9 < started[0] <= 10
-    assert context.private_deadline is None and send.await_count == 1
+    assert started == [context]
+    assert send.await_count == 1
 
 
 @pytest.mark.asyncio

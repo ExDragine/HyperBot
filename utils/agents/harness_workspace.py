@@ -105,12 +105,7 @@ class HarnessWorkspace:
         self.blocked = tuple(normalize_virtual_path(p).casefold() for p in blocked)
         self.notebook = notebook
         # A run's tool declarations must come from exactly the manifest Harness scanned.
-        self._manifests: dict[Path, bytes] = {}
-
-    @property
-    def delegation_scope(self):
-        """Bind saved child histories to the same mounts and read restrictions."""
-        return str(self.root), str(self.memory), sorted(set(self.blocked))
+        self._manifests: dict[str, bytes] = {}
 
     @staticmethod
     def _group_notebook(directory: Path, scope: str) -> Path:
@@ -211,20 +206,24 @@ class HarnessWorkspace:
     async def list_dir(self, path: str) -> list[FileEntry]:
         return await _io(self._list, normalize_virtual_path(path))
 
+    def scanned_manifest(self, path: str) -> bytes | None:
+        """Only return bytes from this run's validated built-in skill reads."""
+        return self._manifests.get(path)
+
     async def read_bytes(self, path: str, *, limit: int | None = None) -> bytes:
         def read():
             target = self._path(path)
             if target.exists() and not target.is_file():
                 raise IsADirectoryError(path)
             manifest = target.name == "SKILL.md" and target.parent.parent == self.skills
-            if manifest and target in self._manifests:
-                data = self._manifests[target]
+            if manifest and path in self._manifests:
+                data = self._manifests[path]
             else:
                 with target.open("rb") as stream:
                     data = stream.read() if limit is None else stream.read(limit + 1)
             if limit is not None and len(data) > limit:
                 raise ValueError("File exceeds read limit")
-            return self._manifests.setdefault(target, data) if manifest else data
+            return self._manifests.setdefault(path, data) if manifest else data
 
         return await _io(read)
 

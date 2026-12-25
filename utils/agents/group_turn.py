@@ -1,12 +1,14 @@
 """Request-scoped public QQ capabilities, independent of private resources."""
 
+import hashlib
+import json
 from contextvars import ContextVar
-
-from hyperbot import GroupContext
+from pathlib import Path
 
 from utils.tool_registry import REVIEWED_TOOLS
 
-from .private_turn import HarnessRun
+from .harness_workspace import HarnessWorkspace
+from .private_turn import SCHEDULED_SCOPES, HarnessRun
 
 _ACCOUNT_TOOLS = {
     "get_cookies",
@@ -35,18 +37,29 @@ _ACCOUNT_TOOLS = {
 _MEDIA = {"get_paint", "get_video", "get_speech", "webpage_screenshot", "webpage_recording"}
 
 
+_NOTES = Path("cache/hyperbot/groups")
+
+
+def _room_key(bot, group):
+    # Keep the existing native Harness notebooks separated by QQ account and group.
+    data = json.dumps([f"qq:{bot}", f"group:{group}"], separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+async def clear_group_memory(bot, group):
+    await HarnessWorkspace.clear_group_memory(_NOTES, _room_key(bot, group))
+
+
 class GroupRun(HarnessRun):
-    def __init__(
-        self, user_id, group_id, capability: GroupContext, *, memory_store=None, harness=None, decision_factory=None, addressed=True
-    ):
-        super().__init__(
-            user_id, scopes=frozenset(capability.profile.scopes), harness=harness, decision_factory=decision_factory
-        )
-        self.managed = frozenset({"search_group_memory"})
-        self.memory_store = memory_store
+    def __init__(self, user_id, group_id, *, bot_id, addressed=True, scheduled=False):
+        scopes = SCHEDULED_SCOPES if scheduled else frozenset({"web", "skills", "workspace", "media", "platform", "memory"})
+        super().__init__(user_id, scopes=scopes)
         self.group_id = group_id
-        self.capability = capability
         self.addressed = addressed
+        self.room = _room_key(bot_id, group_id)
+
+    def memory_store(self):
+        return HarnessWorkspace.group_memory_store(_NOTES, self.room)
 
     def allow_business(self, name, domain):
         if name in _ACCOUNT_TOOLS or "private" in name or "friend" in name:
@@ -56,10 +69,10 @@ class GroupRun(HarnessRun):
         if name == "skip_reply":
             return True
         if name in {"webpage_screenshot", "webpage_recording"}:
-            return self.addressed and self.permits("web") and self.permits("media")
-        if self.harness is None and name in REVIEWED_TOOLS:
+            return self.addressed and self.permits("platform") and self.permits("web") and self.permits("media")
+        if name in REVIEWED_TOOLS:
             return False
-        if self.harness is None and name.startswith(
+        if name.startswith(
             (
                 "send_",
                 "create_",
@@ -90,7 +103,7 @@ class GroupRun(HarnessRun):
         )
 
     def conversational(self, name, reads, domain):
-        if self.harness or name in reads or name == "skip_reply":
+        if name in reads or name == "skip_reply":
             return True
         return self.addressed and (domain or name in _MEDIA)
 

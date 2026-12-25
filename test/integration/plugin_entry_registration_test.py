@@ -24,7 +24,7 @@ def test_package_entries_register_nothing_on_plain_import(tmp_path):
     _run(tmp_path, """
 import sys
 
-from plugins.agent import attachments, chat_context, gateway, message_normalizer, reply_context
+from plugins.agent import attachments, gateway, message_normalizer, reply_context
 import plugins.clockwork
 import plugins.dashboard
 import plugins.playground

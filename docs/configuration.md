@@ -6,7 +6,7 @@ HyperBot QQ 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml
 
 ## 升级已有部署
 
-- **代码和命令**　用 `from hyperbot import Atlas, GroupAgent`。任务类型在 `hyperbot.atlas.models`，宿主类名见[运行架构](architecture.md#sdk-和宿主)。旧导入路径和命令别名已移除。私聊用 `/atlas` 管理原有任务。机器人昵称和唤醒词仍由 `NICKNAME` 和群设置决定。
+- **聊天入口**　升级后私聊和群聊直接使用原生 Harness。旧版 Atlas 开关、独立核验与群话题并发配置会被忽略。旧任务数据保留在原位置，机器人不再调度、恢复或投递这些任务。QQ 历史、附件和原生笔记沿用原目录。Clockwork 定时任务仍由 `/task` 管理。
 - **环境变量**　把 `FRONTIER_` 前缀改为 `HYPERBOT_`。需要检查的变量有 `HYPERBOT_CONFIG`、`HYPERBOT_NEWS_CONFIG`、`HYPERBOT_NEWS_DB`、`HYPERBOT_TOKENIZER_JSON` 和 `HYPERBOT_DOCKER_TARGET`。未设置时使用各项默认值。
 - **登录和模型请求**　旧名称的 Cookie 和浏览器令牌不再用于登录，请重新登录 Dashboard。模型供应商侧的匿名用户标识和提示缓存键使用新前缀，首次请求可能无法命中旧缓存。
 - **本地数据库**　直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
@@ -18,7 +18,7 @@ HyperBot QQ 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml
 1. 在原项目目录运行 `git status --short --branch`，确认当前分支为 `master`。先保存本地代码改动，记录 `git rev-parse HEAD` 输出。不要强制覆盖本地文件。
 2. 停止旧版 `run.ps1` 及其自动重启任务，等应用进程退出。备份配置、数据库（包括现有的 SQLite 日志文件）和完整 `cache`。不要同时启动新旧实例。
 3. 确认 `env.toml` 为 `config_version = 2`。`master` 默认没有 `[agent].runtime`，可继续省略。若曾手动设置该字段，改为 `"pydantic_ai"` 或移除。使用自定义路径时，按上文更新环境变量，保留原值。
-4. 在原目录的 PowerShell 中逐条执行以下命令，前一步成功后再继续。项目会从 `packages/hyperbot` 安装配套 SDK。
+4. 在原目录的 PowerShell 中逐条执行以下命令，前一步成功后再继续。
 
 ```powershell
 git fetch origin
@@ -28,7 +28,7 @@ uv sync --locked --no-dev
 uv run --locked --no-dev nb run
 ```
 
-确认 Milky 已连接，检查私聊 `/atlas 帮助`、群聊 @ 问答、旧消息检索和 `/task`。验证后按 Ctrl+C 停止单次启动，再用 `.\run.ps1` 常驻运行。需要回退时停止新版，执行 `git switch master`，恢复旧配置与环境变量，运行 `uv sync --locked` 后启动旧版。先保存切换后产生的数据，以免恢复备份时覆盖新消息和任务记录。
+确认 Milky 已连接，检查私聊问答、群聊 @ 问答、旧消息检索和 `/task`。验证后按 Ctrl+C 停止单次启动，再用 `.\run.ps1` 常驻运行。需要回退时停止新版，执行 `git switch master`，恢复旧配置与环境变量，运行 `uv sync --locked` 后启动旧版。先保存切换后产生的数据，以免恢复备份时覆盖新消息和任务记录。
 
 ### Compose 升级
 
@@ -56,20 +56,9 @@ volumes:
 
 `mcp.json` 每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，也接受 `streamable_http`；支持 5–300 秒的 `startup_timeout_seconds` 和字符串 `headers`。旧的 stdio/SSE 接入以及 `command`、`args`、`env` 字段不再接受。
 
-### 沙盒只读 MCP
+### 只读 MCP
 
-默认没有 MCP 工具可在 Monty 中直接调用。在 `mcp.json` 的目标服务内添加 `sandbox_reads`，仅列出你信任且已核实只读的工具名。此配置会允许该服务的已授权私聊前台用户在沙盒中批量查询。示例中的地址和工具名需要替换为实际值。
-
-```json
-{
-  "catalog": {
-    "url": "https://example.org/mcp",
-    "sandbox_reads": ["lookup"]
-  }
-}
-```
-
-每个服务最多列出 32 个名称，使用字母、数字和下划线，首字符不能是数字，长度上限为 51。服务端还需声明 `readOnlyHint: true`，不得声明破坏性操作或支持异步任务。只有同时满足条件的工具会生成 `sandbox_mcp_工具名`。普通 MCP 工具、表单和审批流程保持原样。每次读取前会重新检查当前配置、凭据绑定与服务端工具定义。移除授权后旧调用被拒绝，新增或轮换配置后请重启。
+`mcp.json` 的 `sandbox_reads` 只用于显式的只读调用通道，每个服务最多列出 32 个可信工具名。服务端还需声明 `readOnlyHint: true`，不得声明破坏性操作或支持异步任务。调用前重新核对授权、当前工具定义和参数。QQ 对话不开放代码沙盒，群聊不挂载 MCP 工具。远端交互表单一律拒绝。
 
 ## Logfire 请求监控
 
@@ -210,11 +199,11 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 能力 | 行为与边界 |
 | --- | --- |
 | `DetectLoops` | 最近 10 次工具调用内，同一工具和参数出现 5 次时终止后续请求。同一批出现 5 次相同调用时在执行前拦截。详见[执行控制](agent-execution-controls.md)。 |
-| `Skills` | QQ 对话首轮直接提供媒体、提醒与自动任务、文件和账号工具。群聊仍用 `load_capability(id="qq-group")` 加载群管理技能，也支持用 `read_file` 读取相应的 `SKILL.md`。专业技能仍按需加载，工具权限在当前会话和执行时继续校验。 |
+| `Skills` | 模型按需加载技能，仅能使用当前会话允许的工具。群聊文件工具只读，群管理写操作和账号敏感操作不开放。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
-| `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](group-agent.md)，不对文件工具开放。日报归档不注入会话记忆。 |
+| `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](agent-sessions.md#会话与长期记忆)，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
-| `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。Atlas 托管的任务在等待用户补答时由 MDS 保留子任务历史。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
+| `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
 
@@ -228,14 +217,6 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 - 模型历史保留 Pydantic AI 的原始响应，QQ 消息和工具回执由 `TurnMessage` 承载。用量按本轮实际发出的请求和工具调用记录。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
-
-私聊自动化可选配置位于 `[agent]`。以下三项均默认留空，使用方式见[私聊 Atlas](atlas.md)。
-
-| 配置 | 说明 |
-| --- | --- |
-| `private_hook_secret` | 外部事件 HMAC-SHA256 密钥，至少 32 字节。留空或过短时入口返回 404。Dashboard 脱敏显示 |
-| `private_python_image` | 管理员预装的 Linux Python 镜像，须使用 `仓库@sha256:64位小写十六进制摘要` |
-| `private_python_users` | 允许申请离线 Docker Python 的 QQ 用户号整数数组。与镜像同时配置才有效 |
 
 ### `[speech_recognition]`
 
@@ -258,12 +239,9 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 ### `[limits]`
 
-主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。设为正数时该值为总上限。默认值 0 表示沿用本轮有效请求上限，前台私聊另外预留 `private_model_retry_reserve` 次尝试。详见[私聊长任务](agent-execution-controls.md#私聊长任务)。
+主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊另外预留 `private_model_retry_reserve` 次尝试。详见[私聊执行](agent-execution-controls.md#私聊执行)。
 
-私聊后台主模型按机器人及用户分开计数。北京时间每天最多请求 `private_daily_request_limit` 次，默认 120，取值 1 到 10000。不含独立审查、主动建议、网页预筛及嵌套模型的调用。超限任务会暂停，可次日手动继续。
-
-私聊 Atlas 使用现有模型请求与工具次数上限。补答时扣除已使用次数。主 Agent 可通过 `private_run_token_limit` 和 `private_run_usd_limit` 设置每次运行的额外 token 上限和美元预算，默认均为 0，表示不启用对应限制。启用美元上限前请确认模型有可用定价，无法定价时会拒绝继续执行。预算基于返回的用量，单次请求可能超出剩余额度。独立审查、技能生成和子代理有单独的调用范围，不能把该数值当作整个账号的账单上限。详见[私聊 Atlas](atlas.md)。
-
+`private_run_token_limit` 和 `private_run_usd_limit` 分别限制私聊本轮的 token 和美元用量，0 表示不启用该项。启用美元限额后，无法定价的模型会触发错误。
 绘画/视频限流与轮询、Agent 单轮超时、总任务超时、主图模型与工具调用预算。字段默认值与计数范围见 [Agent 执行控制](agent-execution-controls.md)。
 
 | 用途 | 字段和默认值 |
@@ -271,12 +249,9 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 绘画限流 | `paint_rate_limit_max_requests` 3 次，`paint_rate_limit_window_seconds` 600 秒 |
 | 视频限流 | `video_rate_limit_max_requests` 1 次，`video_rate_limit_window_seconds` 900 秒 |
 | 视频轮询 | `video_poll_interval_seconds` 15 秒，`video_poll_timeout_seconds` 900 秒 |
-| [群聊话题并发](group-agent.md#话题并发) | `group_topic_concurrency` 默认 4，取值为 1–16 的整数。设为 1 可恢复单群串行执行。省略时使用默认值。 |
 | Agent 超时 | `agent_llm_timeout_seconds` 900 秒，`agent_job_timeout_seconds` 3600 秒 |
 | 前台私聊排队 | `private_queue_timeout_seconds` 默认 0，单独使用与任务执行相同的时长。正数指定独立秒数 |
 | 前台私聊重试 | `private_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |
-| 前台私聊最终核验 | `private_review_timeout_seconds` 默认 60 秒，最少 1 秒。包含等待核验名额的时间 |
-| 前台私聊核验输入 | `private_review_input_tokens` 默认 0，按 Decision 模型目录估算。未知窗口按 8192 token 处理。正数指定核验包上限 |
 
 ### `[notifications]`
 
@@ -286,7 +261,7 @@ NASA 每日一图、每日地球、日报与 NRC 商人提醒的初始群分别�
 
 ### `[storage]`
 
-`query_message_numbers` 默认 20，限制回复网关的近期消息数和 QQ 会话的候选轮数。模型输入还会按 [历史预算](agent-sessions.md) 裁剪；`image_enabled`、`image_ttl_days`、`media_ttl_days`、`max_inline_images`、`max_inline_media_bytes`、`image_auto_cleanup` 控制附件缓存、内联媒体预算和清理。附件与历史语义见 [消息、上下文与投递边界](message_flow.md)，数据库结构见 [数据库说明](database-identity-migration.md)。
+`query_message_numbers` 默认 20，限制 QQ 会话的候选轮数。群聊主动回复判断最多读取该值与 4 中的较小值，私聊和明确点名不会为网关查询历史。模型输入还会按 [历史预算](agent-sessions.md) 裁剪；`image_enabled`、`image_ttl_days`、`media_ttl_days`、`max_inline_images`、`max_inline_media_bytes`、`image_auto_cleanup` 控制附件缓存、内联媒体预算和清理。附件与历史语义见 [消息、上下文与投递边界](message_flow.md)，数据库结构见 [数据库说明](database-identity-migration.md)。
 
 ### `[debug]`
 
@@ -325,60 +300,3 @@ uv run --locked pytest test/utils/configs_test.py -q
 ```
 
 `[events]`、`[limits]`、`[sessions]` 的行为分别以对应专题文档和代码为准；修改配置前先阅读该段说明，不要依赖历史部署的旧字段。
-
-### 私聊应用、登录和发布
-
-私聊工作台的可选资源配置位于 `cache/hyperbot/computers.toml`。按机器人账号和本人 QQ 号分开配置，限制文件访问权限。机器人从环境变量读取指定的秘密值。示例中的域名没有实际服务，部署时替换成已经批准的固定端点。
-
-```toml
-[owners."qq:42:7"]
-cdp = "wss://browser.example.invalid/owner-session"
-origins = ["https://app.example.invalid"]
-
-[owners."qq:42:7".vault.account]
-url = "https://app.example.invalid/login"
-secret_ref = "HYPERBOT_ACCOUNT_PASSWORD"
-
-[owners."qq:42:7".connectors.calendar]
-url = "https://apps.example.invalid/calendar/upcoming"
-[owners."qq:42:7".connectors.calendar.oauth]
-endpoint = "https://auth.example.invalid/token"
-client_id = "your-client-id"
-client_secret_ref = "HYPERBOT_CALENDAR_CLIENT_SECRET"
-refresh_ref = "HYPERBOT_CALENDAR_REFRESH_TOKEN"
-
-[owners."qq:42:7".connectors.gmail]
-url = "https://apps.example.invalid/mail/unread"
-bearer_ref = "HYPERBOT_MAIL_TOKEN"
-
-[owners."qq:42:7".connectors.github]
-url = "https://apps.example.invalid/repos/changes"
-bearer_ref = "HYPERBOT_REPO_TOKEN"
-
-[owners."qq:42:7".connectors.create_issue]
-url = "https://apps.example.invalid/issues"
-method = "POST"
-bearer_ref = "HYPERBOT_ISSUE_TOKEN"
-
-[owners."qq:42:7".publish]
-url = "https://deploy.example.invalid/static"
-bearer_ref = "HYPERBOT_PUBLISH_TOKEN"
-```
-
-接口可直连返回所需材料的 HTTPS 服务，或由运营方提供数据裁剪网关。Calendar、Gmail 和 GitHub 在此是配置别名。先在服务侧完成账号授权，给每个账号配置最小权限凭据。OAuth 读取采用 refresh_token 换取访问令牌，初次授权及刷新密钥轮换由运营方处理。固定 POST 接口只接收 JSON。发布端点接收 `id`、`version`、`content`、`hash` 和 `name`。请在接收端校验权限及版本并保证幂等。
-
-浏览器应按账号配置独立且限制网络出口的 Chromium 实例。仅环境变量引用名称以 `HYPERBOT_` 开头。请勿将凭据写入聊天、URL 参数、产品正文或工具结果。页面、截图、授权接口的返回正文可能被发给配置的模型、保存在私聊任务中并通过 QQ 返回。请在服务端先裁剪字段。更多说明见[私聊 Atlas](atlas.md)。
-
-### 私聊原生只读资源
-
-可在 `cache/hyperbot/computers.toml` 的本人配置下增加固定资源。以下为格式示例，部署时根据实际 MCP 工具列表确认带前缀的工具名、参数和只读标记。
-
-```toml
-[owners."qq:42:7".native.release]
-service = "github"
-tool = "github_get_latest_release"
-arguments = { owner = "example", repo = "example" }
-bearer_ref = "HYPERBOT_GITHUB_TOKEN"
-```
-
-`service` 支持 `github`、`gmail`、`calendar`。按账号分配最小权限令牌。可将 `bearer_ref` 换成已有的 OAuth 刷新配置。宿主安装了 SDK 的 `apps` 扩展。授权前不会连接服务。模型只能提供资源别名。本人需另行发送 `/审批 原生授权 release`，有效期 30 天。配置变化、过期或 `/审批 原生撤销 release` 后拒绝访问。令牌引用对应的账号改变时应更换引用名并重新授权。

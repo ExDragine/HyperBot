@@ -112,7 +112,7 @@ def test_qq_system_prompt_composes_shared_and_chat_rules_once(monkeypatch):
     assert prompt.count("本轮可用的服务端联网能力") == 1
     assert "error.stop_search=true" in prompt
     assert prompt.count("不要在输出中使用 Markdown 链接。") == 1
-    assert prompt.count("document-agent") == 1
+    assert "document-agent" not in prompt and "answer_task" not in prompt
     assert "earth-data-agent" not in prompt
     assert "这是 QQ 私聊。" in prompt
     assert prompt.count("1–3 句话") == 1
@@ -134,17 +134,6 @@ def test_rich_markdown_skill_owns_renderer_contract():
     assert skill.count("旧契约") == 1
     assert (root / "references" / "components.md").is_file()
     assert (root / "references" / "data.md").is_file()
-
-
-def test_workspace_soul_prompt_owns_persistence_policy():
-    prompt = prompts_mod.build_workspace_soul_prompt("/memory/group-123/SOUL.md")
-
-    assert "{agent_memory}" in prompt
-    assert "/memory/group-123/SOUL.md" in prompt
-    assert "稳定、跨会话仍有价值" in prompt
-    assert "不要记录临时状态、单次任务、猜测" in prompt
-    assert "不必要的个人信息" in prompt
-    assert "不得覆盖安全、权限、全局规范" in prompt
 
 
 def test_qq_operation_safety_skill_owns_moderation_details():
@@ -1165,7 +1154,8 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
     ]
     assert [tool.name for tool in captured["skill_tools"]] == ["ens_normal", "get_china_earthquake"]
     assert captured["document"] is chat_engine.document_subagent
-    assert "委派 document-agent" in captured["system_prompt"]
+    assert captured["system_prompt"].count("委派 document-agent") == 1
+    assert captured["system_prompt"].count("answer_task") == 1
     assert "search_files" in captured["system_prompt"]
 
 
@@ -1270,15 +1260,20 @@ async def test_daily_news_agent_uses_json_prompt_without_qq_persona_or_memory(mo
 
 @pytest.mark.asyncio
 async def test_scheduled_task_leaves_final_delivery_to_dispatcher(monkeypatch, tmp_path):
-    tools = [types.SimpleNamespace(name=name) for name in ("send_plain_text", "send_group_message")]
-    captured = await _run_chat_agent_with_web_search(
-        monkeypatch, tmp_path, supported=False, tools=tools, job_prompt="scheduled-task",
-    )
+    from utils.agents.group_turn import GroupRun
+    from utils.agents.qq_turn import bind_turn
+
+    with bind_turn(GroupRun("u1", 123, bot_id=42, scheduled=True)):
+        captured = await _run_chat_agent_with_web_search(
+            monkeypatch, tmp_path, supported=False, job_prompt="scheduled-task",
+        )
 
     assert "将最终正文与工件交给调度器投递" in captured["system_prompt"]
     assert "send_plain_text" not in captured["system_prompt"]
     assert "这是 QQ 群聊" not in captured["system_prompt"]
-    assert [item.name for item in captured["tools"]] == ["send_group_message"]
+    assert "document-agent" not in captured["system_prompt"]
+    assert "本轮为群聊问答" not in captured["system_prompt"]
+    assert captured["document"] is None
     assert "pinned_skills" not in captured["state"]
 
 
@@ -1620,3 +1615,38 @@ async def test_main_agent_owns_network_tools_with_read_only_errors(monkeypatch, 
     assert captured["document"] is agent.document_subagent
     assert {tool.name for tool in agent.tools} <= captured["read_only_tools"]
     assert "send_message" not in captured["read_only_tools"]
+
+
+@pytest.mark.asyncio
+async def test_skill_metadata_cache_uses_scanned_bytes_and_current_grant(monkeypatch, tmp_path):
+    from pydantic_ai_harness import Skills
+
+    from utils.agents import harness_workspace
+
+    monkeypatch.setattr(harness_workspace, "PROJECT_ROOT", tmp_path)
+    manifest = tmp_path / "skills" / "demo" / "SKILL.md"
+    manifest.parent.mkdir(parents=True)
+
+    def write(names):
+        manifest.write_text(
+            "---\nname: demo\ndescription: Read a sample.\nmetadata:\n"
+            f"  include_tools: {names}\n---\nDemo.\n", encoding="utf-8",
+        )
+
+    async def load(*allowed):
+        workspace = harness_workspace.HarnessWorkspace(tmp_path / "work", tmp_path / "memory")
+        turn = pydantic_runtime._Turn(
+            model=None, system_prompt="", tools=[], state={"messages": []}, context=None,
+            reporter=None, middleware=[], skill_tools=[types.SimpleNamespace(name=name) for name in allowed],
+        )
+        await turn.load_skills(Skills("/skills"), workspace)
+        assert workspace.scanned_manifest("/skills/unknown/SKILL.md") is None
+        return turn.skill_names["demo"]
+
+    write("first second")
+    assert await load("first") == {"first"}
+    hits = pydantic_runtime._declared_tools.cache_info().hits
+    assert await load("second") == {"second"}
+    assert pydantic_runtime._declared_tools.cache_info().hits == hits + 1
+    write("third")
+    assert await load("first", "third") == {"third"}

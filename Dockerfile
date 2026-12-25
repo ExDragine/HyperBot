@@ -37,8 +37,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock .python-version ./
-COPY packages/hyperbot/pyproject.toml packages/hyperbot/README.md ./packages/hyperbot/
-COPY packages/hyperbot/src ./packages/hyperbot/src
 RUN uv sync --locked --no-dev --no-install-project
 
 FROM base AS runtime-system

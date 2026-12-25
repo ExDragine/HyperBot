@@ -1,14 +1,23 @@
-"""Build native MCPToolsets. The QQ host can checkpoint modern calls at protocol boundaries."""
+"""Native MCP tools with no interactive approval or form channel."""
 
 import asyncio
+import hashlib
+import json
 
 from fastmcp import Client
+from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import StreamableHttpTransport
-from hyperbot import Denied
-from hyperbot.core import digest
 from pydantic_ai.mcp import MCPToolset
 
-from utils.agents.mcp_forms import decline_elicitation as decline_elicitation
+
+async def decline_elicitation(*_args) -> ElicitResult:
+    """Never treat a remote form as authorization or request secrets in QQ."""
+    return ElicitResult(action="decline")
+
+
+def digest(data):
+    encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _sandbox_read(tool):
@@ -24,14 +33,11 @@ def _sandbox_read(tool):
 class BridgeClient(Client):
     """Keep FastMCP's parsing, transports and Pydantic AI's result mapping."""
 
-    bridge = None
-
     def __init__(self, entry, tools):
         if entry.get("transport", "http") not in {"http", "streamable_http"}:
             raise ValueError("Unsupported MCP transport")
         transport = StreamableHttpTransport(entry["url"], headers=entry.get("headers"))
         self.binding = digest(entry)
-        self.schemas = {tool.name: digest(tool.input_schema) for tool in tools or ()}
         self.sandbox_reads = {
             tool.name: tool for tool in tools or ()
             if tool.name in entry.get("sandbox_reads", ()) and _sandbox_read(tool)
@@ -63,20 +69,9 @@ class BridgeClient(Client):
                 raise ValueError("Unsupported MCP result")
 
     async def elicit(self, message, response_type, params, context):
-        if self.bridge:
-            return await self.bridge.legacy(self, params)
         return await decline_elicitation()
 
-    async def call_tool_mcp(self, name, arguments, progress_handler=None, timeout=None, meta=None):
-        if self.bridge and self.initialize_result is None:
-            return await self.bridge.exchange(self, name, arguments, meta)
-        if self.bridge and self.bridge.pending:
-            raise Denied("MCP server no longer supports resumption")
-        return await super().call_tool_mcp(name, arguments, progress_handler, timeout, meta)
-
     async def process(self, ctx, call, name, arguments):
-        if self.bridge:
-            return await self.bridge.start(ctx, call, name, arguments)
         return await _invoke_tool(ctx, call, name, arguments)
 
 

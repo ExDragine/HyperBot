@@ -121,9 +121,6 @@ class AgentConfig(_FrozenConfig):
     reasoning_effort: str = "medium"
     message_image_text_threshold: int = Field(default=500, ge=1)
     message_media_fake_ip_fallback: bool = True
-    private_hook_secret: SecretStr = SecretStr("")
-    private_python_image: str = ""
-    private_python_users: list[int] = Field(default_factory=list)
 
 
 class SearchConfig(_FrozenConfig):
@@ -226,16 +223,12 @@ class LimitConfig(_FrozenConfig):
     video_poll_interval_seconds: int = Field(default=15, ge=1)
     video_poll_timeout_seconds: int = Field(default=900, ge=1)
     agent_llm_timeout_seconds: int = Field(default=900, ge=1)
-    group_topic_concurrency: int = Field(default=4, ge=1, le=16, strict=True)
     agent_job_timeout_seconds: int = Field(default=3600, ge=1)
     agent_model_call_limit: int = Field(default=20, ge=1)
     agent_model_attempt_limit: int = Field(default=0, ge=0)
     agent_tool_call_limit: int = Field(default=40, ge=1)
     private_queue_timeout_seconds: int = Field(default=0, ge=0)
-    private_review_timeout_seconds: int = Field(default=60, ge=1)
-    private_review_input_tokens: int = Field(default=0, ge=0)
     private_model_retry_reserve: int = Field(default=4, ge=0)
-    private_daily_request_limit: int = Field(default=120, ge=1, le=10000)
     private_run_token_limit: int = Field(default=0, ge=0)
     private_run_usd_limit: float = Field(default=0, ge=0, allow_inf_nan=False)
 
@@ -522,6 +515,11 @@ def parse_config(config: Mapping[str, Any]) -> HyperBotSettings:
         "laya_candidate_timeout_seconds",
     ):
         normalized["features"].pop(key, None)
+    # Accept existing deployments without activating retired automation or its credentials.
+    for key in ("atlas_enabled", "private_hook_secret", "private_python_image", "private_python_users"):
+        normalized["agent"].pop(key, None)
+    for key in ("group_topic_concurrency", "private_review_timeout_seconds", "private_review_input_tokens", "private_daily_request_limit"):
+        normalized["limits"].pop(key, None)
     normalized["limits"].pop("agent_ptc_call_limit", None)
     normalized["sessions"].pop("shared_group_ids", None)
     normalized["sessions"].pop("observe_group_ids", None)
@@ -616,9 +614,6 @@ class EnvConfig:
 
     AGENT_MODULE_ENABLED: ClassVar[bool]
     MESSAGE_IMAGE_TEXT_THRESHOLD: ClassVar[int]
-    PRIVATE_HOOK_SECRET: ClassVar[SecretStr]
-    PRIVATE_PYTHON_IMAGE: ClassVar[str]
-    PRIVATE_PYTHON_USERS: ClassVar[list[int]]
     PAINT_MODULE_ENABLED: ClassVar[bool]
     VIDEO_MODULE_ENABLED: ClassVar[bool]
     QQ_TEXT_CANARY_ENABLED: ClassVar[bool]
@@ -645,16 +640,12 @@ class EnvConfig:
     VIDEO_POLL_INTERVAL_SECONDS: ClassVar[int]
     VIDEO_POLL_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_LLM_TIMEOUT_SECONDS: ClassVar[int]
-    GROUP_TOPIC_CONCURRENCY: ClassVar[int]
     AGENT_JOB_TIMEOUT_SECONDS: ClassVar[int]
     AGENT_MODEL_CALL_LIMIT: ClassVar[int]
     AGENT_MODEL_ATTEMPT_LIMIT: ClassVar[int]
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
     PRIVATE_QUEUE_TIMEOUT_SECONDS: ClassVar[int]
-    PRIVATE_REVIEW_TIMEOUT_SECONDS: ClassVar[int]
-    PRIVATE_REVIEW_INPUT_TOKENS: ClassVar[int]
     PRIVATE_MODEL_RETRY_RESERVE: ClassVar[int]
-    PRIVATE_DAILY_REQUEST_LIMIT: ClassVar[int]
     PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]
     PRIVATE_RUN_USD_LIMIT: ClassVar[float]
     SESSIONS: ClassVar[SessionConfig]
@@ -727,9 +718,6 @@ class EnvConfig:
             "NASA_API_KEY": keys.nasa_api_key,
             "GITHUB_PAT": keys.github_pat,
             "AGENT_MODULE_ENABLED": settings.features.agent_enabled,
-            "PRIVATE_HOOK_SECRET": settings.agent.private_hook_secret,
-            "PRIVATE_PYTHON_IMAGE": settings.agent.private_python_image,
-            "PRIVATE_PYTHON_USERS": list(settings.agent.private_python_users),
             "PAINT_MODULE_ENABLED": settings.features.paint_enabled,
             "VIDEO_MODULE_ENABLED": settings.features.video_enabled,
             "QQ_TEXT_CANARY_ENABLED": settings.features.qq_text_canary_enabled,

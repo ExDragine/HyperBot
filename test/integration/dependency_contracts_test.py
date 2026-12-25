@@ -29,8 +29,13 @@ from utils.agents.pydantic_messages import _messages
 from utils.agents.transcript import TurnMessage
 from utils.llm_factory import create_agent_model
 from plugins.agent import reply_context
-from plugins.agent.chat_context import build_chat_context
-from utils.agents.inputs import filter_messages_for_model_capabilities
+from datetime import UTC, datetime
+from plugins.agent.adapters.qq import QqMessageAdapter
+from utils.agent_context import AgentContext
+from utils.agent_protocol import AgentRequest
+from utils.agents.media_inputs import MediaInputs
+from utils.agents.neutral_core import _current_message
+from utils.agents.pydantic_runtime import _ModelInput
 from utils.configs import EnvConfig
 from utils.database import MessageDatabase
 from plugins.agent.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
@@ -89,14 +94,17 @@ async def run():
             payload, images = await reply_context.build_reply_context(bot, event, sequence, 123, database)
             assert images == [original], (image_format, source)
             assert bool(fetched) == (source != "cache")
-            messages = build_chat_context(
-                payload={"content": "解释引用图片", "reply_to": payload}, history=[],
-                images=[], audio=[], videos=[], quoted_images=images, recent_images=[],
-                max_bytes=1024 * 1024, max_images=4,
+            current = QqMessageAdapter(999).text_message(
+                message_id=sequence+1, group_id=123, user_id=222, user_name="Bob",
+                text="解释引用图片", created_at=datetime.now(UTC),
+                quoted_payload=payload, quoted_images=images,
             )
-            filtered = filter_messages_for_model_capabilities(messages, model_name, role="advanced")
+            inbound = AgentRequest("request", current, (), "group-123", frozenset(), "qq")
+            request = _ModelInput([TurnMessage.from_input(_current_message(inbound))],
+                TurnMessage(role="system", content="inspect"), [], AgentContext())
+            filtered = MediaInputs(model_name, role="advanced", max_bytes=1024*1024, max_images=4).prepare_request(request)
             for model in models:
-                view = SimpleNamespace(model=model, messages=[TurnMessage.from_input(m) for m in filtered],
+                view = SimpleNamespace(model=model, messages=filtered.messages,
                     tools=[], system_message=TurnMessage(role="system",content="inspect"))
                 with patch.object(httpx2.AsyncClient, "send", capture):
                     await model.request(_messages(view), model.settings, ModelRequestParameters())

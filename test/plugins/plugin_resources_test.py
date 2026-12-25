@@ -1,6 +1,8 @@
 # ruff: noqa: S101
 """Plugin-owned resources resolve independently of the process working directory."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 
@@ -57,4 +59,5 @@ async def test_agent_reads_its_reply_prompt_from_another_directory(monkeypatch, 
     monkeypatch.setattr(gateway.storage, "messages_db", History())
     monkeypatch.setattr(gateway.LLMDecisionProvider, "decide", decide)
     monkeypatch.setattr(gateway, "_reply_check_next_at", {})
-    assert await gateway._reply_check_should_reply(123, "帮我解释这条报错", [{"content": "帮我解释这条报错"}])
+    history = AsyncMock(return_value=[{"content": "帮我解释这条报错"}])
+    assert await gateway._reply_check_should_reply(123, "帮我解释这条报错", history)

@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from typing import Any
 
 from nonebot import logger
 
@@ -270,11 +270,6 @@ def outgoing_message_content(raw: Any) -> str:
     return extract_message_text(content)
 
 
-async def sanitize_outgoing_text(content: str | None) -> str | None:
-    """Keep the delivery contract; DeepSeek performs provider-side safety checks."""
-    return content
-
-
 async def _markdown_to_image_with_retry(content: str) -> bytes | None:
     last_error: Exception | None = None
     for attempt in range(1, MESSAGE_IMAGE_RENDER_MAX_ATTEMPTS + 1):
@@ -377,8 +372,3 @@ async def send_messages(group_id: int | None, message_id, response: dict[str, li
         logger.error("图片消息发送失败: {}{}", type(exc).__name__, milky_error_details(exc, sensitive=content))
         return DeliveryResult(attempted=1, errors=(type(exc).__name__,), uncertain=milky_action_failure(exc) is None)
     return DeliveryResult(attempted=1, sent=1, message_ids=_receipt_message_ids(receipt))
-
-
-async def message_check(_text: str | None, _images: list[bytes] | None) -> Literal["Safe"]:
-    """Deprecated compatibility shim; DeepSeek provider safety is authoritative."""
-    return "Safe"

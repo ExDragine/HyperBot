@@ -75,12 +75,7 @@ async def send_plain_text(
     if target <= 0:
         raise ToolInputError("当前会话 ID 必须为正整数。")
 
-    from utils.message import sanitize_outgoing_text
-
-    content = await sanitize_outgoing_text(text)
-    if not content or not content.strip():
-        raise ToolInputError("纯文本消息经内容检查后为空，未发送。")
-    receipt = await _send_text(content, target, context=context, is_group=is_group, file_title=file_title)
+    receipt = await _send_text(text, target, context=context, is_group=is_group, file_title=file_title)
     return f"已向当前会话发送正文，{receipt}。不要重复发送正文。"
 
 
