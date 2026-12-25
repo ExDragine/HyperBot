@@ -105,6 +105,8 @@ class HarnessRun:
     failed_web_read: bool = False
     tool_names: list[str] = field(default_factory=list)
     observations: list[str] = field(default_factory=list)
+    # Receipts paired with successful tool calls, separate from citation labels.
+    tool_receipts: list[tuple[str, str]] = field(default_factory=list)
 
     def _sources(self, message):
         _, sources = cited_message(message)
@@ -155,9 +157,7 @@ class HarnessRun:
     def _resumed_documents(self, completed):
         for member, summary in completed.values():
             if member == "document-agent" and summary.strip():
-                self.attempted = True
-                self.tool_names.append("delegate_task")
-                self.observations.append(f"delegate_task {summary[:360]}")
+                self.record_read("delegate_task", True, summary)
 
     def _receipt(self, name: str, message: TurnMessage) -> None:
         if name == "delegate_task" and self.harness:
@@ -175,6 +175,7 @@ class HarnessRun:
         elif text.strip():
             self.tool_names.append(name)
             self.observations.append(f"{name} {text[:360]}")
+            self.tool_receipts.append((name, self.observations[-1]))
 
 
 class PrivateRun(HarnessRun):

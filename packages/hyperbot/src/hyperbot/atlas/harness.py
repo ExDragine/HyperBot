@@ -39,7 +39,7 @@ from .delegation import (
     controlled_members,
 )
 from .meter import TaskMeter
-from .models import Ask, Question, Task
+from .models import Ask, Question, Task, budget_used
 
 
 @dataclass(frozen=True)
@@ -227,7 +227,6 @@ class HarnessTurn:
         limits = limits or UsageLimits(
             request_limit=self.host.request_limit, tool_calls_limit=self.host.tool_limit
         )
-        usage = self.row.get("harness_usage", {})
         cap = self.row.get("automatic", {}).get("limit", self.host.request_limit)
         reserve = 0
         ticket = self.row.get("automatic", {})
@@ -237,8 +236,8 @@ class HarnessTurn:
             reserve = team_budget(
                 ticket.get("analysts", 2), ticket.get("reuse_team", False), ticket.get("mutual", False)
             )
-        requests = max(0, min(cap, self.host.request_limit) - reserve - usage.get("requests", 0))
-        tools = max(0, self.host.tool_limit - usage.get("tools", 0))
+        requests = max(0, min(cap, self.host.request_limit) - reserve - budget_used(self.row, "requests"))
+        tools = max(0, self.host.tool_limit - budget_used(self.row, "tools"))
         # Pydantic AI counts a restored tool result in this new run. The original
         # call already consumed its durable slot, including when it was the last.
         if self.row.get("deferred"):
@@ -259,7 +258,7 @@ class HarnessTurn:
         def update(s):
             row = self.active(s)
             counts = row.setdefault("harness_usage", {})
-            if counts.get(kind, 0) >= limit:
+            if budget_used(row, kind) >= limit:
                 raise Denied("Harness budget exhausted")
             counts[kind] = counts.get(kind, 0) + 1
             if kind == "tools" and category:

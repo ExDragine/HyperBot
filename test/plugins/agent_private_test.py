@@ -69,7 +69,7 @@ def qq(monkeypatch):
         state.signals.append(packet["text"])
         return schema(signals=[{"topic": "length", "quote": "简短", "value": "简短"}])
 
-    async def run(text, *, user="7", bot="42", group=None, segments=None):
+    async def run(text, *, user="7", bot="42", group=None, segments=None, event_id=None):
         event = SimpleNamespace(
             self_id=bot,
             data=SimpleNamespace(
@@ -80,7 +80,7 @@ def qq(monkeypatch):
             event=event,
             user_id=user,
             user_name="u",
-            event_id=len(state.sent) + 1,
+            event_id=len(state.sent) + 1 if event_id is None else event_id,
             group_id=group,
             msg_time=1000,
             text=text,
@@ -423,6 +423,237 @@ def worker(qq, monkeypatch):
     return SimpleNamespace(poll=lambda: jobs.poll_private(db), send=send, db=db, jobs=jobs, bots=bots)
 
 
+@pytest.mark.parametrize("limit", [1, 3])
+async def test_private_resume_after_last_model_request(qq, monkeypatch, limit):
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    monkeypatch.setattr(qq.private.EnvConfig, "AGENT_MODEL_CALL_LIMIT", limit)
+    attempts = []
+
+    async def respond(messages, info):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("private-error")
+        return ModelResponse(parts=[TextPart("ok")])
+
+    async def run(turn):
+        await turn.harness.run_agent(FunctionModel(respond), "test", instructions="test", deps=None)
+
+    qq.harness = run
+    await qq.run("/atlas 执行 整理上周记录")
+    key = qq.calls[-1].harness.task.id
+    first = qq.sent[-1]
+    assert f"/atlas 继续 {key}" in first
+    if limit == 1:
+        assert "模型请求额度已用完" in first
+        await qq.run("继续刚才的任务")
+        assert f"/atlas 继续 {key}" in qq.sent[-1]
+        assert len(qq.calls) == 1
+    await qq.run(f"/atlas 继续 {key}", user="8")
+    assert len(qq.calls) == 1
+    await qq.run(f"/atlas 继续 {key}")
+    assert qq.sent[-1] == "ok" and len(attempts) == len(qq.calls) == 2
+    harness = qq.calls[-1].harness
+    assert harness.task.id == key and harness.remaining_limits().request_limit == limit
+    await qq.run(f"/atlas 查看 {key}")
+    assert f"第 2 轮 · 模型 1/{limit}" in qq.sent[-1] and "累计模型 2" in qq.sent[-1]
+    await qq.run(f"/atlas 继续 {key}")
+    assert len(qq.calls) == 2
+    assert all("private-error" not in body for body in qq.sent)
+
+
+async def test_private_failed_response_and_duplicate_continue_event(qq, monkeypatch):
+    from scripts.atlas_diagnose import DEFAULT_DB, diagnose
+
+    monkeypatch.setattr(qq.private.EnvConfig, "AGENT_MODEL_CALL_LIMIT", 1)
+
+    async def run(turn):
+        await turn.harness.charge("requests", 1)
+
+    qq.harness = run
+    qq.response = AgentResponse(status="failed", text="已停止执行。")
+    await qq.run("/atlas 执行 查询报表")
+    key = qq.calls[-1].harness.task.id
+    assert "模型请求额度已用完" in qq.sent[-1] and f"/atlas 继续 {key}" in qq.sent[-1]
+    await qq.run(f"/atlas 继续 {key}", event_id=555)
+    before = diagnose(DEFAULT_DB, key)
+    assert before["round"] == 2 and before["requests"] == 2
+    await qq.run(f"/atlas 继续 {key}", event_id=555)
+    assert len(qq.calls) == 2 and diagnose(DEFAULT_DB, key) == before
+    qq.response = AgentResponse(text="完成")
+    await qq.run(f"/atlas 继续 {key}", event_id=556)
+    assert qq.sent[-1] == "完成" and diagnose(DEFAULT_DB, key)["round"] == 3
+
+
+async def test_only_explicit_owner_command_renews_background_budget(qq):
+    from scripts.atlas_diagnose import DEFAULT_DB, diagnose
+
+    await qq.run("/atlas 后台 整理进度")
+    key = qq.sent[-1].split()[1].split("，")[0]
+    await qq.run(f"/atlas 暂停 {key}")
+    await qq.run("继续刚才的任务")
+    assert "已重新排队" in qq.sent[-1] and diagnose(DEFAULT_DB, key)["round"] == 1
+    await qq.run(f"/atlas 暂停 {key}")
+    await qq.run(f"/atlas 继续 {key}", bot="43")
+    assert diagnose(DEFAULT_DB, key)["round"] == 1
+    await qq.run(f"/atlas 继续 {key}")
+    assert "已重新排队" in qq.sent[-1] and diagnose(DEFAULT_DB, key)["round"] == 2
+    assert not qq.calls
+
+
+@pytest.mark.parametrize("durable", [False, True])
+async def test_review_denied_resume_keeps_review_and_evidence_without_replaying_the_draft(qq, durable):
+    from scripts.atlas_diagnose import DEFAULT_DB, diagnose
+
+    qq.observations = tool_pair()
+    qq.review = False
+    qq.response = AgentResponse(text="不可信的旧草稿")
+    await qq.run(("/atlas 执行 " if durable else "") + "核对总数")
+    key = qq.calls[-1].harness.task.id
+    assert "内容核验" in qq.sent[-1]
+    qq.observations = []
+    qq.response = AgentResponse(text="仍不匹配")
+    await qq.run(f"/atlas 继续 {key}")
+    assert len(qq.packets) == 2 and not qq.saved
+    assert "内容核验" in qq.sent[-1]
+    assert "count 42" in qq.packets[-1]["facts"]["turn"]["summary"]
+    assert "上次" in qq.calls[-1].hints and "count 42" in qq.calls[-1].hints
+    assert "不可信的旧草稿" not in qq.calls[-1].hints
+    assert diagnose(DEFAULT_DB, key)["review_code"] == "REVIEW_DENIED"
+    qq.review = True
+    qq.response = AgentResponse(text="42")
+    await qq.run(f"/atlas 继续 {key}")
+    assert len(qq.packets) == 3 and qq.saved == ["42"]
+
+
+async def test_review_block_never_carries_sensitive_receipts_into_recovery(qq):
+    qq.observations = tool_pair()
+    qq.observations[-1].content = "token=synthetic-secret"
+    await qq.run("/atlas 执行 核对资料")
+    key = qq.calls[-1].harness.task.id
+    qq.observations = []
+    await qq.run(f"/atlas 继续 {key}")
+    assert not qq.saved and not qq.packets
+    assert "synthetic-secret" not in qq.calls[-1].hints
+    assert "synthetic-secret" not in str(qq.calls[-1].harness.row.get("qq_review"))
+
+
+async def test_legacy_blocked_task_at_tool_limit_still_requires_review(qq, monkeypatch):
+    from hyperbot import Denied
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from plugins.agent.private_tasks import identity, task_store
+    from scripts.atlas_diagnose import DEFAULT_DB, diagnose
+
+    monkeypatch.setattr(qq.private.EnvConfig, "AGENT_MODEL_CALL_LIMIT", 200)
+    monkeypatch.setattr(qq.private.EnvConfig, "AGENT_TOOL_CALL_LIMIT", 100)
+    writes = []
+
+    async def original(turn):
+        args = {"name": "private-file"}
+        await turn.harness.reserve_effect("write_file", args)
+        writes.append(1)
+        await turn.harness.confirm_effect("write_file", args, True)
+        raise Denied("old failure")
+
+    qq.harness = original
+    await qq.run("/atlas 执行 整理记录")
+    key = qq.calls[-1].harness.task.id
+
+    def seed(state):
+        row = state["tasks"][key]
+        assert "qq_review" not in row
+        row["task"]["calls"] = 72
+        row["harness_usage"] = {"requests": 72, "tools": 100}
+
+    async with task_store() as db:
+        await db.task_state(identity("42", "7").owner, seed)
+
+    reads = []
+    limits = []
+
+    async def lookup() -> str:
+        reads.append(1)
+        return "42"
+
+    async def resume(turn):
+        available = turn.harness.remaining_limits()
+        limits.append((available.request_limit, available.tool_calls_limit))
+        with pytest.raises(Denied, match="already attempted"):
+            await turn.harness.reserve_effect("write_file", {"name": "private-file"})
+        replies = iter([ToolCallPart("lookup", {}), TextPart("ok")])
+
+        async def answer(messages, info):
+            return ModelResponse(parts=[next(replies)])
+
+        await turn.harness.run_agent(FunctionModel(answer), "test", instructions="test", deps=None, tools=[lookup])
+
+    qq.harness = resume
+    qq.review = False
+    await qq.run(f"/atlas 继续 {key}")
+    report = diagnose(DEFAULT_DB, key)
+    assert report["status"] == "blocked" and report["review_code"] == "REVIEW_DENIED", report
+    assert report["tools"] == 101 and report["requests"] == 74
+    assert (report["round"], report["round_requests"], report["round_tools"]) == (2, 2, 1)
+    assert not qq.saved and f"/atlas 继续 {key}" in qq.sent[-1]
+    assert len(qq.packets) == 1
+    summary = qq.packets[0]["facts"]["turn"]["summary"]
+    assert "历史回执" in summary and "write_file succeeded" in summary and "private-file" not in summary
+    assert "工具调用额度已用完" not in qq.calls[-1].hints and "新一轮" in qq.calls[-1].hints
+    qq.review = True
+    qq.response = AgentResponse(text="曾经写入，最新查询结果为 42。")
+    await qq.run(f"/atlas 继续 {key}")
+    assert len(qq.packets) == 2 and qq.saved == [qq.response.text] and len(writes) == 1
+    assert limits == [(200, 100), (200, 100)] and len(reads) == 2
+    report = diagnose(DEFAULT_DB, key)
+    assert report["round"] == 3 and report["tools"] == 102 and report["requests"] == 76
+    assert report["receipts"]["succeeded"] == 1 and report["attempted_writes"] == 1
+
+
+@pytest.mark.parametrize("plan_status", ["in_progress", "completed"])
+async def test_private_resume_restores_plan_and_renews_tool_limit(qq, monkeypatch, plan_status):
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from scripts.atlas_diagnose import DEFAULT_DB, diagnose
+
+    monkeypatch.setattr(qq.private.EnvConfig, "AGENT_TOOL_CALL_LIMIT", 1)
+    attempts = []
+
+    async def respond(messages, info):
+        attempts.append(1)
+        if len(attempts) == 1 or (len(attempts) == 3 and plan_status != "completed"):
+            status = plan_status if len(attempts) == 1 else "completed"
+            return ModelResponse(parts=[ToolCallPart("write_plan", {
+                "items": [{"content": "整理", "status": status}],
+            })])
+        return ModelResponse(parts=[TextPart("ok")])
+
+    async def run(turn):
+        await turn.harness.run_agent(FunctionModel(respond), "test", instructions="test", deps=None)
+
+    qq.harness = run
+    qq.observations = tool_pair()
+    qq.review = False
+    await qq.run("/atlas 执行 整理记录")
+    key = qq.calls[-1].harness.task.id
+    before = diagnose(DEFAULT_DB, key)
+    first = qq.sent[-1]
+    assert before["reason"] == "Denied" and before["tools"] == 1
+    qq.review = True
+    await qq.run(f"/atlas 继续 {key}")
+    after = diagnose(DEFAULT_DB, key)
+    assert "工具调用额度已用完" in first and f"/atlas 继续 {key}" in first
+    assert "额度已用完" not in qq.calls[-1].hints
+    assert qq.calls[-1].harness.remaining_limits().tool_calls_limit == 1
+    assert qq.calls[-1].harness.row["plan"][0]["status"] == plan_status
+    assert qq.sent[-1] == "ok" and after["status"] == "completed", after
+    assert after["tools"] == (1 if plan_status == "completed" else 2) and after["round"] == 2
+    assert after["unfinished_steps"] == 0
+
+
 @pytest.mark.parametrize("natural", [False, True])
 async def test_waiting_resume_with_native_tools(qq, natural):
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
@@ -461,7 +692,7 @@ async def test_waiting_resume_with_native_tools(qq, natural):
     assert qq.sent[-1] == "ok", qq.sent
     assert ("苏州" if natural else "北京") in qq.calls[-1].hints and "pick" in qq.calls[-1].hints
     await qq.run(f"/atlas 查看 {key}")
-    assert "已完成" in qq.sent[-1] and "pick" in qq.sent[-1]
+    assert "已完成" in qq.sent[-1] and "pick" in qq.sent[-1] and "第 1 轮" in qq.sent[-1]
     await qq.run(f"/atlas 删除 {key}")
     await qq.run("/atlas")
     assert key not in qq.sent[-1]

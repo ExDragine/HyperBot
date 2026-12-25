@@ -9,7 +9,7 @@ Create Identity with realm_id and actor_id, then AccessContext with identity, sc
 | Action group | Examples of requested actions |
 | --- | --- |
 | Execution | run, schedule, submit, grant, claim, execute, execute_grant, assess, delegate, read, candidate |
-| Control | inspect, list, pause, resume, answer, cancel, remove, revoke |
+| Control | inspect, list, pause, resume, renew_budget, answer, cancel, remove, revoke |
 | Follow-up | follow, follow_grant, follow_run, observe, inbox, notify |
 | Learning | private, history, share, review, trial, inspect_skill, release, attest |
 | Review and delivery | audit, evidence, deliver |
@@ -52,6 +52,10 @@ For a hosted turn, pass `context={"plan_first": True}` to submit for a read-only
 ## Host callbacks and task management
 
 Use `Atlas(harness=run, verifier=verify, authorize=authorize)` when the host supplies model routing, workspace, tools and middleware. The async callback receives a HarnessTurn. Call `await turn.run_agent(model, prompt, instructions=..., deps=..., tools=..., toolsets=..., capabilities=..., workspace=...)` once. The SDK installs Planning, ask_user and budget checks. Return None when `turn.questions` is populated. Otherwise return the exact candidate string that the independent verifier should check. Register allowed subagent names in `members` and supply the corresponding SubAgents capability. Use a separate restricted callback for delegated offline work.
+
+By default, `await atlas.resume(access, task_id)` keeps the remaining budget. For an explicit owner command to continue a paused or blocked hosted chat or ordinary background task, pass `renewal_id=command_id, expected_revision=task.revision`. This requires both `resume` and `renew_budget` authorization. Bind the latter to the authenticated command, task and owner. The guard receives `task_id`, `revision` and `request_id=digest(access.owner, task_id, command_id)`. Reusing the same command or a stale revision raises a conflict. A task that failed with `step budget` can also use this explicit recovery path.
+
+Each accepted command records the queued revision and cumulative counters in `trace()["budget_rounds"]` in the same transaction as the resume. The main agent receives one full request and tool allowance. Unused capacity expires. `Task.calls` and `harness_usage` stay cumulative. Existing checkpoints, effect reservations, daily limits, expiry and verification still apply. Answers and automatic retries never start a new round.
 
 For transient conversations, call `await agent.save_waiting(access, task_id, storage)` after a waiting tick to copy its checkpoint into durable storage. Resume with the same model version, limits and members. Before executing a host write tool, call `await turn.reserve_effect(name, arguments)` with its JSON arguments. A later attempt after suspension rejects the same name and argument digest. The host still owns authorization and external idempotency. Use `flush(access, message_id)` to hand off one eligible notification at a time.
 

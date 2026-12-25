@@ -10,7 +10,7 @@ from ..core import AccessContext, Conflict, Denied, Stale, Unconfirmed, check_pa
 from ..sessions import ChatSession
 from .coordinator import Coordinator
 from .followup import FollowUp
-from .models import Delegate, Task, step_adapter, terminal
+from .models import Delegate, Task, budget_used, step_adapter, terminal
 
 
 class Atlas(FollowUp, Coordinator):
@@ -259,7 +259,7 @@ class Atlas(FollowUp, Coordinator):
                 "receipts",
                 "stages",
             )
-        }
+        } | {"budget_rounds": r.get("budget_rounds", [])}
 
     def _configure_models(self, model, review_model, verifier, assess, members, model_version):
         request_limit, tool_limit = self.request_limit, self.tool_limit
@@ -325,9 +325,45 @@ class Atlas(FollowUp, Coordinator):
         t["answers"].update(answers)
         t["questions"] = []
 
-    async def _control(self, a, id, action, answers=None):
+    def _supports_budget_rounds(self, row):
+        task = row["task"]
+        run = task.get("run") or {}
+        return (
+            self.harness is not None
+            and row["version"] == self.version
+            and not row.get("automatic")
+            and not row.get("origin_goal")
+            and not run.get("caller")
+            and not run.get("source")
+            and run.get("origin") in {"chat", "background"}
+            and (task["deadline"] is None or task["deadline"] > self.clock())
+        )
+
+    def _renew_budget(self, row, request_id, revision):
+        task = row["task"]
+        if not self._supports_budget_rounds(row) or task["questions"]:
+            raise Conflict("task does not allow budget renewal")
+        if task["revision"] != revision:
+            raise Stale("task changed")
+        rounds = row.setdefault("budget_rounds", [])
+        if not request_id or any(item["id"] == request_id for item in rounds):
+            raise Conflict("duplicate budget renewal")
+        usage = row.get("harness_usage", {})
+        rounds.append(
+            dict(
+                id=request_id,
+                revision=revision + 1,
+                calls=task["calls"],
+                requests=usage.get("requests", 0),
+                tools=usage.get("tools", 0),
+            )
+        )
+
+    async def _control(self, a, id, action, answers=None, *, renewal=None):
         check_payload(a, answers)
         await self.guard(a, action, task_id=id)
+        if renewal is not None:
+            await self.guard(a, "renew_budget", task_id=id, request_id=renewal[0], revision=renewal[1])
 
         def change(s):
             r = s["tasks"][id]
@@ -336,7 +372,13 @@ class Atlas(FollowUp, Coordinator):
                 return self._remove_task(s, id, t, a.owner)
             if answers and all(t["answers"].get(k) == v for k, v in answers.items()):
                 return Task.model_validate(t)
-            if t["status"] in terminal:
+            exhausted = (
+                action == "resume"
+                and renewal is not None
+                and t["status"] == "failed"
+                and t["reason"] == "step budget"
+            )
+            if t["status"] in terminal and not exhausted:
                 raise Conflict("terminal")
             if action in {"answer", "resume"} and r.get("origin_goal"):
                 goal = s.get("goals", {}).get(r["origin_goal"])
@@ -353,10 +395,12 @@ class Atlas(FollowUp, Coordinator):
             if action == "answer":
                 self._answer_task(r, answers)
             if action == "resume":
-                if t["status"] not in ("paused", "blocked"):
+                if t["status"] not in ("paused", "blocked") and not exhausted:
                     raise Conflict("not paused")
                 if r["version"] != self.version:
                     raise Conflict("configuration changed")
+                if renewal is not None:
+                    self._renew_budget(r, *renewal)
                 r["retries"] = 0
             status = {"cancel": "cancelled", "pause": "paused", "revoke": "cancelled"}.get(
                 action, "waiting" if t["questions"] else "queued"
@@ -372,8 +416,14 @@ class Atlas(FollowUp, Coordinator):
     async def pause(self, a, id):
         return await self._control(a, id, "pause")
 
-    async def resume(self, a, id):
-        return await self._control(a, id, "resume")
+    async def resume(self, a, id, *, renewal_id: str | None = None, expected_revision: int | None = None):
+        """Resume normally, or start a new hosted budget with a separately authorized command."""
+        renewal = None
+        if renewal_id is not None:
+            if not renewal_id or expected_revision is None:
+                raise ValueError("a budget renewal requires a command and task revision")
+            renewal = (digest(a.owner, id, renewal_id), expected_revision)
+        return await self._control(a, id, "resume", renewal=renewal)
 
     async def cancel(self, a, id):
         return await self._control(a, id, "cancel")
@@ -411,7 +461,7 @@ class Atlas(FollowUp, Coordinator):
         if r["version"] != self.version:
             self._transition(s, r, "blocked", "configuration changed")
             return r
-        if t["calls"] >= (self.request_limit if self.harness else 128) and not r["pending"]:
+        if budget_used(r, "calls") >= (self.request_limit if self.harness else 128) and not r["pending"]:
             self._transition(s, r, "failed", "step budget")
             return r
         if t["delegated"] and (

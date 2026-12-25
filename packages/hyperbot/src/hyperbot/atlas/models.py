@@ -134,3 +134,10 @@ class Task(Model):
 
 
 terminal = {"completed", "failed", "expired", "cancelled"}
+
+
+def budget_used(row: dict, kind: Literal["calls", "requests", "tools"]) -> int:
+    """Usage in the current authorization round. Stored counters remain lifetime totals."""
+    total = row["task"]["calls"] if kind == "calls" else row.get("harness_usage", {}).get(kind, 0)
+    rounds = row.get("budget_rounds")
+    return total - rounds[-1][kind] if rounds else total

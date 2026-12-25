@@ -10,6 +10,7 @@ from pathlib import Path
 from hyperbot import AccessContext, AdvancedHarness, AgentRun, Atlas, Conflict, Denied, Identity, SQLiteStore
 from hyperbot.atlas.advanced import PLAN_APPROVAL
 from hyperbot.atlas.followup import Rule, interpret
+from hyperbot.atlas.models import budget_used
 from hyperbot.core import digest
 from pydantic_ai import Tool
 
@@ -30,6 +31,7 @@ HELP = """Atlas 私聊任务
 /atlas 轻量 纯文本目标
 /atlas 定时 YYYY-MM-DD HH:MM 目标
 /atlas 查看、暂停、继续、取消、删除 编号
+本人发送 /atlas 继续 编号 可为受阻或暂停的普通任务开启新一轮模型和工具额度，保留原进度。
 /回答 编号 答案
 /跟进 明天上午9点 提醒内容
 /跟进 完成、截止、退回 任务编号
@@ -109,6 +111,33 @@ def date(value):
 class PrivateAtlas(Atlas):
     """Format notifications from a committed task, never from a model's progress stream."""
 
+    async def remember_review(self, turn, receipts):
+        """Keep one bounded checkpoint in the leased task, separate from its collaboration history."""
+        await turn.check()
+
+        def save(state):
+            row = turn.active(state)
+            tools = row.get("harness_usage", {}).get("tools", 0)
+            row["qq_review"] = {"code": "REVIEW_DENIED", "receipts": receipts, "tools": tools}
+
+        await self._db(turn.a, save)
+
+    async def task_budget(self, access, task):
+        """Inspect just the owner's current task counters, without loading logs or tool results."""
+        await self.guard(access, "inspect", task_id=task.id)
+        row = (await self._db(access, item=task.id)).get("tasks", {}).get(task.id)
+        if not row or row["task"]["revision"] != task.revision or not self._supports_budget_rounds(row):
+            return None
+        return {
+            "renewable": not task.questions and (
+                task.status in {"paused", "blocked"} or (task.status == "failed" and task.reason == "step budget")
+            ),
+            "round": 1 + len(row.get("budget_rounds", [])),
+            "requests": budget_used(row, "requests"),
+            "tools": budget_used(row, "tools"),
+            "total_tools": row.get("harness_usage", {}).get("tools", 0),
+        }
+
     def _notice(self, s, task, status, body, due=0):
         state = s
         if status == "follow":
@@ -168,8 +197,10 @@ def create_agent(storage, authorize, harness, verifier, *, foreground=False):
 
 
 class PrivateTasks:
-    def __init__(self, access, storage, agent, request_id):
+    def __init__(self, access, storage, agent, request_id, *, direct_text=""):
         self.a, self.db, self.agent, self.id = access, storage, agent, request_id
+        command = re.fullmatch(r"/atlas\s+继续 +(\S+)", direct_text, re.IGNORECASE)
+        self.continue_target = command[1] if command else None
         self.durable = False
         self.reply_to = None
         self.grant = None
@@ -381,17 +412,34 @@ class PrivateTasks:
                 return questions(task)
         return await self.agent.answer(self.a, task.id, dict(zip((q.id for q in task.questions), values, strict=True)))
 
-    async def _resume(self, task, answers=None):
-        if answers is not None:
-            task = await self._answer(task, answers)
-            if isinstance(task, str):
-                return task
-        elif not task.delegated and task.status in {"queued", "running"}:
+    @staticmethod
+    def failure_notice(task):
+        if task.reason == "start budget":
+            return "后台任务已达到启动次数上限，无法继续。请先核对已执行的操作，再安排剩余工作。"
+        return "任务已失败，无法继续。请先核对已执行的操作，再安排剩余工作。"
+
+    async def _continue(self, task):
+        if task.status == "waiting":
+            return questions(task)
+        if not task.delegated and task.status in {"queued", "running"}:
             # A process restart can leave a foreground lease behind. tick enforces expiry.
             if task.due > time.time():
                 return f"稍后再发送 /atlas 继续 {task.id}。"
-        else:
-            task = await self.agent.resume(self.a, task.id)
+            return task
+        budget = await self.agent.task_budget(self.a, task)
+        if budget and budget["renewable"]:
+            if self.continue_target == task.id:
+                return await self.agent.resume(self.a, task.id, renewal_id=self.id, expected_revision=task.revision)
+            if task.status == "failed" or budget["requests"] >= self.agent.request_limit or budget["tools"] >= self.agent.tool_limit:
+                return f"本轮额度已用完。请本人发送 /atlas 继续 {task.id} 开启新一轮额度。"
+        elif task.status == "failed":
+            return self.failure_notice(task)
+        return await self.agent.resume(self.a, task.id)
+
+    async def _resume(self, task, answers=None):
+        task = await self._answer(task, answers) if answers is not None else await self._continue(task)
+        if isinstance(task, str):
+            return task
         if task.status == "waiting":
             return questions(task)
         if task.delegated:
@@ -442,7 +490,7 @@ class PrivateTasks:
         if op in {"暂停", "取消", "删除"}:
             return await self._control(op, task)
         if op == "查看":
-            return self._details(task)
+            return await self._details(task)
         return HELP
 
     async def _control(self, op, task):
@@ -453,15 +501,25 @@ class PrivateTasks:
             notice += await cancel_remote(self.agent, self.a, task.id)
         return notice
 
-    @staticmethod
-    def _details(task):
+    async def _details(self, task):
         if task.questions:
             return questions(task)
         plan = "\n".join(task.steps)
         body = task.result or ""
         if body and not task.delegated:
             body = json.loads(body)["text"]
-        return f"{task.id} · {TASK_STATES[task.status]}\n{task.objective}\n{plan}\n{body}".strip()
+        budget = await self.agent.task_budget(self.a, task)
+        lines = [f"{task.id} · {TASK_STATES[task.status]}", task.objective, plan]
+        if budget:
+            lines.append(
+                f"第 {budget['round']} 轮 · 模型 {budget['requests']}/{self.agent.request_limit}，"
+                f"工具 {budget['tools']}/{self.agent.tool_limit} · 累计模型 {task.calls}，工具 {budget['total_tools']}"
+            )
+        if budget and budget["renewable"]:
+            lines.append(f"本人发送 /atlas 继续 {task.id} 可保留进度并开启新一轮额度。")
+        elif task.status == "failed":
+            lines.append(self.failure_notice(task))
+        return "\n".join(line for line in [*lines, body] if line)
 
     async def command(self, match):
         kind, args = match[1], (match[2] or "").strip()
