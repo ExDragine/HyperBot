@@ -10,13 +10,14 @@ import anyio
 from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext, Tool, ToolFailed, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.exceptions import ToolFailedError, ToolRetryError
 from pydantic_ai.usage import RunUsage
 
 from utils.agent_context import AgentContext
 from utils.tool_registry import ToolFailure, ToolResult, ToolSpec
 
 from .tool_errors import EndTurn as EndTurn
-from .tool_errors import invoke_tool
+from .tool_errors import ReadFailure, invoke_tool
 from .transcript import TurnMessage
 from .usage import record_harness_tool
 
@@ -102,10 +103,33 @@ async def _invoke(function, arguments) -> Any:
     return await anyio.to_thread.run_sync(partial(function, **arguments))
 
 
-def native_tool(impl, turn) -> Tool:
-    if isinstance(impl, Tool):
-        return impl
-    return bind_local_tool(impl, turn)
+def native_tool(impl, turn):
+    return bind_local_tool(impl, turn) if isinstance(impl, ToolSpec) else impl
+
+
+def native_tools(items, turn):
+    """Only adapt HyperBot tools. Preserve the SDK's own validators and tool metadata."""
+    return [native_tool(item, turn) for item in items]
+
+
+async def charge_tool_attempt(ctx, handler, args):
+    """The SDK charges successful calls. Account for failed and retried executions once."""
+    try:
+        return await handler(args)
+    except (ToolFailedError, ToolRetryError):
+        ctx.usage.incr(RunUsage(tool_calls=1))
+        raise
+
+
+def read_failure_reporter(turn):
+    from pydantic_ai_harness import ReportToolErrors
+
+    def format_error(ctx, info):
+        reason = str(info.error)
+        turn.failure_hints[info.name, info.tool_call_id] = reason
+        return reason
+
+    return ReportToolErrors(exceptions=(ReadFailure,), format_error=format_error)
 
 
 def bind_local_tool(impl: ToolSpec, turn: ToolExecutionState, *, name=None, transform=None) -> Tool:

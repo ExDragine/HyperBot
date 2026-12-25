@@ -69,7 +69,8 @@ async def main():
     assert ["set_group_name" in names for names,_ in seen] == [False,True,True,False]
     assert all("get_recent_conversation" in names and "get_paint" in names for names,_ in seen)
     assert all("rich-markdown" not in str(m.content) for _,msgs in seen for m in msgs if isinstance(m, pai.UserPromptPart))
-    assert "管理员" in str(seen[2][1][-1].content), seen[2][1][-1]
+    receipt = next(m for m in seen[2][1] if isinstance(m, pai.ToolReturnPart) and m.tool_call_id == "change")
+    assert "管理员" in str(receipt.content), receipt
     bot.set_group_name.assert_not_called()
     parts = [call["estimated"] for call in calls]
     assert parts[0]["history"] and parts[0]["tools"] and parts[0]["current"], parts

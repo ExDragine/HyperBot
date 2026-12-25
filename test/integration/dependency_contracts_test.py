@@ -249,7 +249,8 @@ def news_model(research, text):
         assert "QQ-only persona" not in system and "直接返回聊天正文" not in system
         assert "<workspace_soul>" not in system
         assert ("本轮可用 DeepSeek 服务端联网" in system) is research
-        task, pinned = [m for m in messages if isinstance(m, pai.UserPromptPart)]
+        task, pinned = [m for m in messages if isinstance(m, pai.UserPromptPart)
+                        and not str(m.content).startswith("<system>Budget remaining:")]
         data = json.loads(task.content)
         assert data["mode"] == ("research" if research else "revision")
         assert ("articles" in data) is not research

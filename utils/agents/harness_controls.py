@@ -13,6 +13,7 @@ from pydantic_ai_harness.file_system import FileReadEvent, FileWrittenEvent
 from pydantic_ai_harness.warn_on_cache_busts import CacheBustDetectedEvent, CacheNotEnabledEvent
 
 from utils.configs import EnvConfig
+from utils.harness_profiles import tool_budgets
 
 from .usage import record_harness_event
 
@@ -80,7 +81,6 @@ def execution_controls(window, *, private=False, log=False):
         PromptInjectionDefender,
         ReportRemainingBudget,
         SpendLimits,
-        ToolBudgets,
         ToolOutputLimits,
         WorkLog,
         WrapUpAtLimits,
@@ -105,8 +105,7 @@ def execution_controls(window, *, private=False, log=False):
         ToolOutputLimits(bands=[Band(over=16000, action=Truncate())]),
         PromptInjectionDefender(block_high_risk=True),
     ]
-    if EnvConfig.AGENT_TOOL_BUDGETS:
-        controls.append(ToolBudgets(per_tool=dict(EnvConfig.AGENT_TOOL_BUDGETS)))
+    controls.extend(tool_budgets())
     if log:
         # A fresh store per foreground turn, including concurrent topics in one room.
         controls.append(WorkLog(InMemoryWorkLogStore(), record_text=False))

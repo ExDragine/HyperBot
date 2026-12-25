@@ -55,7 +55,9 @@ async def send(client, request, **kwargs):
     body = json.loads(request.content)
     calls.append((request.url.host, request.url.path, body))
     model = body.get("model", "")
-    if model == "deepseek-v4-flash" and "messages" in body and "test refusal" in str(body["messages"][-1]):
+    # Harness can follow the QQ prompt with dynamic budget reminders.
+    users = [row["content"] for row in body.get("messages", []) if row.get("role") == "user"]
+    if model == "deepseek-v4-flash" and "test refusal" in users:
         return httpx2.Response(400, json={"error":{"message":"rejected","code":"content_filter"}}, request=request)
     if model == "local-model" and len(calls) == 2 and "test retry" in str(body["messages"]):
         return httpx2.Response(503, json={"error":{"message":"temporarily unavailable"}}, request=request)
@@ -65,7 +67,7 @@ async def send(client, request, **kwargs):
     if request.url.path.endswith("/chat/completions"):
         message = {"role":"assistant", "content":"ok"}
         if len(calls) == 1:
-            name = "deepseek_web_fetch" if "guess" in str(body["messages"][-1]) else "lookup"
+            name = "deepseek_web_fetch" if "guess" in users else "lookup"
             message.update(content=None, reasoning_content="signed-thinking", tool_calls=[
                 {"type":"function","id":"lookup1","function":{"name":name,"arguments":'{"value":42}'}}])
             if model == "deepseek-v4-flash":

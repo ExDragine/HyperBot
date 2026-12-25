@@ -6,19 +6,23 @@ from typing import Any
 from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOutput, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors
-from pydantic_ai.exceptions import ToolFailedError, ToolRetryError
 from pydantic_ai.models.wrapper import WrapperModel
-from pydantic_ai.usage import RunUsage
 
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
-from utils.harness_profiles import repetition_guard
+from utils.harness_profiles import repetition_guard, tool_budgets
 from utils.llm_factory import create_agent_model, structured_output_options
 from utils.structured_llm import parse_json_response
-from utils.tool_registry import ToolSpec
 
 from .pydantic_messages import _content, _feedback, _project
-from .pydantic_tools import AuxiliaryToolState, LocalToolPolicy, native_tool, tool_succeeded
+from .pydantic_tools import (
+    AuxiliaryToolState,
+    LocalToolPolicy,
+    charge_tool_attempt,
+    native_tools,
+    read_failure_reporter,
+    tool_succeeded,
+)
 from .transcript import TurnMessage
 from .usage import ModelAttempts, native_model_call, record_harness_tool
 
@@ -87,13 +91,9 @@ class _Usage(AbstractCapability):
     async def wrap_tool_execute(self, ctx, *, call, tool_def, args, handler):
         success = False
         try:
-            result = await handler(args)
+            result = await charge_tool_attempt(ctx, handler, args)
             success = tool_succeeded(result)
             return result
-        except (ToolFailedError, ToolRetryError):
-            # The SDK only charges a tool after a successful return.
-            ctx.usage.incr(RunUsage(tool_calls=1))
-            raise
         finally:
             record_harness_tool(success)
 
@@ -138,17 +138,15 @@ async def run_auxiliary(
     context = context or AgentContext()
     prompt = TurnMessage(role="user", content=content)
     state = AuxiliaryToolState(state={"messages": [prompt]})
-    functions = [
-        native_tool(item, state) if isinstance(item, ToolSpec) else item
-        for item in tools or ()
-    ]
+    functions = native_tools(tools or (), state)
     attempt_limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or EnvConfig.AGENT_MODEL_CALL_LIMIT
     attempts = ModelAttempts(attempt_limit if functions else min(max_attempts, attempt_limit))
     controls = [_Usage(attempts), *(capabilities or ())]
     if max_attempts > 1:
         controls.append(RetryOnModelErrors(max_attempts=max_attempts))
     if functions:
-        controls.extend((LocalToolPolicy(state), repetition_guard()))
+        controls.extend((LocalToolPolicy(state), repetition_guard(), read_failure_reporter(state)))
+        controls.extend(tool_budgets())
     agent = Agent(
         _AuxiliaryProvider(model, component, attempts), instructions=instructions, output_type=output, deps_type=AgentContext,
         capabilities=controls, tools=functions, retries=0,

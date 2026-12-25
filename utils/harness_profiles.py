@@ -27,3 +27,12 @@ def repetition_guard(reads=()) -> DetectLoops:
         repeated_result_threshold=3, alternating_calls_threshold=None, repeated_text_threshold=None,
         stream_detector=None,
     )
+
+
+def tool_budgets():
+    from pydantic_ai_harness import ToolBudgets
+
+    from utils.configs import EnvConfig
+
+    limits = EnvConfig.AGENT_TOOL_BUDGETS
+    return [ToolBudgets(per_tool=dict(limits))] if limits else []

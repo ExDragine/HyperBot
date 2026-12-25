@@ -52,7 +52,7 @@ def _messages(request, sources=()):
         raise ValueError("Media policy dropped a native message")
     result = []
     pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
-    for msg, source in zip(request.messages, [None] * prior + sources, strict=True):
+    for msg, source in zip(request.messages, [None] * prior + list(sources), strict=True):
         if isinstance(source, pai.ModelResponse) or msg.role == "assistant":
             if pending:
                 result.append(pai.ModelRequest(parts=pending))
