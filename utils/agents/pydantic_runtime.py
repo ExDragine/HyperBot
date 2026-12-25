@@ -302,6 +302,9 @@ class _Turn:
     def bounded_input(self, messages, *, final=False):
         # The SDK compacts *after* prepare_model_request. Apply media limits
         # and select QQ history against the actual retained message list.
+        # SDK history may include pre-compaction entries for audit. Select its native
+        # window before moving any compaction receipt or prepending QQ records.
+        messages = pai.post_compaction_window(messages)
         history, live = split_history(messages) if self.history else ([], messages)
         # The SDK can poll a suspended provider job within the same request.
         # Its partial response isn't a completed transcript turn yet.

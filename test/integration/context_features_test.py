@@ -38,3 +38,41 @@ asyncio.run(main())
         cwd=tmp_path, capture_output=True, text=True, timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_compaction_keeps_native_tool_pairs_even_with_reused_ids(tmp_path):
+    script = r'''
+import asyncio
+import sys
+sys.path.insert(0, sys.argv[1])
+from pydantic_ai import RunContext, Tool
+from test.integration.scripted_model import answer, exercise, scripted_model, pai
+
+async def fetch(ctx: RunContext, number: int) -> str:
+    if number == 8:
+        ctx.request_compaction()
+    return f"evidence-{number}"
+
+async def main():
+    calls = []
+    # Reuse one ID in two different retained responses. Pair by native position.
+    responses = [answer(tool_calls=[{"name":"fetch","args":{"number":i},"id":str(min(i,7))}]) for i in range(9)]
+    model = scripted_model([*responses, answer("done")], observe=lambda names, parts: calls.append(parts))
+    result = await exercise(model, [Tool(fetch)], prompt="initial question")
+    assert result["messages"][-1].text == "done"
+    final = calls[-1]
+    assert any(isinstance(p, pai.CompactionPart) for p in final)
+    retained = [p.content for p in final if isinstance(p, pai.ToolReturnPart)]
+    assert "evidence-0" not in retained and retained[-2:] == ["evidence-7", "evidence-8"], retained
+    assert sum(isinstance(p, pai.UserPromptPart) and p.content == "initial question" for p in final) == 1
+    assert [p.args_as_dict()["number"] for p in final if isinstance(p, pai.ToolCallPart)] == [
+        int(s.split("-")[-1]) for s in retained
+    ]
+
+asyncio.run(main())
+'''
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2])],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
