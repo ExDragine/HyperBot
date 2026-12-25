@@ -99,6 +99,8 @@ class AdvancedHarness:
     compact_reads: tuple[str, ...] = ()
     """Additional repeatable, non-sensitive query tools eligible for clearing."""
     omit_log_content: frozenset[str] = frozenset()
+    tiered_compaction: bool = False
+    """Escalate read clearing within one compaction pass on long, tool-heavy turns."""
 
     def __post_init__(self):
         if self.judged_tools and self.decision is None:
@@ -107,6 +109,39 @@ class AdvancedHarness:
             raise ValueError("Judged tools cannot be sandbox reads")
         if min(self.max_agent_calls, self.max_nested_calls, self.max_log_chars) < 1:
             raise ValueError("Invalid advanced limits")
+
+
+class _OverflowReads(AbstractCapability):
+    """A provider rejection can precede the local estimate. Use the single retry well."""
+
+    def __init__(self, reads):
+        self.reads = reads
+
+    async def compact_history(self, ctx, request):
+        if request.reason != "context_overflow":
+            return None
+        from pydantic_ai_harness.compaction import ClearToolResults, SlidingWindowCompaction
+
+        cleared = await ClearToolResults(tools=self.reads, keep_pairs=1).compact_history(ctx, request)
+        if cleared is not None:
+            return cleared
+        # On the first large read there may be no older pair to evict. Only
+        # supply a result-specific placeholder when exactly one return matches:
+        # no other call may inherit its content, even if tool IDs are reused.
+        results = [
+            part
+            for message in request.messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name in self.reads
+        ]
+        if len(results) == 1 and results[0].outcome == "success":
+            text = results[0].content
+            if isinstance(text, str) and len(text) > 4096:
+                preview = text[:1024] + "\n[read truncated after context overflow]\n" + text[-1024:]
+                return await ClearToolResults(
+                    tools=self.reads, keep_pairs=0, placeholder=preview
+                ).compact_history(ctx, request)
+        return await SlidingWindowCompaction(keep_messages=12, receipts=True).compact_history(ctx, request)
 
 
 class _SameFileReads(AbstractCapability):
@@ -380,7 +415,7 @@ async def components(turn):
         WorkLog,
         WrapUpAtLimits,
     )
-    from pydantic_ai_harness.compaction import ClearToolResults, SlidingWindowCompaction
+    from pydantic_ai_harness.compaction import ClearToolResults, SlidingWindowCompaction, TieredCompaction
     from pydantic_ai_harness.permissions import PermissionRule
     from pydantic_ai_harness.spend_limits import Budget
     from pydantic_ai_harness.system_reminders import Reminder, SystemReminders
@@ -404,6 +439,22 @@ async def components(turn):
             *profile.compact_reads,
         }
     )
+    compaction: list[Any] = [
+        _SameFileReads(),
+        ClearToolResults(tools=reads, keep_pairs=4, min_clear_tokens=1024),
+        SlidingWindowCompaction(keep_messages=12, receipts=True),
+    ]
+    if profile.tiered_compaction:
+        # The default chain stops after the first successful edit, even if
+        # four recent reads still exceed the window. Re-measure between tiers.
+        compaction.insert(2, ClearToolResults(tools=reads, keep_pairs=1, min_clear_tokens=256))
+        compaction = [
+            _OverflowReads(reads),
+            TieredCompaction(
+                tiers=compaction,
+                target_tokens=max(1, int(0.70 * (profile.input_window or 60_000))),
+            ),
+        ]
     caps: list[Any] = [
         await checkpoints(turn),
         spend,
@@ -413,9 +464,7 @@ async def components(turn):
         CompactionThreshold(fraction=0.8, context_window=profile.input_window)
         if profile.input_window
         else CompactionThreshold(tokens=48_000),
-        _SameFileReads(),
-        ClearToolResults(tools=reads, keep_pairs=4, min_clear_tokens=1024),
-        SlidingWindowCompaction(keep_messages=12, receipts=True),
+        *compaction,
         ToolOutputLimits(bands=[Band(over=16000, action=Truncate())]),
         WorkLog(log, record_text=False),
         SystemReminders(

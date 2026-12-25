@@ -334,6 +334,30 @@ async def test_delivery_queue_timeout_never_starts_expired_request(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_private_queue_has_its_own_deadline_through_delivery_lock(monkeypatch):
+    from plugins.agent import handlers as agent
+
+    context = replace(_context(agent), group_id=None)
+    started = []
+    send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
+
+    async def process(ctx, _history):
+        started.append(ctx.private_deadline.when() - asyncio.get_running_loop().time())
+        return True
+
+    monkeypatch.setattr(agent, "_process_agent_request", process)
+    monkeypatch.setattr(agent, "send_messages", send)
+    monkeypatch.setattr(agent.EnvConfig, "PRIVATE_QUEUE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 10)
+    key = f"delivery:{agent._agent_workspace_key(context.user_id, None)}"
+    await agent.run_serialized(key, lambda: agent._process_queued_agent_request(context, [], bot=object()))
+    assert not started and "等待处理超时" in str(send.await_args)
+    await agent._process_queued_agent_request(context, [], bot=object())
+    assert len(started) == 1 and 9 < started[0] <= 10
+    assert context.private_deadline is None and send.await_count == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("group_id", [4, None])
 async def test_processing_deadline_cancels_work_and_releases_delivery_lock(monkeypatch, group_id):
     import nonebot

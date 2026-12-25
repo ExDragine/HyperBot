@@ -41,6 +41,8 @@ One tick runs `Agent.run` until completion, a user question, interruption or bud
 
 Install the `advanced` extra. Pass `advanced=AdvancedHarness()` to `Atlas(model=...)` or `Atlas(harness=...)` to add bounded Monty code, tool budgets, spend reporting, final-request guidance, context compaction, work logs, step snapshots and injection checks. A host can pass `sandbox_reads` with explicitly authorized tool names. Keep writes and approvals outside that list. The host retains responsibility for any file or network access offered by tools.
 
+Set `AdvancedHarness(tiered_compaction=True)` to remeasure after each compaction tier. The target is 70% of the supplied input window, or 42,000 tokens if unknown. A provider overflow triggers more aggressive clearing of repeatable reads before the SDK retries. If the only eligible return is a successful text read over 4,096 characters, its history copy keeps the first and last 1,024 characters with a truncation marker. Only add repeatable, non-sensitive queries to `compact_reads`.
+
 Supply `AdvancedHarness(basic=basic_model, expert=expert_model, decision=decision_model, judged_tools=("send",))` with Pydantic AI model instances for advisor calls, peer messaging, dynamic workflows, model routing and a pre-execution judge. The router chooses the model for each workflow agent. The main model remains under host control. Offline tasks receive no workflow members, advisors or extra sandbox reads. Consider the independent cost of each sub-run. A caller can set per-run `token_limit` and `usd_limit`. A currency budget requires a priced model.
 
 For a hosted turn, pass `context={"plan_first": True}` to submit for a read-only planning pass. Only submit the answer `{"hyperbot_plan_approval": "批准"}` after authenticated user approval of the plan. Cancel on refusal. The host must disable any provider-managed side effects during planning. The task log and persistent step database may contain sensitive data. Restrict access to the store. Recovery rebuilds the agent and exposes checkpoint information and log retrieval. External writes still require idempotency at the destination.
@@ -80,6 +82,8 @@ Use feedback for exposure, adopt for actual use, attest with a different verifie
 ## Review
 
 `ResearchSupervisor.open(access, objective, catalog)` returns a session bound to one objective revision. A newer session takes ownership. Supply Rule records and trusted readers keyed by rule ID. Each reader receives the rule and returns a Fact with matching source, version and range. Only complete, non-simulated verified facts with a reference and summary qualify.
+
+`ResearchSupervisor(review_input_limit=8192, count_tokens=counter)` sets a positive input limit for each complete reviewer packet. The default limits are 1,200 for initial and delta reviews and 2,400 for final review. Units are UTF-8 bytes unless a token counter is supplied. The candidate still has a separate 65,536-byte limit. Review timeouts and provider context errors return `REVIEW_TIMEOUT` and `REVIEW_CONTEXT_LIMIT` respectively. Neither grants a permit.
 
 Session methods include collect, summarize, progress, check, commit, submit_once, publish, stream_simple and repair_once. A reviewer receives phase, objective, required, missing, catalog, facts and optionally candidate. Return passed, optional require and reason. Without a reviewer, research is restricted to a verbatim digest. Use sections to predefine independently deliverable parts. replay and benchmark_replay operate in isolated memory.
 

@@ -60,6 +60,32 @@ async def propose(agent, a, key, text, **kwargs):
     await agent.goals.review(a, key, lambda *_: review(text, **kwargs))
 
 
+async def test_concurrent_dispatch_that_wins_before_goal_read_occupies_the_slot(a, now):
+    selected, resume = asyncio.Event(), asyncio.Event()
+    delay = False
+
+    async def authorize(access, action, details):
+        nonlocal delay
+        if delay and action == "goal_read" and details.get("goal_id"):
+            delay = False
+            selected.set()
+            await resume.wait()
+        return True
+
+    async with Atlas(authorize=authorize, clock=lambda: now[0]) as agent:
+        key = await goal(agent, a, "auto")
+        await configure(agent, a, policy((key, 2, 2)))
+        await propose(agent, a, key, "one job")
+        delay = True
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            slower = group.create_task(agent.portfolio.dispatch(a))
+            await selected.wait()
+            first = await agent.portfolio.dispatch(a)
+            resume.set()
+        assert first and slower.result() is None
+        assert (await agent.portfolio.view(a))["usage"]["tasks"] == {key: 1}
+
+
 async def test_portfolio_ranking_fairness_and_restart(tmp_path, a, allow, now):
     async def answer(messages, info):
         return ModelResponse(parts=[TextPart("checked")])

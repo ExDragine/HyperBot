@@ -266,6 +266,52 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
 
 
 @pytest.mark.asyncio
+async def test_private_review_has_its_own_deadline_and_returns_unused_time(agent, database, monkeypatch):
+    from plugins.agent import private_conversation
+    from plugins.agent.session_admission import reserve
+    from utils.agents.private_turn import private_run
+
+    key = QqSessionKey(99, None, 10)
+    trigger = await _user(database, 699, "verify", group=None)
+    await database.qq_sessions.enqueue(key, trigger)
+    admission = reserve(key)
+    context = agent.AgentRequestContext(
+        event=SimpleNamespace(self_id="99"), user_id="10", user_name="Alice", group_id=None,
+        event_id=699, message_id=trigger, msg_time=1_000, text="verify",
+        quoted_images=[], images=[], videos=[], direct_mention=True, admission=admission,
+    )
+    deadlines = []
+
+    async def chat(*_args, **_kwargs):
+        deadlines.append(context.private_deadline.when())
+        private_run.get().record_read("count", True, "42")
+        return {"response": {"messages": [TurnMessage(role="assistant", content="42")]}}
+
+    async def decide(self, _prompt, _content, schema, **_kwargs):
+        deadlines.append(context.private_deadline.when())
+        await asyncio.sleep(0.05)
+        return schema(passed=True)
+
+    async def send(*_args):
+        deadlines.append(context.private_deadline.when())
+        return DeliveryResult(attempted=1, sent=1, message_ids=(7100,))
+
+    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "send_messages", send)
+    monkeypatch.setattr(private_conversation.DecisionLLM, "structured", decide)
+    monkeypatch.setattr(private_conversation.EnvConfig, "PRIVATE_REVIEW_TIMEOUT_SECONDS", 7)
+    try:
+        await agent._process_queued_agent_request(context, [], bot=object())
+    finally:
+        await database.qq_sessions.interrupt(trigger)
+        admission.release()
+    before, reviewing, sending = deadlines
+    assert reviewing == before + 7
+    assert before + 0.04 < sending < reviewing
+    assert _turn_row(database, trigger).status == "settled"
+
+
+@pytest.mark.asyncio
 async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_reply(agent, database, monkeypatch):
     from plugins.agent.session_admission import reserve
 

@@ -72,7 +72,7 @@ _ERROR_MESSAGES = {
     "repeated_tool_calls": "检测到重复工具调用，已停止本轮。请先核对已完成的操作。",
     "tool_execution_uncertain": "工具执行遇到异常，已停止后续操作。此前操作可能已经生效，请先核实执行结果。",
     "ContextOverflowError": "本次对话内容超出处理上限，请缩短消息或拆分任务后重试。",
-    "ModelTimeoutError": "本次请求超时，请稍后重试。",
+    "ModelTimeoutError": "模型请求超时，请稍后重试。",
     "ModelRateLimitError": "服务请求过于频繁，请稍后重试。",
     "ModelConnectionError": "暂时无法连接服务，请稍后重试。",
     "ModelInvalidRequestError": "服务无法处理本次请求，请联系管理员检查请求参数。",
@@ -81,6 +81,8 @@ _ERROR_MESSAGES = {
 
 def agent_error_message(exc: Exception) -> str:
     """User-facing summaries must not contain provider response payloads."""
+    if isinstance(exc, TimeoutError):
+        return "本轮处理超时，请稍后重试。"
     code = failure_code(exc)
     if code in {"ModelAuthenticationError", "ModelPermissionDeniedError", "ModelNotFoundError"}:
         return "服务配置或访问权限异常，请联系管理员检查。"
@@ -157,7 +159,13 @@ def managed_agent_turn(function):
                 status = "timeout" if code == "ModelTimeoutError" else "failed"
                 error_code = ("timeout" if isinstance(exc, TimeoutError) else code) or status
                 error_name = code if code and isinstance(exc, model_errors.ModelAPIError) else type(exc).__name__
-                logger.error("Agent failed run_id=%s scope=%s error_type=%s", run_id, scope, error_name)
+                counts = collector.snapshot()
+                logger.error(
+                    "Agent failed run_id=%s scope=%s error_type=%s error_code=%s elapsed_s=%.2f "
+                    "requests=%s retries=%s tool_calls=%s",
+                    run_id, scope, error_name, error_code, time.monotonic() - started,
+                    counts["model_requests"], counts["model_retries"], counts["tool_calls"],
+                )
                 outcome = status
                 await _emit_failure_progress(reporter, ProgressEvent(type="done", message=agent_error_message(exc), detail={
                     "success": False, "status": status, "run_id": run_id,

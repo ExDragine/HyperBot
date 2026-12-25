@@ -139,7 +139,7 @@ class PrivateAtlas(Atlas):
             state["messages"][-1]["revision"] = state["tasks"][task]["task"]["revision"]
 
 
-def create_agent(storage, authorize, harness, verifier):
+def create_agent(storage, authorize, harness, verifier, *, foreground=False):
     return PrivateAtlas(
         storage=storage,
         authorize=authorize,
@@ -151,7 +151,9 @@ def create_agent(storage, authorize, harness, verifier):
         ),
         verifier=verifier,
         members=dict.fromkeys(MEMBERS),
-        timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS,
+        # Atlas guards the whole step, including the foreground verifier. QQ
+        # enforces the separate queue, execution and review deadlines inside it.
+        timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS + (EnvConfig.PRIVATE_REVIEW_TIMEOUT_SECONDS if foreground else 0),
         daily_limit=EnvConfig.PRIVATE_DAILY_REQUEST_LIMIT,
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT,
         tool_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,

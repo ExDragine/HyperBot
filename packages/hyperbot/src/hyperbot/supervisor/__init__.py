@@ -6,7 +6,7 @@ import asyncio
 import time
 from uuid import uuid4
 
-from pydantic_ai.exceptions import AgentRunError
+from pydantic_ai.exceptions import AgentRunError, ModelContextWindowExceededError, ModelTimeoutError
 from pydantic_ai_harness import GuardrailResult, OutputGuardrail
 
 from ..core import Component, Conflict, Denied, Stale, canonical, check_payload, digest, invoke
@@ -16,6 +16,8 @@ from .pool import ReviewPool
 
 
 class ResearchSupervisor(Component):
+    MAX_CANDIDATE_BYTES = 65536
+
     def __init__(
         self,
         *,
@@ -30,8 +32,11 @@ class ResearchSupervisor(Component):
         wait=1.5,
         total_wait=3,
         count_tokens=None,
+        review_input_limit: int | None = None,
         **kwargs,
     ):
+        if review_input_limit is not None and (type(review_input_limit) is not int or review_input_limit < 1):
+            raise ValueError("review_input_limit")
         super().__init__(**kwargs)
         if mode not in ("enforce", "shadow"):
             raise ValueError("mode")
@@ -50,6 +55,7 @@ class ResearchSupervisor(Component):
         self.pool = pool or ReviewPool()
         self.debounce, self.deadline, self.wait, self.total_wait = debounce, deadline, wait, total_wait
         self.count_tokens = count_tokens or (lambda text: len(text.encode()))
+        self.review_input_limit = review_input_limit
 
     async def open(self, a, objective, catalog=(), *, section=None):
         goal = Objective.model_validate(objective)
@@ -116,7 +122,12 @@ class ResearchSupervisor(Component):
 
     async def replay(self, a, objective, catalog, events, candidate, *, receipt):
         async with ResearchSupervisor(
-            reviewer=self.reviewer, authorize=self.authorize, mode="shadow", clock=self.clock
+            reviewer=self.reviewer,
+            authorize=self.authorize,
+            mode="shadow",
+            clock=self.clock,
+            count_tokens=self.count_tokens,
+            review_input_limit=self.review_input_limit,
         ) as offline:
             session = await offline.open(a, objective, catalog)
             for e in events:
@@ -414,6 +425,10 @@ class Session:
             "delta": (2, 1200, 160),
             "final": (1, 2400, 240),
         }[phase]
+        # A host can budget the complete packet against its reviewer window. Never
+        # truncate a candidate or change the output and per-phase call allowances.
+        if host.review_input_limit is not None:
+            max_in = host.review_input_limit
         packet = self._review_packet(s, phase, kind, text)
         cost = host.count_tokens(canonical(packet))
         if s["calls"][phase] >= limit:
@@ -475,7 +490,7 @@ class Session:
 
     async def check(self, text, kind="publish"):
         check_payload(self.a, text)
-        if kind not in effects or not text.strip() or len(text.encode()) > 65536:
+        if kind not in effects or not text.strip() or len(text.encode()) > self.host.MAX_CANDIDATE_BYTES:
             raise ValueError("candidate")
         async with self.lock:
             await self.sync()
@@ -485,8 +500,10 @@ class Session:
             try:
                 async with asyncio.timeout(max(0, remaining)):
                     error = await self._evaluate(kind, text)
-            except TimeoutError:
+            except (TimeoutError, ModelTimeoutError):
                 error = "REVIEW_TIMEOUT"
+            except ModelContextWindowExceededError:
+                error = "REVIEW_CONTEXT_LIMIT"
             except Stale:
                 error = "STALE_REVIEW"
             except (ValueError, ConnectionError, AgentRunError):

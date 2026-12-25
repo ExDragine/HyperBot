@@ -2,6 +2,10 @@
 
 ## 0.1.0
 
+Added opt-in tiered compaction for long Atlas turns and a configurable reviewer input limit. Review timeouts and provider context errors now have distinct verdict codes.
+
+Concurrent portfolio dispatches return without scheduling another task when the owner's slot was taken during goal authorization.
+
 Atlas sessions use Pydantic AI conversations and scoped native stores. GroupAgent sessions project the current public topic into a native conversation. Existing host-managed delivery records and group state remain compatible.
 
 The task engine is `Atlas`. Import it from `hyperbot` and its task types from `hyperbot.atlas.models`. The package no longer exports aliases for the former engine name.

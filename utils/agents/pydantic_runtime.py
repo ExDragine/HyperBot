@@ -5,6 +5,7 @@ provider messages for reasoning signatures, inline media, citations and receipts
 No conversation or tool state is shared between Agent instances.
 """
 
+import asyncio
 import re
 from dataclasses import dataclass, replace
 from itertools import takewhile
@@ -21,7 +22,13 @@ from pydantic_ai import Agent, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai._capability_parts import render_capability_part
 from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
-from pydantic_ai.exceptions import ModelAPIError, ToolFailedError, ToolRetryError, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelTimeoutError,
+    ToolFailedError,
+    ToolRetryError,
+    UsageLimitExceeded,
+)
 from pydantic_ai.models import check_allow_model_requests
 from pydantic_ai.toolsets import WrapperToolset
 from pydantic_ai.usage import RunUsage
@@ -41,6 +48,7 @@ from utils.tool_registry import REVIEWED_TOOLS, SENSITIVE_READS, ToolSpec
 from .group_turn import GroupRun
 from .harness_controls import VerifyWorkspace, monitoring, report_skipped_skills, stale_files
 from .harness_workspace import HarnessWorkspace
+from .private_turn import PrivateChatRun
 from .progress import ProgressEvent, emit_progress
 from .pydantic_messages import _feedback, _messages, _parameters, _project, _prompt_message
 from .pydantic_tools import EndTurn, LocalToolPolicy, native_tool, reject_tool, tool_succeeded
@@ -52,6 +60,7 @@ from .transcript import TurnMessage
 from .usage import ModelAttempts, native_model_call, record_harness_tool
 
 _READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
+_FINAL_ANSWER = "这是最后一次回答机会。仅根据已有证据给出最终答复，明确说明未完成的部分，不再调用工具。"
 _NO_EFFECT_RESERVATION = ADVANCED_TOOLS | PLANNING_TOOLS | CONTROL_TOOLS | {
     *_READ_TOOLS,
     "ask_user", "ask_user_question", "delegate_task", "load_capability", "search_tools",
@@ -264,6 +273,11 @@ class _Turn:
             projected.extend(sorted(additions, key=lambda m: m.role != "tool"))
         return projected
 
+    def closing(self, settings):
+        return isinstance(self.scoped, PrivateChatRun) and (
+            self.attempts.last or (settings or {}).get("tool_choice") == "none"
+        )
+
     def prepare_attempt(self, request_context):
         # Harness instructions are complete here. Fold new receipts once per
         # step, then re-evaluate hosted tools on every provider attempt.
@@ -282,8 +296,12 @@ class _Turn:
             self.state["messages"],
             TurnMessage(role="system", content=instructions), list(params.function_tools), self.context,
         )
-        for policy in self.hosted:
-            request = policy.prepare_request(request)
+        if self.closing(request_context.model_settings):
+            # Avoid advertising hosted tools or reserving their quota for a text-only answer.
+            request = request.override(tools=[])
+        else:
+            for policy in self.hosted:
+                request = policy.prepare_request(request)
         if self.task_harness and self.task_harness.planning:
             request = request.override(tools=[t for t in request.tools if not isinstance(t, dict)])
         self.visible = {t.name for t in request.tools if not isinstance(t, dict)}
@@ -297,7 +315,7 @@ class _Turn:
             params = replace(params, instruction_parts=parts)
         return replace(request_context, model_request_parameters=params)
 
-    def bounded_input(self, messages):
+    def bounded_input(self, messages, *, final=False):
         # The SDK compacts *after* prepare_model_request. Apply media limits
         # and select QQ history against the actual retained message list.
         history, live = split_history(messages) if self.history else ([], messages)
@@ -317,6 +335,10 @@ class _Turn:
         for policy in self.policies:
             if not isinstance(policy, HostedTools):
                 request = policy.prepare_request(request)
+        if final:
+            request = request.override(
+                tools=[], system_message=TurnMessage(role="system", content=request.system_message.text + "\n\n" + _FINAL_ANSWER),
+            )
         outgoing = _messages(request, live)
         if continuation is not None:
             outgoing.append(continuation)
@@ -474,15 +496,35 @@ class _NativeProvider(BufferedModel):
 
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
-        request, history = self.turn.bounded_input(messages)
+        private = isinstance(self.turn.scoped, PrivateChatRun)
+        # WrapUpAtLimits sets tool_choice on the final logical request. Some
+        # providers ignore it and overflow retries can bypass preparation, so
+        # enforce both ceilings here, immediately before every actual dispatch.
+        final = self.turn.closing(model_settings)
+        if final:
+            params = model_request_parameters
+            parts = params.instruction_parts
+            if parts is not None:
+                parts = [*parts, pai.InstructionPart(content=_FINAL_ANSWER, dynamic=True)]
+            model_request_parameters = replace(params, function_tools=[], native_tools=[], instruction_parts=parts)
+        request, history = self.turn.bounded_input(messages, final=final)
         retry = self.turn.attempts.start()
         inputs = [request.system_message, *request.messages]
         if request.compaction and request.compaction.content:
             inputs.append({"role": "system", "content": request.compaction.content})
         with native_model_call(self.turn.component, self.model_name, inputs, request.tools, retry=retry) as finish:
-            response = await super().request(history, model_settings, model_request_parameters)
+            if private:
+                try:
+                    async with asyncio.timeout(EnvConfig.AGENT_LLM_TIMEOUT_SECONDS):
+                        response = await super().request(history, model_settings, model_request_parameters)
+                except TimeoutError as exc:
+                    raise ModelTimeoutError(self.model_name, "Private model request timed out") from exc
+            else:
+                response = await super().request(history, model_settings, model_request_parameters)
             finish(response.usage)
-            return response
+        if final and response.tool_calls:
+            raise UsageLimitExceeded("Tool call after final answer boundary")
+        return response
 
 
 def _provider(turn, *, child=False):
@@ -586,6 +628,7 @@ def _advanced_context(turn, scoped, hosted, document, model):
             judged_tools=judged, sandbox_reads=(),
             input_window=(turn.history.window.input_window if turn.history else None) or model.context_window,
             compact_reads=tuple(sorted(turn.registry.keys() & turn.read_only_tools)),
+            tiered_compaction=isinstance(scoped, PrivateChatRun),
             omit_log_content=SENSITIVE_READS,
         )
     return extra_names, security
@@ -730,6 +773,11 @@ async def _drive(turn, scoped, context, workspace, toolsets, capabilities, allow
     if isinstance(scoped, GroupRun):
         limits = scoped.capability.limits(EnvConfig.AGENT_MODEL_CALL_LIMIT, EnvConfig.AGENT_TOOL_CALL_LIMIT)
     turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or limits.request_limit
+    if isinstance(scoped, PrivateChatRun) and scoped.harness and not EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT:
+        # Resuming a task retains Atlas charges. Retries only consume provider
+        # attempts and never increase the durable request or tool allowances.
+        remaining = scoped.harness.remaining_limits(limits).request_limit
+        turn.attempts.limit = remaining + EnvConfig.PRIVATE_MODEL_RETRY_RESERVE
     capabilities.append(turn.read_failure_reporter())
     if scoped and scoped.harness:
         if toolsets or scoped.harness.row.get("mcp"):

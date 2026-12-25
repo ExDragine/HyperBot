@@ -1,6 +1,7 @@
 """Private HyperBot boundary with real SDK stores and synthetic QQ receipts."""
 # ruff: noqa: S101
 
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -267,6 +268,72 @@ async def test_evidence_review_binds_sanitized_answer_and_rejects_draft(qq, monk
     await qq.run("请核实")
     assert "暂停" in qq.sent[-1] and qq.saved == ["42"]
     assert len(qq.calls) == len(qq.packets) == 2
+
+
+@pytest.mark.parametrize(("window", "configured", "limit"), [
+    (None, 0, 8192), (None, 4500, 4500), (2048, 0, 1024), (4096, 0, 2048), (8192, 9000, 6144), (128000, 0, 32768),
+])
+async def test_private_review_budgets_whole_packet_for_decision_window(qq, monkeypatch, window, configured, limit):
+    from plugins.agent import qq_review
+
+    def profile(model, _provider):
+        assert model == "decision-test"
+        return {"max_input_tokens": window} if window else None
+
+    monkeypatch.setattr(qq_review.EnvConfig, "PRIVATE_REVIEW_INPUT_TOKENS", configured)
+    monkeypatch.setattr(qq_review.EnvConfig, "DECISION_MODEL", "decision-test")
+    monkeypatch.setattr(qq_review, "catalog_model_profile", profile)
+    monkeypatch.setattr(qq_review, "text_tokens", lambda text, model: len(text))
+    assert qq_review.private_review_input_limit() == limit
+    question, body = "需求" * 750, "答案" * 1600
+    qq.observations = tool_pair()
+    qq.response = AgentResponse(text=body)
+    await qq.run(question)
+    assert len(qq.calls) == 1
+    if limit <= 4500:
+        assert not qq.packets and not qq.saved and "内容过长" in qq.sent[0]
+        assert "/atlas 继续" not in qq.sent[0]
+        return
+    assert qq.saved == qq.sent == [body]
+    packet, = qq.packets
+    assert packet["objective"] == question
+    assert json.loads(packet["candidate"]["text"])["text"] == body
+    assert packet["facts"]["turn"]["summary"] == "count 42"
+
+
+@pytest.mark.parametrize(("failure", "notice"), [
+    ("slow", "核验服务超时"), ("timeout", "核验服务超时"), ("window", "核验模型的上下文已满"),
+])
+async def test_private_review_failure_is_specific_and_next_turn_recovers(qq, monkeypatch, failure, notice):
+    from pydantic_ai.exceptions import ModelContextWindowExceededError, ModelTimeoutError
+
+    calls = []
+
+    async def fail(self, *_args, **_kwargs):
+        calls.append(self.timeout)
+        if failure == "slow":
+            await asyncio.Future()
+        error = ModelTimeoutError if failure == "timeout" else ModelContextWindowExceededError
+        raise error("test", "private details")
+
+    monkeypatch.setattr(qq.private.EnvConfig, "PRIVATE_REVIEW_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(qq.private.DecisionLLM, "structured", fail)
+    qq.observations = tool_pair()
+    await qq.run("请核实")
+    assert calls == [0.2] and len(qq.calls) == 1 and not qq.saved
+    assert notice in qq.sent[0] and "private details" not in qq.sent[0]
+    qq.observations = []
+    await qq.run("新问题")
+    assert qq.saved == ["ok"] and len(qq.sent) == 2
+
+
+async def test_private_oversized_request_or_envelope_never_silently_truncates(qq):
+    await qq.run("问" * 32769)
+    assert not qq.calls and "32768" in qq.sent[-1]
+    qq.response = AgentResponse(text="答" * 22500)
+    await qq.run("问题")
+    assert len(qq.calls) == 1 and "分段输出" in qq.sent[-1]
+    assert not qq.saved and not qq.packets
 
 
 @pytest.mark.parametrize("case", ["missing", "error", "unpaired", "pending"])

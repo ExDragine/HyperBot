@@ -166,6 +166,7 @@ class AgentRequestContext:
     delivery_started: bool = False
     group_channel: Any = None
     topic_delivery_key: str | None = None
+    private_deadline: asyncio.Timeout | None = field(default=None, repr=False)
 
     async def deliver(self, operation):
         # Private and unrouted turns already hold the full delivery lock.
@@ -600,9 +601,19 @@ async def _process_queued_agent_request(
     started = False
     group_id = context.group_id
     reaction_started = False
+    job_timeout = EnvConfig.AGENT_JOB_TIMEOUT_SECONDS
+    queue_timeout = (EnvConfig.PRIVATE_QUEUE_TIMEOUT_SECONDS or job_timeout) if group_id is None else job_timeout
 
     async def process() -> bool:
         nonlocal started, reaction_started
+        # Only after admission AND the delivery lock belong to us can a private
+        # turn start consuming its execution budget. Group scheduling is unchanged.
+        if group_id is None:
+            now = asyncio.get_running_loop().time()
+            if (end := deadline.when()) is not None and now >= end:
+                raise TimeoutError
+            deadline.reschedule(now + job_timeout)
+            context.private_deadline = deadline
         started = True
         if group_id is not None and _qq_neutral_eligible(context):
             reaction_started = True
@@ -612,7 +623,7 @@ async def _process_queued_agent_request(
     try:
         try:
             delivery_key = f"delivery:{_agent_workspace_key(context.user_id, group_id)}"
-            async with asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS):
+            async with asyncio.timeout(queue_timeout) as deadline:
                 if context.admission is not None:
                     await context.admission.wait()
                 if context.group_channel is not None and context.group_channel.decision is not None:
@@ -621,22 +632,31 @@ async def _process_queued_agent_request(
                 else:
                     await run_serialized(delivery_key, process)
         finally:
+            context.private_deadline = None
             if group_id is not None and reaction_started:
                 await _set_group_processing_reaction(bot, group_id, context.event_id, is_add=False)
     except TimeoutError:
-        logger.warning("会话回复超时: group_id={} user_id={} started={}", context.group_id, context.user_id, started)
-        if context.delivery_started or not await _may_continue(context):
-            return
-        notice = "本轮处理超时，请稍后重试。" if started else "等待处理超时，本轮请求尚未开始，请稍后重试。"
-        try:
-            async with asyncio.timeout(15):
-                delivery = await context.deliver(
-                    lambda: send_messages(context.group_id, context.event_id, {"messages": [agent_reply(notice)]})
-                )
-                if delivery.errors:
-                    logger.warning("会话超时提示未送达: {}", delivery.errors)
-        except Exception as exc:
-            logger.warning("会话超时提示发送失败: {}", type(exc).__name__)
+        phase = "delivery" if context.delivery_started else "execution" if started else "queue"
+        logger.warning(
+            "会话回复超时 group_id={} user_id={} phase={} limit_s={}",
+            group_id, context.user_id, phase, job_timeout if started else queue_timeout,
+        )
+        await _notify_timeout(context, started)
+
+
+async def _notify_timeout(context: AgentRequestContext, started: bool) -> None:
+    if context.delivery_started or not await _may_continue(context):
+        return
+    notice = "本轮处理超时，请稍后重试。" if started else "等待处理超时，本轮请求尚未开始，请稍后重试。"
+    try:
+        async with asyncio.timeout(15):
+            delivery = await context.deliver(
+                lambda: send_messages(context.group_id, context.event_id, {"messages": [agent_reply(notice)]})
+            )
+            if delivery.errors:
+                logger.warning("会话超时提示未送达: {}", delivery.errors)
+    except Exception as exc:
+        logger.warning("会话超时提示发送失败: {}", type(exc).__name__)
 
 
 async def _run_agent_turn(

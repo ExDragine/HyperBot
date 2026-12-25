@@ -35,6 +35,11 @@ class ModelAttempts:
         if self.limit is not None and self._used >= self.limit:
             raise UsageLimitExceeded(f"Model attempt limit reached ({self.limit})")
 
+    @property
+    def last(self) -> bool:
+        """Whether dispatching now would consume the last provider attempt."""
+        return self.limit is not None and self._used + 1 == self.limit
+
     def start(self) -> bool:
         """Reserve one provider call and return whether this is a retry of the same step."""
         self.check()

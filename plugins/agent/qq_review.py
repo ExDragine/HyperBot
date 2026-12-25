@@ -9,6 +9,20 @@ from hyperbot.core import canonical, digest
 from utils.agent_protocol import DeliveryStatus
 from utils.agents.context_tokens import text_tokens
 from utils.configs import EnvConfig
+from utils.llm_factory import catalog_model_profile
+from utils.providers import infer_adapter
+
+
+def private_review_input_limit() -> int:
+    """Budget the serialized packet, leaving room for instructions, schema and output."""
+    model = EnvConfig.DECISION_MODEL
+    profile = catalog_model_profile(model, infer_adapter(model)) or {}
+    window = profile.get("max_input_tokens")
+    configured = EnvConfig.PRIVATE_REVIEW_INPUT_TOKENS
+    if not window:
+        return configured or 8192
+    reserve = min(2048, window // 2)
+    return min(configured or 32768, window - reserve)
 
 
 def envelope(target, response):
@@ -65,14 +79,16 @@ def evidence(rule, task_id, observations):
 class ReviewGate:
     """Bind a single accepted result to its owner, task, destination and receipt."""
 
-    def __init__(self, access, target, authorize, reviewer, reader, pool):
+    def __init__(self, access, target, authorize, reviewer, reader, pool, *, input_limit=None, timeout=None):
         self.access, self.target = access, target
         self.supervisor = ResearchSupervisor(
             authorize=authorize,
             reviewer=reviewer,
             readers={"turn": reader},
-            wait=15,
-            total_wait=20,
+            review_input_limit=input_limit,
+            deadline=timeout if timeout is not None else 15,
+            wait=timeout if timeout is not None else 15,
+            total_wait=timeout if timeout is not None else 20,
             pool=pool,
             count_tokens=lambda text: text_tokens(text, EnvConfig.DECISION_MODEL),
         )

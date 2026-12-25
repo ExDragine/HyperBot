@@ -49,6 +49,42 @@ async def test_review(a, allow):
         assert (await newer.progress())["missing"] == ["count"]
 
 
+@pytest.mark.parametrize("limit", [None, 8192])
+async def test_review_input_override_checks_the_whole_packet_and_binds_exact_content(a, allow, limit):
+    packets = []
+
+    def reviewer(packet):
+        packets.append(packet)
+        return {"passed": True}
+
+    async with ResearchSupervisor(
+        authorize=allow,
+        readers={"count": lambda _: fact},
+        reviewer=reviewer,
+        count_tokens=len,
+        review_input_limit=limit,
+    ) as host:
+        session = await host.open(a, goal | {"text": "q" * 1500}, [rule])
+        await session.collect()
+        answer = "a" * 3200
+        verdict = await session.check(answer)
+        if limit is None:
+            assert verdict.code == "INPUT_LIMIT" and not packets and not verdict.permit
+            return
+        assert verdict.allowed and [p["phase"] for p in packets] == ["initial", "final"]
+        assert packets[-1]["candidate"]["text"] == answer
+        assert packets[-1]["facts"]["count"]["summary"] == "42"
+        with pytest.raises(Denied):
+            await session.commit(answer[:-1], verdict.permit, "op")
+        assert (await session.check(answer + "!")).code == "BUDGET_EXHAUSTED"
+
+
+@pytest.mark.parametrize("limit", [False, 0, -1, 1.5])
+def test_invalid_review_input_limits(limit):
+    with pytest.raises(ValueError, match="review_input_limit"):
+        ResearchSupervisor(review_input_limit=limit)
+
+
 async def test_events(a, allow):
     async with ResearchSupervisor(authorize=allow) as s:
         x = await s.open(a, goal, [rule])

@@ -258,7 +258,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 ### `[limits]`
 
-主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制，默认值 0 表示沿用本轮有效请求上限。若希望为瞬时错误预留重试次数，可将尝试上限设得更高。详见[执行控制](agent-execution-controls.md)。
+主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。设为正数时该值为总上限。默认值 0 表示沿用本轮有效请求上限，前台私聊另外预留 `private_model_retry_reserve` 次尝试。详见[私聊长任务](agent-execution-controls.md#私聊长任务)。
 
 私聊后台主模型按机器人及用户分开计数。北京时间每天最多请求 `private_daily_request_limit` 次，默认 120，取值 1 到 10000。不含独立审查、主动建议、网页预筛及嵌套模型的调用。超限任务会暂停，可次日手动继续。
 
@@ -273,6 +273,10 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 视频轮询 | `video_poll_interval_seconds` 15 秒，`video_poll_timeout_seconds` 900 秒 |
 | [群聊话题并发](group-agent.md#话题并发) | `group_topic_concurrency` 默认 4，取值为 1–16 的整数。设为 1 可恢复单群串行执行。省略时使用默认值。 |
 | Agent 超时 | `agent_llm_timeout_seconds` 900 秒，`agent_job_timeout_seconds` 3600 秒 |
+| 前台私聊排队 | `private_queue_timeout_seconds` 默认 0，单独使用与任务执行相同的时长。正数指定独立秒数 |
+| 前台私聊重试 | `private_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |
+| 前台私聊最终核验 | `private_review_timeout_seconds` 默认 60 秒，最少 1 秒。包含等待核验名额的时间 |
+| 前台私聊核验输入 | `private_review_input_tokens` 默认 0，按 Decision 模型目录估算。未知窗口按 8192 token 处理。正数指定核验包上限 |
 
 ### `[notifications]`
 

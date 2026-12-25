@@ -199,6 +199,13 @@ def _rank(state, owner, now):
     return rows
 
 
+def _occupied(state):
+    return any(
+        r.get("automatic") and r["task"]["status"] in {"queued", "running"}
+        for r in state.get("tasks", {}).values()
+    )
+
+
 def _capacity(state, grant, now, agent, rows):
     meter = _meter(state["portfolio"], now)
     policy = grant["policy"]
@@ -211,10 +218,7 @@ def _capacity(state, grant, now, agent, rows):
         available = min(available, agent.daily_limit - spent)
     if available <= 0:
         return 0, "daily_requests"
-    if any(
-        r.get("automatic") and r["task"]["status"] in {"queued", "running"}
-        for r in state.get("tasks", {}).values()
-    ):
+    if _occupied(state):
         return 0, "occupied"
     if any(
         _trigger(g, now) or any(t and t.get("until", 0) > now for t in (g.get("watch"), g.get("schedule")))
@@ -485,7 +489,11 @@ class GoalPortfolio(TaskComponent):
         if not selection:
             return None
         key = selection["goal_id"]
-        _, goal, tasks = await self.agent.goals._read(a, key)
+        state, goal, tasks = await self.agent.goals._read(a, key)
+        # Another dispatcher can commit between ranking and this authorized
+        # read. Its new link changes the snapshot and takes the owner's slot.
+        if _occupied(state):
+            return None
         if goal.snapshot(tasks) != selection["snapshot"]:
             raise Stale("changed evidence")
         task_id = uuid4().hex[:16]
