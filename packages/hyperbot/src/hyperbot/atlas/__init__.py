@@ -339,12 +339,10 @@ class Atlas(FollowUp, Coordinator):
             and (task["deadline"] is None or task["deadline"] > self.clock())
         )
 
-    def _renew_budget(self, row, request_id, revision):
+    def _renew_budget(self, row, request_id):
         task = row["task"]
         if not self._supports_budget_rounds(row) or task["questions"]:
             raise Conflict("task does not allow budget renewal")
-        if task["revision"] != revision:
-            raise Stale("task changed")
         rounds = row.setdefault("budget_rounds", [])
         if not request_id or any(item["id"] == request_id for item in rounds):
             raise Conflict("duplicate budget renewal")
@@ -352,18 +350,18 @@ class Atlas(FollowUp, Coordinator):
         rounds.append(
             dict(
                 id=request_id,
-                revision=revision + 1,
+                revision=task["revision"] + 1,
                 calls=task["calls"],
                 requests=usage.get("requests", 0),
                 tools=usage.get("tools", 0),
             )
         )
 
-    async def _control(self, a, id, action, answers=None, *, renewal=None):
+    async def _control(self, a, id, action, answers=None, *, renewal=None, expected_revision=None):
         check_payload(a, answers)
         await self.guard(a, action, task_id=id)
         if renewal is not None:
-            await self.guard(a, "renew_budget", task_id=id, request_id=renewal[0], revision=renewal[1])
+            await self.guard(a, "renew_budget", task_id=id, request_id=renewal, revision=expected_revision)
 
         def change(s):
             r = s["tasks"][id]
@@ -395,12 +393,14 @@ class Atlas(FollowUp, Coordinator):
             if action == "answer":
                 self._answer_task(r, answers)
             if action == "resume":
+                if expected_revision is not None and t["revision"] != expected_revision:
+                    raise Stale("task changed")
                 if t["status"] not in ("paused", "blocked") and not exhausted:
                     raise Conflict("not paused")
                 if r["version"] != self.version:
                     raise Conflict("configuration changed")
                 if renewal is not None:
-                    self._renew_budget(r, *renewal)
+                    self._renew_budget(r, renewal)
                 r["retries"] = 0
             status = {"cancel": "cancelled", "pause": "paused", "revoke": "cancelled"}.get(
                 action, "waiting" if t["questions"] else "queued"
@@ -422,8 +422,8 @@ class Atlas(FollowUp, Coordinator):
         if renewal_id is not None:
             if not renewal_id or expected_revision is None:
                 raise ValueError("a budget renewal requires a command and task revision")
-            renewal = (digest(a.owner, id, renewal_id), expected_revision)
-        return await self._control(a, id, "resume", renewal=renewal)
+            renewal = digest(a.owner, id, renewal_id)
+        return await self._control(a, id, "resume", renewal=renewal, expected_revision=expected_revision)
 
     async def cancel(self, a, id):
         return await self._control(a, id, "cancel")

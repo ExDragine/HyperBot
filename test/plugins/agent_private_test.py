@@ -182,6 +182,199 @@ async def test_private_followup_history_is_context_not_outside_evidence(qq, tool
     assert not re.search(r"\b[0-9a-f]{16}\b", qq.sent[-1])
 
 
+@pytest.fixture
+def chat_runtime(qq, monkeypatch, offline_agent_eval):
+    from plugins.agent import handlers
+    from test.integration.scripted_model import scripted_model
+    from utils.agents import cognitive
+    from utils.agents.neutral_core import HyperBotCore
+    from utils.tool_registry import tool
+
+    reads = []
+
+    @tool
+    async def deepseek_web_search(query: str) -> str:
+        """Look up a synthetic price page."""
+        reads.append(query)
+        return "订阅和 API 计费方式不同。"
+
+    def install(replies, observe):
+        model = scripted_model(replies, observe=observe)
+        monkeypatch.setattr(cognitive, "create_agent_model", lambda **_: model)
+        monkeypatch.setattr(handlers, "chat_engine", cognitive.ChatEngine())
+        return reads
+
+    monkeypatch.setattr(cognitive, "catalog_model_profile", lambda *_: {"max_input_tokens": 128000})
+    monkeypatch.setattr(cognitive, "agent_tools", SimpleNamespace(
+        direct_tools=[deepseek_web_search], skill_tools=[], restricted_tools=[],
+    ))
+    monkeypatch.setattr(cognitive, "detect_browser_capture_intent", AsyncMock(return_value=set()))
+    monkeypatch.setattr(cognitive, "build_document_spec", lambda: None)
+    monkeypatch.setattr(handlers, "HyperBotCore", HyperBotCore)
+    return install
+
+
+@pytest.mark.parametrize("scenario", ["direct", "lookup", "correct", "plan"])
+async def test_private_short_question_through_runtime(qq, chat_runtime, scenario):
+    from test.integration.scripted_model import answer
+
+    calls = []
+
+    def observe(names, parts):
+        calls.append((names, str(parts)))
+        if len(calls) == 3:
+            qq.review = True
+
+    def search(key):
+        return answer(tool_calls=[{"name": "deepseek_web_search", "id": key, "args": {"query": key}}])
+
+    def plan(status):
+        items = [{"content": "核对价格", "status": status}]
+        return answer(tool_calls=[{"name": "write_plan", "id": status, "args": {"items": items}}])
+
+    reply = "订阅和 API 计费方式不同。"
+    if scenario == "correct":
+        qq.review = False
+        replies = [search("初查"), answer("没有根据的旧草稿"), search("补查"), answer(reply)]
+    elif scenario == "plan":
+        replies = [plan("in_progress"), answer("尚未完成"), plan("completed"), answer(reply)]
+    else:
+        replies = ([search("初查")] if scenario == "lookup" else []) + [answer(reply)]
+    reads = chat_runtime(replies, observe)
+    await qq.run("chatgpt哪里便宜")
+    assert qq.sent == qq.saved == [reply], qq.sent
+    assert len(calls) == len(replies)
+    if scenario == "correct":
+        assert reads == ["初查", "补查"] and len(qq.packets) == 2
+        assert "没有根据的旧草稿" not in calls[2][1]
+        assert "未通过核验" in calls[2][1]
+        assert "deepseek_web_search" in calls[2][0]
+        assert "save_product" in calls[0][0] and "save_product" not in calls[2][0]
+        assert not {"write_file", "manage_private_goal", "computer_action", "delegate_task"} & calls[2][0]
+    elif scenario == "plan":
+        assert "核对价格" in calls[2][1] and "write_plan" in calls[2][0]
+    else:
+        assert len(qq.packets) == len(reads) == int(scenario == "lookup")
+    await qq.run("/atlas")
+    assert not re.search(r"\b[0-9a-f]{16}\b", qq.sent[-1])
+
+
+@pytest.mark.parametrize("limit", [2, 3])
+async def test_private_correction_shares_provider_attempt_limit(qq, monkeypatch, chat_runtime, limit):
+    from test.integration.scripted_model import answer
+    from utils.agents import pydantic_runtime
+
+    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_MODEL_ATTEMPT_LIMIT", limit)
+    qq.review = False
+    calls = []
+
+    def observe(names, parts):
+        calls.append(names)
+        if len(calls) == 3:
+            qq.review = True
+
+    reads = chat_runtime([
+        answer(tool_calls=[{"name": "deepseek_web_search", "id": "query", "args": {"query": "订阅"}}]),
+        answer("未经核实的价格"),
+        answer("目前只能确认两种计费方式不同。"),
+    ], observe)
+    await qq.run("chatgpt哪里便宜")
+    assert len(calls) == limit and reads == ["订阅"]
+    assert len(qq.sent) == 1 and "未经核实的价格" not in qq.sent[0]
+    if limit == 2:
+        assert len(qq.packets) == 1 and not qq.saved and "内容核验" in qq.sent[0]
+    else:
+        assert len(qq.packets) == 2 and not calls[-1] and qq.saved == qq.sent
+
+
+async def test_missing_evidence_requires_new_evidence_even_on_automatic_turn(qq):
+    qq.observations = tool_pair()
+    qq.observations[-1].status = "error"
+
+    async def run(turn):
+        qq.observations = []  # The correction returns plain text without a fresh lookup.
+        if turn.correcting:
+            qq.response = AgentResponse(text="未经核实的回复")
+
+    qq.harness = run
+    await qq.run("请查证")
+    assert len(qq.calls) == 2 and not qq.packets and not qq.saved
+    assert len(qq.sent) == 1 and "缺少" in qq.sent[0]
+
+
+@pytest.mark.parametrize("tokens", [20, 25])
+async def test_private_correction_respects_remaining_spend(qq, monkeypatch, tokens):
+    from decimal import Decimal
+
+    from plugins.agent import private_tasks
+
+    monkeypatch.setattr(private_tasks.EnvConfig, "PRIVATE_RUN_TOKEN_LIMIT", tokens)
+    monkeypatch.setattr(private_tasks.EnvConfig, "PRIVATE_RUN_USD_LIMIT", 0.75)
+    qq.review = False
+    qq.observations = tool_pair()
+    profiles = []
+
+    async def run(turn):
+        profiles.append(turn.harness.advanced)
+        if turn.correcting:
+            qq.review = True
+        else:
+            turn.harness.meter.roles.update({
+                name: {"input_tokens": 6, "output_tokens": 4, "known_usd": Decimal("0.10")}
+                for name in ("main", "analyst")
+            })
+
+    qq.harness = run
+    await qq.run("请核对数据")
+    if tokens == 20:
+        assert len(profiles) == 1 and not qq.saved
+    else:
+        assert len(profiles) == 2 and qq.saved == ["ok"]
+        assert profiles[-1].token_limit == 5 and profiles[-1].usd_limit == Decimal("0.55")
+
+
+async def test_authorization_denial_does_not_trigger_correction(qq):
+    from hyperbot import Denied
+
+    async def run(turn):
+        raise Denied("unavailable private grant")
+
+    qq.harness = run
+    await qq.run("查询资料")
+    assert len(qq.calls) == len(qq.sent) == 1 and not qq.saved
+    assert "/atlas" not in qq.sent[0] and "grant" not in qq.sent[0]
+
+
+async def test_private_interrupted_write_never_automatically_restarts(qq):
+    async def run(turn):
+        await turn.harness.reserve_effect("write_file", {"name": "report"})
+        raise RuntimeError("private-error")
+
+    qq.harness = run
+    await qq.run("保存报表")
+    assert len(qq.calls) == 1 and not qq.saved
+    assert f"/atlas 继续 {qq.calls[0].harness.task.id}" in qq.sent[0]
+
+
+async def test_plain_chat_interruption_does_not_offer_an_empty_task(qq, monkeypatch):
+    from plugins.agent import private_conversation
+
+    warnings = []
+    monkeypatch.setattr(private_conversation.logger, "warning", lambda fmt, *args: warnings.append(fmt.format(*args)))
+
+    async def interrupt(turn):
+        raise RuntimeError("private-provider-detail")
+
+    qq.harness = interrupt
+    await qq.run("chatgpt哪里便宜")
+    assert not qq.saved and len(qq.sent) == 1 and len(qq.calls) == 2
+    assert "/atlas" not in qq.sent[0] and "任务" not in qq.sent[0]
+    assert "private-provider-detail" not in str(qq.sent + warnings)
+    assert any("RuntimeError" in line and "chatgpt" not in line for line in warnings)
+    await qq.run("/atlas")
+    assert not re.search(r"\b[0-9a-f]{16}\b", qq.sent[-1])
+
+
 async def test_private_context_does_not_force_web_but_actual_reads_are_reviewed(qq):
     qq.observations = tool_pair()
     qq.observations[0].tool_calls[0]["name"] = qq.observations[1].name = "get_recent_conversation"
@@ -191,7 +384,7 @@ async def test_private_context_does_not_force_web_but_actual_reads_are_reviewed(
     qq.observations.extend(tool_pair())
     qq.review = False
     await qq.run("继续说")
-    assert len(qq.packets) == 1 and qq.saved == ["ok"] and "内容核验" in qq.sent[-1]
+    assert len(qq.packets) == 2 and qq.saved == ["ok"] and "内容核验" in qq.sent[-1]
     assert qq.packets[0]["facts"]["turn"]["summary"] == "count 42"
 
 
@@ -267,7 +460,8 @@ async def test_evidence_review_binds_sanitized_answer_and_rejects_draft(qq, monk
     qq.review = False
     await qq.run("请核实")
     assert "暂停" in qq.sent[-1] and qq.saved == ["42"]
-    assert len(qq.calls) == len(qq.packets) == 2
+    assert len(qq.calls) == len(qq.packets) == 3
+    assert qq.calls[-1].correcting and len(qq.sent) == 2
 
 
 @pytest.mark.parametrize(("window", "configured", "limit"), [
@@ -356,9 +550,9 @@ async def test_only_attempted_calls_or_unfinished_plans_block(qq, case, monkeypa
     if case in {"missing", "unpaired"}:
         assert qq.saved == ["ok"] and not reads and not qq.packets
         return
-    assert len(qq.calls) == 1 and len(qq.sent) == 1 and "暂停" in qq.sent[0]
+    assert len(qq.calls) == 2 and len(qq.sent) == 1 and "暂停" in qq.sent[0]
     assert not qq.saved and not qq.packets
-    assert len(reads) == (0 if case == "pending" else 1)
+    assert len(reads) == (0 if case == "pending" else 2)
 
 
 async def test_changed_artifact_cannot_reuse_approval(qq, monkeypatch):
@@ -444,12 +638,16 @@ async def test_private_resume_after_last_model_request(qq, monkeypatch, limit):
     await qq.run("/atlas 执行 整理上周记录")
     key = qq.calls[-1].harness.task.id
     first = qq.sent[-1]
-    assert f"/atlas 继续 {key}" in first
-    if limit == 1:
-        assert "模型请求额度已用完" in first
-        await qq.run("继续刚才的任务")
-        assert f"/atlas 继续 {key}" in qq.sent[-1]
-        assert len(qq.calls) == 1
+    if limit > 1:
+        assert qq.sent == qq.saved == ["ok"] and len(attempts) == 2
+        assert qq.calls[-1].harness.remaining_limits().request_limit == limit - 1
+        await qq.run(f"/atlas 查看 {key}")
+        assert "第 1 轮 · 模型 2/3" in qq.sent[-1]
+        return
+    assert f"/atlas 继续 {key}" in first and "模型请求额度已用完" in first
+    await qq.run("继续刚才的任务")
+    assert f"/atlas 继续 {key}" in qq.sent[-1]
+    assert len(qq.calls) == 1
     await qq.run(f"/atlas 继续 {key}", user="8")
     assert len(qq.calls) == 1
     await qq.run(f"/atlas 继续 {key}")
@@ -515,7 +713,8 @@ async def test_review_denied_resume_keeps_review_and_evidence_without_replaying_
     qq.observations = []
     qq.response = AgentResponse(text="仍不匹配")
     await qq.run(f"/atlas 继续 {key}")
-    assert len(qq.packets) == 2 and not qq.saved
+    assert len(qq.packets) == 4 and not qq.saved
+    assert [t.correcting for t in qq.calls] == [False, True, False, True]
     assert "内容核验" in qq.sent[-1]
     assert "count 42" in qq.packets[-1]["facts"]["turn"]["summary"]
     assert "上次" in qq.calls[-1].hints and "count 42" in qq.calls[-1].hints
@@ -524,7 +723,7 @@ async def test_review_denied_resume_keeps_review_and_evidence_without_replaying_
     qq.review = True
     qq.response = AgentResponse(text="42")
     await qq.run(f"/atlas 继续 {key}")
-    assert len(qq.packets) == 3 and qq.saved == ["42"]
+    assert len(qq.packets) == 5 and qq.saved == ["42"]
 
 
 async def test_review_block_never_carries_sensitive_receipts_into_recovery(qq):
@@ -2571,7 +2770,7 @@ async def test_private_negation_does_not_exempt_actual_tool_receipts(qq):
     qq.observations = tool_pair()
     qq.review = False
     await qq.run("不用联网，直接算一下")
-    assert len(qq.packets) == 1 and not qq.saved and "暂停" in qq.sent[-1]
+    assert len(qq.packets) == 2 and not qq.saved and "暂停" in qq.sent[-1]
 
 
 async def test_explicit_app_observation_and_revocation(qq, worker, monkeypatch):

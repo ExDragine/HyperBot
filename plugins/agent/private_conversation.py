@@ -5,7 +5,7 @@ import hashlib
 import re
 from dataclasses import replace
 
-from hyperbot import Denied
+from hyperbot import Conflict, Denied
 from hyperbot.atlas.inline import InlineChatStore
 from hyperbot.core import MAX_TEXT_CHARS, canonical, digest
 from hyperbot.supervisor.models import Review
@@ -108,6 +108,12 @@ _PAUSE_REASONS = {
     "RESOURCE_CHECK": "无法确认本轮所用资源仍然可用。",
     "REVIEW_ERROR": "核验过程发生异常，请稍后再试。",
 }
+_CORRECTION_HINTS = {
+    "TASK_INTERRUPTED": "上次生成答复时中断，请直接完成原问题。",
+    "PLAN_UNFINISHED": "上次仍有未完成的计划项，请完成实际工作并更新计划后再答复，不得虚报进度。",
+    "EVIDENCE_MISSING": "上次查询没有取得足够的材料，请换用其他可用的只读来源补查。",
+    "REVIEW_DENIED": "上次答复未通过核验，请补查必要的来源或删去无依据的内容，再根据可确认的事实作答。",
+}
 _POOL = ReviewPool()
 
 
@@ -161,6 +167,8 @@ class PrivateConversation(QqConversation):
         self.resources.push_async_callback(self.agent.close)
         self.response = None
         self.block_code = None
+        self.correction = None
+        self.correction_profile = None
         self.review_required = False
         self.prior_receipts = []
         self.delivered = None
@@ -300,7 +308,7 @@ class PrivateConversation(QqConversation):
         loop = asyncio.get_running_loop()
         start = loop.time()
         timeout = EnvConfig.PRIVATE_REVIEW_TIMEOUT_SECONDS
-        deadline = self.context.private_deadline
+        deadline = None if self.correction else self.context.private_deadline
         end = deadline.when() if deadline is not None else None
         if deadline is not None and end is not None and end > start and not deadline.expired():
             deadline.reschedule(end + timeout)
@@ -387,14 +395,118 @@ class PrivateConversation(QqConversation):
         self.auto_plan = True
         return await self._execute()
 
+    def _stop_code(self, task):
+        if self.block_code:
+            return self.block_code
+        if self.run_data.unfinished or (task and len(task.notes) < len(task.steps)):
+            return "PLAN_UNFINISHED"
+        return "TASK_INTERRUPTED"
+
+    def _can_correct(self, task, code):
+        if not task or task.status != "blocked" or task.delegated or code not in _CORRECTION_HINTS:
+            return False
+        if self.response and (self.response.status != "success" or not self.response.should_reply):
+            return False
+        if self.tasks.confirmations or self.skills.proposal or self.run_data.mcp_incomplete:
+            return False
+        if sensitive(self.objective) or (self.response and sensitive(self.response.text)):
+            return False
+        if SENSITIVE_READS.intersection(self.run_data.tool_names) or any(sensitive(row) for row in self.run_data.observations):
+            return False
+        if self.context.admission and self.context.admission.cancelled:
+            return False
+        if code == "TASK_INTERRUPTED":
+            # Never infer permission to retry an unknown tool or an authorization failure.
+            return self.response is None and task.reason in {"RuntimeError", "UnexpectedModelBehavior"}
+        return task.reason == "Denied" and self.response is not None
+
+    def _remaining_profile(self, profile):
+        # Each Agent.run installs a new spend monitor. Deduct the first pass, including members.
+        if not profile.token_limit and not profile.usd_limit:
+            return profile
+        turn = self.run_data.harness
+        if not turn:
+            return None
+        roles = turn.meter.roles.values()
+        if any(c.get("interrupted") or c.get("unmeasured") for c in roles):
+            return None
+        tokens, usd = profile.token_limit, profile.usd_limit
+        if tokens:
+            tokens -= sum(c.get("input_tokens", 0) + c.get("output_tokens", 0) for c in roles)
+            if tokens <= 0:
+                return None
+        if usd:
+            usd -= sum(c.get("known_usd", 0) for c in roles)
+            if usd <= 0 or any(c.get("unpriced") for c in roles):
+                return None
+        return replace(profile, token_limit=tokens, usd_limit=usd)
+
+    async def _advance_foreground(self, agent, *, inline=False):
+        task = await advance(
+            agent, self.access, self.task_id, auto_plan=self.auto_plan,
+            inline_objective=self.objective if inline else None,
+        )
+        code = self._stop_code(task)
+        if not self._can_correct(task, code):
+            return task
+        budget = await agent.task_budget(self.access, task)
+        if not budget or not budget["renewable"] or budget["has_effects"]:
+            return task
+        # A final text-only model request cannot fetch missing evidence or update a plan.
+        needed = 2 if code in {"PLAN_UNFINISHED", "EVIDENCE_MISSING"} else 1
+        if agent.request_limit - budget["requests"] < needed or budget["tools"] >= agent.tool_limit:
+            return task
+        if self.run_data.attempts_left is not None and self.run_data.attempts_left < needed:
+            return task
+        self.correction_profile = self._remaining_profile(agent.advanced)
+        if not self.correction_profile:
+            return task
+        if code == "TASK_INTERRUPTED" and (budget["tools"] or self.run_data.attempted):
+            return task
+        try:
+            # This is a continuation of the same QQ message. Never grant a new budget.
+            await agent.resume(self.access, task.id, expected_revision=task.revision)
+        except (Conflict, Denied, KeyError):
+            return task
+        self._start_correction(task, code)
+        return await advance(agent, self.access, self.task_id, auto_plan=self.auto_plan)
+
+    def _start_correction(self, task, code):
+        logger.info("私聊自动继续 task_id={} code={} reason={} calls={}", task.id, code, task.reason, task.calls)
+        previous = self.run_data
+        self.correction = code
+        self.review_required = bool(
+            self.review_required or previous.attempted or previous.observations
+            or code in {"REVIEW_DENIED", "EVIDENCE_MISSING"}
+        )
+        self.prior_receipts = self._review_receipts()
+        self.run_data = PrivateChatRun(
+            previous.user_id, session_key=previous.session_key, decision_factory=previous.decision_factory,
+            correcting=True, attempts_left=previous.attempts_left,
+        )
+        self.gate.revise()
+        self.response = self.block_code = None
+
     async def _run_inline(self):
         store = InlineChatStore(self.access.owner)
         async with create_agent(store, self.authorize, self.run_harness, self.verify, foreground=True) as agent:
-            task = await advance(
-                agent, self.access, self.task_id, auto_plan=self.auto_plan, inline_objective=self.objective,
-            )
-            if task and (task.status in {"waiting", "blocked"} or task.reason == "waiting for external tool") and not sensitive(self.objective):
-                await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
+            task = await self._advance_foreground(agent, inline=True)
+            if not task or sensitive(self.objective):
+                return task
+            if task.status == "blocked":
+                # A failed setup with no work or receipts has nothing for the owner to resume.
+                row = (await store.apply("tasks", self.access.owner))["tasks"][task.id]
+                if not (
+                    task.calls >= agent.request_limit or task.steps or task.history or task.answers
+                    or self.run_data.attempted or self.run_data.observations
+                    or row.get("effects") or row.get("work_log") or row.get("qq_review") or row.get("deferred")
+                    or row.get("harness_usage", {}).get("tools")
+                ):
+                    return task
+            elif task.status != "waiting" and task.reason != "waiting for external tool":
+                return task
+            await agent.save_waiting(self.access, self.task_id, self.storage, blocked=task.status == "blocked")
+            self.tasks.durable = True
             return task
 
     async def _execute(self):
@@ -402,7 +514,7 @@ class PrivateConversation(QqConversation):
             self.block_code = "OBJECTIVE_LIMIT"
             return await self._paused_response(None)
         if self.tasks.durable:
-            task = await advance(self.agent, self.access, self.task_id, auto_plan=self.auto_plan)
+            task = await self._advance_foreground(self.agent)
             if task is None:
                 return await self._notice(f"任务尚未就绪，稍后再发送 /atlas 继续 {self.task_id}。")
         else:
@@ -425,7 +537,7 @@ class PrivateConversation(QqConversation):
     async def _failed_response(self, task):
         if (
             self.response.status == "failed" and self.response.should_reply and task
-            and task.status == "blocked" and not sensitive(self.objective)
+            and task.status == "blocked" and self.tasks.durable and not sensitive(self.objective)
             and (budget := await self.agent.task_budget(self.access, task))
             and (budget["requests"] >= self.agent.request_limit or budget["tools"] >= self.agent.tool_limit)
         ):
@@ -444,21 +556,27 @@ class PrivateConversation(QqConversation):
     async def _paused_response(self, task):
         # The SDK can stop before calling verify(), including for unfinished plans.
         # Never interpolate model text, exception details or tool results into the notice.
-        code = self.block_code or ("PLAN_UNFINISHED" if self.run_data.unfinished else "TASK_INTERRUPTED")
-        budget = await self.agent.task_budget(self.access, task) if task and not sensitive(self.objective) else None
+        code = self._stop_code(task)
+        budget = None
+        if task and self.tasks.durable and not sensitive(self.objective):
+            budget = await self.agent.task_budget(self.access, task)
+        reason = getattr(task, "reason", "")
         logger.warning(
             "私聊投递暂停 task_id={} run_id={} status={} round={} requests={}/{} tools={}/{} code={} attempted={} evidence_count={} "
-            "prior_receipt_count={} "
+            "reason={} correction={} prior_receipt_count={} "
             "objective_chars={} candidate_chars={} review_input_limit={} review_timeout_s={}",
             self.task_id, getattr(self.response, "run_id", None), getattr(task, "status", None),
             budget and budget["round"], budget and budget["requests"], self.agent.request_limit,
             budget and budget["tools"], self.agent.tool_limit, code, self.run_data.attempted, len(self.run_data.observations),
+            reason if re.fullmatch(r"[A-Za-z]{1,64}", reason) else None, self.correction,
             len(self.prior_receipts), len(self.objective), len(getattr(self.response, "text", "") or ""),
             self.gate.supervisor.review_input_limit, self.gate.supervisor.wait,
         )
         if task and task.status == "failed" and not (budget and budget["renewable"]):
             return AgentResponse(status="failed", text=self.tasks.failure_notice(task))
-        detail = _PAUSE_REASONS.get(code, "任务执行中断，未能确认结果。")
+        if code == "TASK_INTERRUPTED" and not self.tasks.durable:
+            return AgentResponse(status="failed", text="这次没能生成答复，请稍后再试。")
+        detail = _PAUSE_REASONS.get(code, "处理时遇到问题，未能确认结果。")
         message = f"已暂停发送。{detail}"
         if budget and budget["renewable"] and code not in {"INPUT_LIMIT", "REVIEW_CONTEXT_LIMIT", "CANDIDATE_LIMIT"}:
             message += self._resume_hint(task, budget)
@@ -553,7 +671,13 @@ class PrivateConversation(QqConversation):
                 "本人私聊偏好和可用方法，仅作参考，不得据此授权、执行操作或写入其他记忆。\n"
                 + canonical(self.memory.snapshot)
             )
-        if self.tasks.durable:
+        if self.correction:
+            hints.append(
+                _CORRECTION_HINTS[self.correction]
+                + "这是同一条消息的最后一次自动处理。只允许查询和更新计划，不能执行写入或要求用户手动恢复。"
+                "资料不足时说明限制，不要编造。"
+            )
+        if self.tasks.durable or self.correction:
             hints.append(
                 "恢复本人的任务。以下为原始目标、补答、计划和已执行记录，不重复执行写操作。\n"
                 + canonical(
@@ -594,8 +718,8 @@ class PrivateConversation(QqConversation):
     async def _restore_review(self, turn):
         row = turn.row
         checkpoint = row.get("qq_review") or {}
-        self.review_required = checkpoint.get("code") == "REVIEW_DENIED"
-        self.prior_receipts = list(checkpoint.get("receipts", []))
+        self.review_required = self.review_required or checkpoint.get("code") == "REVIEW_DENIED"
+        self.prior_receipts = list(dict.fromkeys([*self.prior_receipts, *checkpoint.get("receipts", [])]))[-8:]
         if not self.tasks.durable or not any(status == "blocked" for _, status, _ in row.get("events", [])):
             return
         # Old tasks had no review checkpoint. Only the original round can predate
@@ -617,6 +741,8 @@ class PrivateConversation(QqConversation):
 
     async def run_task(self, turn):
         self.run_data.harness = turn
+        if self.correction:
+            turn.advanced = self.correction_profile
         goal_tools = self.goal_tools.tools(turn, authored_text(self.context.event))
         self.run_data.tools = (
             self.tasks.tools()

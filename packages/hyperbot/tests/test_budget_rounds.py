@@ -34,7 +34,10 @@ async def test_manual_round_survives_restart_and_preserves_all_counters(tmp_path
         await agent.submit(a, "task", "run", run=AgentRun(origin="chat"))
         blocked = await agent.tick(a)
         assert blocked.status == "blocked"
-        await agent.resume(a, "task")
+        with pytest.raises(Stale):
+            await agent.resume(a, "task", expected_revision=blocked.revision - 1)
+        assert await agent.get(a, "task") == blocked
+        await agent.resume(a, "task", expected_revision=blocked.revision)
         failed = await agent.tick(a)
         assert (failed.status, failed.reason) == ("failed", "step budget")
         assert not (await agent.trace(a, "task"))["budget_rounds"]

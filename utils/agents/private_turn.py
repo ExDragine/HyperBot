@@ -182,8 +182,12 @@ class PrivateRun(HarnessRun):
     """Private execution scope. Never installed for a group."""
 
 
+@dataclass
 class PrivateChatRun(PrivateRun):
     """Only the live QQ chat treats fetching its own conversation as context assembly."""
+
+    correcting: bool = False
+    attempts_left: int | None = None
 
     def context_lookup(self, name, args):
         if name in CHAT_HISTORY_TOOLS:

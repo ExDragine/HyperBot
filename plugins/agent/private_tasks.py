@@ -132,6 +132,7 @@ class PrivateAtlas(Atlas):
             "renewable": not task.questions and (
                 task.status in {"paused", "blocked"} or (task.status == "failed" and task.reason == "step budget")
             ),
+            "has_effects": bool(row.get("effects") or row.get("pending") or row.get("deferred") or row.get("mcp")),
             "round": 1 + len(row.get("budget_rounds", [])),
             "requests": budget_used(row, "requests"),
             "tools": budget_used(row, "tools"),

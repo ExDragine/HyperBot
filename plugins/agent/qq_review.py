@@ -92,7 +92,13 @@ class ReviewGate:
             pool=pool,
             count_tokens=lambda text: text_tokens(text, EnvConfig.DECISION_MODEL),
         )
+        self.revision = 1
         self.reset()
+
+    def revise(self):
+        """Review a corrected candidate independently, invalidating the old permit."""
+        self.reset()
+        self.revision += 1
 
     def reset(self):
         self.session = self.permit = self.task_id = None
@@ -102,7 +108,10 @@ class ReviewGate:
         rules = [{"id": "turn", "source": source, "version": "1", "range": task_id}] if source else []
         session = await self.supervisor.open(
             self.access,
-            {"id": task_id, "text": objective, "simple": not rules, "requires": [r["id"] for r in rules]},
+            {
+                "id": task_id, "revision": self.revision, "text": objective,
+                "simple": not rules, "requires": [r["id"] for r in rules],
+            },
             rules,
         )
         verdict = await session.review_candidate(body)
