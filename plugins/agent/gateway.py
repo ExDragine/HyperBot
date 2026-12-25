@@ -218,6 +218,9 @@ async def message_gateway(event: MessageEvent, load_history: HistoryLoader) -> b
         not EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE or group_id in EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST
     )
     if channel:
+        channel.wake_prefix = next(
+            (word for word in sorted(wake_words, key=len, reverse=True) if word and plaintext.startswith(word)), "",
+        )
         channel.call_text = channel.call_text or (
             plaintext if active_triggered and is_bare_call(segments, event.self_id, wake_words) else ""
         )

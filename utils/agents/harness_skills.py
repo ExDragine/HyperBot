@@ -42,7 +42,7 @@ class _SkillAccess(AbstractCapability):
         self.pending: set[str] = set()
 
     async def before_run(self, ctx):
-        # A paused private Conversation can carry loads from the previous QQ turn.
+        # A paused Conversation can carry loads from the previous QQ turn.
         for name in sorted(ctx.loaded_capability_ids.intersection(self.deferred)):
             ctx.unload_capability(name)
 

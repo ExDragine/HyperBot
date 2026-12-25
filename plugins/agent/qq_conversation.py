@@ -29,14 +29,46 @@ def decision_model():
     )
 
 
-def _private_task_text(event) -> str:
+def _task_text(event, wake_prefix="") -> str:
     # Model input can include forward summaries, attachment labels, OCR and transcriptions.
     # Only text written in this message may select a checkpoint or answer AskUser.
     segments = getattr(getattr(event, "data", None), "segments", ())
-    return "\n".join(
+    text = "\n".join(
         segment.get("data", {}).get("text" if kind == "text" else "content") or ""
         for segment in segments if (kind := segment.get("type")) in {"text", "markdown"}
     ).strip()
+    if wake_prefix and text.startswith(wake_prefix):
+        from .gateway import ACTIVE_TRIGGER_STRIP_CHARS
+
+        return text.removeprefix(wake_prefix).lstrip(ACTIVE_TRIGGER_STRIP_CHARS)
+    return text
+
+
+def _group_checkpoint(ctx):
+    """Attach provenance to the current admission before reading any stored model messages."""
+    from utils.agents.qq_tasks import GroupCheckpoint, GroupSources
+
+    from . import storage
+
+    admission = getattr(ctx, "admission", None)
+    if admission is None or ctx.message_id is None:
+        return None
+    key = admission.key
+    if (key.bot_id, key.group_id, key.user_id) != (int(ctx.event.self_id), ctx.group_id, int(ctx.user_id)):
+        raise PermissionError("QQ task admission mismatch")
+
+    async def authorize(prior):
+        if ctx.group_channel:
+            ctx.group_channel.sources.update(prior.sequences)
+        valid = await storage.get_database().qq_lifecycle.permits_checkpoint(
+            key.bot_id, ctx.group_id, key.user_id, prior.trigger_id, prior.sequences,
+        )
+        if valid:
+            admission.sources |= prior.sequences
+        return valid
+
+    sources = GroupSources(trigger_id=ctx.message_id, sequences=admission.sources | {str(ctx.event_id)})
+    return GroupCheckpoint(sources, authorize)
 
 
 class QqConversation:
@@ -67,11 +99,17 @@ class QqConversation:
             raise PermissionError("QQ identity mismatch or reused turn")
         if ctx.group_id is None:
             self.scope = PrivateChatRun(
-                actor, decision_factory=decision_model, input_text=_private_task_text(ctx.event),
+                actor, decision_factory=decision_model, input_text=_task_text(ctx.event),
                 on_recovery=self._remember_recovery,
             )
         else:
-            self.scope = GroupRun(actor, ctx.group_id, bot_id=bot, addressed=not request.allow_silent_reply)
+            addressed = not request.allow_silent_reply
+            checkpoint = _group_checkpoint(ctx) if addressed and EnvConfig.GROUP_TASK_PERSISTENCE else None
+            self.scope = GroupRun(
+                actor, ctx.group_id, bot_id=bot, addressed=addressed, checkpoint=checkpoint,
+                input_text=_task_text(ctx.event, getattr(getattr(ctx, "group_channel", None), "wake_prefix", "")),
+                on_recovery=self._remember_recovery,
+            )
         if _RETIRED.match(ctx.text.strip()):
             self.response = AgentResponse(text="这条指令已下线，请直接发消息提问。")
         else:
@@ -95,12 +133,18 @@ class QqConversation:
             if verifier and not await verifier.current():
                 raise PermissionError("workspace changed after verification")
             receipt = await self.delivery.send(target, response)
+            if isinstance(self.scope, GroupRun) and self.scope.checkpoint and receipt.delivered_text:
+                try:
+                    refs = receipt.text_message_refs if receipt.text_message_refs is not None else receipt.message_refs
+                    self.scope.checkpoint.record_delivery({ref.message_id for ref in refs if ref.conversation == target})
+                except OSError as exc:
+                    logger.warning("群聊待答问题回执记录失败 (%s)", type(exc).__name__)
             if self.recovery and response.status == "success" and receipt.delivered_text:
                 try:
                     await self.recovery.clear_recovery()
                 except OSError as exc:
                     # A cleanup failure must not turn confirmed delivery into a failed send.
-                    logger.warning("私聊恢复记录清理失败 (%s)", type(exc).__name__)
+                    logger.warning("QQ 恢复记录清理失败 (%s)", type(exc).__name__)
             return receipt
 
     async def close(self):

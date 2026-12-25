@@ -610,18 +610,31 @@ def _prepare_context(turn, context, session_window):
     turn.user_prompt = turn.state["messages"][-1].text
 
 
-async def prepare_private_task(scoped, conversation, allow_local_tools):
-    """Resolve local commands before setting up a model, tools or another checkpoint."""
+async def prepare_qq_task(scoped, conversation, allow_local_tools):
+    """Only trusted foreground chats may create or select a checkpoint."""
     if not (
-        allow_local_tools and isinstance(scoped, PrivateChatRun) and scoped.input_text is not None
-        and conversation and conversation.platform == "qq" and conversation.kind == "private"
-        and conversation.account_id and conversation.conversation_id == scoped.user_id
-        and EnvConfig.PRIVATE_TASK_PERSISTENCE
+        allow_local_tools and isinstance(scoped, (PrivateChatRun, GroupRun)) and scoped.input_text is not None
+        and conversation and conversation.platform == "qq" and conversation.account_id
     ):
         return None, None
-    from .private_tasks import PrivateTask
+    from .qq_tasks import QqTask
 
-    task = PrivateTask.for_chat(conversation.account_id, scoped.user_id, _API_KEY.sub("[API key]", scoped.input_text))
+    text = _API_KEY.sub("[API key]", scoped.input_text)
+    if isinstance(scoped, GroupRun):
+        if not (
+            EnvConfig.GROUP_TASK_PERSISTENCE and scoped.addressed and scoped.checkpoint is not None
+            and conversation.kind == "group" and conversation.conversation_id == str(scoped.group_id)
+            and conversation.account_id == scoped.bot_id
+        ):
+            return None, None
+        task = QqTask.for_group(scoped.bot_id, scoped.group_id, scoped.user_id, text, scoped.checkpoint)
+    else:
+        if not (
+            EnvConfig.PRIVATE_TASK_PERSISTENCE and conversation.kind == "private"
+            and conversation.conversation_id == scoped.user_id
+        ):
+            return None, None
+        task = QqTask.for_chat(conversation.account_id, scoped.user_id, text)
     return task, await task.prepare()
 
 
@@ -638,16 +651,16 @@ def _workspace_for_turn(scoped, context, memory_dir):
 async def run_pydantic(
     *, model, system_prompt, tools, skill_tools, middleware, state, context, document,
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
-    session_window=None, private_task=None,
+    session_window=None, qq_task=None,
 ):
     read_only_tools = frozenset(read_only_tools) - REVIEWED_TOOLS
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
     )
     notice = None
-    if private_task is None:
-        private_task, notice = await prepare_private_task(scoped, context.conversation, allow_local_tools)
-    recovering = private_task is not None and private_task.recovery
+    if qq_task is None:
+        qq_task, notice = await prepare_qq_task(scoped, context.conversation, allow_local_tools)
+    recovering = qq_task is not None and qq_task.recovery
     if recovering:
         allow_local_tools = False
         middleware = [policy for policy in middleware if not isinstance(policy, HostedTools)]
@@ -674,7 +687,7 @@ async def run_pydantic(
             log=allow_local_tools and foreground,
         ),
     ]
-    quota = await _configure_qq_turn(turn, capabilities, private_task) if foreground else None
+    quota = await _configure_qq_turn(turn, capabilities, qq_task) if foreground else None
     if not recovering:
         await _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter)
     if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
@@ -689,7 +702,7 @@ async def run_pydantic(
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
     turn.inputs = tuple(turn.state["messages"])
     try:
-        await _drive(turn, context, workspace, toolsets, capabilities, private_task)
+        await _drive(turn, context, workspace, toolsets, capabilities, qq_task)
     except EndTurn:
         pass
     except UsageLimitExceeded as exc:
@@ -709,7 +722,7 @@ async def _configure_qq_turn(turn, capabilities, task):
     if not EnvConfig.QQ_WEEKLY_TOKEN_LIMIT:
         return None
     quota = WeeklyQuota(turn.scoped.user_id, EnvConfig.QQ_WEEKLY_TOKEN_LIMIT)
-    # Check before MCP setup and before PrivateTask.begin claims the pending answer.
+    # Check before MCP setup and before QqTask.begin claims the pending answer.
     await quota.check()
     capabilities.append(quota.limits)
     return quota

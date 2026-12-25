@@ -1,18 +1,20 @@
-"""Explicit continuation for one authenticated, serialized QQ private chat.
+"""Explicit continuation for one authenticated QQ sender in one conversation.
 
 Harness owns the SQLite schemas. Keep the stores outside model-visible mounts.
-No scheduled job, group message or quoted text may select a private checkpoint.
+Only the current sender's own text can select a checkpoint.
 """
 
 import asyncio
 import hashlib
 import json
 import shutil
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import time
 from uuid import uuid4
 
+from pydantic import BaseModel, PositiveInt, ValidationError
 from pydantic_ai import Conversation, DeferredToolRequests, DeferredToolResults
 from pydantic_ai.messages import (
     CapabilityInstructionSource,
@@ -31,7 +33,7 @@ from .pydantic_tools import LocalResult
 from .runtime import remaining_agent_time
 from .session_context import split_history
 
-_EXPIRED = "没有可继续的私聊任务，或任务已过期。"
+_EXPIRED = "当前会话没有你可继续的任务，或任务已过期。"
 _RECOVER = "仅依据已完成的工具结果总结现有进展和未完成项。不要假设任何未确认操作已成功。"
 
 
@@ -72,7 +74,7 @@ def _resume_messages(messages):
     return result
 
 
-class _PrivateSteps(SqliteStepStore):
+class _QqSteps(SqliteStepStore):
     async def save_snapshot(self, snapshot):
         await super().save_snapshot(replace(snapshot, messages=_execution_messages(snapshot.messages)))
 
@@ -83,12 +85,14 @@ def _questions(requests):
     return [(call.tool_call_id, AskUserRequest.from_tool_call(call)) for call in requests.calls]
 
 
-def _prompt(questions, code):
+def _prompt(questions, code, *, group):
     lines = ["模型需要你补充信息。请勿提供密码或验证码。"]
     for _, request in questions:
         for q in request.questions:
             labels = " / ".join(option.label for option in q.options)
             lines.append(f"{q.question}（{labels}）")
+    if group:
+        lines.append("仅限发起人在本群 @ 我后操作。回答会公开，请勿填写私人信息。")
     lines.append(f"发送「继续任务 {code} 答案」，多题按顺序每行一答。发送「取消继续」放弃。")
     return "\n".join(lines)
 
@@ -112,18 +116,60 @@ def _answers(questions, text):
     return DeferredToolResults(calls=calls)
 
 
+class GroupSources(BaseModel, frozen=True):
+    """Earliest trigger and the QQ sequences used by all prior steps."""
+
+    trigger_id: PositiveInt
+    sequences: frozenset[str]
+
+
 @dataclass
-class PrivateTask:
+class GroupCheckpoint:
+    sources: GroupSources
+    authorize: Callable[[GroupSources], Awaitable[bool]]
+    pending: Path | None = None
+
+    def record_delivery(self, sequences: set[str]) -> None:
+        """A withdrawn question must also invalidate the pending conversation."""
+        if self.pending is not None and sequences:
+            sources = GroupSources(
+                trigger_id=self.sources.trigger_id, sequences=self.sources.sequences | sequences,
+            )
+            (self.pending / "sources.json").write_bytes(sources.model_dump_json().encode())
+
+    async def inherit(self, folder: Path) -> bool:
+        try:
+            prior = GroupSources.model_validate_json((folder / "sources.json").read_bytes())
+        except (FileNotFoundError, ValidationError):
+            return False
+        if not prior.sequences or not await self.authorize(prior):
+            return False
+        self.sources = GroupSources(
+            trigger_id=min(prior.trigger_id, self.sources.trigger_id),
+            sequences=prior.sequences | self.sources.sequences,
+        )
+        return True
+
+
+@dataclass
+class QqTask:
     root: Path
     text: str
     conversation: Conversation | None = None
     answers: DeferredToolResults | None = None
     recovery: bool = False
+    group: GroupCheckpoint | None = None
 
     @classmethod
     def for_chat(cls, bot, actor, text):
         key = hashlib.sha256(json.dumps([str(bot), str(actor)]).encode()).hexdigest()
         return cls(Path("cache/harness-tasks") / key, text.strip())
+
+    @classmethod
+    def for_group(cls, bot, group_id, actor, text, checkpoint: GroupCheckpoint):
+        identity = ["group", str(bot), str(group_id), str(actor)]
+        key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        return cls(Path("cache/harness-tasks/groups") / key, text.strip(), group=checkpoint)
 
     @property
     def active(self):
@@ -133,12 +179,17 @@ class PrivateTask:
     def pending(self):
         return self.root / "pending"
 
+    def _question(self, questions, code):
+        if self.group:
+            self.group.pending = self.pending
+        return _prompt(questions, code, group=self.group is not None)
+
     async def _discard(self, folder):
         if folder.exists():
             await asyncio.to_thread(shutil.rmtree, folder)
 
     async def prepare(self):
-        """Select a task under the delivery lock. A valid selection survives setup failures."""
+        """Select under the private delivery or group execution lock."""
         # SQLite can create and unlink WAL sidecars on a read, refreshing the directory mtime.
         for folder, marker in ((self.active, "steps.db"), (self.pending, "code")):
             stamp = folder / marker
@@ -147,7 +198,7 @@ class PrivateTask:
         if self.text == "取消继续":
             await self._discard(self.pending)
             await self._discard(self.active)
-            return "已清除本私聊的待回答问题和恢复记录。"
+            return "已清除你在当前会话的待回答问题和恢复记录。"
         parts = self.text.split(maxsplit=2)
         if parts and parts[0] == "继续任务":
             return await self._answer(parts)
@@ -160,6 +211,8 @@ class PrivateTask:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         await self._discard(self.active)
         self.active.mkdir(mode=0o700)
+        if self.group:
+            (self.active / "sources.json").write_bytes(self.group.sources.model_dump_json().encode())
         if self.answers is not None:
             claimed = self.root / uuid4().hex
             self.pending.rename(claimed)
@@ -168,9 +221,12 @@ class PrivateTask:
     async def _answer(self, parts):
         if not self.pending.exists():
             return _EXPIRED
+        if self.group and not await self.group.inherit(self.pending):
+            await self._discard(self.pending)
+            return _EXPIRED
         code = (self.pending / "code").read_text()
         if len(parts) >= 2 and parts[1] != code:
-            return "请使用问题中给出的继续任务编号。单发「继续任务」可重看问题。"
+            return "请使用问题中给出的继续任务编号。发送「继续任务」可重看问题。"
         store = SqliteConversationStore(database=self.pending / "questions.db")
         self.conversation = await store.load(code)
         if self.conversation is None:
@@ -178,17 +234,20 @@ class PrivateTask:
         questions = _questions(self.conversation.deferred_tool_requests)
         if len(parts) < 3:
             # The original QQ delivery may have failed before the sender saw the code.
-            return _prompt(questions, code)
+            return self._question(questions, code)
         try:
             self.answers = _answers(questions, parts[2])
         except ValueError:
             self.answers = None
         if self.answers is None:
-            return _prompt(questions, code)
+            return self._question(questions, code)
         return None
 
     async def _recover(self):
         if not (self.active / "steps.db").exists():
+            return _EXPIRED
+        if self.group and not await self.group.inherit(self.active):
+            await self._discard(self.active)
             return _EXPIRED
         store = SqliteStepStore(database=self.active / "steps.db")
         if await store.list_unresolved_tool_effects(run_id="main"):
@@ -204,7 +263,7 @@ class PrivateTask:
         return None
 
     def capabilities(self):
-        store = _PrivateSteps(database=self.active / "steps.db", max_snapshots_per_run=2)
+        store = _QqSteps(database=self.active / "steps.db", max_snapshots_per_run=2)
         return [StepPersistence(store, run_id="main"), AskUser(answerer=None)]
 
     async def clear_recovery(self):
@@ -243,7 +302,7 @@ class PrivateTask:
             self.active.rename(self.pending)
             # Repeated reads of the pending question must not extend its lifetime.
             (self.pending / "code").touch()
-            question = _prompt(questions, code)
+            question = self._question(questions, code)
         else:
             await self._discard(self.active)
         return question

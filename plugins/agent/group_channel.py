@@ -33,6 +33,7 @@ class GroupChannel:
             self.sources.add(str(reply))
         self.segments = getattr(event.data, "segments", [])
         self.call_text = ""
+        self.wake_prefix = ""
         self.addressed = False
         self.decision = self.admission = None
         self.withdrawn = False

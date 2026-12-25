@@ -167,6 +167,19 @@ class QqLifecycleStore:
 
         return await _run_database(self.engine, write)
 
+    async def permits_checkpoint(self, bot_id: int, group_id: int, user_id: int, trigger_id: int, sequences) -> bool:
+        """A checkpoint cannot cross a membership boundary or revive a withdrawn source."""
+        def read():
+            with Session(self.engine) as session:
+                boundaries = group_boundaries(session, bot_id, group_id, user_id)
+                return (
+                    all(item.active and trigger_id > item.message_floor for item in boundaries)
+                    and not recalled_sequences(session, bot_id, group_id, sequences)
+                    and not cancelled_sequences(session, bot_id, group_id, user_id, sequences)
+                )
+
+        return await _run_database(self.engine, read)
+
     async def permits(self, bot_id: int, group_id: int, user_id: int, message_id: int, sequence: int) -> bool:
         def read():
             with Session(self.engine) as session:

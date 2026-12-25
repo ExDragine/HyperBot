@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .private_tasks import PrivateTask
+    from .qq_tasks import QqTask
 
 SCHEDULED_SCOPES = frozenset({"skills", "web", "media"})
 CHAT_HISTORY_TOOLS = frozenset({"get_recent_conversation", "search_messages", "get_history_messages"})
@@ -55,7 +55,7 @@ class PrivateChatRun(PrivateRun):
     """Foreground private message with its own provider deadline and retry budget."""
 
     input_text: str | None = None
-    on_recovery: Callable[[PrivateTask], None] | None = None
+    on_recovery: Callable[[QqTask], None] | None = None
 
 
 private_run: ContextVar[PrivateRun | None] = ContextVar("qq_private_run", default=None)

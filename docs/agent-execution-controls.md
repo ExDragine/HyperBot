@@ -85,7 +85,7 @@ QQ 工具按当轮权限筛选，技能只在本轮加载。群聊不开放管�
 Harness 的 [Skills](https://pydantic.dev/docs/ai/harness/skills/) 扫描只读的 `/skills` 目录。HyperBot 从同一份清单读取 `metadata.include_tools`，只给技能绑定当前会话获准且尚未直接开放的工具。带工具的技能使用同名的[按需能力](https://pydantic.dev/docs/ai/capabilities/on-demand/)，由 Pydantic AI 管理工具的加载、卸载和压缩后的恢复。
 
 - 主代理可以调用 `load_capability(id="qq-group")`，也可以通过 `read_file` 读取 `/skills/qq-group/SKILL.md`。只有 Harness 发出的成功读取事件才会触发加载。相对路径按工作区解析，读取失败或读取其他目录下的同名文件都不会开放工具。
-- 工具从下一次模型请求起可用。同一批调用里提前猜测工具名不会执行。QQ 私聊续答时通过 `RunContext.unload_capability` 撤销上轮的按需加载。SDK 保留历史声明，应用在[私聊续答与恢复](agent-sessions.md#私聊续答与恢复)时还会过滤旧的能力指令与工具可用性变更，避免旧版技能指令或工具定义在新一轮重复出现。
+- 工具从下一次模型请求起可用。同一批调用里提前猜测工具名不会执行。QQ 私聊和群聊续答时通过 `RunContext.unload_capability` 撤销上轮的按需加载。SDK 保留历史声明，应用在[QQ 续答与恢复](agent-sessions.md#qq-续答与恢复)时还会过滤旧的能力指令与工具可用性变更，避免旧版技能指令或工具定义在新一轮重复出现。
 - 入口显式固定的技能在首个请求中生效。禁用本地工具的日报任务可以固定加载 `daily-news` 的说明，不会因此获得本地工具或工作区写权限。
 
 主代理和只读文档代理可以用 `search_files(pattern="(?i)hyperbot", path=".")` 忽略大小写查找文本，再用 `read_file` 的 `limit` 参数分段读取。大型文档分析和多文件对比可交给 `document-agent`，它使用独立调用预算，不继承主代理的业务工具。

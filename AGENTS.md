@@ -135,7 +135,7 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 
 - 新工具使用 `@tool` 装饰。领域工具的实现放在 `skills/<name>/tools/`，工具名在同一技能 `SKILL.md` 的 `metadata.include_tools` 中以空格分隔列出。仅供内部使用的模块名以 `_` 开头。
 - Provider 可在自己的 `tools/` 包中注册直连工具，例如 DeepSeek 的余额查询和手动 OCR。
-- `utils/agents/harness_skills.py` 通过 `Skills` 扫描内置目录，带工具的技能绑定同名 `Capability`。显式加载和成功读取清单共用 SDK 的加载状态，下一次模型请求才能使用对应工具。固定技能首轮生效，私聊续答重新授权。
+- `utils/agents/harness_skills.py` 通过 `Skills` 扫描内置目录，带工具的技能绑定同名 `Capability`。显式加载和成功读取清单共用 SDK 的加载状态，下一次模型请求才能使用对应工具。固定技能首轮生效，QQ 续答重新授权。
 - 使用 `utils.tool_registry.tool` 声明 Python 工具，业务参数由 Pydantic AI 校验。`context`、`state`、`tool_call_id` 由运行时注入，不向模型公开。带工件的工具声明返回类型 `ToolResult`，返回 `ToolResult(content, artifact)`，由 `extract_artifacts()` 提取后投递。
 
 ---
@@ -164,7 +164,7 @@ QQ 私聊与[基础群聊](docs/message_flow.md#群聊) 共用 `QqConversation`�
 - 官方 OpenAI Responses 主 Agent 按模型目录的独立能力标记挂载原生工具。工具检索可用 `native_tool_search = false` 关闭，兼容 Responses 网关须显式设置 `true`。原生绘图与 `get_paint` 共享权限与限流，代码解释器默认开启，文件检索按 workspace 配置向量库。Chat Completions 使用普通工具绑定。详见 `docs/openai-platform.md`。
 - `RetryOnModelErrors` 处理瞬时模型错误。托管联网失败时优先按供应商策略在当前请求降级。只读工具异常返回脱敏提示，写操作和未分类工具异常终止当前轮次，禁止整轮重试。
 - 每次模型请求以 SDK 实际保留的原生消息为准。QQ 历史只在预算内前置，媒体适配和用量估算使用临时视图。禁止从投递列表重建已压缩的执行历史。
-- 前台 QQ 每轮创建独立的内存 WorkLog。仅经 QQ 身份校验的前台私聊可使用 `private_tasks.py` 的 AskUser 续答和 StepPersistence 恢复。续答凭当轮用户原文和编号消费，不接受引用代答。恢复只能总结已完成步骤，结果不明的调用不得重放。
+- 前台 QQ 每轮创建独立的内存 WorkLog。经 QQ 身份校验的前台私聊和点名群聊可使用 `qq_tasks.py` 的 AskUser 续答和 StepPersistence 恢复。群聊按机器人、群号和发言者隔离，校验成员边界、撤回和取消记录。续答凭当轮用户原文和编号消费，不接受引用代答。恢复只能总结已完成步骤，结果不明的调用不得重放。
 - 主代理的逻辑请求、实际调用尝试和工具预算分别由 `[limits].agent_model_call_limit`、`agent_model_attempt_limit` 和 `agent_tool_call_limit` 控制。尝试上限为 0 时，前台私聊和群聊在请求上限之上分别增加 `private_model_retry_reserve` 和 `group_model_retry_reserve`，其他入口沿用请求上限。前台私聊和群聊都启用单轮计划和只读文档委派。文档子代理有独立调用预算，Token 用量计入发言者的 `qq_weekly_token_limit`，按 QQ 号跨私聊和群聊共享，北京时间周一零点重置，默认 0 关闭。
 - 前台私聊分别计算排队和执行期限。最后一次主模型请求仅允许收尾。敏感工具调用前检查权限，发送前检查本轮文件版本。详见 `docs/agent-execution-controls.md`。
 - QQ 按机器人、群号和用户号保存个人轮次及两次触发之间的本人补充。所有群默认按引用或近期送达时间跨成员续接本群同一机器人的公开问答。每轮创建独立 Agent，确认送达的正文、回执索引和轮次原子落库。详见 `docs/agent-sessions.md`。

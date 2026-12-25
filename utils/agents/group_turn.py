@@ -4,11 +4,15 @@ import hashlib
 import json
 from contextvars import ContextVar
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from utils.tool_registry import REVIEWED_TOOLS
 
 from .harness_workspace import HarnessWorkspace
 from .private_turn import SCHEDULED_SCOPES, HarnessRun
+
+if TYPE_CHECKING:
+    from .qq_tasks import GroupCheckpoint
 
 _ACCOUNT_TOOLS = {
     "get_cookies",
@@ -51,13 +55,20 @@ async def clear_group_memory(bot, group):
 
 
 class GroupRun(HarnessRun):
-    def __init__(self, user_id, group_id, *, bot_id, addressed=True, scheduled=False):
+    def __init__(
+        self, user_id, group_id, *, bot_id, addressed=True, scheduled=False,
+        input_text=None, checkpoint: GroupCheckpoint | None = None, on_recovery=None,
+    ):
         scopes = SCHEDULED_SCOPES if scheduled else frozenset({
             "web", "skills", "workspace", "media", "platform", "memory", "planning", "team",
         })
         super().__init__(user_id, scopes=scopes)
         self.group_id = group_id
+        self.bot_id = str(bot_id)
         self.addressed = addressed
+        self.input_text = input_text
+        self.checkpoint = checkpoint if addressed and not scheduled else None
+        self.on_recovery = on_recovery
         self.room = _room_key(bot_id, group_id)
 
     def memory_store(self):

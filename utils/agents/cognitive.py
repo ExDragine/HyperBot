@@ -574,20 +574,20 @@ class ChatEngine:
         job_prompt: JobPrompt | None = None,
     ):
         from .group_turn import GroupRun
-        from .pydantic_runtime import prepare_private_task, run_pydantic
+        from .pydantic_runtime import prepare_qq_task, run_pydantic
         from .qq_turn import scope_for_profile
 
         is_qq = conversation is None or conversation.platform == "qq"
         profile: PromptProfile = job_prompt or ("qq" if is_qq else "chat")
         scoped = scope_for_profile(profile, user_id, group_id)
-        private_task, notice = await prepare_private_task(scoped, conversation, allow_local_tools)
+        qq_task, notice = await prepare_qq_task(scoped, conversation, allow_local_tools)
         if notice:
             await emit_progress(progress_reporter, ProgressEvent("done", "Agent 已完成", detail={"success": True}))
             return {
                 "response": {"messages": [reply(notice)]}, "should_reply": True,
                 "artifacts": [], "uni_messages": [],
             }
-        if private_task and private_task.recovery:
+        if qq_task and qq_task.recovery:
             allow_local_tools = allow_native_web_search = False
             pinned_skills = ()
         if scoped:
@@ -677,7 +677,7 @@ class ChatEngine:
             model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
             middleware=middleware, state=input_data, context=runtime_context,
             document=document_subagent, memory_dir=memory_dir, profile=profile,
-            session_window=session_window, private_task=private_task,
+            session_window=session_window, qq_task=qq_task,
             read_only_tools=read_only_tools,
             mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
             native_search=native_search,

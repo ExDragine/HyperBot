@@ -20,7 +20,8 @@ from test.integration.scripted_model import answer, exercise, scripted_model, pa
 from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
 from utils.agents.private_turn import PrivateChatRun
-from utils.agents.private_tasks import PrivateTask
+from utils.agents.group_turn import GroupRun
+from utils.agents.qq_tasks import GroupCheckpoint, GroupSources, QqTask
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, SqliteStepStore, ToolEffectRecord
 from utils.agents.qq_turn import bind_turn
 from utils.agents.tool_errors import AgentBudgetExceeded
@@ -51,6 +52,35 @@ ask = {"name":"ask_user_question", "id":"question", "args":{"questions":[
     {"header":"Format","question":"Which format?", "options":[{"label":"PDF"},{"label":"DOCX"}]}
 ]}}
 lookup = {"name":"search_messages", "id":"read", "args":{}}
+
+async def group(text, replies, *, bot="11", actor="22", room=42, addressed=True, valid=True):
+    async def authorize(prior):
+        assert "101" in prior.sequences
+        return valid
+    root, memory = prepare_workspace("sandbox", f"group-{room}")
+    ctx = AgentContext(actor, room, None, root, ConversationRef("qq", bot, "group", str(room)))
+    checkpoint = GroupCheckpoint(GroupSources(trigger_id=1, sequences=frozenset({"101"})), authorize)
+    scope = GroupRun(actor, room, bot_id=bot, addressed=addressed, input_text=text, checkpoint=checkpoint)
+    model = scripted_model(replies, observe=lambda names, parts: observed.append((names, parts)))
+    with bind_turn(scope):
+        result = await exercise(model, [], prompt=text, context=ctx, memory=memory)
+    return result["messages"][-1].text
+
+async def group_tasks():
+    question = await group("report", [answer(tool_calls=[ask])])
+    assert "发起人" in question and "ask_user_question" in observed[-1][0]
+    command = re.search(r"继续任务 [a-f0-9]+", question)[0] + " PDF"
+    for other in ({"actor":"23"}, {"room":43}, {"bot":"12"}):
+        assert "没有" in await group(command, [], **other)
+    assert "没有" in await run(command, [])
+    await group("ordinary", [answer("ok")], addressed=False)
+    assert "ask_user_question" not in observed[-1][0]
+    assert await group("继续任务", []) == question
+    assert await group(command, [answer("done")]) == "done"
+    assert "没有" in await group(command, [])
+    await group("new question", [answer(tool_calls=[ask])])
+    assert "没有" in await group("继续任务", [], valid=False)
+    assert "没有" in await group("继续任务", [])
 
 async def main():
     question = await run("make report", [answer(tool_calls=[ask])])
@@ -97,7 +127,7 @@ async def main():
         assert "simulated interruption" in str(err), err
     else:
         raise AssertionError("expected interruption")
-    checkpoint = PrivateTask.for_chat("11", "22", "").active / "steps.db"
+    checkpoint = QqTask.for_chat("11", "22", "").active / "steps.db"
     modified = checkpoint.stat().st_mtime_ns
     try:
         await run("恢复任务", [interrupt])
@@ -122,7 +152,7 @@ async def main():
     assert len(reads) == 1, reads
     assert "没有" in await run("恢复任务", [])
 
-    task = PrivateTask.for_chat("11", "22", "fresh")
+    task = QqTask.for_chat("11", "22", "fresh")
     await task.begin()
     store = SqliteStepStore(database=task.active / "steps.db")
     await store.register_run(RunRecord(run_id="main"))
@@ -140,7 +170,7 @@ async def main():
     os.utime(task.active, (old, old))
     assert "结果不明" in await run("恢复任务", [])
     os.utime(task.active, (now, now))
-    with patch("utils.agents.private_tasks.time", return_value=now + 2 * 3600):
+    with patch("utils.agents.qq_tasks.time", return_value=now + 2 * 3600):
         assert "没有" in await run("恢复任务", [])
     assert not task.active.exists()
 
@@ -153,9 +183,10 @@ async def main():
     repeat = await run("ask again", [answer(tool_calls=[ask])])
     os.utime(task.pending / "code", (old, old))
     assert await run("继续任务", []) == repeat
-    with patch("utils.agents.private_tasks.time", return_value=now + 3600):
+    with patch("utils.agents.qq_tasks.time", return_value=now + 3600):
         assert "没有" in await run("继续任务", [])
     assert not task.pending.exists()
+    await group_tasks()
     EnvConfig.PRIVATE_TASK_PERSISTENCE = False
     await run("normal", [answer("plain")])
     assert "ask_user_question" not in observed[-1][0] and not task.active.exists()
