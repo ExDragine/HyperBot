@@ -52,7 +52,9 @@ async def clear_group_memory(bot, group):
 
 class GroupRun(HarnessRun):
     def __init__(self, user_id, group_id, *, bot_id, addressed=True, scheduled=False):
-        scopes = SCHEDULED_SCOPES if scheduled else frozenset({"web", "skills", "workspace", "media", "platform", "memory"})
+        scopes = SCHEDULED_SCOPES if scheduled else frozenset({
+            "web", "skills", "workspace", "media", "platform", "memory", "planning", "team",
+        })
         super().__init__(user_id, scopes=scopes)
         self.group_id = group_id
         self.addressed = addressed

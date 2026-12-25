@@ -1,5 +1,6 @@
 """A single authenticated QQ foreground turn and its matching delivery."""
 
+import logging
 import re
 
 from utils.agent_protocol import AgentResponse
@@ -9,6 +10,8 @@ from utils.agents.qq_turn import bind_turn, current_turn
 from utils.agents.runtime import conversation_workspace_key
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model
+
+logger = logging.getLogger(__name__)
 
 # Obsolete command text (especially approval replies) must never become an ordinary tool prompt.
 _RETIRED = re.compile(
@@ -26,12 +29,26 @@ def decision_model():
     )
 
 
+def _private_task_text(event) -> str:
+    # Model input can include forward summaries, attachment labels, OCR and transcriptions.
+    # Only text written in this message may select a checkpoint or answer AskUser.
+    segments = getattr(getattr(event, "data", None), "segments", ())
+    return "\n".join(
+        segment.get("data", {}).get("text" if kind == "text" else "content") or ""
+        for segment in segments if (kind := segment.get("type")) in {"text", "markdown"}
+    ).strip()
+
+
 class QqConversation:
     def __init__(self, context, target, core, delivery):
         self.context, self.target = context, target
         self.core, self.delivery = core, delivery
         self.scope = self.response = None
+        self.recovery = None
         self.closed = self.sent = False
+
+    def _remember_recovery(self, task):
+        self.recovery = task
 
     async def run(self, request, *, tools=(), progress_reporter=None):
         ctx = self.context
@@ -49,7 +66,10 @@ class QqConversation:
         ):
             raise PermissionError("QQ identity mismatch or reused turn")
         if ctx.group_id is None:
-            self.scope = PrivateChatRun(actor, decision_factory=decision_model, input_text=ctx.text)
+            self.scope = PrivateChatRun(
+                actor, decision_factory=decision_model, input_text=_private_task_text(ctx.event),
+                on_recovery=self._remember_recovery,
+            )
         else:
             self.scope = GroupRun(actor, ctx.group_id, bot_id=bot, addressed=not request.allow_silent_reply)
         if _RETIRED.match(ctx.text.strip()):
@@ -74,11 +94,18 @@ class QqConversation:
             verifier = self.scope.file_verifier
             if verifier and not await verifier.current():
                 raise PermissionError("workspace changed after verification")
-            return await self.delivery.send(target, response)
+            receipt = await self.delivery.send(target, response)
+            if self.recovery and response.status == "success" and receipt.delivered_text:
+                try:
+                    await self.recovery.clear_recovery()
+                except OSError as exc:
+                    # A cleanup failure must not turn confirmed delivery into a failed send.
+                    logger.warning("私聊恢复记录清理失败 (%s)", type(exc).__name__)
+            return receipt
 
     async def close(self):
         self.closed = True
-        self.response = self.scope = None
+        self.response = self.scope = self.recovery = None
 
 
 def conversation_for(context, target, core, delivery):

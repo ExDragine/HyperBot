@@ -9,8 +9,11 @@ from pathlib import Path
 def test_native_questions_and_checkpoints(tmp_path):
     script = r'''
 import asyncio
+import os
 import re
 import sys
+from time import time
+from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 from test.integration.scripted_model import answer, exercise, scripted_model, pai
@@ -18,8 +21,9 @@ from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
 from utils.agents.private_turn import PrivateChatRun
 from utils.agents.private_tasks import PrivateTask
-from pydantic_ai_harness.step_persistence import SqliteStepStore, ToolEffectRecord
+from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, SqliteStepStore, ToolEffectRecord
 from utils.agents.qq_turn import bind_turn
+from utils.agents.tool_errors import AgentBudgetExceeded
 from utils.agents.workspace import prepare_workspace
 from utils.tool_registry import tool
 from utils.configs import EnvConfig
@@ -56,6 +60,8 @@ async def main():
     command = "继续任务 " + token + " PDF"
     assert "没有" in await run(command, [], bot="12")
     assert "没有" in await run(command, [], actor="23")
+    assert "没有" in await run("继续任务", [], bot="12")
+    assert "没有" in await run("继续任务", [], actor="23")
     assert "编号" in await run("继续任务 bad PDF", [])
     assert await run(command, [answer("done")]) == "done"
     assert any(isinstance(p,pai.ToolReturnPart) and p.tool_call_id=="question" and "PDF" in str(p.content)
@@ -91,26 +97,64 @@ async def main():
         assert "simulated interruption" in str(err), err
     else:
         raise AssertionError("expected interruption")
-    assert await run("恢复任务", [answer("recovered")]) == "recovered"
+    checkpoint = PrivateTask.for_chat("11", "22", "").active / "steps.db"
+    modified = checkpoint.stat().st_mtime_ns
+    try:
+        await run("恢复任务", [interrupt])
+    except RuntimeError as err:
+        assert "simulated interruption" in str(err), err
+    else:
+        raise AssertionError("expected interrupted summary")
+    assert not observed[-1][0] and "evidence-123" in str(observed[-1][1])
+    assert checkpoint.stat().st_mtime_ns == modified
+    try:
+        await run("恢复任务", [answer(tool_calls=[dict(lookup, id="forbidden")])])
+    except AgentBudgetExceeded:
+        pass
+    else:
+        raise AssertionError("recovery should reject tool calls")
+    assert not observed[-1][0] and checkpoint.stat().st_mtime_ns == modified
+    with patch.object(SqliteStepStore, "latest_snapshot", autospec=True,
+                      side_effect=SqliteStepStore.latest_snapshot) as load:
+        assert await run("恢复任务", [answer("recovered")]) == "recovered"
+        assert load.await_count == 1
     assert not observed[-1][0] and "evidence-123" in str(observed[-1][1])
     assert len(reads) == 1, reads
     assert "没有" in await run("恢复任务", [])
 
     task = PrivateTask.for_chat("11", "22", "fresh")
-    await task.prepare()
+    await task.begin()
     store = SqliteStepStore(database=task.active / "steps.db")
-    from pydantic_ai_harness.step_persistence import RunRecord
     await store.register_run(RunRecord(run_id="main"))
+    # Do not fall back to an older complete step when the most recent step was interrupted.
+    done = pai.ModelRequest(parts=[pai.ToolReturnPart("search_messages", "old", tool_call_id="read")])
+    await store.save_snapshot(ContinuableSnapshot(run_id="main", step_index=1, messages=[done]))
+    await store.save_snapshot(ContinuableSnapshot(run_id="main", step_index=2, state="interrupted", messages=[done]))
+    assert "没有" in await run("恢复任务", [])
     await store.record_tool_effect(ToolEffectRecord(run_id="main", tool_call_id="send", tool_name="send_file",
                                                    status="started"))
+    # A failed recovery can create and remove SQLite WAL files, touching the directory.
+    now = int(time())
+    old = now - 23 * 3600
+    os.utime(task.active / "steps.db", (old, old))
+    os.utime(task.active, (old, old))
     assert "结果不明" in await run("恢复任务", [])
-    assert "清除" in await run("取消继续", [])
+    os.utime(task.active, (now, now))
+    with patch("utils.agents.private_tasks.time", return_value=now + 2 * 3600):
+        assert "没有" in await run("恢复任务", [])
     assert not task.active.exists()
 
-    await run("ask again", [answer(tool_calls=[ask])])
-    import os
-    os.utime(task.pending / "code", (1,1))
-    assert "没有" in await run(command, [])
+    await run("question to cancel", [answer(tool_calls=[ask])])
+    await task.begin()
+    assert task.active.exists() and task.pending.exists()
+    assert "清除" in await run("取消继续", [])
+    assert not task.active.exists() and not task.pending.exists()
+
+    repeat = await run("ask again", [answer(tool_calls=[ask])])
+    os.utime(task.pending / "code", (old, old))
+    assert await run("继续任务", []) == repeat
+    with patch("utils.agents.private_tasks.time", return_value=now + 3600):
+        assert "没有" in await run("继续任务", [])
     assert not task.pending.exists()
     EnvConfig.PRIVATE_TASK_PERSISTENCE = False
     await run("normal", [answer("plain")])

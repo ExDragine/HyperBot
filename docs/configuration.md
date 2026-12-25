@@ -199,7 +199,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 能力 | 行为与边界 |
 | --- | --- |
 | `DetectLoops` | 最近 10 次工具调用内，同一工具和参数出现 5 次时终止后续请求。同一批出现 5 次相同调用时在执行前拦截。详见[执行控制](agent-execution-controls.md)。 |
-| `Skills` | 模型按需加载技能，仅能使用当前会话允许的工具。群聊文件工具只读，群管理写操作和账号敏感操作不开放。 |
+| `Skills`、`Capability` | 模型按需加载技能，带工具的技能只绑定当前会话允许的工具。群聊文件工具只读，群管理写操作和账号敏感操作不开放。详见[技能加载与上下文](agent-execution-controls.md#上下文与文件处理)。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](agent-sessions.md#会话与长期记忆)，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
@@ -239,7 +239,9 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 ### `[limits]`
 
-主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊另外预留 `private_model_retry_reserve` 次尝试。详见[私聊执行](agent-execution-controls.md#私聊执行)。
+主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊和群聊分别额外预留 `private_model_retry_reserve` 和 `group_model_retry_reserve` 次尝试。显式设置正数尝试上限后不再额外预留。
+
+`[limits].qq_weekly_token_limit` 默认 0，关闭周额度。设为正整数后，每个 QQ 号在私聊和全部群共享这一周的总 Token，按北京时间每周一零点重置。主代理与文档子代理合并计量，已发出的请求可能超额。详见 [QQ 用户周额度](agent-execution-controls.md#qq-用户周额度)。
 
 `agent_tool_budgets` 是工具名到正整数上限的表。显式填写会替换整张默认表，`{}` 仅关闭单工具限制。默认值见 [env.toml.example](../env.toml.example)，具体计数见[原生执行控制](agent-execution-controls.md#原生执行控制)。
 
@@ -256,6 +258,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | Agent 超时 | `agent_llm_timeout_seconds` 900 秒，`agent_job_timeout_seconds` 3600 秒 |
 | 前台私聊排队 | `private_queue_timeout_seconds` 默认 0，单独使用与任务执行相同的时长。正数指定独立秒数 |
 | 前台私聊重试 | `private_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |
+| 前台群聊重试 | `group_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |
 
 ### `[notifications]`
 

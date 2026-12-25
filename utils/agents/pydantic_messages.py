@@ -4,7 +4,7 @@ Provider responses stay intact for subsequent tool rounds. The separate QQ
 projection is used for delivery, quotas, citations and progress only.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from pydantic_ai import messages as pai
@@ -20,6 +20,58 @@ from utils.media import inline_media_bytes, resolve_media, standard_media_block
 
 from .pydantic_tools import LocalResult
 from .transcript import TurnMessage
+
+
+@dataclass(kw_only=True)
+class _InputPrompt(pai.UserPromptPart):
+    """Let the SDK prepare text without decoding attachments ahead of the QQ budget."""
+
+    index: int
+
+    @classmethod
+    def from_message(cls, index, message):
+        content = message.content
+        if isinstance(content, list):
+            # Keep one slot per original block, including unsupported or malformed media.
+            content = [
+                block if isinstance(block, str) else block["text"]
+                if isinstance(block, dict) and isinstance(block.get("text"), str) else ""
+                for block in content
+            ]
+        return cls(content, index=index)
+
+    def budget_view(self, messages):
+        message = messages[self.index]
+        content = self.content
+        if isinstance(message.content, list):
+            content = [
+                text if isinstance(block, str) else {**block, "text": text}
+                if isinstance(block, dict) and isinstance(block.get("text"), str) else block
+                for block, text in zip(message.content, content, strict=True)
+            ]
+        return message.model_copy(update={"content": content})
+
+
+def prepare_inputs(messages, request):
+    """Expand Agent.run's text prompt before the provider frames and escapes the input."""
+    if not request or not request.messages:
+        return messages
+    for index, message in enumerate(messages):
+        if not isinstance(message, pai.ModelRequest):
+            continue
+        for offset, part in enumerate(message.parts):
+            # QQ history has its own typed parts. Only the current prompt is a
+            # plain UserPromptPart at this stage, before SDK context rendering.
+            if type(part) is not pai.UserPromptPart:
+                continue
+            sources = [
+                _InputPrompt.from_message(i, item) if item.role == "user" else None
+                for i, item in enumerate(request.messages)
+            ]
+            *prior, current = _messages(request, sources)
+            parts = [*message.parts[:offset], *current.parts, *message.parts[offset + 1:]]
+            return [*messages[:index], *prior, replace(message, parts=parts), *messages[index + 1:]]
+    return messages
 
 
 def _content(message):
@@ -42,17 +94,28 @@ def _bounded_receipt(part, msg):
     # Keep typed tool kind, call identity, retry and deferred approval
     # provenance. Only the sanitized, media-budgeted content may be sent.
     outcome = "failed" if msg.status == "error" and part.outcome == "success" else part.outcome
+    if outcome == "success" and part.tool_kind and isinstance(part.content, dict):
+        text, media = part.model_response_str_and_user_content()
+        if not media and msg.content == text:
+            # Typed SDK results (e.g. load_capability) retain their structured payload.
+            return replace(part, metadata=None)
     return replace(part, content=_content(msg), outcome=outcome, metadata=None)
 
 
 def _messages(request, sources=()):
     """Prepend approved QQ turns and apply media edits without rematching the SDK history."""
-    prior = len(request.messages) - len(sources)
+    deltas = (pai.ToolAvailabilityDeltaPart, pai.ModelSettingsDeltaPart)
+    prior = len(request.messages) - sum(not isinstance(source, deltas) for source in sources)
     if prior < 0:
         raise ValueError("Media policy dropped a native message")
     result = []
     pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
-    for msg, source in zip(request.messages, [None] * prior + list(sources), strict=True):
+    messages = iter(request.messages)
+    for source in [None] * prior + list(sources):
+        if isinstance(source, deltas):
+            pending.append(source)
+            continue
+        msg = next(messages)
         if isinstance(source, pai.ModelResponse) or msg.role == "assistant":
             if pending:
                 result.append(pai.ModelRequest(parts=pending))
@@ -61,9 +124,14 @@ def _messages(request, sources=()):
         elif msg.role == "tool":
             pending.append(_bounded_receipt(source, msg))
         elif msg.role == "system":
-            pending.append(pai.SystemPromptPart(msg.text))
+            pending.append(replace(source, content=msg.text) if isinstance(source, pai.SystemPromptPart)
+                           else pai.SystemPromptPart(msg.text))
+        elif isinstance(source, _InputPrompt):
+            pending.append(source)
         elif msg.role == "user":
-            pending.append(pai.UserPromptPart(_content(msg)))
+            content = _content(msg)
+            pending.append(replace(source, content=content) if isinstance(source, pai.UserPromptPart)
+                           else pai.UserPromptPart(content))
     result.append(pai.ModelRequest(parts=pending, instructions=request.system_message.text))
     return result
 

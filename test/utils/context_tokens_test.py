@@ -70,6 +70,23 @@ def test_quoted_group_exchange_survives_qq_history_trimming():
     assert [part.source_id for part in parts] == ["qq:group:turn:8"]
 
 
+def test_skill_estimates_follow_native_prompt_roles_and_scoped_call_ids():
+    instructions = TurnMessage(role="system", content="技能说明", context_source="skill")
+    read = TurnMessage(role="tool", tool_call_id="1", content="技能内容")
+    result = TurnMessage(role="tool", tool_call_id="1", content="查询结果")
+    messages = [
+        instructions,
+        {"role": "assistant", "tool_calls": [{"name": "read_file", "args": {"path": "skills/x/SKILL.md"}, "id": "1"}]},
+        read,
+        {"role": "assistant", "tool_calls": [{"name": "lookup", "id": "1"}]},
+        result,
+    ]
+    counts = context_breakdown(messages, [], "unknown")
+    assert counts["skills"] == message_tokens(instructions, "unknown") + message_tokens(read, "unknown")
+    assert counts["tool_results"] == message_tokens(result, "unknown")
+    assert counts["system"] == 0
+
+
 def test_callback_accounts_per_call_without_retaining_contents_or_counting_cache_twice():
     cb = RunUsage()
     messages = [

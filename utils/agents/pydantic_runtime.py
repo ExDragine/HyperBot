@@ -9,16 +9,13 @@ import asyncio
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from itertools import takewhile
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import yaml
 from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai._capability_parts import render_capability_part
 from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -30,9 +27,16 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.toolsets import WrapperToolset
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import ReadOnlyWorkspace, UnavailableWorkspace, Workspace
-from pydantic_ai_harness import ArtifactScanner, FileSystem, Memory, Planning, Skills, SubAgent, SubAgents
+from pydantic_ai_harness import ArtifactScanner, FileSystem, Memory, Planning, SubAgent, SubAgents
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 from pydantic_ai_harness.sub_agents import TaskControl
+from pydantic_ai_harness.tool_output_limits import (
+    GREP_TOOL_NAME,
+    GREP_TOOL_RESULT_KIND,
+    READ_TOOL_NAME,
+    READ_TOOL_RESULT_KIND,
+)
 from pydantic_core import to_jsonable_python
 
 from utils.agent_context import AgentContext
@@ -45,16 +49,26 @@ from utils.tool_registry import REVIEWED_TOOLS, ToolSpec
 from .group_turn import GroupRun
 from .harness_controls import (
     VerifyWorkspace,
+    WeeklyQuota,
     execution_controls,
     monitoring,
     private_chat_controls,
-    report_skipped_skills,
+    qq_context_controls,
     stale_files,
 )
+from .harness_skills import project_skill_reads, skill_capabilities
 from .harness_workspace import HarnessWorkspace
 from .private_turn import PrivateChatRun
 from .progress import ProgressEvent, emit_progress
-from .pydantic_messages import _feedback, _messages, _parameters, _project, _prompt_message
+from .pydantic_messages import (
+    _feedback,
+    _InputPrompt,
+    _messages,
+    _parameters,
+    _project,
+    _prompt_message,
+    prepare_inputs,
+)
 from .pydantic_tools import (
     EndTurn,
     LocalToolPolicy,
@@ -65,6 +79,7 @@ from .pydantic_tools import (
     tool_succeeded,
 )
 from .qq_turn import scope_for_profile
+from .runtime import remaining_agent_time
 from .session_context import qq_history, split_history
 from .tool_errors import AgentBudgetExceeded
 from .transcript import TurnMessage
@@ -73,6 +88,7 @@ from .usage import ModelAttempts, native_model_call, record_harness_tool
 _READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
 _FINAL_ANSWER = "这是最后一次回答机会。仅根据已有证据给出最终答复，明确说明未完成的部分，不再调用工具。"
 _HARNESS_NAMES = {
+    READ_TOOL_NAME, GREP_TOOL_NAME,
     "search_work_log", "read_work_log", "ask_user_question",
     "write_plan", "add_task", "remove_task", "update_task_status", "update_task_statuses",
     "add_subtask", "set_dependency", "read_plan", "get_available_tasks",
@@ -122,26 +138,27 @@ class _ModelInput:
         return replace(self, **changes)
 
 
-def _harness_context(part):
-    if isinstance(part, pai.DataCapabilityPart):
-        # Keep the SDK source notice and untrusted data frame together on the user channel.
-        rendered = render_capability_part(part, inline_system=False)
-        return [_prompt_message(p.content, "harness") for p in rendered.parts]
-    # Arbitrary retry text can include private arguments. Only relay the SDK's pending-task reminder.
-    if isinstance(part, pai.RetryFeedbackPart) and isinstance(part.content, str) and re.fullmatch(
+def _safe_feedback(part: pai.RetryFeedbackPart):
+    # Filter before Model.prepare_messages turns feedback into a user or
+    # system prompt. Validation details can quote private argument values.
+    if isinstance(part.source, pai.OperatorSource) or part.content == VerifyWorkspace.retry_hint:
+        return part
+    if isinstance(part.content, str) and re.fullmatch(
         r"Answer task [a-f0-9]+ with answer_task or cancel it before finishing\.", part.content,
     ):
-        return [_prompt_message(part.content, "harness")]
-    return []
+        return part
+    return replace(part, content="上次回复未通过校验，请根据当前请求和工具结果重新作答。")
 
 
-@lru_cache(maxsize=128)
-def _declared_tools(frontmatter: bytes) -> frozenset[str]:
-    """Cache static names only. A turn must still intersect its authorized tools."""
-    header = yaml.safe_load(frontmatter.decode("utf-8"))
-    metadata = header.get("metadata") if isinstance(header, dict) else None
-    names = metadata.get("include_tools") if isinstance(metadata, dict) else None
-    return frozenset(names.split()) if isinstance(names, str) else frozenset()
+def _provider_view(message, skill_bodies):
+    if not isinstance(message, pai.ModelRequest):
+        return message
+    message = project_skill_reads(message, skill_bodies)
+    if not any(isinstance(p, pai.RetryFeedbackPart) for p in message.parts):
+        return message
+    return replace(message, parts=[
+        _safe_feedback(p) if isinstance(p, pai.RetryFeedbackPart) else p for p in message.parts
+    ])
 
 
 class _Turn:
@@ -155,7 +172,6 @@ class _Turn:
         self.attempt: _ModelInput | None = None
         self.instructions = ""
         self.pending_input = True
-        self.file_verifier: VerifyWorkspace | None = None
         self.scoped = None
         self.history = None
         self.failure_hints = {}
@@ -174,30 +190,7 @@ class _Turn:
         self.read_only_tools = read_only_tools
         self.user_prompt = ""
         self.pins = set(state.get("pinned_skills", ()))
-        self.skill_names: dict[str, frozenset[str]] = {}
-        self.skill_paths: dict[str, str] = {}
-
-    async def load_skills(self, skills, workspace):
-        catalog = await skills.load(workspace)
-        report_skipped_skills(catalog)
-        for skill in catalog.skills:
-            if skill.name in self.pins:
-                self.state["messages"].append(TurnMessage(
-                    role="user", content=f'<skill name="{skill.name}" path="{skill.path}">\n{skill.render()}\n</skill>',
-                    context_source="pinned_skill",
-                ))
-            if skill.model_invocable or skill.name in self.pins:
-                # Harness validates the catalog but ignores HyperBot's include_tools
-                # extension. Only use manifests from the read-only library.
-                self.skill_paths[skill.path] = skill.name
-                manifest = workspace.scanned_manifest(skill.path)
-                if not manifest:
-                    continue
-                raw = manifest.removeprefix(b"\xef\xbb\xbf")
-                end = raw.find(b"\n---", 3)
-                if raw.startswith(b"---") and end >= 0:
-                    names = _declared_tools(raw[3:end])
-                    self.skill_names[skill.name] = names.intersection(self.registry)
+        self.skill_bodies: dict[str, str] = {}
 
     def _tool_feedback(self, part):
         feedback = _feedback(part)
@@ -230,8 +223,7 @@ class _Turn:
 
     def _input_view(self, live):
         """Pair each transient budget view with its native source, even for reused call IDs."""
-        rows: list[tuple[TurnMessage, pai.ModelResponse | pai.ToolReturnPart | None]] = [(msg, None) for msg in self.inputs]
-        first = True
+        rows: list[tuple[TurnMessage | None, pai.ModelResponse | pai.ModelRequestPart | None]] = []
         for item in live:
             if isinstance(item, pai.ModelResponse):
                 # Budget text and calls only. Keep native files, citations, thinking and
@@ -241,22 +233,27 @@ class _Turn:
                     tool_calls=[{"name": c.tool_name, "args": c.args_as_dict(), "id": c.tool_call_id} for c in item.tool_calls],
                 )
                 rows.append((view, item))
-                first = False
                 continue
             extra = []
             for part in item.parts:
                 if isinstance(part, pai.ToolReturnPart):
                     receipt, *media = self._tool_feedback(part)
                     rows.append((receipt, part))
-                    extra.extend(media)
-                elif isinstance(part, pai.UserPromptPart):
-                    if first and self.inputs and part.content == self.user_prompt:
-                        continue
+                    extra.extend((msg, None) for msg in media)
+                elif isinstance(part, _InputPrompt):
+                    rows.append((part.budget_view(self.inputs), None))
+                elif isinstance(part, (pai.UserPromptPart, pai.SystemPromptPart)):
                     skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
-                    extra.append(_prompt_message(part.content, "skill" if skill else "harness"))
-                else:
-                    extra.extend(_harness_context(part))
-            rows.extend((msg, None) for msg in extra)
+                    source = "skill" if skill else "harness"
+                    if isinstance(part, pai.SystemPromptPart):
+                        view = TurnMessage(role="system", content=part.content, context_source=source)
+                    else:
+                        view = _prompt_message(part.content, source)
+                    rows.append((view, part))
+                elif isinstance(part, (pai.ToolAvailabilityDeltaPart, pai.ModelSettingsDeltaPart)):
+                    # Native changes have a position in provider history, but no QQ text or media.
+                    rows.append((None, part))
+            rows.extend(extra)
         return rows
 
     def closing(self, settings):
@@ -264,7 +261,7 @@ class _Turn:
             self.recovering or self.attempts.last or (settings or {}).get("tool_choice") == "none"
         )
 
-    def prepare_attempt(self, request_context):
+    def prepare_attempt(self, ctx, request_context):
         # Harness instructions are complete here. Fold new receipts once per
         # step, then re-evaluate hosted tools on every provider attempt.
         messages = request_context.messages
@@ -274,14 +271,13 @@ class _Turn:
             self.instructions = self._receive(messages) or self.prompt
             self.pending_input = False
         params = request_context.model_request_parameters
-        instructions = self.instructions
-        if self.file_verifier and self.file_verifier.conflicts:
-            # QQ suppresses arbitrary retry text. Forward only the host's own fixed guidance.
-            instructions += "\n\n" + self.file_verifier.retry_hint
-        request = _ModelInput(
-            list(self.inputs),
-            TurnMessage(role="system", content=instructions), list(params.function_tools), self.context,
-        )
+        # The SDK retains withdrawn tool definitions for prompt caching. A new
+        # QQ turn must not advertise them until their capability is loaded again.
+        tools = [
+            t for t in params.function_tools
+            if t.name not in self.registry or t.capability_id is None or ctx.is_tool_available(t)
+        ]
+        request = _ModelInput(list(self.inputs), TurnMessage(role="system", content=self.instructions), tools, self.context)
         if self.closing(request_context.model_settings):
             # Avoid advertising hosted tools or reserving their quota for a text-only answer.
             request = request.override(tools=[])
@@ -316,7 +312,7 @@ class _Turn:
         rows = self._input_view(live)
         if self.attempt is None:
             raise RuntimeError("Model request was not prepared")
-        request = self.attempt.override(messages=[_redact(item) for item, _ in rows], compaction=note)
+        request = self.attempt.override(messages=[_redact(item) for item, _ in rows if item is not None], compaction=note)
         if history and self.history:
             request = self.history.prepare(history, request)
         for policy in self.policies:
@@ -345,10 +341,6 @@ class _Turn:
 class _TurnPolicy(LocalToolPolicy[_Turn]):
     """One disclosure snapshot per model step; never inherit a previous turn's grants."""
 
-    def __init__(self, turn: _Turn):
-        super().__init__(turn)
-        self.read_skills = set()
-
     def get_wrapper_toolset(self, toolset):
         return _DelegateTools(toolset) if self.turn.component == "main" else None
 
@@ -363,7 +355,7 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
     async def prepare_model_request(self, ctx, request_context):
         self.turn.attempts.check()
         self.turn.attempts.step = ctx.run_step
-        return self.turn.prepare_attempt(request_context)
+        return self.turn.prepare_attempt(ctx, request_context)
 
     async def on_model_request_error(self, ctx, *, request_context, error):
         if isinstance(error, ModelAPIError):
@@ -383,12 +375,10 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
     async def prepare_tools(self, ctx, tool_defs):
         if not self.turn.local_enabled:
             return []
-        allowed = set(self.turn.tools)
-        for name in self.turn.pins.union(ctx.loaded_capability_ids, self.read_skills):
-            allowed.update(self.turn.skill_names.get(name, ()))
+        # ToolOutputLimits uses Truncate exclusively. No spill handles exist to query.
         return [
             replace(t, sequential=True) for t in tool_defs
-            if t.name not in self.turn.registry or t.name in allowed
+            if t.tool_kind not in (READ_TOOL_RESULT_KIND.id, GREP_TOOL_RESULT_KIND.id)
         ]
 
     async def wrap_tool_execute(self, ctx, *, call, tool_def, args, handler):
@@ -406,13 +396,6 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
                     ctx.usage.incr(RunUsage(tool_calls=1))
                     return reject_tool(self.turn, ctx, name, "只允许操作当前群。")
             result = await charge_tool_attempt(ctx, handler, args)
-            # Only a successful read of the catalog path grants access to a skill.
-            if (
-                name == "read_file"
-                and isinstance(result, str)
-                and (skill := self.turn.skill_paths.get(call.args_as_dict().get("path")))
-            ):
-                self.read_skills.add(skill)
             success = tool_succeeded(result)
             return result
         except EndTurn:
@@ -435,6 +418,13 @@ class _NativeProvider(WrapperModel):
     def __init__(self, turn):
         super().__init__(turn.model)
         self.turn = turn
+
+    def prepare_messages(self, messages, model_request_parameters=None):
+        # Work on this provider's view only. The SDK needs its instruction
+        # deltas intact to restore loaded skills across compaction.
+        messages = prepare_inputs(messages, self.turn.attempt)
+        projected = [_provider_view(m, self.turn.skill_bodies) for m in messages]
+        return super().prepare_messages(projected, model_request_parameters)
 
     @asynccontextmanager
     async def request_stream(self, messages, model_settings, model_request_parameters, run_context=None):
@@ -594,22 +584,16 @@ async def _harness_features(turn, workspace, capabilities, allow_local_tools, pr
         judged = tuple(name for name in turn.registry if name in REVIEWED_TOOLS)
         capabilities.extend(private_chat_controls(judged, scoped.decision_factory))
     if allow_local_tools or turn.pins:
-        skills = (
-            Skills("/skills", scanner=scanner)
-            if allow_local_tools else Skills("/skills", include=turn.pins, scanner=scanner)
-        )
-        await turn.load_skills(skills, workspace)
+        capabilities.extend(await skill_capabilities(turn, workspace, scanner))
         if allow_local_tools:
-            capabilities.append(skills)
             if not scoped or scoped.permits("workspace"):
                 capabilities.extend([FileSystem(read_only=isinstance(scoped, GroupRun)), stale_files()])
                 if not isinstance(scoped, GroupRun):
                     verifier = VerifyWorkspace(workspace)
-                    turn.file_verifier = verifier
                     capabilities.append(verifier)
                     if scoped:
                         scoped.file_verifier = verifier
-            if not isinstance(scoped, GroupRun):
+            if not isinstance(scoped, GroupRun) or scoped.permits("planning"):
                 capabilities.append(Planning())
             if memory := _memory_capability(workspace, scoped, scanner, profile):
                 capabilities.append(memory)
@@ -626,23 +610,47 @@ def _prepare_context(turn, context, session_window):
     turn.user_prompt = turn.state["messages"][-1].text
 
 
+async def prepare_private_task(scoped, conversation, allow_local_tools):
+    """Resolve local commands before setting up a model, tools or another checkpoint."""
+    if not (
+        allow_local_tools and isinstance(scoped, PrivateChatRun) and scoped.input_text is not None
+        and conversation and conversation.platform == "qq" and conversation.kind == "private"
+        and conversation.account_id and conversation.conversation_id == scoped.user_id
+        and EnvConfig.PRIVATE_TASK_PERSISTENCE
+    ):
+        return None, None
+    from .private_tasks import PrivateTask
+
+    task = PrivateTask.for_chat(conversation.account_id, scoped.user_id, _API_KEY.sub("[API key]", scoped.input_text))
+    return task, await task.prepare()
+
+
+def _workspace_for_turn(scoped, context, memory_dir):
+    blocked = context.blocked_virtual_paths
+    if scoped and not scoped.permits("memory"):
+        blocked = (*blocked, "/memory")
+    elif isinstance(scoped, GroupRun):
+        # Foreground groups use the bot-specific notebook, never the legacy SOUL file.
+        blocked = (*blocked, f"/memory/{Path(memory_dir).name}/SOUL.md")
+    return HarnessWorkspace(Path(context.workspace_dir), Path(memory_dir), blocked)
+
+
 async def run_pydantic(
     *, model, system_prompt, tools, skill_tools, middleware, state, context, document,
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
-    session_window=None,
+    session_window=None, private_task=None,
 ):
     read_only_tools = frozenset(read_only_tools) - REVIEWED_TOOLS
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
     )
-    blocked = context.blocked_virtual_paths
-    group = scoped if isinstance(scoped, GroupRun) else None
-    if scoped and not scoped.permits("memory"):
-        blocked = (*blocked, "/memory")
-    elif group:
-        # Foreground groups use the bot-specific notebook, never the legacy SOUL file.
-        blocked = (*blocked, f"/memory/{Path(memory_dir).name}/SOUL.md")
-    workspace = HarnessWorkspace(Path(context.workspace_dir), Path(memory_dir), blocked)
+    notice = None
+    if private_task is None:
+        private_task, notice = await prepare_private_task(scoped, context.conversation, allow_local_tools)
+    recovering = private_task is not None and private_task.recovery
+    if recovering:
+        allow_local_tools = False
+        middleware = [policy for policy in middleware if not isinstance(policy, HostedTools)]
     turn = _Turn(
         model=model, system_prompt=system_prompt, tools=tools if allow_local_tools else [],
         skill_tools=skill_tools if allow_local_tools else [], middleware=middleware,
@@ -650,17 +658,25 @@ async def run_pydantic(
     )
     turn.scoped = scoped
     turn.local_enabled = allow_local_tools
+    turn.recovering = recovering
     _prepare_context(turn, context, session_window)
+    if notice:
+        turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
+        return turn.state
+    workspace = _workspace_for_turn(scoped, context, memory_dir)
     window = session_window.input_window if session_window else getattr(model, "context_window", None)
+    foreground = profile == "qq" and isinstance(scoped, (PrivateChatRun, GroupRun))
     capabilities: list[Any] = [
         RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn),
         repetition_guard((*read_only_tools, *_READ_TOOLS)), *monitoring(window),
         *execution_controls(
             window, private=isinstance(scoped, PrivateChatRun),
-            log=allow_local_tools and profile == "qq" and isinstance(scoped, (PrivateChatRun, GroupRun)),
+            log=allow_local_tools and foreground,
         ),
     ]
-    await _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter)
+    quota = await _configure_qq_turn(turn, capabilities, private_task) if foreground else None
+    if not recovering:
+        await _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter)
     if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
         capabilities.append(ToolSearch(tools=names))
     toolsets = []
@@ -673,51 +689,61 @@ async def run_pydantic(
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
     turn.inputs = tuple(turn.state["messages"])
     try:
-        await _drive(turn, context, workspace, toolsets, capabilities)
+        await _drive(turn, context, workspace, toolsets, capabilities, private_task)
     except EndTurn:
         pass
     except UsageLimitExceeded as exc:
+        if quota is not None and isinstance(exc, SpendLimitExceeded):
+            await quota.check()
         raise AgentBudgetExceeded from exc
     return turn.state
 
 
-async def _drive(turn, context, workspace, toolsets, capabilities):
-    conversation = turn.history.conversation if turn.history else None
-    task = None
-    scoped = turn.scoped
-    if (
-        isinstance(scoped, PrivateChatRun) and scoped.input_text is not None and context.bot_user_id
-        and turn.local_enabled and EnvConfig.PRIVATE_TASK_PERSISTENCE
-    ):
-        from .private_tasks import PrivateTask
+async def _configure_qq_turn(turn, capabilities, task):
+    capabilities.extend(qq_context_controls(resumed=task is not None and task.conversation is not None))
+    reserve = (
+        EnvConfig.GROUP_MODEL_RETRY_RESERVE if isinstance(turn.scoped, GroupRun)
+        else EnvConfig.PRIVATE_MODEL_RETRY_RESERVE
+    )
+    turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or (EnvConfig.AGENT_MODEL_CALL_LIMIT + reserve)
+    if not EnvConfig.QQ_WEEKLY_TOKEN_LIMIT:
+        return None
+    quota = WeeklyQuota(turn.scoped.user_id, EnvConfig.QQ_WEEKLY_TOKEN_LIMIT)
+    # Check before MCP setup and before PrivateTask.begin claims the pending answer.
+    await quota.check()
+    capabilities.append(quota.limits)
+    return quota
 
-        task = PrivateTask.for_chat(context.bot_user_id, scoped.user_id, _API_KEY.sub("[API key]", scoped.input_text))
-        if notice := await task.prepare():
-            turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
-            return
+
+async def _drive(turn, context, workspace, toolsets, capabilities, task):
+    conversation = turn.history.conversation if turn.history else None
+    if task:
         if task.conversation is not None:
             turn.inputs = ()
             turn.history = None
-            turn.recovering = task.recovery
-            turn.local_enabled = not task.recovery
-        capabilities.extend(task.capabilities())
-    tools = native_tools(turn.registry.values(), turn)
+        if not task.recovery:
+            capabilities.extend(task.capabilities())
+    tools = native_tools(turn.tools.values(), turn)
     limits = UsageLimits(
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
     )
-    reserve = EnvConfig.PRIVATE_MODEL_RETRY_RESERVE if isinstance(turn.scoped, PrivateChatRun) else 0
-    turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or (EnvConfig.AGENT_MODEL_CALL_LIMIT + reserve)
+    if turn.attempts.limit is None:
+        turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or EnvConfig.AGENT_MODEL_CALL_LIMIT
     capabilities.append(read_failure_reporter(turn))
     agent = Agent(
         _provider(turn), instructions=turn.prompt, deps_type=AgentContext,
         tools=tools, toolsets=toolsets, capabilities=capabilities,
-        output_type=[str, DeferredToolRequests] if task else str,
+        output_type=[str, DeferredToolRequests] if task and not task.recovery else str,
     )
     if task:
         notice = await task.run(
-            agent, turn.user_prompt, conversation, deps=context, workspace=workspace, usage_limits=limits,
+            agent, turn.user_prompt, conversation, on_recovery=turn.scoped.on_recovery,
+            deps=context, workspace=workspace, usage_limits=limits,
         )
         if notice:
             turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
     else:
-        await agent.run(turn.user_prompt, conversation=conversation, deps=context, workspace=workspace, usage_limits=limits)
+        await agent.run(
+            turn.user_prompt, conversation=conversation, deps=context, workspace=workspace,
+            usage_limits=limits, timeout=remaining_agent_time(),
+        )

@@ -1,11 +1,14 @@
 """QQ foreground and scheduled private chat through real Harness with an offline model."""
 # ruff: noqa: S101
 
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from nonebot.adapters.milky.event import FriendMessageEvent
+from nonebot.adapters.milky.model.message import IncomingMessage
 
 from utils.agent_protocol import AgentArtifact, AgentResponse
 from utils.agents.private_turn import private_run
@@ -34,16 +37,19 @@ def qq_base(monkeypatch):
     async def insert(**kwargs):
         state.saved.append(kwargs["content"])
 
-    async def run(text):
-        event = SimpleNamespace(
-            self_id="42",
-            data=SimpleNamespace(segments=[{"type": "text", "data": {"text": text}}]),
+    async def run(text, *, segments=None):
+        if segments is None:
+            segments = [{"type": "text", "data": {"text": text}}]
+        incoming = IncomingMessage(
+            message_scene="friend", peer_id=7, sender_id=7, message_seq=len(state.sent) + 1,
+            time=1, segments=segments,
         )
+        event = FriendMessageEvent.model_validate({"self_id": 42, "time": 1, "to_me": True, "data": incoming})
         context = handlers.AgentRequestContext(
             event=event,
-            user_id="7",
+            user_id=event.get_user_id(),
             user_name="u",
-            event_id=len(state.sent) + 1,
+            event_id=event.data.message_seq,
             group_id=None,
             msg_time=1000,
             text=text,
@@ -92,6 +98,183 @@ def chat_runtime(qq_base, monkeypatch, offline_agent_eval):
     monkeypatch.setattr(cognitive, "build_document_spec", lambda: None)
     monkeypatch.setattr(handlers, "HyperBotCore", HyperBotCore)
     return install
+
+
+def _ask_format():
+    from test.integration.scripted_model import answer
+
+    question = {"header": "格式", "question": "需要哪种格式？", "options": [{"label": "PDF"}, {"label": "DOCX"}]}
+    return answer(tool_calls=[{"name": "ask_user_question", "id": "format", "args": {"questions": [question]}}])
+
+
+def _continuation(question):
+    match = re.search(r"继续任务 [a-f0-9]+", question)
+    assert match is not None
+    return match[0]
+
+
+async def test_private_task_controls_work_without_model_or_tools(qq_base, chat_runtime, monkeypatch):
+    from utils.agents import cognitive
+
+    chat_runtime([_ask_format()], lambda *_: None)
+    assert await qq_base.run("生成报告")
+    question = qq_base.sent[-1]
+    command = _continuation(question)
+    model = Mock(side_effect=RuntimeError("model offline"))
+    capture = AsyncMock(side_effect=RuntimeError("decision offline"))
+    mcp = AsyncMock(side_effect=RuntimeError("MCP offline"))
+    monkeypatch.setattr(cognitive, "create_agent_model", model)
+    monkeypatch.setattr(cognitive, "detect_browser_capture_intent", capture)
+    monkeypatch.setattr(cognitive.agent_tools, "native_toolsets", mcp, raising=False)
+    assert await qq_base.run(command) and qq_base.sent[-1] == question
+    assert await qq_base.run("继续任务 bad PDF") and "编号" in qq_base.sent[-1]
+    assert await qq_base.run("取消继续") and "清除" in qq_base.sent[-1]
+    assert await qq_base.run(f"{command} PDF") and "没有" in qq_base.sent[-1]
+    assert await qq_base.run("恢复任务") and "没有" in qq_base.sent[-1]
+    model.assert_not_called()
+    capture.assert_not_awaited()
+    mcp.assert_not_awaited()
+
+
+async def test_failed_question_delivery_can_be_retrieved_without_answering(qq_base, chat_runtime):
+    from test.integration.scripted_model import answer
+
+    calls = []
+    chat_runtime([_ask_format(), answer("已选择 PDF")], lambda names, parts: calls.append(parts))
+    qq_base.success = False
+    assert not await qq_base.run("生成报告")
+    question = qq_base.sent[-1]
+    assert not qq_base.saved
+    qq_base.success = True
+    assert await qq_base.run("继续任务") and qq_base.saved == [question]
+    assert await qq_base.run("继续任务 PDF") and "编号" in qq_base.saved[-1]
+    assert len(calls) == 1
+    assert await qq_base.run(f"{_continuation(question)} PDF")
+    assert qq_base.saved[-1] == "已选择 PDF" and len(calls) == 2
+    assert await qq_base.run("继续任务") and "没有" in qq_base.saved[-1]
+
+
+async def test_private_answer_consumed_only_when_dispatch_starts(qq_base, chat_runtime, monkeypatch):
+    from utils.agents import cognitive
+
+    def interrupt(*_):
+        raise RuntimeError("model interrupted")
+
+    calls = []
+    chat_runtime([_ask_format(), interrupt], lambda names, parts: calls.append(parts))
+    assert await qq_base.run("生成报告")
+    question = qq_base.sent[-1]
+    command = _continuation(question)
+    with monkeypatch.context() as setup:
+        mcp = AsyncMock(side_effect=RuntimeError("MCP offline"))
+        setup.setattr(cognitive.agent_tools, "native_toolsets", mcp, raising=False)
+        await qq_base.run(f"{command} PDF")
+        mcp.assert_awaited_once()
+        assert len(calls) == 1
+    assert await qq_base.run(command) and qq_base.sent[-1] == question
+    await qq_base.run(f"{command} PDF")
+    assert len(calls) == 2 and "PDF" in str(calls[-1])
+    assert await qq_base.run(f"{command} PDF") and "没有" in qq_base.sent[-1]
+    assert len(calls) == 2
+
+
+async def test_recovery_is_tool_free_until_text_delivery_is_confirmed(qq_base, chat_runtime, monkeypatch):
+    from test.integration.scripted_model import answer
+    from utils.agents import cognitive
+
+    def interrupt(*_):
+        raise RuntimeError("simulated interruption")
+
+    observed = []
+    reads = chat_runtime([
+        answer(tool_calls=[{"name": "load_capability", "id": "load", "args": {"id": "weather-hazards"}}]),
+        answer(tool_calls=[{"name": "deepseek_web_search", "id": "lookup", "args": {"query": "订阅"}}]),
+        interrupt, answer("第一次总结"), answer("第二次总结"),
+    ], lambda names, parts: observed.append((names, parts)))
+    await qq_base.run("查一下订阅")
+    assert reads == ["订阅"]
+    mcp = AsyncMock(side_effect=RuntimeError("MCP offline"))
+    hosted = Mock(side_effect=RuntimeError("hosted tools offline"))
+    capture = AsyncMock(side_effect=RuntimeError("decision offline"))
+    monkeypatch.setattr(cognitive.agent_tools, "native_toolsets", mcp, raising=False)
+    monkeypatch.setattr(cognitive, "provider_hosted_tools_middleware", hosted)
+    monkeypatch.setattr(cognitive, "detect_browser_capture_intent", capture)
+    qq_base.success = False
+    assert not await qq_base.run("恢复任务")
+    assert qq_base.sent[-1] == "第一次总结" and "第一次总结" not in qq_base.saved
+    qq_base.success = True
+    assert await qq_base.run("恢复任务") and qq_base.saved[-1] == "第二次总结"
+    assert await qq_base.run("恢复任务") and "没有" in qq_base.sent[-1]
+    assert len(observed) == 5 and reads == ["订阅"]
+    assert "气象观测与地震" in str(observed[1][1])
+    for names, parts in observed[3:]:
+        assert not names and "订阅和 API 计费方式不同" in str(parts)
+        assert "气象观测与地震" not in str(parts)
+    mcp.assert_not_awaited()
+    hosted.assert_not_called()
+    capture.assert_not_awaited()
+
+
+async def test_private_question_requires_an_answer_from_the_sender(qq_base, chat_runtime):
+    from plugins.agent.message_normalizer import normalize_segments
+    from test.integration.scripted_model import answer, pai
+
+    calls = []
+    chat_runtime([_ask_format(), answer("已选择 PDF")], lambda names, parts: calls.append(parts))
+    assert await qq_base.run("生成报告")
+    question = qq_base.sent[-1]
+    command = _continuation(question)
+
+    # A file description is available to the chat model, but cannot answer a deferred question.
+    segments = [
+        {"type": "text", "data": {"text": command}},
+        {"type": "file", "data": {"file_name": "DOCX", "file_size": 42}},
+    ]
+    normalized = await normalize_segments(None, segments)
+    assert "DOCX" in normalized.content
+    assert await qq_base.run(normalized.content, segments=segments)
+    assert len(calls) == 1 and qq_base.sent[-1] == question
+
+    segments = [
+        {"type": "reply", "data": {"message_seq": 1}},
+        {"type": "markdown", "data": {"content": f"{command} PDF"}},
+    ]
+    assert await qq_base.run(f"{command} PDF", segments=segments)
+    assert len(calls) == 2 and qq_base.sent[-1] == "已选择 PDF"
+    result = next(p for p in calls[-1] if isinstance(p, pai.ToolReturnPart) and p.tool_call_id == "format")
+    assert "PDF" in str(result.content) and "DOCX" not in str(result.content)
+
+
+@pytest.mark.parametrize("first_load", ["load_capability", "read_file"])
+async def test_answering_a_private_question_requires_fresh_skill_load(qq_base, chat_runtime, first_load):
+    from test.integration.scripted_model import answer
+    from utils.agents import cognitive
+    from utils.tool_registry import tool
+
+    executed = []
+
+    @tool
+    async def get_china_earthquake(tool_call_id: str) -> str:
+        """Return a synthetic record."""
+        executed.append(tool_call_id)
+        return "offline"
+
+    cognitive.agent_tools.skill_tools.append(get_china_earthquake)
+    visible = []
+    load = {"name": "load_capability", "args": {"id": "weather-hazards"}, "id": "load"}
+    read = {"name": "read_file", "args": {"path": "/skills/weather-hazards/SKILL.md"}, "id": "read"}
+    lookup = {"name": "get_china_earthquake", "args": {}, "id": "before-load"}
+    chat_runtime([
+        answer(tool_calls=[read if first_load == "read_file" else load]), _ask_format(),
+        answer(tool_calls=[lookup]), answer(tool_calls=[dict(load, id="reload")]),
+        answer(tool_calls=[dict(lookup, id="after-load")]), answer("完成"),
+    ], lambda names, parts: visible.append("get_china_earthquake" in names))
+    assert await qq_base.run("整理地震记录")
+    assert visible == [False, True]
+    assert await qq_base.run(f"{_continuation(qq_base.sent[-1])} PDF")
+    assert visible[2:] == [False, False, True, True]
+    assert executed == ["after-load"]
+    assert qq_base.sent[-1] == "完成"
 
 
 async def test_private_search_runs_once_without_review(qq_base, chat_runtime, monkeypatch, tmp_path):
@@ -210,8 +393,8 @@ async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
     monkeypatch.setattr(handler, "resolve_qq_bot", bots.__getitem__)
     monkeypatch.setattr(private_account, "get_bots", lambda: bots)
     monkeypatch.setattr(private_account.EnvConfig, "AGENT_MODULE_ENABLED", True)
-    metadata = SimpleNamespace(
-        archived=False, target_type="user", target_id="7", owner_user_id="7", delivery_mode="final", prompt="今日天气",
+    metadata = handler.ScheduledTaskMetadata(
+        job_id="job", target_type="user", target_id="7", owner_user_id="7", delivery_mode="final", prompt="今日天气",
     )
     manager = SimpleNamespace(begin_agent_delivery=Mock())
     send = AsyncMock()
@@ -224,9 +407,10 @@ async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
 
     def observe(names, parts):
         scope = private_run.get()
+        assert scope is not None
         assert scope.user_id == "7" and scope.scopes == {"skills", "web", "media"}
         assert "deepseek_web_search" in names
-        assert not {"set_nickname", "read_file", "write_memory", "delegate_task"}.intersection(names)
+        assert not {"set_nickname", "read_file", "write_memory", "delegate_task", "ask_user_question"}.intersection(names)
 
     cognitive.agent_tools.direct_tools.append(set_nickname)
     chat_runtime([answer("晴")], observe)
@@ -283,8 +467,8 @@ async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
     send = AsyncMock()
     monkeypatch.setattr(handler, "_send_final_text", send)
     manager = SimpleNamespace(begin_agent_delivery=Mock())
-    metadata = SimpleNamespace(
-        archived=False, target_type=target_type, target_id=target_id, owner_user_id="7",
+    metadata = handler.ScheduledTaskMetadata(
+        job_id="job", target_type=target_type, target_id=target_id, owner_user_id="7",
         delivery_mode=delivery_mode, prompt="今日天气",
     )
     seen = []
@@ -295,7 +479,7 @@ async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
         assert {"deepseek_web_search", "get_paint"} <= names
         assert not names.intersection({
             "search_messages", "send_group_message", "send_plain_text", "read_file",
-            "write_file", "read_memory", "write_memory", "delegate_task",
+            "write_file", "read_memory", "write_memory", "delegate_task", "ask_user_question",
         })
         assert "本轮为群聊问答" not in str(parts)
         seen.append(scope)

@@ -22,6 +22,10 @@ class AgentBudgetExceeded(RuntimeError):
     """The active runtime refused another model or tool call."""
 
 
+class WeeklyQuotaExceeded(RuntimeError):
+    """The authenticated QQ sender has exhausted their shared weekly allowance."""
+
+
 BUDGET_ERRORS = (AgentBudgetExceeded,)
 WEB_SEARCH_TOOL_NAMES = frozenset({
     "deepseek_web_search", "deepseek_web_fetch",

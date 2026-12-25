@@ -481,6 +481,19 @@ class ChatEngine:
         else:
             self.tools = _stable_named_items(agent_tools.direct_tools)
 
+    async def _turn_tools(self, scoped, allow_local_tools, user_text, capabilities, tool_overrides):
+        if not allow_local_tools:
+            return [], set(), None
+        capture = not scoped or scoped.allow_business("webpage_screenshot", False)
+        allowed_capture_tools = await detect_browser_capture_intent(user_text) if capture else set()
+        with_document = not scoped or scoped.can_delegate
+        await self._prepare_components(with_document=with_document)
+        selected = self._tools_for_capabilities(capabilities)
+        if tool_overrides:
+            selected = _merge_named_items(selected, tool_overrides)
+        document = getattr(self, "document_subagent", None) if with_document else None
+        return selected, allowed_capture_tools, document
+
     @staticmethod
     def load_system_prompt(
         group_id: int | None = None,
@@ -561,21 +574,27 @@ class ChatEngine:
         job_prompt: JobPrompt | None = None,
     ):
         from .group_turn import GroupRun
+        from .pydantic_runtime import prepare_private_task, run_pydantic
         from .qq_turn import scope_for_profile
 
         is_qq = conversation is None or conversation.platform == "qq"
         profile: PromptProfile = job_prompt or ("qq" if is_qq else "chat")
         scoped = scope_for_profile(profile, user_id, group_id)
+        private_task, notice = await prepare_private_task(scoped, conversation, allow_local_tools)
+        if notice:
+            await emit_progress(progress_reporter, ProgressEvent("done", "Agent 已完成", detail={"success": True}))
+            return {
+                "response": {"messages": [reply(notice)]}, "should_reply": True,
+                "artifacts": [], "uni_messages": [],
+            }
+        if private_task and private_task.recovery:
+            allow_local_tools = allow_native_web_search = False
+            pinned_skills = ()
         if scoped:
             allow_native_web_search = allow_native_web_search and scoped.permits("web")
-        capture = allow_local_tools and (not scoped or scoped.allow_business("webpage_screenshot", False))
-        allowed_capture_tools = await detect_browser_capture_intent(user_text) if capture else set()
-        with_document = allow_local_tools and (not scoped or scoped.can_delegate)
-        if allow_local_tools:
-            await self._prepare_components(with_document=with_document)
-        selected_tools = self._tools_for_capabilities(capabilities) if allow_local_tools else []
-        if allow_local_tools and tool_overrides:
-            selected_tools = _merge_named_items(selected_tools, tool_overrides)
+        selected_tools, allowed_capture_tools, document_subagent = await self._turn_tools(
+            scoped, allow_local_tools, user_text, capabilities, tool_overrides,
+        )
         workspace_key = normalize_workspace_key(
             workspace_key_override or conversation_workspace_key(user_id, group_id)
         )
@@ -605,7 +624,6 @@ class ChatEngine:
             system_prompt, effective_tools, allow_native_web_search=allow_native_web_search,
             uses_responses_api=uses_responses_api,
         )
-        document_subagent = getattr(self, "document_subagent", None) if with_document else None
         if profile == "qq" and isinstance(scoped, GroupRun):
             system_prompt += (
                 "\n本轮为群聊问答。先结合引用和当前群的公开对话理解追问。简单问题用一到三句直接回答。"
@@ -655,12 +673,11 @@ class ChatEngine:
             skill_names.append("ens-weather")
         if skill_names:
             input_data["pinned_skills"] = list(dict.fromkeys(skill_names))
-        from .pydantic_runtime import run_pydantic
         response = await run_pydantic(
             model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
             middleware=middleware, state=input_data, context=runtime_context,
             document=document_subagent, memory_dir=memory_dir, profile=profile,
-            session_window=session_window,
+            session_window=session_window, private_task=private_task,
             read_only_tools=read_only_tools,
             mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
             native_search=native_search,

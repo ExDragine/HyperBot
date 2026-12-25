@@ -43,6 +43,7 @@ from utils.agents.message_envelope import (
 )
 from utils.agents.message_envelope import content_for_persisted_images as _remove_attached_image_placeholders
 from utils.agents.neutral_core import HyperBotCore
+from utils.agents.runtime import agent_timeout
 from utils.agents.runtime_gateway import HyperBotRuntime
 from utils.agents.transcript import reply as agent_reply
 from utils.configs import EnvConfig
@@ -602,7 +603,7 @@ async def _process_queued_agent_request(
     try:
         try:
             delivery_key = f"delivery:{_agent_workspace_key(context.user_id, group_id)}"
-            async with asyncio.timeout(queue_timeout) as deadline:
+            async with agent_timeout(queue_timeout) as deadline:
                 if context.admission is not None:
                     await context.admission.wait()
                 if context.group_channel is not None and context.group_channel.decision is not None:

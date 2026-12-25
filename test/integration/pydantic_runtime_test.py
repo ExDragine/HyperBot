@@ -174,7 +174,6 @@ async def main():
     assert writes == [*old, ("123", "member", "fixed")], writes
     writes[:] = old
 
-    from unittest.mock import patch
     from utils.agents.group_turn import GroupRun, group_run, _room_key, clear_group_memory
 
     async def group_answer(bot, gid, actor, *answers):
@@ -184,12 +183,20 @@ async def main():
 
     original_runtime = runtime
     runtime = HyperBotRuntime()
-    with patch.object(cognitive, "build_document_spec", side_effect=AssertionError("unexpected document")):
-        names, parts = await group_answer("42", 456, "123", answer("给出时间和地点。"))
+    child = scripted_model(observe=observe, responses=[
+        answer("", tool_calls=[call("read_file", "group-read", path="/note.txt")]), answer("group document result"),
+    ])
+    names, parts = await group_answer("42", 456, "123", answer("给出时间和地点。"))
     assert len(calls) == 1 and "一到三句" in str(parts)
-    assert {"load_capability", "read_file", "web_search"} <= names, names
-    assert not {"add_task", "write_plan", "delegate_task", "answer_task",
-                "guarded_write", "set_group_name", "write_file", "execute"} & names, names
+    assert "Asia/Shanghai" in str(parts)
+    assert {"load_capability", "read_file", "web_search", "add_task", "write_plan", "delegate_task"} <= names, names
+    assert not {"guarded_write", "set_group_name", "write_file", "execute", "ask_user_question"} & names, names
+    Path("cache/sandbox/workspaces/group-456/note.txt").write_text("group-only-note")
+    await group_answer("42", 456, "123", answer("", tool_calls=[
+        call("delegate_task", "group-delegate", task="read note", agent_name="document-agent"),
+    ]), answer("finished"))
+    assert calls[1][0] == {"ask_parent", "read_file", "list_directory", "search_files", "find_files"}
+    assert "group-only-note" in last_tool(calls[2][1]) and "group document result" in last_tool(calls[3][1])
     names, parts = await group_answer("42", 456, "123",
         answer("", tool_calls=[call("write_memory", "group-save", content="group-brief-style")]),
         answer("saved"))

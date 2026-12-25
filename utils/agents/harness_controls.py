@@ -1,20 +1,30 @@
 """Run-local Harness controls for the QQ adapter. No tool payloads enter telemetry."""
 
 from collections import Counter
+from datetime import datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 
 from opentelemetry import trace
 from pydantic_ai import ModelRetry
 from pydantic_ai.capabilities import AbstractCapability, CompactionThreshold, on_event
 from pydantic_ai.messages import CompactionEndEvent
-from pydantic_ai_harness import ReportStaleFiles, WarnOnCacheBusts
+from pydantic_ai_harness import (
+    AnnounceCurrentTime,
+    LabelCrossModelHistory,
+    ReportStaleFiles,
+    WarnOnCacheBusts,
+    wrapped_up_by,
+)
 from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent, ReportContextUsage
 from pydantic_ai_harness.file_system import FileReadEvent, FileWrittenEvent
 from pydantic_ai_harness.warn_on_cache_busts import CacheBustDetectedEvent, CacheNotEnabledEvent
 
 from utils.configs import EnvConfig
 from utils.harness_profiles import tool_budgets
+from utils.timeutil import SHANGHAI
 
+from .tool_errors import WeeklyQuotaExceeded
 from .usage import record_harness_event
 
 
@@ -31,6 +41,11 @@ def report_skipped_skills(catalog):
 
 
 class _Observations(AbstractCapability):
+    async def after_run(self, ctx, *, result):
+        if reason := wrapped_up_by(result.new_messages()):
+            _metric("wrap_up", reason=reason)
+        return result
+
     @on_event(ContextUsageMeasuredEvent)
     async def context(self, ctx, event):
         _metric(
@@ -73,6 +88,45 @@ def monitoring(window=None):
         WarnOnCacheBusts(warn=False),
         ReportContextUsage(context_window=window, fallback_context_window=60_000, measure_after_compaction=True),
     ]
+
+
+def qq_context_controls(*, resumed):
+    """Keep the current hour separate from the original QQ message timestamp."""
+    controls: list[AbstractCapability] = [AnnounceCurrentTime(timezone=SHANGHAI, precision="hour")]
+    if resumed:
+        controls.append(LabelCrossModelHistory(
+            notice="本任务的部分历史回复来自其他模型。请核对已有结论和操作回执，不能将计划当作已完成的操作。",
+        ))
+    return controls
+
+
+class WeeklyQuota:
+    """One QQ sender across all foreground chats, including locally delegated work."""
+
+    def __init__(self, user_id: str, tokens: int):
+        from pydantic_ai_harness import SpendLimits
+        from pydantic_ai_harness.spend_limits import Budget
+
+        from utils.database.spend import SqliteSpendStore
+
+        # Bind the verified sender before delegation. Child deps cannot choose a different account.
+        self._sender = sha256(f"qq:{user_id}".encode()).hexdigest()
+        self.limits = SpendLimits(
+            id="qq_weekly", store=SqliteSpendStore(), on_unpriced="zero",
+            budgets=[Budget(
+                name="qq_weekly", window="total", tokens=tokens,
+                scope=self._scope, retain=timedelta(days=8),
+            )],
+        )
+
+    def _scope(self, ctx=None) -> str:
+        today = datetime.now(SHANGHAI).date()
+        monday = today - timedelta(days=today.weekday())
+        return f"{monday.isoformat()}:{self._sender}"
+
+    async def check(self) -> None:
+        if await self.limits.exhausted(scope=self._scope()):
+            raise WeeklyQuotaExceeded
 
 
 def execution_controls(window, *, private=False, log=False):

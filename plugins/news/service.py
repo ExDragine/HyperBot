@@ -2,6 +2,8 @@
 
 import asyncio
 
+from utils.agents.runtime import agent_timeout
+
 from .schemas import eligible, validate_evidence
 
 
@@ -28,7 +30,7 @@ class NewsService:
         if not token:
             raise GenerationBusy(edition.report_id)
         try:
-            async with asyncio.timeout(self.cfg.generation_timeout):
+            async with agent_timeout(self.cfg.generation_timeout):
                 if getattr(self.editor, "research_agent", False):
                     articles, payload = await self.editor.research_and_edit(edition)
                     if len(articles) < self.cfg.min_stories:

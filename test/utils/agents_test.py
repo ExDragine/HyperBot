@@ -1619,9 +1619,10 @@ async def test_main_agent_owns_network_tools_with_read_only_errors(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_skill_metadata_cache_uses_scanned_bytes_and_current_grant(monkeypatch, tmp_path):
-    from pydantic_ai_harness import Skills
+    from pydantic_ai import Tool
+    from pydantic_ai.capabilities import Capability
 
-    from utils.agents import harness_workspace
+    from utils.agents import harness_skills, harness_workspace
 
     monkeypatch.setattr(harness_workspace, "PROJECT_ROOT", tmp_path)
     manifest = tmp_path / "skills" / "demo" / "SKILL.md"
@@ -1634,19 +1635,23 @@ async def test_skill_metadata_cache_uses_scanned_bytes_and_current_grant(monkeyp
         )
 
     async def load(*allowed):
+        def sample() -> str:
+            return "ok"
+
         workspace = harness_workspace.HarnessWorkspace(tmp_path / "work", tmp_path / "memory")
         turn = pydantic_runtime._Turn(
             model=None, system_prompt="", tools=[], state={"messages": []}, context=None,
-            reporter=None, middleware=[], skill_tools=[types.SimpleNamespace(name=name) for name in allowed],
+            reporter=None, middleware=[], skill_tools=[Tool(sample, name=name) for name in allowed],
         )
-        await turn.load_skills(Skills("/skills"), workspace)
+        capabilities = await harness_skills.skill_capabilities(turn, workspace)
         assert workspace.scanned_manifest("/skills/unknown/SKILL.md") is None
-        return turn.skill_names["demo"]
+        demo = next(cap for cap in capabilities if isinstance(cap, Capability) and cap.id == "demo")
+        return {tool.name for tool in demo.tools}
 
     write("first second")
     assert await load("first") == {"first"}
-    hits = pydantic_runtime._declared_tools.cache_info().hits
+    hits = harness_skills._declared_tools.cache_info().hits
     assert await load("second") == {"second"}
-    assert pydantic_runtime._declared_tools.cache_info().hits == hits + 1
+    assert harness_skills._declared_tools.cache_info().hits == hits + 1
     write("third")
     assert await load("first", "third") == {"third"}

@@ -236,6 +236,8 @@ class LimitConfig(_FrozenConfig):
     agent_tool_call_limit: int = Field(default=40, ge=1)
     private_queue_timeout_seconds: int = Field(default=0, ge=0)
     private_model_retry_reserve: int = Field(default=4, ge=0)
+    group_model_retry_reserve: int = Field(default=4, ge=0)
+    qq_weekly_token_limit: int = Field(default=0, ge=0)
     private_task_persistence: bool = True
     private_run_token_limit: int = Field(default=0, ge=0)
     private_run_usd_limit: float = Field(default=0, ge=0, allow_inf_nan=False)
@@ -655,6 +657,8 @@ class EnvConfig:
     AGENT_TOOL_CALL_LIMIT: ClassVar[int]
     PRIVATE_QUEUE_TIMEOUT_SECONDS: ClassVar[int]
     PRIVATE_MODEL_RETRY_RESERVE: ClassVar[int]
+    GROUP_MODEL_RETRY_RESERVE: ClassVar[int]
+    QQ_WEEKLY_TOKEN_LIMIT: ClassVar[int]
     PRIVATE_TASK_PERSISTENCE: ClassVar[bool]
     PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]
     PRIVATE_RUN_USD_LIMIT: ClassVar[float]

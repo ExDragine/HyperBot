@@ -5,6 +5,7 @@ import importlib
 import time
 import traceback
 
+from utils.agents.runtime import agent_timeout
 from utils.configs import EnvConfig
 
 from .task_models import TaskRunResult
@@ -32,7 +33,7 @@ class TaskExecutor:
         try:
             handler = self._load_handler(task.handler_module, task.handler_function)
             if manager.is_agent_task(task):
-                async with asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS):
+                async with agent_timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS):
                     result = await handler(
                         job_id=job_id, claim_token=token, bot_user_id=account, manager=manager, metadata=metadata,
                     )
