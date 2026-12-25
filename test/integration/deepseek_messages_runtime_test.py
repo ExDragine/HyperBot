@@ -102,7 +102,7 @@ async def run():
     request = SimpleNamespace(model=model, messages=[TurnMessage(role="user", content="Search and read the source")],
         tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
         system_message=TurnMessage(role="system", content="System"))
-    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+    from pydantic_ai.messages import ToolReturnPart
     live = []
     async def send(client, req, **kwargs):
         response = handle(req)
@@ -111,9 +111,9 @@ async def run():
     async def predict():
         if live:
             receipt = request.messages[-1]
-            live.append(ModelRequest(parts=[ToolReturnPart(
+            live.append(ToolReturnPart(
                 tool_name=receipt.name, tool_call_id=receipt.tool_call_id, content=receipt.content,
-            )]))
+            ))
         response = await model.request(
             _messages(request, live), model.settings, _parameters(ModelRequestParameters(), request.tools),
         )

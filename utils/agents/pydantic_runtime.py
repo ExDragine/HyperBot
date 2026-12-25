@@ -145,7 +145,7 @@ class _Turn:
         self.scoped = None
         self.history = None
         self.failure_hints = {}
-        self.initial_size = 0
+        self.inputs = ()
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
         self.context = context
@@ -197,7 +197,7 @@ class _Turn:
         feedback = _feedback(part)
         if part.outcome in {"failed", "retried"}:
             # Never relay arbitrary exception or MCP text, even with a reused call ID.
-            hint = self.failure_hints.pop((part.tool_name, part.tool_call_id), None)
+            hint = self.failure_hints.get((part.tool_name, part.tool_call_id), None)
             if hint and hint == part.content:
                 feedback[0] = feedback[0].model_copy(update={"content": hint})
             return feedback
@@ -208,70 +208,43 @@ class _Turn:
             feedback[0] = feedback[0].model_copy(update={"status": "error"})
         return feedback
 
-    def _restore_child_history(self, messages):
-        """Project MDS history once, retaining the original provider response signatures."""
-        for item in messages:
-            if isinstance(item, pai.ModelResponse):
-                answer = _project(item, self.model.system)
-                self.state["messages"].append(answer)
-            else:
-                for part in item.parts:
-                    if isinstance(part, pai.UserPromptPart):
-                        self.state["messages"].append(_prompt_message(part.content, "harness"))
-                    elif isinstance(part, pai.ToolReturnPart):
-                        self.state["messages"].extend(self._tool_feedback(part))
-                    else:
-                        self.state["messages"].extend(_harness_context(part))
-
     def _receive(self, messages):
-        # Original user messages retain IDs, multimodal inputs and QQ history.
-        pending = list(takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages)))
-        first = len(pending) == len(messages)
-        if self.component == "document" and not self.state["messages"] and not first:
-            self._restore_child_history(messages[:len(messages) - len(pending)])
+        """Only publish new receipts to delivery. This list never drives provider history."""
+        pending = takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages))
         instructions = []
-        additions = []
-        for request in reversed(pending):
+        for request in reversed(list(pending)):
             if request.instructions:
                 instructions.append(request.instructions)
             for part in request.parts:
                 if isinstance(part, pai.SystemPromptPart):
                     instructions.append(part.content)
                 elif isinstance(part, pai.ToolReturnPart):
-                    additions.extend(self._tool_feedback(part))
-                elif isinstance(part, pai.UserPromptPart):
-                    if first and self.component != "document" and part.content == self.user_prompt:
-                        continue
-                    skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
-                    additions.append(_prompt_message(part.content, "skill" if skill else "harness"))
-                else:
-                    additions.extend(_harness_context(part))
-        # Keep tool responses together even when a file read also produced media.
-        additions.sort(key=lambda m: m.role != "tool")
-        self.state["messages"].extend(additions)
-        return "\n\n".join(instructions)
+                    self.state["messages"].extend(self._tool_feedback(part))
+        return "\n".join(instructions)
 
-    def _compacted_view(self, messages):
-        """Replay the retained parts by position. Tool IDs can be reused across requests."""
-        projected = self.state["messages"][:self.initial_size]
-        seen_response = False
-        for item in messages:
+    def _input_view(self, live):
+        """Pair each transient budget view with its native source, even for reused call IDs."""
+        rows = [(msg, None) for msg in self.inputs]
+        first = True
+        for item in live:
             if isinstance(item, pai.ModelResponse):
-                # Use the exact native response for reasoning signatures and provider IDs.
-                answer = _project(item, self.model.system)
-                seen_response = True
-                projected.append(answer)
+                rows.append((_project(item, self.model.system), item))
+                first = False
                 continue
-            additions = []
+            extra = []
             for part in item.parts:
                 if isinstance(part, pai.ToolReturnPart):
-                    additions.extend(_feedback(part))
+                    receipt, *media = self._tool_feedback(part)
+                    rows.append((receipt, part))
+                    extra.extend(media)
                 elif isinstance(part, pai.UserPromptPart):
-                    if not seen_response and part.content == self.user_prompt:
-                        continue  # The original QQ input includes media, IDs and pinned skills.
-                    additions.append(_prompt_message(part.content, "harness"))
-            projected.extend(sorted(additions, key=lambda m: m.role != "tool"))
-        return projected
+                    if first and self.inputs and part.content == self.user_prompt:
+                        continue
+                    extra.append(_prompt_message(part.content, "harness"))
+                else:
+                    extra.extend(_harness_context(part))
+            rows.extend((msg, None) for msg in extra)
+        return rows
 
     def closing(self, settings):
         return isinstance(self.scoped, PrivateChatRun) and (
@@ -293,7 +266,7 @@ class _Turn:
             # QQ suppresses arbitrary retry text. Forward only the host's own fixed guidance.
             instructions += "\n\n" + self.file_verifier.retry_hint
         request = _ModelInput(
-            self.state["messages"],
+            list(self.inputs),
             TurnMessage(role="system", content=instructions), list(params.function_tools), self.context,
         )
         if self.closing(request_context.model_settings):
@@ -324,10 +297,10 @@ class _Turn:
             live = live[:-1]
         note = next((part for item in reversed(live) if isinstance(item, pai.ModelRequest)
                      for part in reversed(item.parts) if isinstance(part, pai.CompactionPart)), None)
-        projected = self._compacted_view(live) if note is not None else self.state["messages"]
+        rows = self._input_view(live)
         if self.attempt is None:
             raise RuntimeError("Model request was not prepared")
-        request = self.attempt.override(messages=[_redact(item) for item in projected], compaction=note)
+        request = self.attempt.override(messages=[_redact(item) for item, _ in rows], compaction=note)
         if history and self.history:
             request = self.history.prepare(history, request)
         for policy in self.policies:
@@ -337,7 +310,7 @@ class _Turn:
             request = request.override(
                 tools=[], system_message=TurnMessage(role="system", content=request.system_message.text + "\n\n" + _FINAL_ANSWER),
             )
-        outgoing = _messages(request, live)
+        outgoing = _messages(request, [source for _, source in rows])
         if continuation is not None:
             outgoing.append(continuation)
         return request, outgoing
@@ -680,8 +653,7 @@ async def run_pydantic(
             "read_memory", "write_memory", "delete_memory", "search_memory",
         })
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
-    start = len(turn.state["messages"])
-    turn.initial_size = start
+    turn.inputs = tuple(turn.state["messages"])
     try:
         await _drive(turn, context, workspace, toolsets, capabilities)
     except EndTurn:

@@ -36,21 +36,6 @@ def _content(message):
     return parts or ""
 
 
-def _live_parts(messages):
-    for item in messages:
-        if isinstance(item, pai.ModelResponse):
-            yield item
-        else:
-            yield from (part for part in item.parts if isinstance(part, pai.ToolReturnPart))
-
-
-def _retained_response(native):
-    response = next(native, None)
-    if not isinstance(response, pai.ModelResponse):
-        raise ValueError("Missing native response in retained history")
-    return response
-
-
 def _bounded_receipt(part, msg):
     if not isinstance(part, pai.ToolReturnPart) or (part.tool_name, part.tool_call_id) != (msg.name, msg.tool_call_id):
         raise ValueError("Tool receipt does not match the retained SDK history")
@@ -60,38 +45,25 @@ def _bounded_receipt(part, msg):
     return replace(part, content=_content(msg), outcome=outcome, metadata=None)
 
 
-def _messages(request, live=()):
-    """Preserve the SDK's native response and tool sequence, including repeated IDs.
-
-    Approved QQ history is prepended by the host. Only the trailing responses
-    originate in this SDK conversation and carry provider signatures.
-    """
-    offset = sum(msg.role == "assistant" for msg in request.messages) - sum(isinstance(m, pai.ModelResponse) for m in live)
-    if offset < 0:
-        raise ValueError("Native response history exceeds the projected transcript")
-    native = _live_parts(live)
+def _messages(request, sources=()):
+    """Prepend approved QQ turns and apply media edits without rematching the SDK history."""
+    prior = len(request.messages) - len(sources)
+    if prior < 0:
+        raise ValueError("Media policy dropped a native message")
     result = []
-    # Preserve the native compaction marker and its provenance. Providers send
-    # history from this marker onwards, so it must precede all retained turns.
     pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
-    for msg in request.messages:
-        if msg.role == "assistant":
+    for msg, source in zip(request.messages, [None] * prior + sources, strict=True):
+        if isinstance(source, pai.ModelResponse) or msg.role == "assistant":
             if pending:
                 result.append(pai.ModelRequest(parts=pending))
                 pending = []
-            if offset:
-                result.append(pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
-                offset -= 1
-            else:
-                result.append(_retained_response(native))
+            result.append(source if source is not None else pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
         elif msg.role == "tool":
-            pending.append(_bounded_receipt(next(native, None), msg))
+            pending.append(_bounded_receipt(source, msg))
         elif msg.role == "system":
             pending.append(pai.SystemPromptPart(msg.text))
         elif msg.role == "user":
             pending.append(pai.UserPromptPart(_content(msg)))
-    if next(native, None) is not None:
-        raise ValueError("Unconsumed native history after projection")
     result.append(pai.ModelRequest(parts=pending, instructions=request.system_message.text))
     return result
 
