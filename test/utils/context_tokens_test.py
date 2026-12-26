@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic_ai.usage import RequestUsage
 
-from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
+from utils.agents.context_tokens import context_breakdown, message_tokens, native_inputs, text_tokens, tool_tokens
 from utils.agents.session_context import SessionWindow, compact_history, qq_history, split_history
 from utils.agents.transcript import TurnMessage
 from utils.agents.usage import RunUsage, UsageRegistry
@@ -19,6 +19,23 @@ def test_fallback_counts_chinese_and_full_tool_declarations():
     schema = {"name": "lookup", "parameters": {"type": "object"}}
     assert tool_tokens([{**schema, "description": "测试" * 100}]) > tool_tokens([schema]) + 180
     assert message_tokens({"content": [{"type": "image_url", "image_url": {"url": "a" * 50000}}]}) < 500
+
+
+def test_native_estimates_count_thinking_and_retry_feedback_without_retaining_payloads():
+    from pydantic_ai import messages as pai
+
+    messages = [
+        pai.ModelResponse(parts=[pai.ThinkingPart("分析" * 20, signature="sig" * 1000), pai.TextPart("回复")]),
+        pai.ModelRequest(parts=[pai.RetryFeedbackPart("请修正", retry=pai.RetryInfo("model_retry"))]),
+    ]
+    usage = RunUsage()
+    usage.start_model(1, "assistant", "unknown", native_inputs(messages), [])
+    usage.finish_model(1, None, failed=False)
+    snapshot = usage.snapshot()
+    estimate = snapshot["calls"][0]["estimated"]
+    assert estimate["assistant"] == message_tokens({"content": ["分析" * 20, "回复"]})
+    assert estimate["current"] == message_tokens({"content": "请修正"})
+    assert all(text not in str(snapshot) for text in ("分析", "回复", "请修正", "sig"))
 
 
 def test_personal_projection_preserves_structured_and_delayed_context():

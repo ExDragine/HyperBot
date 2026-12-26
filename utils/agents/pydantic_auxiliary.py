@@ -5,7 +5,6 @@ from typing import Any
 from pydantic_ai import Agent, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors
-from pydantic_ai.models.wrapper import WrapperModel
 
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
@@ -23,67 +22,18 @@ from .pydantic_tools import (
     tool_succeeded,
 )
 from .transcript import TurnMessage
-from .usage import ModelAttempts, native_model_call, record_harness_tool
-
-
-def _estimate_item(item):
-    match item:
-        case pai.BinaryContent():
-            return {"type": "file"}
-        case pai.TextContent(content=text):
-            return text
-        case _:
-            return item
-
-
-def _estimate_parts(messages, instructions):
-    """Classify SDK parts without serializing binary payloads into token estimates."""
-    if instructions:
-        yield {"role": "system", "content": instructions}
-    for message in messages:
-        for part in message.parts:
-            if isinstance(part, pai.SystemPromptPart):
-                yield {"role": "system", "content": part.content}
-            elif isinstance(part, pai.ToolCallPart):
-                yield {"role": "assistant", "tool_calls": [{"name": part.tool_name, "args": part.args}]}
-            elif isinstance(part, (pai.TextPart, pai.ThinkingPart)):
-                yield {"role": "assistant", "content": part.content}
-            elif isinstance(part, (pai.UserPromptPart, pai.ToolReturnPart, pai.RetryFeedbackPart)):
-                items = part.content if isinstance(part.content, (list, tuple)) else [part.content]
-                yield {
-                    "role": "tool" if isinstance(part, pai.ToolReturnPart) else "user",
-                    "content": [_estimate_item(item) for item in items],
-                }
-
-
-class _AuxiliaryProvider(WrapperModel):
-    """Measure the actual provider invocation, inside the SDK retry loop."""
-
-    def __init__(self, model, component, attempts):
-        super().__init__(model)
-        self.component = component
-        self.attempts = attempts
-
-    async def request(self, messages, model_settings, model_request_parameters):
-        params = model_request_parameters
-        instructions = (
-            [part.content for part in params.instruction_parts] if params.instruction_parts is not None
-            else next((m.instructions for m in reversed(messages) if isinstance(m, pai.ModelRequest) and m.instructions), None)
-        )
-        with native_model_call(
-            self.component, self.model_name, _estimate_parts(messages, instructions),
-            [*params.function_tools, *params.output_tools], retry=self.attempts.start(),
-        ) as finish:
-            response = await super().request(messages, model_settings, params)
-            finish(response.usage)
-            return response
+from .usage import MeteredModel, ModelAttempts, record_harness_tool
 
 
 class _Usage(AbstractCapability):
-    def __init__(self, attempts):
+    def __init__(self, component, attempts):
+        self.component = component
         self.attempts = attempts
 
-    async def prepare_model_request(self, ctx, request_context):
+    def get_wrapper_model(self, model):
+        return MeteredModel(model, self.component, self.attempts)
+
+    async def before_model_request(self, ctx, request_context):
         self.attempts.step = ctx.run_step
         return request_context
 
@@ -117,14 +67,14 @@ async def run_auxiliary(
     toolsets = [functions] if functions.tools else []
     attempt_limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or EnvConfig.AGENT_MODEL_CALL_LIMIT
     attempts = ModelAttempts(attempt_limit if toolsets else min(max_attempts, attempt_limit))
-    controls = [_Usage(attempts), *(capabilities or ())]
+    controls = [_Usage(component, attempts), *(capabilities or ())]
     if max_attempts > 1:
         controls.append(RetryOnModelErrors(max_attempts=max_attempts))
     if toolsets:
         controls.extend((LocalToolPolicy(state), repetition_guard(), read_failure_reporter(state)))
         controls.extend(tool_budgets())
     agent = Agent(
-        _AuxiliaryProvider(model, component, attempts), instructions=instructions, output_type=output, deps_type=AgentContext,
+        model, instructions=instructions, output_type=output, deps_type=AgentContext,
         capabilities=controls, toolsets=toolsets, retries=0,
     )
     # A classifier must not silently make a second decision after invalid output.

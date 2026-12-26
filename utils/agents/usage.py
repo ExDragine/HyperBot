@@ -4,16 +4,18 @@ import copy
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 from opentelemetry import trace
+from pydantic_ai import messages as pai
 from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
 
-from .context_tokens import context_breakdown
+from .context_tokens import context_breakdown, native_inputs
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "reasoning_tokens")
 
@@ -51,6 +53,46 @@ class ModelAttempts:
         retry = self._last_step == self.step
         self._last_step = self.step
         return retry
+
+
+class MeteredModel(WrapperModel):
+    """Measure actual dispatches, including retries, for the model chosen by the SDK."""
+
+    def __init__(self, model, component, attempts: ModelAttempts):
+        super().__init__(model)
+        self.component = component
+        self.attempts = attempts
+
+    @staticmethod
+    def _estimate_inputs(messages, params):
+        instructions = (
+            [part.content for part in params.instruction_parts] if params.instruction_parts is not None
+            else next((m.instructions for m in reversed(messages) if isinstance(m, pai.ModelRequest) and m.instructions), None)
+        )
+        inputs = list(native_inputs(messages))
+        if instructions:
+            inputs.insert(0, {"role": "system", "content": instructions})
+        return inputs, [*params.function_tools, *params.output_tools]
+
+    def _measure(self, inputs, tools):
+        return native_model_call(self.component, self.model_name, inputs, tools, retry=self.attempts.start())
+
+    async def request(self, messages, model_settings, model_request_parameters):
+        inputs, tools = self._estimate_inputs(messages, model_request_parameters)
+        return await self.send(messages, model_settings, model_request_parameters, inputs, tools)
+
+    @asynccontextmanager
+    async def request_stream(self, messages, model_settings, model_request_parameters, run_context=None):
+        with self._measure(*self._estimate_inputs(messages, model_request_parameters)) as finish:
+            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+                yield stream
+            finish(stream.usage)
+
+    async def send(self, messages, settings, params, inputs, tools):
+        with self._measure(inputs, tools) as finish:
+            response = await super().request(messages, settings, params)
+            finish(response.usage)
+            return response
 
 
 class RunUsage:

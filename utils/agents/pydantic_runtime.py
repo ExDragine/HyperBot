@@ -5,7 +5,6 @@ provider messages for reasoning signatures, inline media, citations and receipts
 No conversation or tool state is shared between Agent instances.
 """
 
-import asyncio
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -19,15 +18,13 @@ from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch, on_event
 from pydantic_ai.exceptions import (
     ModelAPIError,
-    ModelTimeoutError,
     OutputRetriesExceeded,
     OutputTokenLimitExceeded,
     UsageLimitExceeded,
 )
 from pydantic_ai.models import CompletedStreamedResponse, check_allow_model_requests
-from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RunUsage
-from pydantic_ai_harness import ArtifactScanner, FileSystem, Memory, Planning, SubAgent, SubAgents
+from pydantic_ai_harness import ArtifactScanner, FileSystem, Memory, Planning, SubAgent, SubAgents, wrapped_up_by
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendRecordedEvent
 from pydantic_ai_harness.tool_output_limits import (
@@ -50,6 +47,7 @@ from utils.tool_registry import REVIEWED_TOOLS, LocalQuery, ToolSpec
 from .context_tokens import native_inputs
 from .group_turn import GroupRun
 from .harness_controls import (
+    FINAL_ANSWER,
     VerifyWorkspace,
     WeeklyQuota,
     execution_controls,
@@ -85,10 +83,9 @@ from .runtime import remaining_agent_time
 from .session_context import qq_history, split_history
 from .tool_errors import AgentBudgetExceeded
 from .transcript import TurnMessage
-from .usage import ModelAttempts, native_model_call, record_harness_tool
+from .usage import MeteredModel, ModelAttempts, record_harness_tool
 
 _READ_TOOLS = tuple(name for name in DEFAULT_TOOL_NAMES if name in READ_ONLY_TOOL_NAMES and name != "file_info")
-_FINAL_ANSWER = "这是最后一次回答机会。仅根据已有证据给出最终答复，明确说明未完成的部分，不再调用工具。"
 _HARNESS_NAMES = {
     READ_TOOL_NAME, GREP_TOOL_NAME,
     "search_work_log", "read_work_log", "ask_user_question",
@@ -142,6 +139,7 @@ class _AttemptOptions:
     system_message: TurnMessage
     tools: list
     context: AgentContext
+    wrapped_up: bool = False
 
     def override(self, **changes):
         return replace(self, **changes)
@@ -211,8 +209,6 @@ class _Turn:
         self.attempts = ModelAttempts()
         self.component = "main"
         self.attempt: _AttemptOptions | None = None
-        self.instructions = ""
-        self.pending_input = True
         self.scoped = None
         self.history = None
         self.failure_hints = {}
@@ -246,34 +242,31 @@ class _Turn:
             feedback[0] = feedback[0].model_copy(update={"status": "error"})
         return feedback
 
-    def _receive(self, messages):
-        """Only publish new receipts to delivery. This list never drives provider history."""
-        pending = takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages))
-        instructions = []
-        for request in reversed(list(pending)):
-            if request.instructions:
-                instructions.append(request.instructions)
-            for part in request.parts:
-                if isinstance(part, pai.SystemPromptPart):
-                    instructions.append(part.content)
-                elif isinstance(part, pai.ToolReturnPart):
-                    self.state["messages"].extend(self._tool_feedback(part))
-        return "\n".join(instructions)
-
-    def closing(self, settings):
-        return (
-            self.recovering or self.attempts.last or (settings or {}).get("tool_choice") == "none"
-        )
-
-    def prepare_attempt(self, ctx, request_context):
-        # Harness instructions are complete here. Fold new receipts once per
-        # step, then re-evaluate hosted tools on every provider attempt.
-        messages = request_context.messages
+    def _pending_requests(self, messages):
         if self.history:
             _, messages = split_history(messages)
-        if self.pending_input:
-            self.instructions = self._receive(messages) or self.prompt
-            self.pending_input = False
+        pending = takewhile(lambda m: isinstance(m, pai.ModelRequest), reversed(messages))
+        return list(pending)[::-1]
+
+    def receive(self, messages):
+        """Publish new tool receipts exactly once, before per-attempt hooks and retries."""
+        for request in self._pending_requests(messages):
+            for part in request.parts:
+                if isinstance(part, pai.ToolReturnPart):
+                    self.state["messages"].extend(self._tool_feedback(part))
+
+    def closing(self, settings, request: _AttemptOptions):
+        return request.wrapped_up or self.recovering or self.attempts.last or (settings or {}).get("tool_choice") == "none"
+
+    def prepare_attempt(self, ctx, request_context):
+        # Harness renders the selected model's instructions after before_model_request.
+        pending = self._pending_requests(request_context.messages)
+        instructions = []
+        for message in pending:
+            if message.instructions:
+                instructions.append(message.instructions)
+            instructions.extend(p.content for p in message.parts if isinstance(p, pai.SystemPromptPart))
+        prefix = "\n".join(instructions) or self.prompt
         params = request_context.model_request_parameters
         # The SDK retains withdrawn tool definitions for prompt caching. A new
         # QQ turn must not advertise them until their capability is loaded again.
@@ -281,8 +274,10 @@ class _Turn:
             t for t in params.function_tools
             if t.name not in self.registry or t.capability_id is None or ctx.is_tool_available(t)
         ]
-        request = _AttemptOptions(TurnMessage(role="system", content=self.instructions), tools, self.context)
-        if self.closing(request_context.model_settings):
+        request = _AttemptOptions(
+            TurnMessage(role="system", content=prefix), tools, self.context, wrapped_up_by(pending) is not None,
+        )
+        if self.closing(request_context.model_settings, request):
             # Avoid advertising hosted tools or reserving their quota for a text-only answer.
             request = request.override(tools=[])
         else:
@@ -293,7 +288,7 @@ class _Turn:
         params = _parameters(params, request.tools)
         # Keep cache boundaries supplied by Harness. This hint only belongs
         # to this attempt and must not become part of persistent history.
-        hint = request.system_message.text.removeprefix(self.instructions).strip()
+        hint = request.system_message.text.removeprefix(prefix).strip()
         if hint and params.instruction_parts is not None:
             parts = [*params.instruction_parts, pai.InstructionPart(content=hint, dynamic=True)]
             params = replace(params, instruction_parts=parts)
@@ -304,9 +299,9 @@ class _Turn:
         if self.attempt is None:
             raise RuntimeError("Model request was not prepared")
         request = self.attempt
-        if final:
+        if final and not request.wrapped_up:
             request = request.override(
-                tools=[], system_message=TurnMessage(role="system", content=request.system_message.text + "\n\n" + _FINAL_ANSWER),
+                tools=[], system_message=TurnMessage(role="system", content=request.system_message.text + "\n\n" + FINAL_ANSWER),
             )
         # A suspended continuation can bypass Model.prepare_messages. Filter the actual
         # prompts and tool returns here, including user-channel data rendered by the SDK.
@@ -354,13 +349,24 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
         # Drop a rejected search extension before retrying a transient model error.
         return CapabilityOrdering(position="innermost", wrapped_by=(RetryOnModelErrors,))
 
+    def get_wrapper_model(self, model):
+        # SDK redirects may select a different model on every attempt.
+        return _NativeProvider(model, self.turn)
+
     async def before_model_request(self, ctx, request_context):
-        self.turn.pending_input = True
+        self.turn.attempts.step = ctx.run_step
+        self.turn.receive(request_context.messages)
+        if isinstance(self.turn.scoped, PrivateChatRun):
+            # The SDK owns the request deadline, including backoff and paused responses.
+            settings = dict(request_context.model_settings or {})
+            timeout = EnvConfig.AGENT_LLM_TIMEOUT_SECONDS
+            existing = settings.get("request_timeout", (request_context.model.settings or {}).get("request_timeout"))
+            settings["request_timeout"] = min(timeout, existing) if existing is not None else timeout
+            return replace(request_context, model_settings=settings)
         return request_context
 
     async def prepare_model_request(self, ctx, request_context):
         self.turn.attempts.check()
-        self.turn.attempts.step = ctx.run_step
         return self.turn.prepare_attempt(ctx, request_context)
 
     async def on_model_request_error(self, ctx, *, request_context, error):
@@ -426,11 +432,11 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
         await emit_progress(self.turn.reporter, ProgressEvent("tool_result", f"{name} {status}", details))
 
 
-class _NativeProvider(WrapperModel):
+class _NativeProvider(MeteredModel):
     """Keep native model profiles, settings and tool search visible to Agent.run."""
 
-    def __init__(self, turn):
-        super().__init__(turn.model)
+    def __init__(self, model, turn):
+        super().__init__(model, turn.component, turn.attempts)
         self.turn = turn
 
     def prepare_messages(self, messages, model_request_parameters=None):
@@ -461,37 +467,25 @@ class _NativeProvider(WrapperModel):
 
     async def request(self, messages, model_settings, model_request_parameters):
         check_allow_model_requests()
-        private = isinstance(self.turn.scoped, PrivateChatRun)
         # WrapUpAtLimits sets tool_choice on the final logical request. Some
         # providers ignore it and overflow retries can bypass preparation, so
         # enforce both ceilings here, immediately before every actual dispatch.
-        final = self.turn.closing(model_settings)
+        attempt = self.turn.attempt
+        if attempt is None:
+            raise RuntimeError("Model request was not prepared")
+        final = self.turn.closing(model_settings, attempt)
         if final:
             params = model_request_parameters
             parts = params.instruction_parts
-            if parts is not None:
-                parts = [*parts, pai.InstructionPart(content=_FINAL_ANSWER, dynamic=True)]
+            # WrapUpAtLimits already enqueued its request-scoped instruction. Only
+            # recovery and an earlier physical ceiling need a host-supplied hint.
+            if parts is not None and not attempt.wrapped_up:
+                parts = [*parts, pai.InstructionPart(content=FINAL_ANSWER, dynamic=True)]
             model_request_parameters = replace(params, function_tools=[], native_tools=[], instruction_parts=parts)
         request, history, inputs = self.turn.bounded_input(messages, final=final)
         # start() consumes a slot, so closing() would describe the next attempt.
         self.turn.final_request = final
-        retry = self.turn.attempts.start()
-        with native_model_call(self.turn.component, self.model_name, inputs, request.tools, retry=retry) as finish:
-            if private:
-                try:
-                    async with asyncio.timeout(EnvConfig.AGENT_LLM_TIMEOUT_SECONDS):
-                        response = await super().request(history, model_settings, model_request_parameters)
-                except TimeoutError as exc:
-                    raise ModelTimeoutError(self.model_name, "Private model request timed out") from exc
-            else:
-                response = await super().request(history, model_settings, model_request_parameters)
-            finish(response.usage)
-        return response
-
-
-def _provider(turn, *, child=False):
-    turn.component = "document" if child else "main"
-    return _NativeProvider(turn)
+        return await self.send(history, model_settings, model_request_parameters, inputs, request.tools)
 
 
 class _MemberAgent(Agent[AgentContext, str]):
@@ -507,7 +501,7 @@ class _MemberAgent(Agent[AgentContext, str]):
         child = _Turn(**self.child_options, state={"messages": []}, tools=[], skill_tools=[])
         if limits := kwargs.get("usage_limits"):
             child.attempts.limit = limits.request_limit
-        kwargs["model"] = _provider(child, child=True)
+        child.component = "document"
         window = getattr(child.model, "context_window", None)
         kwargs["capabilities"] = [
             *(kwargs.get("capabilities") or ()), FileSystem(read_only=True, tools=_READ_TOOLS), stale_files(),
@@ -776,7 +770,7 @@ async def _drive(turn, context, workspace, toolsets, capabilities, task, output_
         output_type, suffix = _draft_output(turn, output_schema)
         turn.prompt += suffix
     agent = Agent(
-        _provider(turn), instructions=turn.prompt, deps_type=AgentContext,
+        turn.model, instructions=turn.prompt, deps_type=AgentContext,
         toolsets=toolsets, capabilities=capabilities,
         output_type=output_type, retries=0 if output_schema is not None else None,
     )

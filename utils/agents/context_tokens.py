@@ -101,8 +101,11 @@ def native_inputs(messages):
         if isinstance(message, pai.ModelResponse):
             if message.state == "suspended":
                 continue
+            text = message.text or ""
+            # Include replayed thinking text but never send signatures to the tokenizer.
+            thinking = message.thinking
             yield {
-                "role": "assistant", "content": message.text or "",
+                "role": "assistant", "content": [thinking, text] if thinking else text,
                 "tool_calls": [{"name": c.tool_name, "args": c.args_as_dict(), "id": c.tool_call_id}
                                for c in message.tool_calls],
             }
@@ -110,6 +113,9 @@ def native_inputs(messages):
         for part in message.parts:
             if isinstance(part, pai.ToolReturnPart):
                 yield {"role": "tool", "content": part.content, "tool_call_id": part.tool_call_id}
+            elif isinstance(part, pai.RetryFeedbackPart):
+                role = "system" if isinstance(part.source, pai.OperatorSource) else "user"
+                yield {"role": role, "content": part.content}
             elif isinstance(part, (pai.UserPromptPart, pai.SystemPromptPart, pai.CompactionPart)):
                 source = getattr(part, "context_source", None)
                 if isinstance(part.content, str) and '<pyai:context id="capability:' in part.content:
