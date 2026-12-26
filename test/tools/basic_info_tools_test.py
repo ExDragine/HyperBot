@@ -182,8 +182,24 @@ def test_mcp_example_only_uses_http_endpoints():
         assert not {"command", "args", "env"} & entry.keys()
 
 
+@pytest.fixture
+def tools_package(monkeypatch):
+    """Load the real registry independently of any shared 'tools' stub."""
+    tools_dir = Path(__file__).resolve().parents[2] / "tools"
+    spec = importlib.util.spec_from_file_location(
+        "test_tools_grouping_pkg",
+        tools_dir / "__init__.py",
+        submodule_search_locations=[str(tools_dir)],
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.mark.asyncio
-async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
+async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch, tools_package):
     from utils.tool_registry import ToolResult, ToolSpec
 
     def make_tool(name):
@@ -194,8 +210,9 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
         run.__name__ = name
         return ToolSpec(run)
 
-    package_name = "test_tools_grouping_pkg"
-    tools_dir = Path(__file__).resolve().parents[2] / "tools"
+    module = tools_package
+    package_name = module.__name__
+    tools_dir = Path(module.__file__).parent
     fake_modules = {
         "adapter": types.SimpleNamespace(send_image=make_tool("send_image")),
         "milky_file": types.SimpleNamespace(upload_group_file=make_tool("upload_group_file")),
@@ -259,17 +276,6 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
 
     monkeypatch.setattr("pkgutil.iter_modules", fake_iter_modules)
     monkeypatch.setattr(importlib, "import_module", fake_import_module)
-
-    spec = importlib.util.spec_from_file_location(
-        package_name,
-        tools_dir / "__init__.py",
-        submodule_search_locations=[str(tools_dir)],
-    )
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, package_name, module)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
 
     monkeypatch.setattr(module, "provider_tools", lambda: (
         (make_tool("get_deepseek_api_balance"), True),
@@ -340,8 +346,7 @@ def test_native_query_requires_a_text_return_schema():
         LocalQuery(image)
 
 
-def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch):
-    import tools
+def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch, tools_package):
     from utils.tool_registry import LocalQuery
 
     async def query() -> str:
@@ -361,8 +366,8 @@ def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch):
             groups[group].append(LocalQuery(query, name=name))
             metadata[name] = {"group": group, "module": module, "skill": skill}
 
-    monkeypatch.setattr(tools, "_discover_tools", lambda: (groups, metadata))
-    registry = tools.ModuleTools()
+    monkeypatch.setattr(tools_package, "_discover_tools", lambda: (groups, metadata))
+    registry = tools_package.ModuleTools()
     for item in (*groups["main"], *groups["skills"]):
         assert not registry.is_read_only_tool(item), item.name
 
