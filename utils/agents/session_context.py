@@ -10,9 +10,9 @@ from typing import TypeVar
 
 from pydantic_ai import Conversation
 from pydantic_ai import messages as pai
-from pydantic_ai.messages import ModelMessage, ModelRequest, TextPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage, TextPart, UserPromptPart
 
-from .context_tokens import message_tokens, text_tokens, tool_tokens
+from .context_tokens import message_tokens, tool_tokens
 from .transcript import TurnMessage
 from .usage import current_input_margin
 
@@ -88,7 +88,7 @@ class _PriorAnswer(TextPart):
 
 
 def split_history(
-    messages: Iterable[ModelMessage],
+    messages: Iterable[ModelMessage], *, keep: frozenset[int] = frozenset(),
 ) -> tuple[list[_PriorPrompt | _PriorAnswer], list[ModelMessage]]:
     """Separate the host's revocable text from live steps, even in merged model requests.
 
@@ -98,20 +98,14 @@ def split_history(
     history: list[_PriorPrompt | _PriorAnswer] = []
     current: list[ModelMessage] = []
     for message in messages:
-        prior = [part for part in message.parts if isinstance(part, (_PriorPrompt, _PriorAnswer))]
+        prior = [part for part in message.parts if isinstance(part, (_PriorPrompt, _PriorAnswer)) and id(part) not in keep]
         if not prior:
             current.append(message)
             continue
         history.extend(prior)
         if len(prior) != len(message.parts):
-            if isinstance(message, ModelRequest):
-                current.append(
-                    replace(message, parts=[p for p in message.parts if not isinstance(p, _PriorPrompt)])
-                )
-            else:
-                current.append(
-                    replace(message, parts=[p for p in message.parts if not isinstance(p, _PriorAnswer)])
-                )
+            removed = {id(part) for part in prior}
+            current.append(replace(message, parts=[p for p in message.parts if id(p) not in removed]))
     return history, current
 
 
@@ -151,12 +145,16 @@ def _compact_turn(message, late):
         return message
 
 
-def _quoted_exchange(item: TurnMessage) -> bool:
+def _quoted_exchange(item: TurnMessage | _PriorPrompt) -> bool:
     """Only QQ-generated group records can claim priority over newer turns."""
-    if not (item.id or "").startswith("qq:group:turn:"):
+    source_id = item.source_id if isinstance(item, _PriorPrompt) else item.id
+    if not (source_id or "").startswith("qq:group:turn:"):
+        return False
+    text = item.content if isinstance(item, _PriorPrompt) else item.text
+    if not isinstance(text, str):
         return False
     try:
-        data = json.loads(item.text)
+        data = json.loads(text)
     except ValueError:
         return False
     return isinstance(data, dict) and data.get("source") == "qq_group_exchange" and data.get("selection") == "quote"
@@ -170,24 +168,16 @@ class QqHistory:
         self.window = window
         self.model = model
 
-    def prepare(self, parts, request):
-        history = [
-            TurnMessage(
-                role="user" if isinstance(part, pai.UserPromptPart) else "assistant",
-                content=part.content, id=part.source_id,
-            )
-            for part in parts
-        ]
-        reserved = sum(message_tokens(item, self.model) for item in request.messages)
-        if summary := getattr(getattr(request, "compaction", None), "content", None):
-            reserved += text_tokens(summary, self.model)
-        reserved += message_tokens(request.system_message, self.model) + tool_tokens(request.tools, self.model)
+    def prepare(self, messages, parts, inputs, tools):
+        """Revoke over-budget QQ turns in place in the provider view, including merged prompts."""
+        reserved = sum(message_tokens(item, self.model) for item in inputs) + tool_tokens(tools, self.model)
         margin = current_input_margin(self.model)
         history = self.window.select(
-            history, starts_turn=lambda item: item.role == "user", tokens=lambda item: message_tokens(item, self.model),
+            parts, starts_turn=lambda part: isinstance(part, _PriorPrompt),
+            tokens=lambda part: message_tokens(part, self.model),
             reserved_tokens=math.ceil(reserved * margin) + 4096, margin=margin, preferred=_quoted_exchange,
         )
-        shared = [item for item in history if (item.id or "").startswith("qq:group:turn:")]
+        shared = [part for part in history if (part.source_id or "").startswith("qq:group:turn:")]
         if shared:
             from utils.database.qq_sessions import qq_session_metrics
 
@@ -195,7 +185,14 @@ class QqHistory:
             qq_session_metrics["group_history_tokens_estimated"] += sum(
                 message_tokens(item, self.model) for item in shared
             )
-        return request.override(messages=[*history, *request.messages])
+        if len(history) != len(parts):
+            # Compare part identity within this window. Distinct turns can have identical text.
+            _, messages = split_history(messages, keep=frozenset(map(id, history)))
+        return messages, [
+            {"role": "user" if isinstance(part, _PriorPrompt) else "assistant",
+             "content": part.content, "id": part.source_id}
+            for part in history
+        ]
 
 
 def qq_history(messages, context, window: SessionWindow, model: str):

@@ -30,6 +30,8 @@ from .harness_compaction import ClampPlainReplies, FilePageCompaction
 from .tool_errors import WeeklyQuotaExceeded
 from .usage import record_harness_event
 
+FINAL_ANSWER = "这是最后一次回答机会。仅根据已有证据给出最终答复，明确说明未完成的部分，不再调用工具。"
+
 
 def _metric(kind, **values):
     record_harness_event(kind, values)
@@ -205,7 +207,7 @@ def execution_controls(window, *, private=False, log=False):
     controls = [
         spend,
         ReportRemainingBudget(spend_limits=spend),
-        WrapUpAtLimits(),
+        WrapUpAtLimits(prompt=FINAL_ANSWER),
         CompactionThreshold(fraction=0.8, context_window=window) if window else CompactionThreshold(tokens=48_000),
         FilePageCompaction(window),
         ClampPlainReplies(max_part_chars=max(16_000, (window or 60_000) // 2), clamp_tool_call_args=False),

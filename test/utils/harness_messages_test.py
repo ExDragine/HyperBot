@@ -123,3 +123,32 @@ async def test_workspace_reread_uses_one_native_retry_hint(tmp_path):
     assert len(steps) == 4
     assert str(steps[2]).count(VerifyWorkspace.retry_hint) == 1
     assert target.read_text() == "replacement"
+
+
+async def test_suspended_request_redacts_structured_secrets_and_keeps_native_parts():
+    from utils.agent_context import AgentContext
+    from utils.agents.transcript import TurnMessage
+
+    context = AgentContext()
+    turn = pydantic_runtime._Turn(
+        model=None, system_prompt="prefix", tools=[], skill_tools=[], middleware=[], state={"messages": []},
+        context=context, reporter=None,
+    )
+    turn.attempt = pydantic_runtime._AttemptOptions(TurnMessage(role="system", content="prefix"), [], context)
+    turn.failure_hints["lookup", "shared"] = "different error"
+    key = "sk-" + "a" * 36
+    structured = pai.StructuredContent({"secret": key})
+    prompt = pai.UserPromptPart([structured])
+    success = pai.ToolReturnPart("lookup", {"count": 3}, "shared")
+    failed = pai.ToolReturnPart("lookup", "private error", "shared", outcome="failed")
+    request = pai.ModelRequest(parts=[prompt, success, failed], conversation_id="conversation")
+    suspended = pai.ModelResponse(parts=[pai.TextPart("in progress")], state="suspended")
+    _, (sent, last), estimates = turn.bounded_input([request, suspended])
+    assert last is suspended and "in progress" not in str(estimates)
+    safe, data, failure = sent.parts
+    assert sent.conversation_id == request.conversation_id
+    assert type(safe.content[0]) is pai.TextContent and "[API key]" in safe.content[0].content
+    assert key not in str(sent) and structured.value["secret"] == key
+    assert data is success and data.content == {"count": 3}
+    assert failure.outcome == "failed" and "private error" not in failure.content
+    assert failed.content == "private error"

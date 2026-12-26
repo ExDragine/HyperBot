@@ -55,6 +55,7 @@ def failure_code(exc: Exception) -> str | None:
         return "ModelTimeoutError"
     for kind, code in (
         (model_errors.ModelContextWindowExceededError, "ContextOverflowError"),
+        (model_errors.ModelRequestTimeout, "ModelTimeoutError"),
         (model_errors.ModelTimeoutError, "ModelTimeoutError"),
         (model_errors.ModelRateLimitError, "ModelRateLimitError"),
         (model_errors.ModelQuotaExceededError, "ModelRateLimitError"),

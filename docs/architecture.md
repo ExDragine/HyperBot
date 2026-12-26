@@ -53,6 +53,14 @@ QQ、用户定时任务和日报使用 `HyperBotRuntime.run(AgentRuntimeRequest)
 4. `cognitive.py` 准备本轮模型、消息和权限。[MediaInputs](../utils/agents/media_inputs.py) 按模型能力和剩余预算处理内联媒体。`pydantic_runtime.py` 通过 `Agent.run` 执行，按需启用技能、文件系统、记忆、规划、MCP 和只读文档子代理。
 5. 入口使用 `utils/delivery.py` 的投递结果决定是否记录已发送回复。
 
+每个新轮次只把当前 QQ 输入转换一次，恢复任务沿用 SDK 保存的会话。Pydantic AI 负责工具调用、执行历史、压缩和模型重试。HyperBot 使用 [Pydantic AI 的请求钩子](https://pydantic.dev/docs/ai/capabilities/custom/) 分开处理每个步骤和每次尝试。
+
+- `before_model_request` 在一个模型步骤开始时接收新增的工具回执，并设置前台私聊的请求期限。同一步重试时，QQ 只记录一次回执。
+- `prepare_model_request` 在每次尝试前重新核对工具权限、托管工具和收尾提示。锁定版 2.83.0 在这个钩子之后执行[历史压缩](https://pydantic.dev/docs/ai/capabilities/compaction/)。
+- `get_wrapper_model` 为 SDK 选定的模型挂载[请求适配器](../utils/agents/pydantic_runtime.py)。发送前按 `post_compaction_window` 核算媒体和 QQ 历史预算。主代理、文档子代理和辅助模型共用[调用计量](../utils/agents/usage.py)，按实际调用的模型记账。
+
+每次发给模型的消息都保留 SDK 原有的请求边界、工具调用与结果配对、推理签名和压缩标记。需要脱敏或限制输入时，只在本次请求中替换相关部分。用量估算只读这次输入，QQ 回执只供业务层使用。两者都不会补回压缩前的消息。可用[供应商请求回放](../test/integration/context_features_test.py)检查历史裁剪和重试时的实际 HTTP 请求体。
+
 技能加载使用 Harness 本轮扫描的只读清单。进程最多缓存 128 份 YAML 头部对应的工具名集合。声明变更后，下一轮使用新内容。每轮重新与已授权的工具取交集，技能的可见状态只在当前轮生效。
 
 ## 群聊并发与共享资源

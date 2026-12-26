@@ -1,4 +1,4 @@
-"""Project the bounded QQ transcript into a native provider request.
+"""Translate QQ input once and project SDK replies for delivery.
 
 Provider responses stay intact for subsequent tool rounds. The separate QQ
 projection is used for delivery, quotas, citations and progress only.
@@ -16,62 +16,20 @@ from pydantic_ai.native_tools import (
     WebSearchTool,
 )
 
-from utils.media import inline_media_bytes, resolve_media, standard_media_block
+from utils.media import inline_media_bytes, media_block_kind, resolve_media, standard_media_block
 
+from .inputs import INVALID_IMAGE_NOTICE, _has_inline_payload
+from .media_inputs import MEDIA_BUDGET_NOTICE
 from .pydantic_tools import LocalResult
 from .transcript import TurnMessage
 
 
 @dataclass(kw_only=True)
 class _InputPrompt(pai.UserPromptPart):
-    """Let the SDK prepare text without decoding attachments ahead of the QQ budget."""
+    """Carry accounting labels through SDK framing without copying the QQ transcript."""
 
-    index: int
-
-    @classmethod
-    def from_message(cls, index, message):
-        content = message.content
-        if isinstance(content, list):
-            # Keep one slot per original block, including unsupported or malformed media.
-            content = [
-                block if isinstance(block, str) else block["text"]
-                if isinstance(block, dict) and isinstance(block.get("text"), str) else ""
-                for block in content
-            ]
-        return cls(content, index=index)
-
-    def budget_view(self, messages):
-        message = messages[self.index]
-        content = self.content
-        if isinstance(message.content, list):
-            content = [
-                text if isinstance(block, str) else {**block, "text": text}
-                if isinstance(block, dict) and isinstance(block.get("text"), str) else block
-                for block, text in zip(message.content, content, strict=True)
-            ]
-        return message.model_copy(update={"content": content})
-
-
-def prepare_inputs(messages, request):
-    """Expand Agent.run's text prompt before the provider frames and escapes the input."""
-    if not request or not request.messages:
-        return messages
-    for index, message in enumerate(messages):
-        if not isinstance(message, pai.ModelRequest):
-            continue
-        for offset, part in enumerate(message.parts):
-            # QQ history has its own typed parts. Only the current prompt is a
-            # plain UserPromptPart at this stage, before SDK context rendering.
-            if type(part) is not pai.UserPromptPart:
-                continue
-            sources = [
-                _InputPrompt.from_message(i, item) if item.role == "user" else None
-                for i, item in enumerate(request.messages)
-            ]
-            *prior, current = _messages(request, sources)
-            parts = [*message.parts[:offset], *current.parts, *message.parts[offset + 1:]]
-            return [*messages[:index], *prior, replace(message, parts=parts), *messages[index + 1:]]
-    return messages
+    source_id: str | None = None
+    context_source: str | None = None
 
 
 def _content(message):
@@ -85,55 +43,45 @@ def _content(message):
             parts.append(block["text"])
         elif data := inline_media_bytes(block):
             parts.append(pai.BinaryContent(data=data[0], media_type=data[1] or "application/octet-stream"))
+        elif kind := media_block_kind(block):
+            parts.append(INVALID_IMAGE_NOTICE if kind == "image" and _has_inline_payload(block) else MEDIA_BUDGET_NOTICE)
     return parts or ""
 
 
-def _bounded_receipt(part, msg):
-    if not isinstance(part, pai.ToolReturnPart) or (part.tool_name, part.tool_call_id) != (msg.name, msg.tool_call_id):
-        raise ValueError("Tool receipt does not match the retained SDK history")
-    # Keep typed tool kind, call identity, retry and deferred approval
-    # provenance. Only the sanitized, media-budgeted content may be sent.
-    outcome = "failed" if msg.status == "error" and part.outcome == "success" else part.outcome
-    if outcome == "success" and part.tool_kind and isinstance(part.content, dict):
-        text, media = part.model_response_str_and_user_content()
-        if not media and msg.content == text:
-            # Typed SDK results (e.g. load_capability) retain their structured payload.
-            return replace(part, metadata=None)
-    return replace(part, content=_content(msg), outcome=outcome, metadata=None)
-
-
-def _messages(request, sources=()):
-    """Prepend approved QQ turns and apply media edits without rematching the SDK history."""
-    deltas = (pai.ToolAvailabilityDeltaPart, pai.ModelSettingsDeltaPart)
-    prior = len(request.messages) - sum(not isinstance(source, deltas) for source in sources)
-    if prior < 0:
-        raise ValueError("Media policy dropped a native message")
+def input_messages(messages):
+    """Convert only host-supplied input. SDK tool rounds never pass through this adapter."""
     result = []
-    pending = [request.compaction] if getattr(request, "compaction", None) is not None else []
-    messages = iter(request.messages)
-    for source in [None] * prior + list(sources):
-        if isinstance(source, deltas):
-            pending.append(source)
-            continue
-        msg = next(messages)
-        if isinstance(source, pai.ModelResponse) or msg.role == "assistant":
+    pending = []
+    for item in messages:
+        if item.role == "assistant":
             if pending:
                 result.append(pai.ModelRequest(parts=pending))
                 pending = []
-            result.append(source if source is not None else pai.ModelResponse(parts=[pai.TextPart(msg.text)]))
-        elif msg.role == "tool":
-            pending.append(_bounded_receipt(source, msg))
-        elif msg.role == "system":
-            pending.append(replace(source, content=msg.text) if isinstance(source, pai.SystemPromptPart)
-                           else pai.SystemPromptPart(msg.text))
-        elif isinstance(source, _InputPrompt):
-            pending.append(source)
-        elif msg.role == "user":
-            content = _content(msg)
-            pending.append(replace(source, content=content) if isinstance(source, pai.UserPromptPart)
-                           else pai.UserPromptPart(content))
-    result.append(pai.ModelRequest(parts=pending, instructions=request.system_message.text))
+            result.append(pai.ModelResponse(parts=[pai.TextPart(item.text)]))
+        elif item.role == "system":
+            pending.append(pai.SystemPromptPart(item.text))
+        elif item.role == "user":
+            pending.append(_InputPrompt(_content(item), source_id=item.id, context_source=item.context_source))
+        else:
+            raise ValueError("QQ input cannot supply an SDK tool receipt")
+    result.append(pai.ModelRequest(parts=pending))
     return result
+
+
+def prepare_inputs(messages, inputs):
+    """Expand Agent.run's text prompt before the provider frames and escapes the input."""
+    if not inputs:
+        return messages
+    for index, message in enumerate(messages):
+        if not isinstance(message, pai.ModelRequest):
+            continue
+        for offset, part in enumerate(message.parts):
+            # QQ history uses distinct typed parts. Only expand the current plain prompt.
+            if type(part) is pai.UserPromptPart:
+                *prior, current = inputs
+                parts = [*message.parts[:offset], *current.parts, *message.parts[offset + 1:]]
+                return [*messages[:index], *prior, replace(message, parts=parts), *messages[index + 1:]]
+    return messages
 
 
 def _parameters(parameters, tools):
@@ -171,6 +119,9 @@ def _prompt_message(content, source):
     return TurnMessage(role="user", content=blocks, context_source=source)
 
 
+TOOL_ERROR = "工具不可用或参数不合法，请核对本轮可用工具。"
+
+
 def _feedback(part):
     if part.outcome == "success":
         if isinstance(part.metadata, LocalResult):
@@ -189,7 +140,7 @@ def _feedback(part):
             result.append(_prompt_message(extra, "harness"))
         return result
     # Validation retries may enumerate hidden tools or contain raw arguments.
-    return [TurnMessage(role="tool", content="工具不可用或参数不合法，请核对本轮可用工具。", name=part.tool_name,
+    return [TurnMessage(role="tool", content=TOOL_ERROR, name=part.tool_name,
                         tool_call_id=part.tool_call_id, status="error")]
 
 

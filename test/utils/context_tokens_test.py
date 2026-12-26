@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic_ai.usage import RequestUsage
 
-from utils.agents.context_tokens import context_breakdown, message_tokens, text_tokens, tool_tokens
+from utils.agents.context_tokens import context_breakdown, message_tokens, native_inputs, text_tokens, tool_tokens
 from utils.agents.session_context import SessionWindow, compact_history, qq_history, split_history
 from utils.agents.transcript import TurnMessage
 from utils.agents.usage import RunUsage, UsageRegistry
@@ -19,6 +19,23 @@ def test_fallback_counts_chinese_and_full_tool_declarations():
     schema = {"name": "lookup", "parameters": {"type": "object"}}
     assert tool_tokens([{**schema, "description": "测试" * 100}]) > tool_tokens([schema]) + 180
     assert message_tokens({"content": [{"type": "image_url", "image_url": {"url": "a" * 50000}}]}) < 500
+
+
+def test_native_estimates_count_thinking_and_retry_feedback_without_retaining_payloads():
+    from pydantic_ai import messages as pai
+
+    messages = [
+        pai.ModelResponse(parts=[pai.ThinkingPart("分析" * 20, signature="sig" * 1000), pai.TextPart("回复")]),
+        pai.ModelRequest(parts=[pai.RetryFeedbackPart("请修正", retry=pai.RetryInfo("model_retry"))]),
+    ]
+    usage = RunUsage()
+    usage.start_model(1, "assistant", "unknown", native_inputs(messages), [])
+    usage.finish_model(1, None, failed=False)
+    snapshot = usage.snapshot()
+    estimate = snapshot["calls"][0]["estimated"]
+    assert estimate["assistant"] == message_tokens({"content": ["分析" * 20, "回复"]})
+    assert estimate["current"] == message_tokens({"content": "请修正"})
+    assert all(text not in str(snapshot) for text in ("分析", "回复", "请修正", "sig"))
 
 
 def test_personal_projection_preserves_structured_and_delayed_context():
@@ -146,3 +163,21 @@ def test_usage_calibration_only_reserves_more_within_current_main_model_turn():
         assert current_input_margin("demo") == 1.5
         assert current_input_margin("other") == 1
     assert current_input_margin("demo") == 1
+
+
+def test_qq_budget_removes_only_the_rejected_prefix_in_a_merged_request():
+    from types import SimpleNamespace
+
+    from pydantic_ai import messages as pai
+
+    context = SimpleNamespace(conversation=None, user_id="7", group_id=None)
+    prior = [TurnMessage(role="user", content="same", id=f"qq:session:turn:{i}") for i in range(2)]
+    history = qq_history(prior, context, SessionWindow(), "unknown")
+    parts, _ = split_history(history.conversation.messages)
+    current = pai.UserPromptPart("same")
+    request = pai.ModelRequest(parts=[*parts, current], metadata={"run": "test"})
+    history.window = SessionWindow(message_tokens(prior[0]))
+    (kept,), estimates = history.prepare([request], parts, [current], [])
+    assert len(kept.parts) == 2 and kept.parts[0] is parts[1] and kept.parts[1] is current
+    assert kept.metadata == request.metadata and len(request.parts) == 3
+    assert [entry["id"] for entry in estimates] == ["qq:session:turn:1"]

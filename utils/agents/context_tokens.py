@@ -10,6 +10,8 @@ from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
 
+from pydantic_ai import messages as pai
+
 logger = logging.getLogger(__name__)
 _HASHES = {
     "o200k_base": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
@@ -93,12 +95,47 @@ def field(message, key, default=None):
     return message.get(key, default) if isinstance(message, dict) else getattr(message, key, default)
 
 
+def native_inputs(messages):
+    """Read only the fields used by accounting. Never encode files or replay this view."""
+    for message in messages:
+        if isinstance(message, pai.ModelResponse):
+            if message.state == "suspended":
+                continue
+            text = message.text or ""
+            # Include replayed thinking text but never send signatures to the tokenizer.
+            thinking = message.thinking
+            yield {
+                "role": "assistant", "content": [thinking, text] if thinking else text,
+                "tool_calls": [{"name": c.tool_name, "args": c.args_as_dict(), "id": c.tool_call_id}
+                               for c in message.tool_calls],
+            }
+            continue
+        for part in message.parts:
+            if isinstance(part, pai.ToolReturnPart):
+                yield {"role": "tool", "content": part.content, "tool_call_id": part.tool_call_id}
+            elif isinstance(part, pai.RetryFeedbackPart):
+                role = "system" if isinstance(part.source, pai.OperatorSource) else "user"
+                yield {"role": role, "content": part.content}
+            elif isinstance(part, (pai.UserPromptPart, pai.SystemPromptPart, pai.CompactionPart)):
+                source = getattr(part, "context_source", None)
+                if isinstance(part.content, str) and '<pyai:context id="capability:' in part.content:
+                    source = "skill"
+                yield {
+                    "role": "user" if isinstance(part, pai.UserPromptPart) else "system",
+                    "content": part.content or "", "context_source": source, "id": getattr(part, "source_id", None),
+                }
+
+
 def message_tokens(message, model: str = "") -> int:
     content = field(message, "content", "")
     total = 4
     for block in content if isinstance(content, (tuple, list)) else [content]:
         if isinstance(block, str):
             total += text_tokens(block, model)
+        elif isinstance(block, pai.TextContent):
+            total += text_tokens(block.content, model)
+        elif isinstance(block, pai.BinaryContent):
+            total += 256
         elif isinstance(block, dict) and isinstance(block.get("text"), str):
             total += text_tokens(block["text"], model)
         elif field(block, "type") in {"image_url", "image", "input_image", "audio", "input_audio", "video", "file"}:

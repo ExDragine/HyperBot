@@ -279,7 +279,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | 绘画限流 | `paint_rate_limit_max_requests` 3 次，`paint_rate_limit_window_seconds` 600 秒 |
 | 视频限流 | `video_rate_limit_max_requests` 1 次，`video_rate_limit_window_seconds` 900 秒 |
 | 视频轮询 | `video_poll_interval_seconds` 15 秒，`video_poll_timeout_seconds` 900 秒 |
-| Agent 超时 | `agent_llm_timeout_seconds` 900 秒，`agent_job_timeout_seconds` 3600 秒 |
+| Agent 超时 | `agent_llm_timeout_seconds` 900 秒，前台私聊主模型同一步对同一模型的重试共用此期限。[执行与投递](agent-execution-controls.md#私聊执行)由 `agent_job_timeout_seconds` 限制，默认 3600 秒 |
 | 前台私聊排队 | `private_queue_timeout_seconds` 默认 0，单独使用与任务执行相同的时长。正数指定独立秒数 |
 | 前台私聊重试 | `private_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |
 | 前台群聊重试 | `group_model_retry_reserve` 默认 4，设为 0 可取消额外预留 |

@@ -104,16 +104,19 @@ async def main():
                             stream=ByteStream(b"<html>not an image</html>" if case == "bad_url_body" else png))
 
         def build(**kwargs):
-            client = AsyncOpenAI(**kwargs, max_retries=0, http_client=AsyncClient(transport=MockTransport(handler)))
+            assert not kwargs["http_client"].follow_redirects
+            client = AsyncOpenAI(**kwargs)
             clients.append(client)
             return client
 
+        service.DefaultAsyncHttpxClient = lambda **kwargs: AsyncClient(transport=MockTransport(handler), **kwargs)
         service.AsyncOpenAI = build
         async with AsyncClient(transport=MockTransport(download)) as downloader:
             service.get_http_client = lambda name: downloader
             result = await paint("a blue circle", [png, png] if edit or case == "responses_edit" else [])
         assert len(calls) == 1, (case, len(calls))
-        assert all(client.is_closed() for client in clients)
+        assert len(clients) == 1 and clients[0].is_closed()
+        assert clients[0].max_retries == 0
         if case in {"404", "private_url", "bad_url_body"}:
             assert result is None, case
         else:

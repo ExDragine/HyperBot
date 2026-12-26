@@ -72,7 +72,8 @@ async def main():
             assert result["messages"][-1].text == "done"
             return next(m for m in result["messages"] if m.role == "tool")
 
-        EnvConfig.reload({"config_version": 2, "paint_policy": {
+        config = {"config_version": 2, "models": {"paint_model": "offline", "video_model": "offline"}}
+        EnvConfig.reload({**config, "paint_policy": {
             "whitelist_mode": True, "whitelist_group_list": [123], "blacklist_person_list": [456],
         }})
         denied = await invoke("456", 123)
@@ -84,7 +85,7 @@ async def main():
         assert service_calls == ["a cat"] and len(limit_calls) == 1
 
         # The same imported tool must immediately respect a reloaded policy.
-        EnvConfig.reload({"config_version": 2, "paint_policy": {"whitelist_mode": True}})
+        EnvConfig.reload({**config, "paint_policy": {"whitelist_mode": True}})
         denied = await invoke("789", 123)
         assert denied.content == MEDIA_ACCESS_DENIED and denied.artifact is None
         assert service_calls == ["a cat"] and len(limit_calls) == 1
