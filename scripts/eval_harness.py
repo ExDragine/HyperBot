@@ -76,6 +76,13 @@ def _continuation_observation(messages, info, recovery, switch):
     }
 
 
+def _answer_command(question, recovery):
+    match = re.search(r"继续任务 ([a-f0-9]{12})", question)
+    if recovery or not match:
+        raise ValueError("Missing expected interruption or AskUser code")
+    return f"继续任务 {match[1]} PDF"
+
+
 async def _resume(recovery, switch):
     from pydantic_ai import messages as pai
     from pydantic_ai.models.function import FunctionModel
@@ -121,10 +128,7 @@ async def _resume(recovery, switch):
             raise
         command = "恢复任务"
     else:
-        match = re.search(r"继续任务 ([a-f0-9]{12})", question)
-        if recovery or not match:
-            raise ValueError("Missing expected interruption or AskUser code")
-        command = f"继续任务 {match[1]} PDF"
+        command = _answer_command(question, recovery)
 
     observed = {}
 
@@ -161,17 +165,20 @@ async def _scheduled(group):
     return {
         "skills": "load_capability" in visible,
         "no_spill": visible.isdisjoint({"read_tool_result", "grep_tool_result"}),
-        "restricted": visible.isdisjoint({"read_file", "write_file", "read_skill_file", "ask_user_question"}),
+        "restricted": visible.isdisjoint({
+            "read_file", "write_file", "read_skill_file", "ask_user_question", "write_plan", "read_plan", "add_task",
+        }),
     }
 
 
 async def _compaction(mode):
     from pydantic_ai import RunContext, Tool
     from pydantic_ai import messages as pai
-    from pydantic_ai_harness import DeduplicateFileReads, SlidingWindowCompaction, TieredCompaction
+    from pydantic_ai_harness import DeduplicateFileReads, TieredCompaction
 
     from test.integration.scripted_model import answer, exercise, scripted_model
     from utils.agent_context import AgentContext
+    from utils.agents.harness_compaction import FilePageCompaction
     from utils.agents.workspace import prepare_workspace
 
     async def force(ctx: RunContext) -> str:
@@ -187,7 +194,10 @@ async def _compaction(mode):
             return args["path"]
         return json.dumps([args["path"], args.get("offset", 1), args.get("limit")])
 
-    def strategy(sliding):
+    def strategy(current):
+        if mode == "production":
+            return current
+        sliding = current.sliding
         if mode == "window":
             return sliding
         return TieredCompaction(tiers=[DeduplicateFileReads(file_key=file_key), sliding], target_tokens=30_000)
@@ -206,7 +216,7 @@ async def _compaction(mode):
     actions.extend([answer(tool_calls=[{"name": "force", "id": "compact", "args": {}}]), answer("done")])
     steps = []
     model = scripted_model(actions, observe=lambda _, parts: steps.append(parts))
-    with _override_control(SlidingWindowCompaction, strategy):
+    with _override_control(FilePageCompaction, strategy):
         await exercise(model, [Tool(force)], context=AgentContext("reader", None, None, work), memory=memory)
 
     parts = steps[-1]
@@ -220,7 +230,7 @@ async def _compaction(mode):
         "calls": len(steps) == len(actions),
         "target_pages": kept,
         "read_chars": len(data),
-        **({"both_pages": kept == 2} if mode == "page" else {}),
+        **({"both_pages": kept == 2} if mode in ("page", "production") else {}),
     }
 
 
@@ -250,7 +260,8 @@ async def main():
         for model, switch in (("same", False), ("changed", True))
     })
     await _report("Scheduled access", _scheduled, {"private": {"group": None}, "group": {"group": 33}})
-    await _report("File evidence", _compaction, {mode: {"mode": mode} for mode in ("window", "path", "page")})
+    modes = ("window", "path", "page", "production")
+    await _report("File evidence", _compaction, {mode: {"mode": mode} for mode in modes})
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 from xml.etree import ElementTree
 
 from nonebot import logger
-from openai import APIError, AsyncOpenAI
+from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.image_edit_params import ImageEditParamsNonStreaming
 from openai.types.image_generate_params import ImageGenerateParamsNonStreaming
 from openai.types.responses import EasyInputMessageParam, ResponseInputParam
@@ -235,7 +235,11 @@ async def _paint_with_openai(prompt: str, reference_images: list[bytes], options
         "Responses" if use_responses else "Images",
         EnvConfig.PAINT_MODEL, len(prompt), len(reference_images),
     )
-    client = AsyncOpenAI(api_key=str(profile.get("api_key", "")), base_url=base_url)
+    # A timeout can arrive after a billable generation or edit has started.
+    client = AsyncOpenAI(
+        api_key=str(profile.get("api_key", "")), base_url=base_url, max_retries=0,
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+    )
     try:
         if use_responses:
             return await _paint_responses(client, prompt, reference_images)

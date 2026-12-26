@@ -325,6 +325,7 @@ package-lock.json
 !renderer/src/lib/
 !renderer/src/lib/**
 *.db
+/hyperbot-data/
 .idea
 .vscode
 mcp.json

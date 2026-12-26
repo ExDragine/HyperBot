@@ -5,12 +5,23 @@ import os
 import stat
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from mcp_types import Tool
 
 logger = logging.getLogger(__name__)
 
 _MCP_STARTUP_TIMEOUT_SECONDS = 30
 _MCP_MAX_STARTUP_TIMEOUT_SECONDS = 300
+
+_READ_GRANTS = {
+    "type": "array",
+    "items": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,50}$"},
+    "maxItems": 32,
+    "uniqueItems": True,
+}
 
 _MCP_JSON_SCHEMA = {
     "type": "object",
@@ -20,12 +31,8 @@ _MCP_JSON_SCHEMA = {
             "headers": {"type": "object", "additionalProperties": {"type": "string"}},
             "url": {"type": "string", "minLength": 1},
             "transport": {"type": "string", "enum": ["streamable_http", "http"]},
-            "sandbox_reads": {
-                "type": "array",
-                "items": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,50}$"},
-                "maxItems": 32,
-                "uniqueItems": True,
-            },
+            "sandbox_reads": _READ_GRANTS,
+            "retry_reads": _READ_GRANTS,
             "startup_timeout_seconds": {
                 "type": "number",
                 "minimum": 5,
@@ -98,6 +105,7 @@ def _load_and_validate(config_path: str = "mcp.json") -> dict:
 
 @dataclass
 class _Server:
+    name: str
     config: dict
     tools: list | None = None
     retry_at: float = 0
@@ -138,7 +146,7 @@ async def _native_entries(reserved: set[str]) -> list:
         # A stored remote handle may only be resumed against the current configuration.
         current = await asyncio.to_thread(_load_and_validate)
         if _native_servers is None:
-            _native_servers = {name: _Server(entry) for name, entry in current.items()}
+            _native_servers = {name: _Server(name, entry) for name, entry in current.items()}
             logger.info("MCP 配置校验通过: %d 个服务", len(current))
         # Fail closed on removal or rotation. New credentials/endpoints still require restart.
         active = {name: server for name, server in _native_servers.items() if server.config == current.get(name)}
@@ -154,7 +162,7 @@ async def _native_entries(reserved: set[str]) -> list:
                     tools.append(tool)
                     used.add(tool.name)
             if tools:
-                entries.append((server.config, tools))
+                entries.append((server, tools))
         return entries
 
     return await run_serialized("native-mcp-discovery", load)
@@ -163,29 +171,49 @@ async def _native_entries(reserved: set[str]) -> list:
 async def native_mcp_toolsets(reserved: set[str]) -> list:
     from utils.mcp import build_mcp_toolset
 
-    return [build_mcp_toolset(entry, tools=tools) for entry, tools in await _native_entries(reserved)]
+    return [
+        build_mcp_toolset(server.config, tools=tools, server_name=server.name)
+        for server, tools in await _native_entries(reserved)
+    ]
 
 
 @dataclass(frozen=True)
 class DirectMcpTool:
     """Keep only a descriptor across independent news collection runs."""
 
-    name: str
-    args_schema: dict
+    server_name: str
     entry: dict
+    tool: Tool
+
+    @property
+    def name(self):
+        return self.tool.name
+
+    @property
+    def args_schema(self):
+        return self.tool.input_schema
+
+    async def _check_server(self):
+        current = await asyncio.to_thread(_load_and_validate)
+        if current.get(self.server_name) != self.entry:
+            raise PermissionError("MCP server changed")
 
     async def call(self, args: dict):
-        from utils.mcp import build_mcp_toolset
+        from utils.mcp import build_mcp_toolset, require_unchanged_tool
 
+        await self._check_server()
         async with build_mcp_toolset(self.entry) as toolset:
+            require_unchanged_tool(self.tool, await toolset.list_tools())
+            # Discovery can outlive the operator's authorization for this server.
+            await self._check_server()
             return await toolset.direct_call_tool(self.name, args)
 
 
 async def native_mcp_function(*names: str) -> DirectMcpTool | None:
     entries = await _native_entries(set())
     for name in names:
-        for entry, tools in entries:
+        for server, tools in entries:
             for item in tools:
                 if item.name == name:
-                    return DirectMcpTool(name, item.input_schema, entry)
+                    return DirectMcpTool(server.name, server.config, item)
     return None

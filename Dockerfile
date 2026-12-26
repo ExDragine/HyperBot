@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
 ARG PYTHON_VERSION=3.14
-ARG PLAYWRIGHT_VERSION=1.61.0
 
 FROM node:24-bookworm-slim AS markdown-assets
 
@@ -41,11 +40,13 @@ RUN uv sync --locked --no-dev --no-install-project
 
 FROM base AS runtime-system
 
-ARG PLAYWRIGHT_VERSION
-RUN uvx --from "playwright==${PLAYWRIGHT_VERSION}" playwright install --with-deps --only-shell chromium \
-    && rm -rf /root/.cache/uv \
+# Install the browser revision required by the exact Python package copied below.
+RUN --mount=type=bind,from=dependencies,source=/app/.venv,target=/app/.venv \
+    /app/.venv/bin/python -m playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/cache /ms-playwright \
-    && chown -R hyperbot:hyperbot /app /ms-playwright
+    && chown hyperbot:hyperbot /app /app/cache \
+    && chown -R hyperbot:hyperbot /ms-playwright
 
 COPY --chown=hyperbot:hyperbot . /app
 COPY --from=markdown-assets --chown=hyperbot:hyperbot /build/templates/markdown_assets /app/templates/markdown_assets

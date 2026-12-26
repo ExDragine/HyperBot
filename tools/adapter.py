@@ -3,6 +3,7 @@ from urllib.parse import unquote, urlparse
 
 from nonebot import logger
 from nonebot.adapters.milky.message import MessageSegment
+from pydantic_ai import RunContext
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.alconna import UniMessage
@@ -15,7 +16,7 @@ from utils.milky_tools import (
     resolve_virtual_path,
     validate_url,
 )
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
 
 _MEDIA_SOURCE_ERROR = (
     "媒体消息未加入回复：路径不存在、超出当前会话挂载范围，或不是有效的 HTTP(S) URL。"
@@ -39,7 +40,6 @@ def _resolve_message_source(source: str, context: AgentContext) -> tuple[Path | 
     return path, None
 
 
-@tool
 async def get_weekly_quota(context: AgentContext = EMPTY_CONTEXT) -> str:
     """查询当前 QQ 发言者本周聊天 Token 额度的剩余百分比和进度条。只查本人，原样返回结果。"""
     from utils.agents.harness_controls import weekly_quota_text
@@ -47,6 +47,13 @@ async def get_weekly_quota(context: AgentContext = EMPTY_CONTEXT) -> str:
     if not context.bot_user_id or not context.user_id:
         return ToolFailure("需要当前 QQ 会话的发言者身份才能查询周额度。")
     return await weekly_quota_text(context.user_id)
+
+
+async def _weekly_quota(ctx: RunContext[AgentContext]) -> str:
+    return await get_weekly_quota(ctx.deps)
+
+
+_weekly_quota_tool = LocalQuery(_weekly_quota, name=get_weekly_quota.__name__, description=get_weekly_quota.__doc__)
 
 
 @tool

@@ -5,7 +5,6 @@ import json
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from utils.agents.assistant import parse_structured_response_from_messages
 from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports_native_web_search, native_web_search_tools
@@ -104,14 +103,13 @@ class NewsEditor:
         self.cfg = cfg
         self.research_agent = research_agent
 
-    async def _run_skill(self, edition: Edition, data: dict, *, research: bool) -> list:
+    async def _run_skill(self, edition: Edition, data: dict, *, research: bool) -> tuple[list, NewsPayload | None]:
         prompt = json.dumps({
             **data,
             "mode": "research" if research else "revision",
             "window": [edition.start.isoformat(), edition.scheduled_at.isoformat()],
             "target_stories": self.cfg.target_stories,
             "min_stories": self.cfg.min_stories,
-            "schema": NewsPayload.model_json_schema(),
         }, ensure_ascii=False)
         result = await HyperBotRuntime().run(AgentRuntimeRequest(
             session_id=f"daily-news:{edition.report_id}",
@@ -121,12 +119,18 @@ class NewsEditor:
             job_prompt="daily-news",
             pinned_skills=("daily-news",),
             include_messages=research,
+            output_schema=NewsPayload,
             allow_local_tools=False,
             allow_native_web_search=research,
         ))
         if result.get("error") or result.get("status") != "success":
             raise RuntimeError("daily news Skill execution failed")
-        return result["response"]["messages"]
+        response = result["response"]
+        messages = response["messages"]
+        final = next((m for m in reversed(messages) if getattr(m, "role", None) == "assistant"), None)
+        if getattr(final, "finish_reason", None) == "content_filter":
+            raise RuntimeError("daily news response was filtered")
+        return messages, response["structured_response"]
 
     async def research_and_edit(self, edition: Edition):
         if not self.research_agent:
@@ -135,22 +139,20 @@ class NewsEditor:
         if not model_supports_native_web_search(*route) or "deepseek_read_url" not in native_web_search_tools(*route):
             raise RuntimeError("daily news requires a main model with official DeepSeek search and URL reading")
         data = {"queries": list(self.cfg.queries)}
-        messages = await self._run_skill(edition, data, research=True)
+        messages, payload = await self._run_skill(edition, data, research=True)
         articles = eligible(_articles_from_messages(messages, edition), edition)
         if not articles:
-            messages = await self._run_skill(edition, {
+            messages, payload = await self._run_skill(edition, {
                 **data, "feedback": "上一轮没有取得符合日期要求的搜索摘要。请调整搜索词和时间范围提示。",
             }, research=True)
             articles = eligible(_articles_from_messages(messages, edition), edition)
-        try:
-            payload = parse_structured_response_from_messages(messages, NewsPayload)
-        except (KeyError, ValueError):
-            return articles, None
-        return articles, _bind_evidence(payload, articles)
+        return articles, _bind_evidence(payload, articles) if payload is not None else None
 
     async def edit(self, edition, articles, *, validation_error: str | None = None):
-        messages = await self._run_skill(edition, {
+        _, payload = await self._run_skill(edition, {
             "validation_error": validation_error,
             "articles": [article.model_dump(mode="json") for article in articles],
         }, research=False)
-        return validate_evidence(parse_structured_response_from_messages(messages, NewsPayload), articles)
+        if payload is None:
+            raise ValueError("the revised draft did not match the news schema")
+        return validate_evidence(payload, articles)

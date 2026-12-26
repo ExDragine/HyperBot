@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -19,7 +19,7 @@ _deadlines: ContextVar[tuple[_Deadline, ...]] = ContextVar("agent_deadlines", de
 
 
 @asynccontextmanager
-async def agent_timeout(seconds: float) -> AsyncIterator[asyncio.Timeout]:
+async def agent_timeout(seconds: float) -> AsyncGenerator[asyncio.Timeout]:
     """Expose an existing host timeout to Agent.run, including QQ queue reschedules."""
     async with asyncio.timeout(seconds) as timer:
         scope = _Deadline(timer)

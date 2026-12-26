@@ -11,7 +11,10 @@ services:
     env_file:
       - .env
     environment:
-      - HOST=0.0.0.0
+      HOST: 0.0.0.0
+      HYPERBOT_CONFIG_READ_ONLY: "1"
+      HYPERBOT_DB_DIR: /app/cache
+      HYPERBOT_NEWS_DB: ${HYPERBOT_NEWS_DB:-/app/cache/news.db}
     restart: unless-stopped
     # Security hardening
     security_opt:
@@ -32,12 +35,14 @@ services:
     volumes:
       - ./env.toml:/app/env.toml:ro
       - ./mcp.json:/app/mcp.json:ro
+      - hyperbot_cache:/app/cache
+      # Preserve the old host file. SQLite creates WAL siblings in the persistent
+      # parent volume. Use docker-compose.data.yml to keep all files together.
       - type: bind
         source: ${HYPERBOT_DB_FILE:-./hyperbot.db}
-        target: /app/hyperbot.db
+        target: /app/cache/hyperbot.db
         bind:
           create_host_path: false
-      - hyperbot_cache:/app/cache
 
 volumes:
   hyperbot_cache: {}

@@ -5,6 +5,7 @@ import base64
 import pytest
 
 from utils.agent_context import AgentContext
+from utils.agent_protocol import AgentArtifact
 
 
 def _data_url(mime_type: str, raw: bytes) -> str:
@@ -31,7 +32,8 @@ async def test_get_video_uses_shared_video_service(load_tool_module, monkeypatch
     assert "视频生成OK了" in text
     assert "已加入本轮回复，将自动发送" in text
     assert "无需再调用 send_video 或 send_file" in text
-    assert artifact[0].raw == b"generated-video"
+    assert isinstance(artifact, AgentArtifact)
+    assert artifact.kind == "video" and artifact.data == b"generated-video"
 
 
 @pytest.mark.asyncio
@@ -49,7 +51,7 @@ async def test_get_video_can_return_url_artifact(load_tool_module, monkeypatch):
     text, artifact = await mod.get_video("a happy horse", context=AgentContext("10001"))
 
     assert "视频生成OK了" in text
-    assert artifact[0].url == "https://example.com/video.mp4"
+    assert artifact.kind == "video" and artifact.url == "https://example.com/video.mp4"
 
 
 @pytest.mark.asyncio
@@ -90,7 +92,7 @@ async def test_get_video_image_input_uses_latest_user_image(load_tool_module, mo
     assert captured["image"] == mod.MediaReference(data=b"current-image", mime_type="image/jpeg")
     assert captured["video"] is None
     assert "视频生成OK了" in text
-    assert artifact[0].raw == b"generated-video"
+    assert artifact.data == b"generated-video"
 
 
 @pytest.mark.asyncio
@@ -155,7 +157,7 @@ async def test_get_video_video_input_uses_latest_user_video(load_tool_module, mo
     assert captured["image"] is None
     assert captured["video"] == mod.MediaReference(data=b"current-video", mime_type="video/mp4")
     assert "视频生成OK了" in text
-    assert artifact[0].raw == b"generated-video"
+    assert artifact.data == b"generated-video"
 
 
 @pytest.mark.asyncio

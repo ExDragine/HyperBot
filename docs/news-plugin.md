@@ -12,13 +12,20 @@ Copy `news.toml.example` to `news.toml` when overrides are needed. Configure the
 
 The archives require sources with a usable date inside the edition window and a snippet that supports the quote. Unsupported main model routes fail before generating an archived edition.
 
+## Draft validation
+
+The research and revision requests carry `NewsPayload` as their output schema. The editor consumes `result.output` through `response.structured_response`. It never searches older replies or embedded JSON fragments for a draft. Research uses `TextOutput` to preserve the hosted search protocol. Revisions use the configured provider strategy, with `PromptedOutput` for JSON mode and `NativeOutput` for supported JSON schemas. Tool-based output and unsupported native schemas fall back to a single validated JSON document. Revisions have no local or hosted search tools.
+
+The service owns `max_generation_attempts`. An invalid draft counts as one attempt. Valid search snippets stay available for the revision, including when the original answer is empty or malformed. A second research request is allowed only when no dated article qualifies. A provider content filter stops generation. The editor still verifies publication dates, source IDs and verbatim quotes before archiving.
+
 ## Delivery semantics
 
 Each archived edition has a separate delivery record for each QQ group. Only one sender can claim a pending record. Clockwork reports failure if any requested target lacks a confirmed `sent` state.
 
 - `sent` is terminal. Reusing the edition skips this target.
-- `failed` requires an explicit `/news retry <group-id>`. Check the QQ conversation first, especially after a timeout.
-- A cancelled send or expired sending lease leaves the result `unknown`. Automatic delivery and `/news retry` both skip that target. Verify the conversation and resend manually only if needed.
+- `failed` means preparation failed before sending or Milky explicitly rejected the send. Only these targets can be requeued with `/news retry <group-id>`. Check older records against the QQ conversation first, since earlier versions also marked send timeouts as failed.
+- `unknown` means QQ may already have received the report. Send timeouts, disconnections, cancellations and other unconfirmed sends enter this state. Automatic delivery and `/news retry` both skip the target. Check the QQ conversation before deciding whether to deliver a missing report manually.
+- If the bot cannot save the receipt after QQ accepts the message, the record may remain `sending`. Once the lease expires, `/news status` marks unresolved sends as `unknown`. Neither state allows a retry.
 
 ## Recovery and retention
 

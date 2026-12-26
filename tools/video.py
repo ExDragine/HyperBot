@@ -4,8 +4,9 @@ from typing import Literal
 from nonebot import logger
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.alconna import UniMessage
+from utils.agent_protocol import AgentArtifact
 from utils.configs import EnvConfig
+from utils.media import detect_mime_type
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import PaintRateLimiter
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
@@ -19,13 +20,14 @@ video_rate_limiter = PaintRateLimiter()
 VideoInputType = Literal["text", "image", "video"]
 
 
-def _video_artifact(generated: VideoGenerationResult | None) -> UniMessage | None:
+def _video_artifact(generated: VideoGenerationResult | None) -> AgentArtifact | None:
     if generated is None:
         return None
     if generated.raw:
-        return UniMessage.video(raw=generated.raw)
+        mime = detect_mime_type(generated.raw, kind="video")
+        return AgentArtifact(kind="video", data=generated.raw, mime_type=mime)
     if generated.url:
-        return UniMessage.video(url=generated.url)
+        return AgentArtifact(kind="video", data=b"", mime_type="application/octet-stream", url=generated.url)
     return None
 
 
@@ -49,12 +51,14 @@ async def get_video(
         (描述信息, 待自动发送的视频工件)；返回工件不代表已送达。
     """
     start_time = time.time()
-    logger.info(f"🛠️ 调用工具: video, 参数: prompt={prompt}")
+    logger.info("🛠️ 调用工具: video, input_type={}, prompt_length={}", input_type, len(prompt))
 
     if EnvConfig.VIDEO_MODULE_ENABLED is False:
         return ToolResult(ToolFailure("视频功能没开"), None)
     if not has_media_tool_permission(context, policy=EnvConfig):
         return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
+    if not EnvConfig.VIDEO_MODEL:
+        return ToolResult(ToolFailure("还没有配置视频模型，本次未提交。"), None)
 
     state_view = ToolStateView(state)
     rate_limit = video_rate_limiter.check(
@@ -88,7 +92,8 @@ async def get_video(
     end_time = time.time()
     if not result:
         logger.warning(f"⚠️ 工具执行失败: video (耗时: {end_time - start_time:.2f}s)")
-        return ToolResult(ToolFailure("视频生成失败了"), None)
+        # A job can still be running after polling or downloading fails.
+        return ToolResult(ToolFailure("视频生成失败了", cause=RuntimeError("Video result unavailable")), None)
 
     logger.info(f"✅ 工具执行成功: video (耗时: {end_time - start_time:.2f}s)")
     return ToolResult(f"视频生成OK了，已加入本轮回复，将自动发送，无需再调用 send_video 或 send_file。提示词：{prompt}", result)

@@ -6,10 +6,9 @@ from nonebot import logger
 from playwright.async_api import async_playwright
 
 from utils.alconna import UniMessage
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
 
 
-@tool
 def get_available_china_radar_areas() -> str:
     """获取静态中国雷达图支持的全部地区名称。
 
@@ -28,6 +27,9 @@ def get_available_china_radar_areas() -> str:
     ]
     lines.extend("、".join(station_areas[index : index + 16]) for index in range(0, len(station_areas), 16))
     return "\n".join(lines)
+
+
+_radar_areas = LocalQuery(get_available_china_radar_areas)
 
 
 @tool

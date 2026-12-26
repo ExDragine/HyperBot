@@ -6,6 +6,7 @@ work runs in a worker thread, except for in-memory databases" stays in one place
 """
 
 import asyncio
+import os
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -17,9 +18,13 @@ from sqlmodel import create_engine
 
 def _local_database_url() -> str:
     """Choose once on startup. Never move an existing SQLite database or its WAL."""
-    if not Path("hyperbot.db").exists() and Path("frontier.db").is_file():
-        return "sqlite:///frontier.db"
-    return "sqlite:///hyperbot.db"
+    root = Path(os.getenv("HYPERBOT_DB_DIR") or ".")
+    if not root.is_dir():
+        raise NotADirectoryError("HYPERBOT_DB_DIR must point to an existing SQLite directory")
+    current = root / "hyperbot.db"
+    legacy = root / "frontier.db"
+    database = legacy if not current.exists() and legacy.is_file() else current
+    return f"sqlite:///{database.as_posix()}"
 
 
 DATABASE_FILE = _local_database_url()

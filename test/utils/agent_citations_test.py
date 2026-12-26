@@ -3,13 +3,86 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic_ai import messages as pai
 
 from utils.agent_protocol import WebCitation
 from utils.agents.citations import cited_message, wants_web_citations
+from utils.agents.pydantic_messages import _project
 from utils.decision import DecisionResult, LLMDecisionProvider
 
 SOURCE = "https://example.com/reports/(final)?a=1&b=2"
 LINK = f"[报告]({SOURCE})"
+
+
+def test_native_content_keeps_text_and_groups_web_sources_by_character_offset():
+    claim = f"🛰️查阅{LINK}"
+    second = "https://example.org/news"
+    part = pai.TextPart(claim + "可知。", citations=[
+        pai.Citation([
+            pai.WebCitationSource(SOURCE, title=" 报告\n标题 ", excerpts=["private quote"]),
+            pai.DocumentCitationSource(document_id="remote-file", excerpts=["private quote"]),
+            pai.WebCitationSource(second),
+        ], anchor=pai.ContentCitationAnchor(start=2, end=len(claim))),
+    ])
+    again = pai.TextPart("补充", citations=[pai.Citation([pai.WebCitationSource(SOURCE)])])
+    message = _project(pai.ModelResponse(parts=[part, again]), "google")
+    assert cited_message(message) == (
+        f"{claim}〔1〕〔2〕可知。\n补充〔1〕", (WebCitation("报告 标题", SOURCE), WebCitation("", second)),
+    )
+    assert cited_message(message, numbered=False)[0] == f"{claim}可知。\n补充"
+    assert "private quote" not in message.model_dump_json()
+    assert "remote-file" not in message.model_dump_json()
+
+
+def test_native_marker_wins_over_raw_offsets_and_preserves_other_annotations():
+    file = {"type": "container_file_citation", "container_id": "cn_current", "file_id": "cfile_report"}
+    extra = "https://example.org/extra"
+    annotations = [
+        {"type": "url_citation", "url": SOURCE, "end_index": 1},
+        {"type": "url_citation", "url": extra, "end_index": 6},
+        file,
+    ]
+    part = pai.TextPart("甲🪐[9]乙", provider_name="openai", provider_details={"annotations": annotations}, citations=[
+        pai.Citation([pai.WebCitationSource(SOURCE, title="原生")], anchor=pai.MarkerCitationAnchor(start=2, end=5)),
+    ])
+    message = _project(pai.ModelResponse(parts=[part]), "openai")
+    assert cited_message(message) == ("甲🪐〔1〕乙〔2〕", (WebCitation("原生", SOURCE), WebCitation("", extra)))
+    assert cited_message(message, numbered=False)[0] == "甲🪐乙"
+    assert message.blocks[0]["annotations"] == annotations
+
+
+def test_native_invalid_sources_and_out_of_range_marker_do_not_delete_text():
+    part = pai.TextPart("正文", citations=[
+        pai.Citation([
+            pai.WebCitationSource("file:///tmp/example"),
+            pai.WebCitationSource("https://user@example.org/news"),
+            pai.DocumentCitationSource(document_id=SOURCE),
+        ], anchor=pai.MarkerCitationAnchor(start=0, end=1)),
+        pai.Citation([pai.WebCitationSource(SOURCE)], anchor=pai.MarkerCitationAnchor(start=1, end=99)),
+    ])
+    message = _project(pai.ModelResponse(parts=[part]), "openai")
+    assert cited_message(message) == ("正文〔1〕", (WebCitation("", SOURCE),))
+    assert cited_message(message, numbered=False)[0] == "正文"
+
+
+@pytest.mark.parametrize("native", [None, 1, [{}], [None], [{"sources": [None]}]])
+def test_malformed_native_groups_keep_text_and_legacy_citations(native):
+    block = {"text": "正文", "native_citations": native, "annotations": [{"type": "url_citation", "url": SOURCE}]}
+    assert cited_message({"content": [block]}) == ("正文〔1〕", (WebCitation("", SOURCE),))
+
+
+def test_deepseek_interleaved_raw_evidence_keeps_matching_native_anchors_without_mutating_replay():
+    evidence = {"type": "web_search_tool_result", "content": [{"snippet": "evidence"}]}
+    raw = [{"type": "text", "text": "甲"}, evidence, {"type": "text", "text": "乙丙"}]
+    citation = pai.Citation([pai.WebCitationSource(SOURCE)], anchor=pai.ContentCitationAnchor(start=0, end=1))
+    response = pai.ModelResponse(
+        parts=[pai.TextPart("甲"), pai.TextPart("乙丙", citations=[citation])],
+        provider_name="anthropic", provider_details={"deepseek_content": raw},
+    )
+    message = _project(response, "anthropic")
+    assert cited_message(message) == ("甲乙〔1〕丙", (WebCitation("", SOURCE),))
+    assert message.blocks[1] == evidence
+    assert raw[2] == {"type": "text", "text": "乙丙"}
 
 
 @pytest.mark.parametrize(("before", "after", "expected"), [
@@ -71,6 +144,10 @@ def test_default_preserves_a_link_when_it_is_the_entire_answer():
         {"type": "url_citation", "url": SOURCE, "end_index": len(LINK)},
     ]}]}
     assert cited_message(message, numbered=False)[0] == LINK
+    native = pai.TextPart(LINK, citations=[
+        pai.Citation([pai.WebCitationSource(SOURCE)], anchor=pai.MarkerCitationAnchor(start=0, end=len(LINK))),
+    ])
+    assert cited_message(_project(pai.ModelResponse(parts=[native]), "openai"), numbered=False)[0] == LINK
 
 
 @pytest.mark.parametrize(("prompt", "expected"), [

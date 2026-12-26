@@ -25,6 +25,18 @@ def settings_file(tmp_path, monkeypatch):
     return path
 
 
+async def test_readonly_settings_block_writes_before_backup(settings_file, monkeypatch):
+    monkeypatch.setenv("HYPERBOT_CONFIG_READ_ONLY", "1")
+    original = settings_file.read_bytes()
+    assert (await settings_routes.get_settings(user={}))["read_only"]
+    assert (await settings_routes.get_section("limits", user={}))["read_only"]
+    change = settings_routes.SectionUpdate(config={"agent_llm_timeout_seconds": 100})
+    with pytest.raises(HTTPException) as exc:
+        await settings_routes.update_section("limits", change, user={})
+    assert exc.value.status_code == 403
+    assert settings_file.read_bytes() == original and not settings_routes.BACKUP_DIR.exists()
+
+
 async def test_concurrent_settings_updates_merge_without_lost_writes(settings_file, monkeypatch):
     reloads = []
     main_thread = threading.get_ident()

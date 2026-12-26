@@ -33,9 +33,9 @@ uv run --locked --no-dev nb run
 ### Compose 升级
 
 1. 停止原服务并保留数据库和卷。记录原容器 `/app/cache` 对应的实际卷名，升级时不要使用 `docker compose down -v`。
-2. 数据库默认挂载 `./hyperbot.db`，文件必须已存在。若沿用旧文件，在 `.env` 设置 `HYPERBOT_DB_FILE=./frontier.db`。
+2. 确认消息库位置。基础 Compose 继续用 `HYPERBOT_DB_FILE` 指定宿主机文件，默认是 `./hyperbot.db`。容器内挂载点从 `/app/hyperbot.db` 移到 `/app/cache/hyperbot.db`，让 SQLite 可以在可写父目录中创建日志。使用绝对路径的运维脚本需同步调整。新部署建议按下文改用独立目录。
 3. 新缓存卷名为 `hyperbot_cache`。要继续使用已有卷，在 `docker-compose.override.yml` 中按下面的写法引用旧卷。将示例名称换成第一步记录的实际卷名。
-4. 用 `docker compose config --quiet` 检查配置，再运行 `docker compose up -d`。服务名为 `hyperbot-qq`。
+4. 确认服务名为 `hyperbot-qq`，使用下文与部署方式一致的配置文件组合。显式传入 `-f` 时也要列出自己使用的其他覆盖文件。
 
 ```yaml
 volumes:
@@ -43,6 +43,25 @@ volumes:
     external: true
     name: myproject_frontier_cache
 ```
+
+**单文件兼容模式下，宿主机文件和缓存卷必须配套保留。** 主库仍在原文件，`-wal` 和 `-shm` 在容器的[持久卷](https://docs.docker.com/engine/storage/volumes/#a-volumes-lifecycle)中。不要同时从宿主机直接打开这个数据库。切换镜像、替换主库或更换卷前，先停写并从能同时看到主库和日志的位置取得一致备份。不要让旧日志与另一个主库混用。
+
+### 使用独立的 SQLite 目录
+
+[目录挂载配置](../docker-compose.data.yml)使用 Compose 的 [`!override`](https://docs.docker.com/reference/compose-file/merge/#replace-value) 替换整份挂载清单。自定义的额外挂载需要一并核对。根文件系统和两个配置文件保持只读。消息库与 [SQLite 的 WAL 和共享内存文件](https://www.sqlite.org/wal.html#the_wal_file)放在同一可写的本地目录。
+
+1. 在宿主机准备专用目录 `./hyperbot-data`，也可以用 `HYPERBOT_DATA_DIR` 指定其他本地目录。请让镜像中的 `hyperbot` 用户可以读写该目录和数据库。避免挂载整个项目目录。目录不存在时 Compose 会拒绝启动。
+2. 新安装可以使用空目录。升级时先停机、备份并核对原库，把一致的 SQLite 备份放入目录，保留文件名 `hyperbot.db` 或 `frontier.db`。若已有 `-wal`，不能只复制主文件。切换前确认库内有预期的会话记录。程序不会自动移动数据，也不会从目录外查找旧库。
+3. 下列命令适用于使用默认缓存卷的安装。若上一节已配置旧卷，在两个命令的最后一个 `-f` 参数之后追加 `-f docker-compose.override.yml`，并检查最终挂载。
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.data.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.data.yml up -d
+```
+
+容器内 `HYPERBOT_DB_DIR=/app/data`。目录内优先选择 `hyperbot.db`，只有旧库时沿用 `frontier.db`。普通本地运行未设置 `HYPERBOT_DB_DIR` 时保留工作目录规则。回滚前先停机，备份切换后的完整库并核对新增记录，避免旧新进程同时写入。
+
+Compose 将日报库默认放在持久卷的 `/app/cache/news.db`，可用 `HYPERBOT_NEWS_DB` 指向已经挂载的可写位置。已有归档时先确认原路径。Compose 还会设置 `HYPERBOT_CONFIG_READ_ONLY=1`，Dashboard 可以查看脱敏配置，保存接口返回 403。修改宿主机配置后重建容器，使文件挂载和进程配置一同更新。
 
 ## 配置文件
 
@@ -58,7 +77,12 @@ volumes:
 
 ### 只读 MCP
 
-`mcp.json` 的 `sandbox_reads` 只用于显式的只读调用通道，每个服务最多列出 32 个可信工具名。服务端还需声明 `readOnlyHint: true`，不得声明破坏性操作或支持异步任务。调用前重新核对授权、当前工具定义和参数。QQ 对话不开放代码沙盒，群聊不挂载 MCP 工具。远端交互表单一律拒绝。
+`mcp.json` 每个服务可独立配置两份工具名列表。两者默认都为空，各最多 32 项，互不授予权限。请填写最终 HTTP(S) 地址。客户端拒绝跟随重定向，收到 `InputRequiredResult` 也不会自动再次提交调用。
+
+- `sandbox_reads` 仅授权沙箱的只读调用通道。调用前还要校验参数。QQ 对话不开放代码沙盒，群聊不挂载 MCP 工具。远端交互表单一律拒绝。
+- `retry_reads` 仅允许普通 Agent 在工具预算内重试瞬时错误。确认重复调用不会产生额外副作用后，才在相应服务中配置，例如 `"retry_reads": ["web_search_exa"]`。未授权时，即使名称与搜索工具相同，调用出错也不会自动重发。日报的可选 Exa 直调只允许重试工具发现。
+
+两份列表都要求服务端标注 `readOnlyHint: true`，不得声明破坏性操作或支持异步任务。`idempotentHint: false` 会禁用普通调用重试。每次使用授权（包括退避后的重试）都重新核对服务名、配置和实时工具定义。授权撤销、定义变化或同一服务内工具名不唯一时停止调用。
 
 ## Logfire 请求监控
 
@@ -202,7 +226,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | `Skills`、`Capability` | 模型按需加载技能，带工具的技能只绑定当前会话允许的工具。群聊文件工具只读，群管理写操作和账号敏感操作不开放。详见[技能加载与上下文](agent-execution-controls.md#上下文与文件处理)。 |
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](agent-sessions.md#会话与长期记忆)，不对文件工具开放。日报归档不注入会话记忆。 |
-| `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
+| `Planning` | 前台私聊和群聊按轮管理步骤。只有已授权的 AskUser 续答会恢复原任务计划。自动任务和仅总结的恢复不挂载计划工具。 |
 | `SubAgents` | `delegate_task` 在本轮调用只读的 `document-agent`，最多请求模型 6 次、调用文件工具 8 次。子代理不能再次委派。跨轮追问由主代理按对应会话的任务持久化开关处理。 |
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
@@ -210,7 +234,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 启用 Harness 无须迁移会话数据库或修改供应商配置。
 
 - 主代理和文档子代理使用 Pydantic AI 模型，支持 OpenAI、DeepSeek 的 Chat Completions 和 Responses、Anthropic Messages 及 Google Gemini。DeepSeek 的 Messages 路由启用服务端联网时使用带协议扩展的原生 Anthropic 模型，按原顺序回传签名和引用。此路由沿用 4,096 个输出 token 的默认上限，避免 SDK 自动切换到流式传输时丢失签名。请求失败不会切换 SDK 重放。
-- 平台、技能和供应商工具用 `utils.tool_registry.tool` 声明。Harness 用 `Tool.from_schema` 注册 Python 函数，Pydantic 只校验业务参数。身份、群角色、配置和状态由服务端注入，`runtime`、`config` 和 `state` 不出现在模型可见的参数中。工具模块也可直接提供 Pydantic AI 的 `Tool`。兼容的 OpenAI Responses 模型使用原生 `ToolSearch` 按需搜索工具。
+- 已授权的本地函数由 `LocalFunctionToolset` 交给 Pydantic AI 调用。只返回文本的查询可用 `LocalQuery` 和 `RunContext.deps`，带平台副作用、注入状态或工件的工具继续用 `@tool`。模型只提供业务参数。普通 SDK `Tool` 不会自动取得本地查询的重试或工件投递权限。兼容的 OpenAI Responses 模型使用原生 `ToolSearch` 按需搜索工具。
 - MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
 - Pydantic AI 的请求和工具钩子负责技能授权、历史裁剪、媒体预算、联网回退和用量统计。临时模型错误通过 `RetryOnModelErrors` 重试当前请求，不重新执行已完成的工具。
 - Decision、兼容的 Signal 接口、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。

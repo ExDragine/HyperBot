@@ -22,6 +22,9 @@
 | [群聊](message_flow.md#群聊) | 点名、主动参与、跨成员追问、工具权限和撤回处理。 |
 | [Agent 执行控制](agent-execution-controls.md) | 主代理模型与工具调用预算、用量统计口径、工具错误分类和 Decision 结构化输出策略。 |
 | [Harness 组件选型与离线评测](harness-components.md) | 已接入的原生组件、候选方案的权限与数据边界，以及 Pydantic Evals 离线对比。 |
+| [Pydantic AI 与 Harness 置换审查](harness-audit.md) | 改造前的风险、权限差异和验收建议。实施情况见[本轮置换结果](harness-components.md#本轮置换结果)。 |
+| [逐模块审查清单](harness-module-audit.md) | 基线 `0666e10` 的 241 个非测试 Python 文件，另列技能、提示词、前端与部署。 |
+| [Harness 与生态组件对照](harness-ecosystem.md) | 改造前按用途核对的原生能力、项目已有依赖和第三方扩展的适用条件。 |
 | [QQ 持久会话](agent-sessions.md) | 群内个人会话、轮次合并、投递结算、重启恢复和观测指标。 |
 | [DeepSeek 网页搜索](deepseek-web-search.md) | 主模型服务端搜索与网页读取的配置、证据字段和验收测试。 |
 | [Provider 协议](providers.md) | `ChatAdapter` / `Vendor` 两个角色、`Route`、协议方法和新增供应商的步骤。 |

@@ -25,7 +25,9 @@ async def fake_main_agent(_runtime, request):
     assert request.job_prompt == "daily-news"
     assert request.include_messages and request.allow_native_web_search
     assert not request.allow_local_tools
+    assert request.output_schema is NewsPayload
     data = json.loads(request.prompt)
+    assert "schema" not in data
     assert data["mode"] == "research" and "articles" not in data
     window = data["window"]
     published = dt.datetime.fromisoformat(window[1]) - dt.timedelta(hours=1)
@@ -57,7 +59,7 @@ async def fake_main_agent(_runtime, request):
          "action": {"type": "open_page", "url": ARTICLE_URL},
          "page": {"url": ARTICLE_URL, "published_at": published.isoformat()}},
     ]
-    return {"status": "success", "response": {"messages": [SimpleNamespace(
+    return {"status": "success", "response": {"structured_response": payload, "messages": [SimpleNamespace(
         role="assistant", content=[*web_calls, {"type": "text", "text": payload.model_dump_json()}],
     )]}}
 
@@ -192,20 +194,18 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
         data = json.loads(request.prompt)
         if request.allow_native_web_search:
             if missing_evidence_first and "feedback" not in data:
-                return {"status": "success", "response": {"messages": [SimpleNamespace(role="assistant", content="{}")]}}
+                return {"status": "success", "response": {"messages": [], "structured_response": None}}
             result = await fake_main_agent(runtime, request)
-            block = result["response"]["messages"][0].content[-1]
             if missing_evidence_first:
-                block["text"] = "{}"
+                result["response"]["structured_response"] = None
             else:
-                draft = NewsPayload.model_validate_json(block["text"])
+                draft = result["response"]["structured_response"]
                 draft.worth_reading = [draft.top_stories[0].model_copy(update={"title": "流动性支持信号"})]
-                block["text"] = draft.model_dump_json()
             return result
         assert request.pinned_skills == ("daily-news",) and not request.allow_local_tools
         assert request.job_prompt == "daily-news"
         assert data["mode"] == "revision"
-        assert data["schema"] == NewsPayload.model_json_schema()
+        assert request.output_schema is NewsPayload and "schema" not in data
         assert data["validation_error"] == (
             "the initial draft did not match the news schema" if missing_evidence_first
             else "the same article cannot fill multiple news slots"
@@ -225,9 +225,7 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
             worth_reading=[],
         )
 
-        return {"status": "success", "response": {"messages": [SimpleNamespace(
-            role="assistant", content=draft.model_dump_json(),
-        )]}}
+        return {"status": "success", "response": {"messages": [], "structured_response": draft}}
 
     monkeypatch.setattr(editor.HyperBotRuntime, "run", generate_draft)
 

@@ -571,18 +571,21 @@ async def test_assistant_agent_uses_daily_news_model_role(monkeypatch):
     assert captured["provider"] == "deepseek_responses"
 
 
-@pytest.mark.asyncio
-async def test_assistant_agent_parses_structured_response_from_ai_json_text(monkeypatch):
+def test_structured_text_output_validates_one_complete_draft():
     from pydantic import BaseModel
+
+    from utils.structured_llm import structured_output
 
     class StructuredPayload(BaseModel):
         title: str
         count: int
 
-    result = assistant_mod.parse_structured_response_from_messages(
-        [TurnMessage(role="assistant", content='{"title": "日报", "count": 2}')], StructuredPayload,
-    )
-    assert result == StructuredPayload(title="日报", count=2)
+    output, instructions = structured_output(StructuredPayload, {"method": "text_json"}, optional_draft=True)
+    document = '{"title": "日报", "count": 2}'
+    assert "StructuredPayload" in instructions
+    assert output.output_function(document) == StructuredPayload(title="日报", count=2)
+    assert output.output_function("untrusted prefix " + document) is None
+    assert output.output_function(document + document) is None
 
 
 @pytest.mark.asyncio
@@ -1592,9 +1595,10 @@ async def test_components_refresh_when_tools_change_without_config_change(monkey
 
 
 @pytest.mark.asyncio
-async def test_main_agent_owns_network_tools_with_read_only_errors(monkeypatch, tmp_path):
-    captured = {}
-    network_tools = [types.SimpleNamespace(name=name) for name in sorted(cognitive_mod.WEB_SEARCH_TOOL_NAMES)]
+async def test_main_agent_only_grants_read_retries_to_registered_objects(monkeypatch, tmp_path):
+    network_tools = [types.SimpleNamespace(name=name) for name in (
+        "deepseek_web_search", "web_search_exa", "tavily_search", "search_messages",
+    )]
     query_tool = types.SimpleNamespace(name="get_china_earthquake")
 
     captured = _capture_turn(monkeypatch)
@@ -1613,7 +1617,7 @@ async def test_main_agent_owns_network_tools_with_read_only_errors(monkeypatch, 
     assert result["status"] == "success"
     assert captured["tools"] == sorted(agent.tools, key=lambda tool: tool.name)
     assert captured["document"] is agent.document_subagent
-    assert {tool.name for tool in agent.tools} <= captured["read_only_tools"]
+    assert captured["read_only_tools"] == {query_tool.name}
     assert "send_message" not in captured["read_only_tools"]
 
 
@@ -1646,7 +1650,7 @@ async def test_skill_metadata_cache_uses_scanned_bytes_and_current_grant(monkeyp
         capabilities = await harness_skills.skill_capabilities(turn, workspace)
         assert workspace.scanned_manifest("/skills/unknown/SKILL.md") is None
         demo = next(cap for cap in capabilities if isinstance(cap, Capability) and cap.id == "demo")
-        return {tool.name for tool in demo.tools}
+        return set(demo.toolsets[0].tools)
 
     write("first second")
     assert await load("first") == {"first"}

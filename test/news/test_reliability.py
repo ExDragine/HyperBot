@@ -243,19 +243,90 @@ async def test_deliver_marks_sent_and_never_resends(repo, sender):
 
 
 @pytest.mark.asyncio
-async def test_deliver_timeout_is_failed_and_retryable(repo, sender):
+async def test_rejected_delivery_requires_explicit_retry(repo, sender):
+    from nonebot.adapters.milky.exception import ActionFailed
+
     from plugins.news.delivery import deliver
 
-    sender.side_effect = TimeoutError()
+    async def reject(**kwargs):
+        try:
+            raise ActionFailed(status="failed", retcode=403, message="rejected")
+        except ActionFailed as exc:
+            raise RuntimeError("exporter failed") from exc
+
+    sender.side_effect = reject
     assert await deliver(repo, report(), [1], NewsConfig()) == []
     row = (await repo.deliveries("r"))[0]
-    assert row["state"] == "failed" and row["error"] == "TimeoutError"
+    assert row["state"] == "failed" and row["error"] == "RuntimeError"
     sender.side_effect = None
     assert await deliver(repo, report(), [1], NewsConfig()) == []
     assert sender.await_count == 1
     assert await repo.retry_failed("r", ["1"]) == ["1"]
     assert await deliver(repo, report(), ["1"], NewsConfig(), stage=False) == [1]
     assert (await repo.deliveries("r"))[0]["state"] == "sent"
+
+
+@pytest.mark.asyncio
+async def test_failed_message_preparation_can_be_requeued_without_a_send(repo, sender, monkeypatch):
+    from plugins.news import delivery
+
+    def fail_render(_report):
+        raise TimeoutError()
+
+    monkeypatch.setattr(delivery, "render_text", fail_render)
+    assert await delivery.deliver(repo, report(), [1], NewsConfig()) == []
+    sender.assert_not_awaited()
+    assert await repo.retry_failed("r", ["1"]) == ["1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [TimeoutError, ConnectionResetError, RuntimeError])
+async def test_unconfirmed_send_blocks_retry_but_other_targets_continue(repo, sender, failure):
+    from plugins.news.delivery import deliver
+
+    sender.side_effect = [failure("unconfirmed"), None]
+    assert await deliver(repo, report(), [1, 2], NewsConfig()) == [2]
+    row, other = await repo.deliveries("r")
+    assert (row["state"], row["error"], other["state"]) == ("unknown", failure.__name__, "sent")
+    assert await repo.retry_failed("r", ["1"]) == []
+    assert await deliver(repo, report(), [1, 2], NewsConfig()) == []
+    assert sender.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_delivery_deadline_does_not_make_inflight_send_retryable(repo, sender):
+    from plugins.news.delivery import deliver
+
+    async def wait_for_receipt(**kwargs):
+        await asyncio.Event().wait()
+
+    sender.side_effect = wait_for_receipt
+    assert await deliver(repo, report(), [1], SimpleNamespace(bot_id=None, send_timeout=0)) == []
+    row = (await repo.deliveries("r"))[0]
+    assert row["state"] == "unknown" and row["error"] == "TimeoutError"
+    assert await repo.retry_failed("r", ["1"]) == []
+    sender.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_receipt_write_failure_cannot_replay_or_mask_cancellation(repo, sender, monkeypatch, cancelled):
+    from plugins.news.delivery import deliver
+
+    if cancelled:
+        sender.side_effect = asyncio.CancelledError()
+    mark = AsyncMock(side_effect=RuntimeError("storage unavailable"))
+    monkeypatch.setattr(repo, "mark_delivery", mark)
+    with pytest.raises(asyncio.CancelledError if cancelled else RuntimeError):
+        await deliver(repo, report(), [1], NewsConfig())
+    mark.assert_awaited_once()
+    assert mark.await_args.args[2] == ("unknown" if cancelled else "sent")
+    assert (await repo.deliveries("r"))[0]["state"] == "sending"
+    await repo._run(lambda db: db.execute("UPDATE news_deliveries SET lease_until=0"))
+    assert (await repo.deliveries("r"))[0]["state"] == "unknown"
+    assert await repo.retry_failed("r", ["1"]) == []
+    assert await deliver(repo, report(), [1], NewsConfig()) == []
+    sender.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -271,7 +342,7 @@ async def test_cancelled_inflight_send_is_not_replayed(repo, sender):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["absent", "sent", "pending", "failed"])
+@pytest.mark.parametrize("state", ["absent", "sent", "pending", "failed", "unknown"])
 async def test_retry_only_existing_failed_target(repo, sender, state):
     from plugins.news.delivery import deliver
 
@@ -318,7 +389,7 @@ async def test_editor_receives_configured_story_target(monkeypatch, edition):
     from plugins.news.editor import NewsEditor
 
     editor = NewsEditor(NewsConfig(target_stories=14))
-    run = AsyncMock(return_value=[SimpleNamespace(role="assistant", content=payload(2).model_dump_json())])
+    run = AsyncMock(return_value=([], payload(2)))
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(edition, [article(str(i)) for i in range(2)])
     assert editor.cfg.target_stories == 14
@@ -331,7 +402,7 @@ async def test_editor_receives_validation_feedback(monkeypatch, edition):
     from plugins.news.editor import NewsEditor
 
     editor = NewsEditor(NewsConfig(min_stories=2, target_stories=2))
-    run = AsyncMock(return_value=[SimpleNamespace(role="assistant", content=payload(2).model_dump_json())])
+    run = AsyncMock(return_value=([], payload(2)))
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(
         edition, [article(str(i)) for i in range(2)],

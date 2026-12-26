@@ -1,15 +1,10 @@
 """Lightweight Agent helper used by scheduled jobs and tools."""
 
-import json
-import re
 from typing import Any, Literal
-
-from pydantic import ValidationError
 
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.llm_factory import chat_reasoning_kwargs, model_supports
-from utils.message import extract_message_text
 
 from .inputs import build_user_content
 
@@ -30,44 +25,6 @@ def _configured_model_route(model: str, role: ModelRole | None) -> tuple[ModelRo
         if model == configured_model:
             return configured_role, provider
     return None, None
-
-
-def json_document_candidates(text: str, *, prefer_object: bool = False) -> list[str]:
-    fenced_match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL | re.IGNORECASE)
-    if fenced_match:
-        text = fenced_match.group(1).strip()
-
-    decoder = json.JSONDecoder()
-    candidates = []
-    for index, char in enumerate(text):
-        if char not in ("{" if prefer_object else "{["):
-            continue
-        try:
-            _, end = decoder.raw_decode(text[index:])
-        except json.JSONDecodeError:
-            continue
-        candidates.append(text[index : index + end])
-    return candidates or [text]
-
-
-def parse_structured_response_from_messages(messages: list, response_format):
-    for message in reversed(messages):
-        if getattr(message, "role", None) != "assistant":
-            continue
-        text = extract_message_text(message).strip()
-        if not text:
-            continue
-        if hasattr(response_format, "model_validate_json"):
-            last_error = None
-            for candidate in json_document_candidates(text, prefer_object=True):
-                try:
-                    return response_format.model_validate_json(candidate)
-                except ValidationError as exc:
-                    last_error = exc
-            if last_error is not None:
-                raise last_error
-        break
-    raise KeyError("structured_response")
 
 
 async def assistant_agent(

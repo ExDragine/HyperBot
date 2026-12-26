@@ -11,10 +11,11 @@ from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext, Tool, ToolFailed, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import ToolFailedError, ToolRetryError
+from pydantic_ai.toolsets import FunctionToolset, ToolsetTool
 from pydantic_ai.usage import RunUsage
 
 from utils.agent_context import AgentContext
-from utils.tool_registry import ToolFailure, ToolResult, ToolSpec
+from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, ToolSpec
 
 from .tool_errors import EndTurn as EndTurn
 from .tool_errors import ReadFailure, invoke_tool
@@ -97,19 +98,44 @@ def reject_tool(turn, ctx, name, reason, *, correctable=False) -> Never:
     raise ToolFailed(reason)
 
 
-async def _invoke(function, arguments) -> Any:
-    if inspect.iscoroutinefunction(function):
-        return await function(**arguments)
-    return await anyio.to_thread.run_sync(partial(function, **arguments))
+async def _run_local(turn: ToolExecutionState, ctx, name, arguments, call, *, text_only: bool):
+    """Apply the same failure, retry and receipt policy after SDK validation."""
+    async def operation():
+        value = await call()
+        artifact = None
+        if text_only and not isinstance(value, str):
+            raise TypeError("Local queries must return text")
+        if isinstance(value, ToolResult):
+            value, artifact = value
+        elif isinstance(value, tuple):
+            raise TypeError("Tools returning artifacts must return ToolResult")
+        if isinstance(value, ToolFailure):
+            if value.cause is not None:
+                raise value.cause
+            reject_tool(turn, ctx, name, str(value))
+        return local_result(ctx, name, value, artifact=artifact)
+
+    return await invoke_tool(ctx, name, arguments, operation, read_only=name in turn.read_only_tools)
 
 
 def native_tool(impl, turn):
     return bind_local_tool(impl, turn) if isinstance(impl, ToolSpec) else impl
 
 
-def native_tools(items, turn):
-    """Only adapt HyperBot tools. Preserve the SDK's own validators and tool metadata."""
-    return [native_tool(item, turn) for item in items]
+class LocalFunctionToolset(FunctionToolset[AgentContext]):
+    """Bind one authorized snapshot. Foreign SDK tools keep their own return semantics."""
+
+    def __init__(self, items, turn: ToolExecutionState, *, id: str | None = None):
+        super().__init__([native_tool(item, turn) for item in items], id=id)
+        self.turn = turn
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[AgentContext], tool: ToolsetTool[AgentContext],
+    ) -> Any:
+        if not isinstance(self.tools.get(name), LocalQuery):
+            return await super().call_tool(name, tool_args, ctx, tool)
+        call = partial(super().call_tool, name, tool_args, ctx, tool)
+        return await _run_local(self.turn, ctx, name, tool_args, call, text_only=True)
 
 
 async def charge_tool_attempt(ctx, handler, args):
@@ -132,31 +158,22 @@ def read_failure_reporter(turn):
     return ReportToolErrors(exceptions=(ReadFailure,), format_error=format_error)
 
 
-def bind_local_tool(impl: ToolSpec, turn: ToolExecutionState, *, name=None, transform=None) -> Tool:
+def bind_local_tool(impl: ToolSpec, turn: ToolExecutionState) -> Tool:
+    """Keep signature adaptation confined to legacy declarations with injected arguments."""
     function = impl.function
     signature, injected = _contract(function)
-    name = name or impl.name
+    name = impl.name
 
     async def execute(ctx: RunContext[AgentContext], /, **kwargs):
         supplied = {"context": ctx.deps, "state": turn.state, "tool_call_id": ctx.tool_call_id}
         arguments = kwargs | {key: supplied[key] for key in injected}
 
-        async def operation():
-            value = await _invoke(function, arguments)
-            artifact = None
-            if isinstance(value, ToolResult):
-                value, artifact = value.content, value.artifact
-            elif isinstance(value, tuple):
-                raise TypeError("Tools returning artifacts must return ToolResult")
-            if isinstance(value, ToolFailure):
-                if value.cause is not None:
-                    raise value.cause
-                reject_tool(turn, ctx, name, str(value))
-            if transform is not None:
-                return transform(value)
-            return local_result(ctx, name, value, artifact=artifact)
+        async def call():
+            if inspect.iscoroutinefunction(function):
+                return await function(**arguments)
+            return await anyio.to_thread.run_sync(partial(function, **arguments))
 
-        return await invoke_tool(ctx, name, kwargs, operation, read_only=impl.name in turn.read_only_tools)
+        return await _run_local(turn, ctx, name, kwargs, call, text_only=False)
 
     execute.__name__ = name
     execute.__doc__ = function.__doc__

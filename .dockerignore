@@ -18,6 +18,7 @@ htmlcov
 test
 docs
 cache
+hyperbot-data
 *.db
 *.db-wal
 *.db-shm

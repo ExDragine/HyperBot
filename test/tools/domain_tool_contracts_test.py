@@ -1,6 +1,8 @@
 # ruff: noqa: S101
 """Behavior contracts for domain tools with separate validation and rendering."""
 
+import json
+
 import pytest
 
 
@@ -120,36 +122,68 @@ def test_sea_lookup_prefers_exact_global_name_before_fuzzy_coastal_match(load_to
     assert module._resolve_sea_coords("广西北海市近海") == (109.0, 21.0)
 
 
-async def test_ens_batch_keeps_successful_media_when_another_query_fails(load_tool_module, monkeypatch):
+@pytest.mark.parametrize(
+    ("invalid", "encoded", "failure"),
+    [
+        ({"scenario": "风速", "location": "未知"}, False, "unknown location"),
+        (None, True, "第 2 项获取失败"),
+        (["北京"], False, "第 2 项获取失败"),
+        ({"scenario": "风速", "location": "  "}, True, "第 2 项获取失败"),
+        ({"scenario": 42, "location": "广州"}, False, "第 2 项获取失败"),
+    ],
+)
+async def test_ens_batch_keeps_successful_media_when_another_query_fails(
+    load_tool_module, monkeypatch, invalid, encoded, failure,
+):
     module = load_tool_module("ens_normal", skill="ens-weather")
+    requested = []
 
     async def execute(scenario, location, time, **kwargs):
+        requested.append(location)
         if location == "未知":
             raise module._QueryInputError("unknown location")
         return location, location.encode(), location == "北京"
 
     monkeypatch.setattr(module, "_execute_single_query", execute)
-    text, artifact = await module.run_ens_normal(queries=[
+    queries = [
         {"scenario": "风速", "location": "北京"},
-        {"scenario": "风速", "location": "未知"},
+        invalid,
         {"scenario": "风速", "location": "上海"},
-    ])
-    assert "unknown location" in text
+    ]
+    text, artifact = await module.ens_normal(queries=json.dumps(queries) if encoded else queries)
+    assert text.index("北京") < text.index(failure) < text.index("上海")
+    assert requested == (["北京", "未知", "上海"] if failure == "unknown location" else ["北京", "上海"])
     assert [segment.type for segment in artifact] == ["video", "image"]
     assert [segment.raw for segment in artifact] == ["北京".encode(), "上海".encode()]
 
 
-async def test_ens_batch_all_failed_is_a_redacted_failure(load_tool_module, monkeypatch):
+@pytest.mark.parametrize(
+    ("queries", "failure", "attempts"),
+    [
+        ([{"scenario": "风速", "location": "北京"}], "获取失败", 1),
+        ([None, {}], "第 2 项获取失败", 0),
+        ("[", "JSON 解析失败", 0),
+        ("null", "数组", 0),
+        ('{"location":"北京"}', "数组", 0),
+        ([], "查询列表为空", 0),
+        ("[1, 2, 3, 4]", "最多支持", 0),
+    ],
+)
+async def test_ens_batch_all_failed_is_a_redacted_failure(load_tool_module, monkeypatch, queries, failure, attempts):
     from utils.tool_registry import ToolFailure
 
     module = load_tool_module("ens_normal", skill="ens-weather")
+    calls = 0
 
     async def execute(*args, **kwargs):
+        nonlocal calls
+        calls += 1
         raise ValueError("private provider message")
 
     monkeypatch.setattr(module, "_execute_single_query", execute)
-    text, artifact = await module.run_ens_normal(queries=[{"scenario": "风速", "location": "北京"}])
-    assert isinstance(text, ToolFailure) and "获取失败" in text
+    text, artifact = await module.run_ens_normal(queries=queries)
+    assert isinstance(text, ToolFailure) and failure in text
+    assert calls == attempts
     assert "private provider message" not in text and artifact is None
 
 

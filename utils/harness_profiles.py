@@ -8,7 +8,7 @@ def repetition_guard(reads=()) -> DetectLoops:
     """Allow changing query results. Identical parallel calls and unresolved effects stay bounded."""
     queries = frozenset(reads) | {
         "read_file", "list_directory", "find_files", "search_files", "read_work_log", "search_work_log",
-        "read_memory", "search_memory", "search_group_memory", "read_plan", "private_task_status",
+        "read_memory", "search_memory", "read_plan",
     }
     warned = set()
 

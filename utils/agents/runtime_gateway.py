@@ -3,37 +3,29 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from utils.agent_protocol import AgentArtifact, ConversationRef, Participant, WebCitation, normalize_workspace_key
 from utils.agents.progress import ProgressReporter
-from utils.media import (
-    MediaKind,
-    detect_mime_type,
-    inline_media_bytes,
-    media_block_kind,
-    resolve_media,
-    standard_media_block,
-)
+from utils.media import MediaKind, resolve_media, standard_media_block
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from .execution import AgentResult
     from .prompts import JobPrompt
 
+from .artifacts import result_artifacts
 from .citations import cited_message, wants_web_citations
 
 
 @dataclass(frozen=True, slots=True)
-class AgentRuntimeMedia:
+class AgentRuntimeMedia(AgentArtifact):
+    """Request media uses the same fields, with an input kind supported by the provider."""
+
     kind: MediaKind
-    data: bytes
-    mime_type: str
-    name: str | None = None
-    url: str | None = None
-    path: str | None = None
-    caption: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,12 +55,13 @@ class AgentRuntimeRequest:
     allow_native_web_search: bool = True
     job_prompt: JobPrompt | None = None
     citation_request_text: str | None = None
+    output_schema: type[BaseModel] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class AgentRuntimeResult:
     text: str
-    artifacts: tuple[AgentRuntimeMedia, ...] = ()
+    artifacts: tuple[AgentArtifact, ...] = ()
     error: str | None = None
     status: str = "success"
     run_id: str | None = None
@@ -140,89 +133,6 @@ async def _message_output(message: object, user_text: str) -> tuple[str, tuple[W
         text, sources = cited_message(message)
         return text.strip(), sources
     return text.strip(), ()
-
-
-def _runtime_artifact_kind(value: object) -> MediaKind | None:
-    kind = str(value or "").lower()
-    if kind == "voice":
-        kind = "audio"
-    return kind if kind in {"image", "audio", "video", "file"} else None
-
-
-def _runtime_value(value: object, *names: str) -> object:
-    if isinstance(value, Mapping):
-        for name in names:
-            if name in value:
-                return value[name]
-        return None
-    for name in names:
-        item = getattr(value, name, None)
-        if item is not None:
-            return item
-    return None
-
-
-def _iter_runtime_artifact_segments(value: object):
-    if isinstance(value, (AgentArtifact, Mapping)):
-        yield value
-        return
-    if isinstance(value, (str, bytes, bytearray)):
-        return
-    if isinstance(value, Iterable):
-        for item in value:
-            yield from _iter_runtime_artifact_segments(item)
-        return
-    yield value
-
-
-def _runtime_artifact(value: object) -> AgentRuntimeMedia | None:
-    if isinstance(value, AgentArtifact):
-        kind = _runtime_artifact_kind(value.kind)
-        if kind is None:
-            return None
-        return AgentRuntimeMedia(
-            kind=kind, data=value.data, mime_type=value.mime_type,
-            name=value.name, url=value.url, path=value.path, caption=value.caption,
-        )
-    kind = media_block_kind(value) if isinstance(value, Mapping) else None
-    if kind is None:
-        kind = _runtime_artifact_kind(_runtime_value(value, "kind", "type"))
-    if kind is None:
-        return None
-    inline = inline_media_bytes(value) if isinstance(value, Mapping) else None
-    raw = inline[0] if inline and inline[0] else None
-    declared_mime = (inline[1] if inline else None) or _runtime_value(value, "mime_type", "mimetype")
-    if raw is None:
-        raw_value = _runtime_value(value, "raw", "data")
-        raw = bytes(raw_value) if isinstance(raw_value, (bytes, bytearray)) and raw_value else None
-    url_value = _runtime_value(value, "url")
-    path_value = _runtime_value(value, "path")
-    url = str(url_value) if isinstance(url_value, str) and url_value and not url_value.startswith("data:") else None
-    path = str(path_value) if isinstance(path_value, str) and path_value else None
-    name_value = _runtime_value(value, "name", "filename")
-    name = str(name_value) if isinstance(name_value, str) and name_value else None
-    if raw is None and not url and not path:
-        return None
-    return AgentRuntimeMedia(
-        kind=kind,
-        data=raw or b"",
-        mime_type=detect_mime_type(
-            raw or b"",
-            kind=kind,
-            declared_mime=str(declared_mime) if declared_mime else None,
-            file_name=name,
-        ),
-        name=name,
-        url=url,
-        path=path,
-    )
-
-
-def _runtime_artifacts(messages: object) -> tuple[AgentRuntimeMedia, ...]:
-    return tuple(
-        artifact for segment in _iter_runtime_artifact_segments(messages)
-        if (artifact := _runtime_artifact(segment)) is not None
-    )
 
 
 def _qq_group_id(conversation: ConversationRef | None) -> int | None:
@@ -329,6 +239,7 @@ class HyperBotRuntime:
             include_messages=request.include_messages,
             allow_local_tools=request.allow_local_tools,
             allow_native_web_search=request.allow_native_web_search,
+            output_schema=request.output_schema,
             workspace_key_override=workspace_key,
         )
 
@@ -353,7 +264,7 @@ async def normalize_result(result: AgentResult, user_text: str) -> AgentRuntimeR
     text, citations = await _message_output(final_message, user_text)
     return AgentRuntimeResult(
         text=text,
-        artifacts=_runtime_artifacts(result.get("artifacts", result.get("uni_messages", []))),
+        artifacts=result_artifacts(result),
         error=str(result["error"]) if result.get("error") else None,
         status=status,
         run_id=result.get("run_id"),

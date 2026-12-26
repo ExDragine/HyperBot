@@ -82,7 +82,10 @@ async def main():
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.native_web_search_support = lambda *_: (True, "offline")
     cognitive.native_web_search_middleware = lambda *a, **kw: WebSearch()
-    cognitive.agent_tools = SimpleNamespace(direct_tools=[guarded_write], skill_tools=[set_group_name], restricted_tools=[])
+    cognitive.agent_tools = SimpleNamespace(
+        direct_tools=[guarded_write], skill_tools=[set_group_name], restricted_tools=[],
+        is_read_only_tool=lambda item: item is search_messages,
+    )
     child = scripted_model(observe=observe, responses=[
         answer("", tool_calls=[call("read_file", "read", path="/note.txt")]), answer("document result"),
     ])

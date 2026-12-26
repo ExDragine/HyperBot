@@ -47,6 +47,10 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from pydantic_ai import RunContext, Tool
 from test.integration.scripted_model import answer, exercise, scripted_model, pai
+from utils.agent_context import AgentContext
+from utils.agents.pydantic_runtime import run_pydantic
+from utils.agents.session_context import SessionWindow
+from utils.agents.workspace import prepare_workspace
 
 async def fetch(ctx: RunContext, number: int) -> str:
     if number == 8:
@@ -68,6 +72,22 @@ async def main():
     assert [p.args_as_dict()["number"] for p in final if isinstance(p, pai.ToolCallPart)] == [
         int(s.split("-")[-1]) for s in retained
     ]
+
+    # The first historical QQ question must never displace the actual request.
+    root, memory = prepare_workspace("sandbox", "actor")
+    calls.clear()
+    model = scripted_model([*responses, answer("done")], observe=lambda names, parts: calls.append(parts))
+    await run_pydantic(
+        model=model, tools=[Tool(fetch)], skill_tools=[], system_prompt="prefix", middleware=[],
+        state={"messages":[{"role":"user", "content":"old question"}, {"role":"assistant", "content":"old answer"},
+                           {"role":"user", "content":"current question"}]},
+        context=AgentContext("actor", None, None, root), document=None, memory_dir=memory, profile="qq",
+        session_window=SessionWindow(), allow_local_tools=True, reporter=None,
+    )
+    assert "old question" in str(calls[0])
+    assert "old question" not in str(calls[-1])
+    assert sum(isinstance(p, pai.UserPromptPart) and p.content == "current question" for p in calls[-1]) == 1
+    assert any(isinstance(p, pai.CompactionPart) for p in calls[-1])
 
 asyncio.run(main())
 '''

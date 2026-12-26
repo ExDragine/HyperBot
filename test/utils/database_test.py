@@ -34,6 +34,7 @@ def test_default_database_preserves_existing_installations(tmp_path, monkeypatch
     from utils.database.engine import _local_database_url
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("HYPERBOT_DB_DIR", raising=False)
     assert _local_database_url() == "sqlite:///hyperbot.db"
     legacy = tmp_path / "frontier.db"
     legacy.write_bytes(b"legacy")
@@ -42,6 +43,17 @@ def test_default_database_preserves_existing_installations(tmp_path, monkeypatch
     (tmp_path / "hyperbot.db").touch()
     assert _local_database_url() == "sqlite:///hyperbot.db"
     assert legacy.read_bytes() == b"legacy"
+
+    directory = tmp_path / "database"
+    monkeypatch.setenv("HYPERBOT_DB_DIR", str(directory))
+    with pytest.raises(NotADirectoryError):
+        _local_database_url()
+    directory.mkdir()
+    assert _local_database_url() == f"sqlite:///{directory.as_posix()}/hyperbot.db"
+    (directory / "frontier.db").touch()
+    assert _local_database_url() == f"sqlite:///{directory.as_posix()}/frontier.db"
+    (directory / "hyperbot.db").touch()
+    assert _local_database_url() == f"sqlite:///{directory.as_posix()}/hyperbot.db"
 
 
 @pytest.fixture

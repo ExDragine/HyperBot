@@ -93,6 +93,7 @@ def chat_runtime(qq_base, monkeypatch, offline_agent_eval):
     monkeypatch.setattr(cognitive, "catalog_model_profile", lambda *_: {"max_input_tokens": 128000})
     monkeypatch.setattr(cognitive, "agent_tools", SimpleNamespace(
         direct_tools=[deepseek_web_search], skill_tools=[], restricted_tools=[],
+        is_read_only_tool=lambda item: item is deepseek_web_search,
     ))
     monkeypatch.setattr(cognitive, "detect_browser_capture_intent", AsyncMock(return_value=set()))
     monkeypatch.setattr(cognitive, "build_document_spec", lambda: None)
@@ -410,7 +411,10 @@ async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
         assert scope is not None
         assert scope.user_id == "7" and scope.scopes == {"skills", "web", "media"}
         assert "deepseek_web_search" in names
-        assert not {"set_nickname", "read_file", "write_memory", "delegate_task", "ask_user_question"}.intersection(names)
+        assert not {
+            "set_nickname", "read_file", "write_memory", "delegate_task", "ask_user_question",
+            "read_plan", "write_plan", "add_task",
+        }.intersection(names)
 
     cognitive.agent_tools.direct_tools.append(set_nickname)
     chat_runtime([answer("晴")], observe)
@@ -480,6 +484,7 @@ async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
         assert not names.intersection({
             "search_messages", "send_group_message", "send_plain_text", "read_file",
             "write_file", "read_memory", "write_memory", "delegate_task", "ask_user_question",
+            "read_plan", "write_plan", "add_task",
         })
         assert "本轮为群聊问答" not in str(parts)
         seen.append(scope)

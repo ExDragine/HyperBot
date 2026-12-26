@@ -4,7 +4,7 @@ Provider responses stay intact for subsequent tool rounds. The separate QQ
 projection is used for delivery, quotas, citations and progress only.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 
 from pydantic_ai import messages as pai
@@ -193,15 +193,49 @@ def _feedback(part):
                         tool_call_id=part.tool_call_id, status="error")]
 
 
+def _text_block(part: pai.TextPart) -> dict:
+    details = part.provider_details or {}
+    # Container files and compatible gateways still need the original annotations.
+    annotations = details.get("annotations") or details.get("citations") or []
+    block = {"type": "text", "text": part.content, "annotations": annotations}
+    if part.citations:
+        # Keep the SDK's groups and character offsets without copying excerpts
+        # or provider document IDs into the normalized citations.
+        block["native_citations"] = [
+            {
+                "anchor": asdict(citation.anchor) if citation.anchor else None,
+                "sources": [
+                    {"kind": source.kind, "url": source.url, "title": source.title}
+                    if isinstance(source, pai.WebCitationSource) else {"kind": source.kind}
+                    for source in citation.sources
+                ],
+            }
+            for citation in part.citations
+        ]
+    return block
+
+
+def _deepseek_blocks(raw, blocks):
+    # DeepSeek Messages interleaves raw search evidence and text. Only
+    # transfer SDK anchors to the corresponding unchanged text part.
+    texts = (block for block in blocks if block["type"] == "text")
+    for block in raw:
+        if block["type"] == "text":
+            projected = next(texts, None)
+            if projected and projected["text"] == block.get("text") and "native_citations" in projected:
+                block = {**block, "native_citations": projected["native_citations"]}
+            yield block
+        elif block["type"] in {"server_tool_use", "web_search_tool_result", "web_fetch_tool_result"}:
+            yield block
+
+
 def _project(response, system):
     blocks = []
     calls = []
     web = {}
     for part in response.parts:
         if isinstance(part, pai.TextPart):
-            details = part.provider_details or {}
-            annotations = details.get("annotations") or details.get("citations") or []
-            blocks.append({"type": "text", "text": part.content, "annotations": annotations})
+            blocks.append(_text_block(part))
         elif isinstance(part, pai.ToolCallPart):
             calls.append({"name": part.tool_name, "args": part.args_as_dict(), "id": part.tool_call_id})
         elif isinstance(part, pai.FilePart):
@@ -226,9 +260,7 @@ def _project(response, system):
             blocks.append({**part.content, "type": "web_search_call", "action": action, "id": part.tool_call_id,
                            "kind": details.get("deepseek_web_tool", {}).get("kind")})
     if raw := (response.provider_details or {}).get("deepseek_content"):
-        blocks = [block for block in raw if block["type"] in {
-            "text", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
-        }]
+        blocks = list(_deepseek_blocks(raw, blocks))
     return TurnMessage(
         role="assistant", id=uuid4().hex, content=blocks, tool_calls=calls,
         provider=system, finish_reason=response.finish_reason,

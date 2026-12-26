@@ -8,7 +8,7 @@ from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
-from utils.tool_registry import PLATFORM_QUERIES, REVIEWED_TOOLS, NamedTool, ToolSpec
+from utils.tool_registry import PLATFORM_QUERIES, REVIEWED_TOOLS, LocalQuery, NamedTool, ToolSpec
 
 _EXCLUDED_MODULES = {"__init__", "mcp_client"}
 
@@ -29,6 +29,7 @@ _MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
     "milky_message": frozenset({"qq:message"}),
     "milky_system": frozenset({"qq:system"}),
 }
+_QQ_POLICY_MODULES = frozenset(_MODULE_REQUIRED_CAPABILITIES) | frozenset(PLATFORM_QUERIES) | {"reminder"}
 _QQ_SKILLS = {
     "milky_group": "qq-group",
     "milky_file": "qq-files",
@@ -73,30 +74,32 @@ def _discover_tools() -> tuple[
     grouped_tools: dict[str, list[NamedTool]] = {group: [] for group in _ALL_TOOL_GROUPS}
     tool_metadata: dict[str, dict[str, object]] = {}
 
+    def register(tool: NamedTool, group: str, **metadata: object):
+        if tool.name in tool_metadata:
+            raise ValueError(f"Duplicate local tool name: {tool.name}")
+        grouped_tools[group].append(tool)
+        tool_metadata[tool.name] = {"group": group, **metadata}
+
     for mod_info in pkgutil.iter_modules([str(tools_dir)]):
         if mod_info.name in _EXCLUDED_MODULES:
             continue
         group = "restricted" if mod_info.name in _RESTRICTED_TOOL_MODULES else "main"
         for tool in _module_tools(f".{mod_info.name}", __package__):
-            if (mod_info.name in _MODULE_REQUIRED_CAPABILITIES or mod_info.name in {"scheduled_task", "reminder"}) and (
+            if mod_info.name in _QQ_POLICY_MODULES and (
                 tool.name not in PLATFORM_QUERIES.get(mod_info.name, ()) and tool.name not in REVIEWED_TOOLS
             ):
                 raise ValueError(f"Missing QQ tool policy: {mod_info.name}.{tool.name}")
-            grouped_tools[group].append(tool)
-            tool_metadata[tool.name] = {
-                "module": mod_info.name,
-                "group": group,
-                "platform": "qq" if mod_info.name in _MODULE_REQUIRED_CAPABILITIES else None,
-                "required_capabilities": _MODULE_REQUIRED_CAPABILITIES.get(mod_info.name, frozenset()),
-            }
+            register(
+                tool, group, module=mod_info.name,
+                platform="qq" if mod_info.name in _MODULE_REQUIRED_CAPABILITIES else None,
+                required_capabilities=_MODULE_REQUIRED_CAPABILITIES.get(mod_info.name, frozenset()),
+            )
 
     for skill, module, tool in _discover_skill_tools(tools_dir.parent / "skills"):
-        grouped_tools["skills"].append(tool)
-        tool_metadata[tool.name] = {"group": "skills", "module": module, "skill": skill}
+        register(tool, "skills", module=module, skill=skill)
 
     for tool, read_only in provider_tools():
-        grouped_tools["main"].append(tool)
-        tool_metadata[tool.name] = {"group": "main", "read_only": read_only}
+        register(tool, "main", read_only=read_only)
 
     return grouped_tools, tool_metadata
 
@@ -108,8 +111,8 @@ class ModuleTools:
             self.tool_metadata,
         ) = _discover_tools()
 
-        self._registered_tool_ids = {
-            id(tool) for group in ("main", "skills") for tool in self.subagent_tools[group]
+        self._registered_tools = {
+            tool.name: tool for group in ("main", "skills") for tool in self.subagent_tools[group]
         }
 
     async def native_toolsets(self, reserved: set[str]) -> list:
@@ -173,15 +176,18 @@ class ModuleTools:
         deferred, direct = [], []
         for tool in tools:
             module = self.tool_metadata.get(tool.name, {}).get("module")
-            target = deferred if id(tool) in self._registered_tool_ids and module in _QQ_SKILLS else direct
+            target = deferred if self._registered_tools.get(tool.name) is tool and module in _QQ_SKILLS else direct
             target.append(tool)
         return direct, deferred
 
     def is_read_only_tool(self, tool: NamedTool) -> bool:
         """Classify registered query objects without trusting name prefixes alone."""
-        if id(tool) not in self._registered_tool_ids:
+        if self._registered_tools.get(tool.name) is not tool:
             return False
-        if not isinstance(tool, ToolSpec) or tool.returns_artifact:
+        if isinstance(tool, ToolSpec):
+            if tool.returns_artifact:
+                return False
+        elif not isinstance(tool, LocalQuery):
             return False
         metadata = self.tool_metadata.get(tool.name, {})
         module = metadata.get("module", "")

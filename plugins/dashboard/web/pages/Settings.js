@@ -22,7 +22,10 @@ const SettingsPage = {
                     </div>
 
                     <div class="p-6">
-                        <div v-if="configData[activeTab]" class="space-y-5">
+                        <p v-if="readOnly" class="mb-4 text-sm text-gray-600" role="status">
+                            当前配置只读。请在宿主机修改配置文件后重启服务。
+                        </p>
+                        <fieldset v-if="configData[activeTab]" :disabled="readOnly" class="min-w-0 space-y-5">
                             <div v-for="(value, key) in configData[activeTab]" :key="key" class="flex flex-col gap-1.5">
                                 <label class="text-sm font-medium text-gray-700">{{ key }}</label>
 
@@ -85,11 +88,11 @@ const SettingsPage = {
                                  class="text-center text-gray-500 py-8">
                                 此配置段暂无配置项
                             </div>
-                        </div>
+                        </fieldset>
 
                         <div class="mt-6 pt-4 border-t flex gap-3">
                             <button @click="saveSection"
-                                    :disabled="saving"
+                                    :disabled="saving || readOnly"
                                     class="px-6 py-2 bg-primary text-white rounded-lg hover:bg-indigo-600 disabled:opacity-50">
                                 保存此配置段
                             </button>
@@ -107,6 +110,7 @@ const SettingsPage = {
         const { ref, reactive, onMounted } = Vue;
         const loading = ref(false);
         const saving = ref(false);
+        const readOnly = ref(false);
         const activeTab = ref('bot');
         const configData = reactive({});
         const showSecrets = reactive({});
@@ -163,6 +167,7 @@ const SettingsPage = {
             loading.value = true;
             try {
                 const data = await ApiClient.get('/settings/');
+                readOnly.value = data.read_only === true;
 
                 Object.keys(configData).forEach(k => delete configData[k]);
                 Object.assign(configData, data.config);
@@ -177,6 +182,7 @@ const SettingsPage = {
         };
 
         const saveSection = async () => {
+            if (readOnly.value) return;
             saving.value = true;
             try {
                 const section = activeTab.value;
@@ -209,7 +215,7 @@ const SettingsPage = {
         onMounted(fetchConfig);
 
         return {
-            loading, saving, activeTab, configData, showSecrets, visibleTabs,
+            loading, saving, readOnly, activeTab, configData, showSecrets, visibleTabs,
             isSensitive, toggleSecret, fetchConfig, saveSection,
             removeArrayItem, addArrayItem, isObject, formatObject, updateObject
         };

@@ -43,6 +43,14 @@
 
 `BaseChatAdapter` 和 `BaseVendor` 提供默认实现，子类只写与默认不同的部分。
 
+## 回复中的网页引文
+
+[回复投影](../utils/agents/pydantic_messages.py)优先读取 Pydantic AI 的 [`TextPart.citations`](https://pydantic.dev/docs/ai/core-concepts/citations/)。同一段可以有多个网页来源。`ContentCitationAnchor` 保留所覆盖的正文，`MarkerCitationAnchor` 定位已有脚注，无位置或位置越界时把编号放在段末。文档来源不参与网页编号，网页来源只展示标题与链接。
+
+[引文处理](../utils/agents/citations.py)用旧注解补充同段缺少的网页，按正文顺序为相同 URL 复用编号，最多列出 8 个来源。仅在用户要求引证时显示编号，QQ 正文确认送达后再发来源。此处只读取响应，不开启额外的联网能力。
+
+OpenAI 保留 `openai_include_raw_annotations`，代码解释器继续从原始注解提取容器文件。DeepSeek Messages 保留原始搜索和读链结果，日报仍按工具调用核验搜索证据。
+
 ## 新增供应商
 
 1. 在 `utils/providers/` 新建供应商包，实现 `BaseChatAdapter` 并声明其协议、内置 profile 和 SDK 参数。

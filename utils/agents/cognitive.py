@@ -4,8 +4,10 @@ import hashlib
 import logging
 import os
 import time
-from collections.abc import Iterable, Mapping
-from typing import Any, Literal, cast
+from collections.abc import Mapping
+from typing import Any, Literal
+
+from pydantic import BaseModel
 
 import tools as _tool_registry
 from utils.agent_context import AgentContext, AgentState
@@ -23,11 +25,11 @@ from utils.llm_factory import (
     provider_supports_tool_search,
     provider_uses_responses_api,
 )
-from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 from utils.providers import standalone_web_search_hint
 from utils.task_list_reply import result_messages
 from utils.tool_registry import tool
 
+from .artifacts import artifact_from_mapping, legacy_artifacts
 from .capture import detect_browser_capture_intent
 from .execution import managed_agent_turn
 from .inputs import filter_messages_for_model_capabilities
@@ -42,74 +44,16 @@ from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import conversation_workspace_key, normalize_workspace_key
 from .session_context import QQ_TRIGGER_ID_PREFIX, SessionWindow, compact_history
 from .subagents import build_document_spec
-from .tool_errors import WEB_SEARCH_TOOL_NAMES
 from .transcript import reply
 from .workspace import prepare_workspace
 
 logger = logging.getLogger(__name__)
 
 
-_ARTIFACT_KINDS = frozenset({"image", "audio", "video", "file"})
 _QQ_COMMON_DEFAULT_MODULES = frozenset(
     {"milky_file", "milky_friend", "milky_system", "paint", "video", "speech", "reminder", "scheduled_task"}
 )
 _QQ_COMMON_DEFAULT_NAMES = frozenset({"get_paint", "get_video", "get_speech"})
-
-def _normalized_artifact_kind(value: object) -> MediaKind | None:
-    kind = str(value or "").lower()
-    if kind == "voice":
-        kind = "audio"
-    return cast(MediaKind, kind) if kind in _ARTIFACT_KINDS else None
-
-
-def _mapping_source(block: Mapping[str, object]) -> tuple[str | None, str | None]:
-    """Read a neutral URL/path source from standard or legacy content blocks."""
-
-    block_type = str(block.get("type") or "")
-    value: object = block.get("url")
-    if value is None and block_type in {"image_url", "audio_url", "video_url", "input_image"}:
-        value = block.get(block_type)
-    if isinstance(value, Mapping):
-        value = value.get("url")
-    url = str(value) if isinstance(value, str) and value else None
-    path_value = block.get("path")
-    path = str(path_value) if isinstance(path_value, str) and path_value else None
-    if url and url.startswith("data:"):
-        url = None
-    return url, path
-
-
-def _artifact_from_mapping(block: Mapping[str, object]) -> AgentArtifact | None:
-    kind = media_block_kind(block) or _normalized_artifact_kind(block.get("kind"))
-    if kind is None:
-        return None
-    decoded = inline_media_bytes(block)
-    raw = bytes(decoded[0]) if decoded and decoded[0] else None
-    if raw is None:
-        raw_value = block.get("raw", block.get("data"))
-        if isinstance(raw_value, (bytes, bytearray)) and raw_value:
-            raw = bytes(raw_value)
-    decoded_mime = decoded[1] if decoded else None
-    url, path = _mapping_source(block)
-    name_value = block.get("name") or block.get("filename")
-    name = str(name_value) if isinstance(name_value, str) and name_value else None
-    declared_mime = block.get("mime_type") or block.get("mimetype") or decoded_mime
-    if raw is None and not url and not path:
-        return None
-    mime_type = detect_mime_type(
-        raw or b"",
-        kind=kind,
-        declared_mime=str(declared_mime) if declared_mime else None,
-        file_name=name,
-    )
-    return AgentArtifact(
-        kind=kind,
-        data=raw or b"",
-        mime_type=mime_type,
-        name=name,
-        url=url,
-        path=path,
-    )
 
 
 def _native_media_artifact(block: object) -> AgentArtifact | None:
@@ -117,7 +61,7 @@ def _native_media_artifact(block: object) -> AgentArtifact | None:
 
     if not isinstance(block, Mapping):
         return None
-    return _artifact_from_mapping(block)
+    return artifact_from_mapping(block)
 
 
 def _ai_media_artifacts(message, *, final: bool):
@@ -130,89 +74,6 @@ def _ai_media_artifacts(message, *, final: bool):
             continue
         if artifact := _native_media_artifact(block):
             yield artifact
-
-
-def _segment_value(segment: object, *names: str) -> object:
-    if isinstance(segment, Mapping):
-        for name in names:
-            if name in segment:
-                return segment[name]
-        return None
-    for name in names:
-        value = getattr(segment, name, None)
-        if value is not None:
-            return value
-    return None
-
-
-def _artifact_from_segment(segment: object) -> AgentArtifact | None:
-    """Convert a tool artifact segment without importing a platform SDK."""
-
-    if isinstance(segment, AgentArtifact):
-        return segment
-    if isinstance(segment, Mapping):
-        return _artifact_from_mapping(segment)
-
-    kind = _normalized_artifact_kind(_segment_value(segment, "kind", "type"))
-    if kind is None:
-        return None
-    raw_value = _segment_value(segment, "raw", "data")
-    raw = bytes(raw_value) if isinstance(raw_value, (bytes, bytearray)) and raw_value else None
-    url_value = _segment_value(segment, "url")
-    path_value = _segment_value(segment, "path")
-    url = str(url_value) if isinstance(url_value, str) and url_value else None
-    path = os.fsdecode(path_value) if isinstance(path_value, (str, os.PathLike)) and path_value else None
-    if url and url.startswith("data:"):
-        decoded = inline_media_bytes({"type": kind, "url": url})
-        if decoded and decoded[0]:
-            raw = bytes(decoded[0])
-            url = None
-            declared_mime = decoded[1]
-        else:
-            declared_mime = None
-    else:
-        declared_mime = _segment_value(segment, "mime_type", "mimetype")
-    name_value = _segment_value(segment, "name", "filename")
-    name = str(name_value) if isinstance(name_value, str) and name_value else None
-    if raw is None and not url and not path:
-        return None
-    mime_type = detect_mime_type(
-        raw or b"",
-        kind=kind,
-        declared_mime=str(declared_mime) if declared_mime else None,
-        file_name=name,
-    )
-    return AgentArtifact(
-        kind=kind,
-        data=raw or b"",
-        mime_type=mime_type,
-        name=name,
-        url=url,
-        path=path,
-    )
-
-
-def _iter_tool_artifact_segments(value: object):
-    """Yield media-like values from a legacy segment-shaped artifact.
-
-    This intentionally relies only on the small segment protocol (``type``,
-    ``raw``, ``url`` and friends), so a tool's historical segment container
-    can cross the boundary without making Agent Core import or return a
-    platform type.
-    """
-
-    if isinstance(value, (AgentArtifact, Mapping)):
-        yield value
-        return
-    if isinstance(value, (str, bytes, bytearray)):
-        return
-    if isinstance(value, Iterable):
-        for item in value:
-            yield from _iter_tool_artifact_segments(item)
-        return
-    yield value
-
-
 
 
 @tool
@@ -427,12 +288,10 @@ async def _session_inputs(messages, model, *, scoped, conversation: Conversation
 
 
 def _read_only_tools(available_tools: list) -> frozenset[str]:
-    from .private_turn import CHAT_HISTORY_TOOLS
-
-    names = set(WEB_SEARCH_TOOL_NAMES).union(CHAT_HISTORY_TOOLS)
-    if available_tools and callable(check := getattr(agent_tools, "is_read_only_tool", None)):
-        names.update(item.name for item in available_tools if check(item))
-    return frozenset(names)
+    # A tool name supplied by an adapter is not evidence of idempotence.
+    if not available_tools or not callable(check := getattr(agent_tools, "is_read_only_tool", None)):
+        return frozenset()
+    return frozenset(item.name for item in available_tools if check(item))
 
 
 def _final_reply(transcript: list):
@@ -440,6 +299,17 @@ def _final_reply(transcript: list):
         if getattr(message, "role", None) == "assistant":
             return message
     return reply("智能代理处理完成，但没有生成响应。")
+
+
+def _turn_output(response, *, should_reply, include_messages, rich, output_schema):
+    transcript = response.get("messages", [])
+    final = _final_reply(transcript) if should_reply else reply("")
+    output: dict[str, Any] = {
+        "messages": result_messages(transcript, final, include_messages=include_messages, rich=rich),
+    }
+    if output_schema is not None:
+        output["structured_response"] = response.get("structured_response")
+    return output
 
 
 class ChatEngine:
@@ -535,11 +405,7 @@ class ChatEngine:
             if raw_artifact is None:
                 continue
             tool_name = getattr(message, "name", "unknown")
-            extracted = [
-                artifact
-                for segment in _iter_tool_artifact_segments(raw_artifact)
-                if (artifact := _artifact_from_segment(segment)) is not None
-            ]
+            extracted = list(legacy_artifacts(raw_artifact))
             if extracted:
                 artifacts.extend(extracted)
                 logger.info("📤 提取中性媒体工件: %s - 数量: %s", tool_name, len(extracted))
@@ -572,6 +438,7 @@ class ChatEngine:
         allow_local_tools: bool = True,
         allow_native_web_search: bool = True,
         job_prompt: JobPrompt | None = None,
+        output_schema: type[BaseModel] | None = None,
     ):
         from .group_turn import GroupRun
         from .pydantic_runtime import prepare_qq_task, run_pydantic
@@ -677,19 +544,21 @@ class ChatEngine:
             model=model, system_prompt=system_prompt, tools=effective_tools, skill_tools=skill_tools,
             middleware=middleware, state=input_data, context=runtime_context,
             document=document_subagent, memory_dir=memory_dir, profile=profile,
-            session_window=session_window, qq_task=qq_task,
+            session_window=session_window, qq_task=qq_task, output_schema=output_schema,
             read_only_tools=read_only_tools,
             mcp_loader=getattr(agent_tools, "native_toolsets", None) if allow_local_tools else None,
             native_search=native_search,
             allow_local_tools=allow_local_tools, reporter=progress_reporter,
         )
         response = response or {}
-        transcript = response.get("messages", [])
         should_reply = not response.get("suppress_reply", False)
         artifacts = await ChatEngine.extract_artifacts(response) if should_reply else []
         if should_reply and hosted_middleware is not None:
-            artifacts.extend(await hosted_middleware.additional_artifacts(model, transcript))
-        final_response = _final_reply(transcript) if should_reply else reply("")
+            artifacts.extend(await hosted_middleware.additional_artifacts(model, response.get("messages", [])))
+        output = _turn_output(
+            response, should_reply=should_reply, include_messages=include_messages,
+            rich=profile == "qq", output_schema=output_schema,
+        )
 
         processing_time = time.time() - start_time
         logger.info(f"Agent烤熟了~🥓 (耗时: {processing_time:.2f}s)")
@@ -699,9 +568,7 @@ class ChatEngine:
         )
 
         return {
-            "response": {"messages": result_messages(
-                transcript, final_response, include_messages=include_messages, rich=profile == "qq"
-            )},
+            "response": output,
             "total_time": processing_time,
             "artifacts": artifacts,
             "uni_messages": artifacts,

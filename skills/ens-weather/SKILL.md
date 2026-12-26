@@ -10,7 +10,7 @@ metadata:
 
 Use this workflow whenever the request needs ENS data or refers back to an earlier ENS result.
 
-1. For new data, call `ens_normal(no_video=True)`. Put up to three locations in `queries`; ask the user to narrow a larger list.
+1. For new data, call `ens_normal(no_video=True)`. For several locations, pass an array of one to three objects in `queries`. Each object needs a nonempty `scenario` and `location`. Ask the user to narrow a larger list. Keep successful results and retry only the failed locations when needed.
 2. For a follow-up, comparison, or evaluation of data already shown in chat, call `get_recent_conversation` first. Reuse the translated values in history instead of calling ENS again. Only fetch again when history has no usable result.
 3. For video, call `get_recent_conversation` to recover the previous parameters, then call `ens_normal(no_video=False)`.
 4. If a place name is unsupported, resolve its longitude and latitude and retry with `lon` and `lat`; do not ask the user to do that conversion.

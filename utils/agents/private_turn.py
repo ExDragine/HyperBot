@@ -9,7 +9,6 @@ if TYPE_CHECKING:
     from .qq_tasks import QqTask
 
 SCHEDULED_SCOPES = frozenset({"skills", "web", "media"})
-CHAT_HISTORY_TOOLS = frozenset({"get_recent_conversation", "search_messages", "get_history_messages"})
 
 
 @dataclass

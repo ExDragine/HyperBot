@@ -1,8 +1,9 @@
-"""Render web annotations as plain prose or explicitly requested references."""
+"""Render native web citations and legacy annotations for QQ delivery."""
 
 import logging
 import re
 from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -53,26 +54,21 @@ async def wants_web_citations(user_text: str) -> bool:
         return False
 
 
-def _text_blocks(content: Any) -> Iterator[tuple[str, Any]]:
+def _text_blocks(content: Any) -> Iterator[tuple[str, Mapping]]:
     if isinstance(content, str):
-        yield content, ()
+        yield content, {}
     elif isinstance(content, list):
         for block in content:
             yield from _text_blocks(block)
     elif isinstance(content, Mapping):
         kind = content.get("type")
         if kind in (None, "text", "output_text") and isinstance(text := content.get("text"), str):
-            yield text, content.get("annotations") or content.get("citations", ())
+            yield text, content
         elif kind in (None, "message"):
             yield from _text_blocks(content.get("content"))
 
 
-def _web_citation(annotation: Any) -> WebCitation | None:
-    if not isinstance(annotation, Mapping) or annotation.get("type") not in (
-        "url_citation", "citation", "web_search_result_location",
-    ):
-        return None
-    details = annotation.get("url_citation", annotation)
+def _web_citation(details: Any) -> WebCitation | None:
     if not isinstance(details, Mapping) or not isinstance(url := details.get("url"), str):
         return None
     if not 0 < len(url) <= 1500 or any(char.isspace() or not char.isprintable() for char in url):
@@ -96,14 +92,59 @@ def _citation_offset(annotation, text: str) -> int:
     return len(cited_text) if isinstance(cited_text, str) and cited_text and text.startswith(cited_text) else len(text)
 
 
-def _message_text_blocks(message: Any) -> Iterator[tuple[str, Any]]:
+@dataclass(frozen=True, slots=True)
+class _Reference:
+    source: WebCitation
+    end: int
+    # A native marker replaces [replace_from:end]. Content and unanchored
+    # sources insert at end. Only legacy annotations need marker detection.
+    replace_from: int | None = None
+
+
+def _native_references(text: str, native: Any) -> Iterator[_Reference]:
+    if not isinstance(native, (list, tuple)):
+        return
+    for citation in native:
+        if not isinstance(citation, Mapping) or not isinstance(citation.get("sources"), (list, tuple)):
+            continue
+        end = replace_from = len(text)
+        if isinstance(anchor := citation.get("anchor"), Mapping):
+            left, right = anchor.get("start"), anchor.get("end")
+            if type(left) is int and type(right) is int and 0 <= left < right <= len(text):
+                end = right
+                replace_from = left if anchor.get("kind") == "marker" else end
+        for item in citation["sources"]:
+            if isinstance(item, Mapping) and item.get("kind") == "web" and (source := _web_citation(item)):
+                yield _Reference(source, end, replace_from)
+
+
+def _references(text: str, block: Mapping) -> Iterator[_Reference]:
+    native_urls = set()
+    for ref in _native_references(text, block.get("native_citations")):
+        native_urls.add(ref.source.url)
+        yield ref
+
+    annotations = block.get("annotations") or block.get("citations")
+    if not isinstance(annotations, (list, tuple)):
+        return
+    for annotation in annotations:
+        if not isinstance(annotation, Mapping) or annotation.get("type") not in (
+            "url_citation", "citation", "web_search_result_location",
+        ):
+            continue
+        source = _web_citation(annotation.get("url_citation", annotation))
+        if source and source.url not in native_urls:
+            yield _Reference(source, _citation_offset(annotation, text))
+
+
+def _message_text_blocks(message: Any) -> Iterator[tuple[str, Mapping]]:
     if isinstance(message, Mapping):
         content, annotations = message.get("content"), message.get("annotations")
     else:
         content, annotations = getattr(message, "content", None), None
     blocks = _text_blocks(content)
     if annotations:
-        yield "".join(text for text, _ in blocks), annotations
+        yield "".join(text for text, _ in blocks), message
     else:
         yield from blocks
 
@@ -136,27 +177,43 @@ def _text_before_marker(text: str, start: int, end: int, cited_urls: Collection[
     return segment, next_start
 
 
+def _body_before_reference(
+    text: str, start: int, end: int, group: list[_Reference], urls: Collection[str], *, numbered: bool,
+) -> tuple[str, int]:
+    positions = [ref.replace_from for ref in group if ref.replace_from is not None]
+    if not positions:
+        if not urls:
+            return "", start
+        return _text_before_marker(text, start, end, urls, numbered=numbered)
+    stop = min(positions)
+    if not numbered and start == 0 and stop < end and not text[:stop].strip() and not text[end:].strip():
+        # A sole link can be the requested answer even with a marker anchor.
+        stop = end
+    return text[start:stop], end
+
+
 def cited_message(message: Any, *, numbered: bool = True) -> tuple[str, tuple[WebCitation, ...]]:
     sources: list[WebCitation] = []
     numbers: dict[str, int] = {}
     parts: list[str] = []
-    for text, annotations in _message_text_blocks(message):
-        references = [
-            (_citation_offset(annotation, text), source)
-            for annotation in (annotations if isinstance(annotations, (list, tuple)) else ())
-            if (source := _web_citation(annotation)) is not None
-        ]
-        by_offset: dict[int, dict[str, int]] = {}
-        for end, source in sorted(references, key=lambda item: item[0]):
-            if source.url not in numbers and len(sources) < _MAX_CITATIONS:
-                sources.append(source)
-                numbers[source.url] = len(sources)
-            if not numbered or source.url in numbers:
-                by_offset.setdefault(end, {})[source.url] = numbers.get(source.url, 0)
+    for text, block in _message_text_blocks(message):
+        by_offset: dict[int, list[_Reference]] = {}
+        for ref in _references(text, block):
+            by_offset.setdefault(ref.end, []).append(ref)
         start = 0
         segments = []
-        for end, urls in by_offset.items():
-            body, start = _text_before_marker(text, start, end, urls, numbered=numbered)
+        for end, group in sorted(by_offset.items()):
+            urls = {}
+            for ref in group:
+                url = ref.source.url
+                if url not in numbers and len(sources) < _MAX_CITATIONS:
+                    sources.append(ref.source)
+                    numbers[url] = len(sources)
+                if not numbered or url in numbers:
+                    urls[url] = numbers.get(url, 0)
+            # Even after the source list fills, discard native markers that
+            # would otherwise point at unrelated or missing source numbers.
+            body, start = _body_before_reference(text, start, end, group, urls, numbered=numbered)
             segments.append(body)
             if numbered:
                 segments.extend(f"〔{number}〕" for number in urls.values())

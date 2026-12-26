@@ -227,11 +227,11 @@ class ExaMcpSource:
         try:
             async with asyncio.timeout(self.cfg.source_timeout):
                 result = await tool.call(args)
-        except SourceError:
-            raise
+            return _mcp_articles(result)
         except Exception as exc:
-            raise SourceError(f"mcp_{type(exc).__name__}", retryable=True) from exc
-        return _mcp_articles(result)
+            # Discovery can be repeated. Calling a tool named "search" is not
+            # proof that repeating a submitted request is safe.
+            raise SourceError(f"mcp_{type(exc).__name__}") from exc
 
 
 class SourcePool:
@@ -263,6 +263,7 @@ class SourcePool:
                         break
                 except Exception as exc:
                     self.errors.append(f"{source.name}:{type(exc).__name__}")
+                    break
                 if attempt == 0:
                     await asyncio.sleep(1)
             return []

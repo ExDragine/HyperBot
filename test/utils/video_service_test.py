@@ -82,7 +82,8 @@ async def test_generate_video_creates_polls_and_downloads(monkeypatch):
 
     assert result == video_service.VideoGenerationResult(raw=b"generated-video")
     assert calls["client"] == {
-        "api_key": "sk-video", "base_url": "https://media.example.com/v1", "http_client": {"follow_redirects": False},
+        "api_key": "sk-video", "base_url": "https://media.example.com/v1", "max_retries": 0,
+        "http_client": {"follow_redirects": False},
     }
     assert calls["create"] == {
         "prompt": "a happy horse",

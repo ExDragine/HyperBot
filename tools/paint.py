@@ -5,8 +5,8 @@ from nonebot import logger
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
-from utils.alconna import UniMessage
 from utils.configs import EnvConfig
+from utils.media import detect_mime_type
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import ImageOptionError, ImageOptions, paint
 from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
@@ -49,6 +49,8 @@ async def get_paint(
         return ToolResult(ToolFailure("绘画功能未启用"), None)
     if not has_media_tool_permission(context, policy=EnvConfig):
         return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
+    if not EnvConfig.PAINT_MODEL:
+        return ToolResult(ToolFailure("还没有配置绘图模型，本次未提交。"), None)
 
     state_view = ToolStateView(state)
     rate_limit = paint_rate_limiter.check(
@@ -75,13 +77,15 @@ async def get_paint(
     end_time = time.time()
     if not image:
         logger.warning(f"⚠️ 工具执行失败: paint (耗时: {end_time - start_time:.2f}s)")
-        return ToolResult(ToolFailure("图片生成失败"), None)
+        # A missing result does not tell us whether the provider accepted the request.
+        return ToolResult(ToolFailure("图片生成失败", cause=RuntimeError("Image result unavailable")), None)
 
     output_format = options.output_format if options else "png"
     if output_format == "svg":
         result = AgentArtifact(kind="file", data=image, mime_type="image/svg+xml", name="generated.svg")
     else:
-        result = UniMessage.image(raw=image)
+        mime = detect_mime_type(image, kind="image", declared_mime=f"image/{output_format}")
+        result = AgentArtifact(kind="image", data=image, mime_type=mime)
     action = "编辑" if reference_images else "生成"
     logger.info(f"✅ 工具执行成功: paint (耗时: {end_time - start_time:.2f}s)")
     return ToolResult(f"成功{action}图片，已加入本轮回复，将自动发送，无需再调用 send_image 或 send_file。提示词：{prompt}", result)

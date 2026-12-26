@@ -1,11 +1,69 @@
 # ruff: noqa: S101
 """Exercise the real provider SDKs and gateway with offline HTTP responses."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+
+@pytest.mark.asyncio
+async def test_deepseek_messages_preserves_signed_history_and_maps_in_band_errors():
+    """Let Anthropic's count and request paths supply the actual arguments to both codec hooks."""
+    import httpx2
+    from pydantic_ai import messages as pai
+    from pydantic_ai.exceptions import ModelRateLimitError
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.native_tools import WebFetchTool
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+    from pydantic_ai.tools import ToolDefinition
+
+    from utils.providers.deepseek.pydantic_messages import DeepSeekMessagesModel
+
+    payloads = []
+
+    def handle(request):
+        payloads.append(json.loads(request.content))
+        if request.url.path.endswith("/count_tokens"):
+            return httpx2.Response(200, json={"input_tokens": 23})
+        return httpx2.Response(200, json={
+            "type": "error", "error": {"type": "rate_limit_error", "message": "private provider detail"},
+        })
+
+    # A retained ordinary exchange must not pick up the next call's signed web blocks.
+    raw = [
+        {"type": "server_tool_use", "id": "srvtoolu_web", "name": "deepseek_read_url", "input": {}},
+        {"type": "web_fetch_tool_result", "tool_use_id": "srvtoolu_web", "signature": "signed", "content": {}},
+        {"type": "tool_use", "id": "toolu_kept", "name": "lookup", "input": {}},
+    ]
+    messages = [pai.ModelRequest(parts=[pai.UserPromptPart("compare")])]
+    for identity in ("toolu_first", "toolu_kept"):
+        messages.extend([
+            pai.ModelResponse(
+                parts=[pai.ToolCallPart("lookup", {}, identity)], provider_name="anthropic",
+                provider_details={"deepseek_content": raw} if identity == "toolu_kept" else None,
+            ),
+            pai.ModelRequest(parts=[pai.ToolReturnPart("lookup", "found", tool_call_id=identity)]),
+        ])
+    params = ModelRequestParameters(function_tools=[ToolDefinition(name="lookup")], native_tools=[WebFetchTool()])
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
+        provider = AnthropicProvider(api_key="offline", base_url="https://example.invalid", http_client=client)
+        model = DeepSeekMessagesModel("deepseek-flash", provider=provider, settings={"max_tokens": 4096})
+        assert (await model.count_tokens(messages, model.settings, params)).input_tokens == 23
+        with pytest.raises(ModelRateLimitError) as error:
+            await model.request(messages, model.settings, params)
+
+    assert error.value.provider_error_code == "rate_limit_error"
+    assert "private provider detail" not in str(error.value)
+    assert len(payloads) == 2
+    for payload in payloads:
+        assert {tool["name"] for tool in payload["tools"]} == {"lookup", "deepseek_read_url"}
+        first, kept = [row["content"] for row in payload["messages"] if row["role"] == "assistant"]
+        assert [part["id"] for part in first if part["type"] == "tool_use"] == ["toolu_first"]
+        assert [part.get("signature") for part in kept if part["type"] == "web_fetch_tool_result"] == ["signed"]
+        assert [part["id"] for part in kept if part["type"] == "tool_use"] == ["toolu_kept"]
 
 
 @pytest.mark.usefixtures("offline_agent_eval")
@@ -22,7 +80,7 @@ sys.path.insert(0, sys.argv[1])
 
 import httpx2
 from utils.agent_context import AgentContext
-from utils.tool_registry import tool, ToolSpec
+from utils.tool_registry import LocalQuery, ToolSpec, tool
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.models import Model
 from tools import ModuleTools
@@ -110,10 +168,16 @@ async def main():
     assert {"set_group_name", "get_paint", "deepseek_ocr", "get_china_earthquake"} <= registered.tool_metadata.keys()
     for group in registered.subagent_tools.values():
         for item in group:
-            assert isinstance(item, ToolSpec), item.name
+            assert isinstance(item, (ToolSpec, LocalQuery)), item.name
             definition = native_tool(item, None).tool_def
             assert definition.name == item.name
-            assert not {"context", "tool_call_id", "state"} & definition.parameters_json_schema["properties"].keys(), item.name
+            properties = definition.parameters_json_schema["properties"].keys()
+            assert not {"ctx", "context", "tool_call_id", "state"} & properties, item.name
+            if isinstance(item, LocalQuery):
+                assert isinstance(item, Tool) and registered.is_read_only_tool(item)
+                assert item.sequential and item.max_retries == 2
+                assert item.takes_ctx == (item.name == "get_weekly_quota")
+                assert properties == {"comet_information": {"name"}, "comet_list": {"cur_mag"}}.get(item.name, set())
     EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
     cognitive.detect_browser_capture_intent = no_capture

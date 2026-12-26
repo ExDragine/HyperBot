@@ -47,6 +47,7 @@ def lookup() -> str:
 
 calls = []
 downloads = []
+disconnect = False
 
 def handle(request):
     if request.method == "GET":
@@ -56,6 +57,9 @@ def handle(request):
     body = json.loads(request.content)
     calls.append(body)
     specs = {t["type"]: t for t in body["tools"]}
+    if disconnect:
+        assert "image_generation" in specs
+        raise httpx2.ReadTimeout("missing hosted result", request=request)
     assert specs["code_interpreter"]["container"] == {"type": "auto"}
     assert specs["file_search"]["vector_store_ids"] == ["vs_this"]
     assert {"web_search", "tool_search", "function"} <= specs.keys()
@@ -86,6 +90,7 @@ def handle(request):
         "status": "completed", "created_at": 0, "model": name, "output": output})
 
 async def main():
+    global disconnect
     middleware = provider_hosted_tools_middleware(name, provider, workspace_key="group-123")
     layers = [
         native_web_search_middleware(name, provider),
@@ -123,6 +128,17 @@ async def main():
         assert len(downloads) == 1
         for _ in range(2):
             await invoke(request, context=AgentContext("text-only", 123, None, "workspace"))
+        from utils.agents.tool_errors import ToolExecutionUncertainError
+        disconnect = True
+        before = len(calls)
+        try:
+            await invoke(request, context=AgentContext("uncertain", 123, None, "workspace"))
+        except ToolExecutionUncertainError:
+            pass
+        else:
+            raise AssertionError("unconfirmed image generation should stop the turn")
+        assert len(calls) == before + 1
+        assert not agent_paint_rate_limiter.check("uncertain", now=time.time(), max_requests=1, window_seconds=600).allowed
 
 asyncio.run(main())
 '''

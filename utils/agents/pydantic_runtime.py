@@ -20,6 +20,8 @@ from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, Too
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelTimeoutError,
+    OutputRetriesExceeded,
+    OutputTokenLimitExceeded,
     UsageLimitExceeded,
 )
 from pydantic_ai.models import CompletedStreamedResponse, check_allow_model_requests
@@ -39,9 +41,11 @@ from pydantic_core import to_jsonable_python
 from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard
+from utils.llm_factory import structured_output_options
 from utils.progress_messages import subagent_message, tool_message
 from utils.providers.web_search import HostedTools
-from utils.tool_registry import REVIEWED_TOOLS, ToolSpec
+from utils.structured_llm import structured_output
+from utils.tool_registry import REVIEWED_TOOLS, LocalQuery, ToolSpec
 
 from .group_turn import GroupRun
 from .harness_controls import (
@@ -68,9 +72,9 @@ from .pydantic_messages import (
 )
 from .pydantic_tools import (
     EndTurn,
+    LocalFunctionToolset,
     LocalToolPolicy,
     charge_tool_attempt,
-    native_tools,
     read_failure_reporter,
     reject_tool,
     tool_succeeded,
@@ -181,6 +185,7 @@ class _Turn:
         self.visible = set()
         self.local_enabled = True
         self.recovering = False
+        self.final_request = False
         self.read_only_tools = read_only_tools
         self.user_prompt = ""
         self.pins = set(state.get("pinned_skills", ()))
@@ -363,6 +368,13 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
         raise error
 
     async def after_model_request(self, ctx, *, request_context, response):
+        # Core has recorded the billed response for SpendLimits. Reject a provider
+        # that ignored the final tool ban before projecting it or dispatching calls.
+        if self.turn.final_request and any(
+            isinstance(p, (pai.ToolCallPart, pai.NativeToolCallPart, pai.NativeToolReturnPart))
+            for p in response.parts
+        ):
+            raise UsageLimitExceeded("Tool call after final answer boundary")
         answer = _project(response, request_context.model.system)
         for policy in self.turn.hosted:
             policy.on_model_response(answer)
@@ -390,7 +402,8 @@ class _TurnPolicy(LocalToolPolicy[_Turn]):
                 ctx.usage.incr(RunUsage(tool_calls=1))
                 return reject_tool(self.turn, ctx, name, "本轮未开放该工具，请先加载对应技能并核实权限。")
             if isinstance(self.turn.scoped, GroupRun) and name in self.turn.registry:
-                values = to_jsonable_python(args) if isinstance(self.turn.registry[name], ToolSpec) else call.args_as_dict()
+                local = isinstance(self.turn.registry[name], (ToolSpec, LocalQuery))
+                values = to_jsonable_python(args) if local else call.args_as_dict()
                 if not self.turn.scoped.permits_call(values):
                     ctx.usage.incr(RunUsage(tool_calls=1))
                     return reject_tool(self.turn, ctx, name, "只允许操作当前群。")
@@ -458,6 +471,8 @@ class _NativeProvider(WrapperModel):
                 parts = [*parts, pai.InstructionPart(content=_FINAL_ANSWER, dynamic=True)]
             model_request_parameters = replace(params, function_tools=[], native_tools=[], instruction_parts=parts)
         request, history = self.turn.bounded_input(messages, final=final)
+        # start() consumes a slot, so closing() would describe the next attempt.
+        self.turn.final_request = final
         retry = self.turn.attempts.start()
         inputs = [request.system_message, *request.messages]
         if request.compaction and request.compaction.content:
@@ -472,8 +487,6 @@ class _NativeProvider(WrapperModel):
             else:
                 response = await super().request(history, model_settings, model_request_parameters)
             finish(response.usage)
-        if final and response.tool_calls:
-            raise UsageLimitExceeded("Tool call after final answer boundary")
         return response
 
 
@@ -496,10 +509,12 @@ class _MemberAgent(Agent[AgentContext, str]):
         if limits := kwargs.get("usage_limits"):
             child.attempts.limit = limits.request_limit
         kwargs["model"] = _provider(child, child=True)
+        window = getattr(child.model, "context_window", None)
         kwargs["capabilities"] = [
             *(kwargs.get("capabilities") or ()), FileSystem(read_only=True, tools=_READ_TOOLS), stale_files(),
-            RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
-            *execution_controls(getattr(child.model, "context_window", None)), read_failure_reporter(child),
+            RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS),
+            *monitoring(window, model_name=child.model.model_name),
+            *execution_controls(window), read_failure_reporter(child),
         ]
         name = self.name or "子代理"
         info = {"name": name}
@@ -559,7 +574,9 @@ def _memory_capability(workspace, scoped, scanner, profile):
     return Memory(store=workspace.memory_store(), guidance=_MEMORY_GUIDANCE, scanner=scanner)
 
 
-async def _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter):
+async def _harness_features(
+    turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter, *, plan_store=None,
+):
     scoped = turn.scoped
     scanner = None
     if isinstance(scoped, PrivateChatRun):
@@ -576,8 +593,8 @@ async def _harness_features(turn, workspace, capabilities, allow_local_tools, pr
                     capabilities.append(verifier)
                     if scoped:
                         scoped.file_verifier = verifier
-            if not isinstance(scoped, GroupRun) or scoped.permits("planning"):
-                capabilities.append(Planning())
+            if scoped is None or scoped.permits("planning"):
+                capabilities.append(Planning(store=plan_store))
             if memory := _memory_capability(workspace, scoped, scanner, profile):
                 capabilities.append(memory)
             if document:
@@ -634,8 +651,10 @@ def _workspace_for_turn(scoped, context, memory_dir):
 async def run_pydantic(
     *, model, system_prompt, tools, skill_tools, middleware, state, context, document,
     memory_dir, profile, allow_local_tools, reporter, read_only_tools=frozenset(), mcp_loader=None, native_search=False,
-    session_window=None, qq_task=None,
+    session_window=None, qq_task=None, output_schema=None,
 ):
+    if output_schema is not None and (profile != "daily-news" or allow_local_tools or qq_task is not None):
+        raise ValueError("Structured drafts require the restricted daily-news entry point")
     read_only_tools = frozenset(read_only_tools) - REVIEWED_TOOLS
     scoped, tools, skill_tools, document, mcp_loader = _scope_tools(
         profile, context, tools, skill_tools, document, mcp_loader, read_only_tools,
@@ -664,7 +683,7 @@ async def run_pydantic(
     foreground = profile == "qq" and isinstance(scoped, (PrivateChatRun, GroupRun))
     capabilities: list[Any] = [
         RetryOnModelErrors(max_attempts=3), _TurnPolicy(turn),
-        repetition_guard((*read_only_tools, *_READ_TOOLS)), *monitoring(window),
+        repetition_guard((*read_only_tools, *_READ_TOOLS)), *monitoring(window, model_name=model.model_name),
         *execution_controls(
             window, private=isinstance(scoped, PrivateChatRun),
             log=allow_local_tools and foreground,
@@ -672,20 +691,15 @@ async def run_pydantic(
     ]
     quota = await _configure_qq_turn(turn, capabilities, qq_task) if foreground else None
     if not recovering:
-        await _harness_features(turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter)
-    if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
-        capabilities.append(ToolSearch(tools=names))
-    toolsets = []
-    if allow_local_tools and mcp_loader:
-        toolsets = await mcp_loader({
-            *turn.registry, *DEFAULT_TOOL_NAMES, *_HARNESS_NAMES,
-            "ask_parent", "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
-            "read_memory", "write_memory", "delete_memory", "search_memory",
-        })
+        await _harness_features(
+            turn, workspace, capabilities, allow_local_tools, profile, document, context, reporter,
+            plan_store=qq_task.plan if qq_task else None,
+        )
+    toolsets = await _toolsets(turn, capabilities, native_search, mcp_loader)
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
     turn.inputs = tuple(turn.state["messages"])
     try:
-        await _drive(turn, context, workspace, toolsets, capabilities, qq_task)
+        await _drive(turn, context, workspace, toolsets, capabilities, qq_task, output_schema)
     except EndTurn:
         pass
     except UsageLimitExceeded as exc:
@@ -693,6 +707,19 @@ async def run_pydantic(
             await quota.check()
         raise AgentBudgetExceeded from exc
     return turn.state
+
+
+async def _toolsets(turn, capabilities, native_search, mcp_loader):
+    if native_search and (names := sorted(set(turn.tools) - {"skip_reply"})):
+        capabilities.append(ToolSearch(tools=names))
+    toolsets = [LocalFunctionToolset(turn.tools.values(), turn)] if turn.tools else []
+    if turn.local_enabled and mcp_loader:
+        toolsets.extend(await mcp_loader({
+            *turn.registry, *DEFAULT_TOOL_NAMES, *_HARNESS_NAMES,
+            "ask_parent", "load_capability", "delegate_task", "skip_reply", "search_tools", "execute",
+            "read_memory", "write_memory", "delete_memory", "search_memory",
+        }))
+    return toolsets
 
 
 async def _configure_qq_turn(turn, capabilities, task):
@@ -711,7 +738,20 @@ async def _configure_qq_turn(turn, capabilities, task):
     return quota
 
 
-async def _drive(turn, context, workspace, toolsets, capabilities, task):
+def _draft_output(turn, schema):
+    # Research needs the provider's native search protocol. Never add a forced
+    # output tool to either of the tool-restricted daily-news phases.
+    options = structured_output_options(
+        EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER, method="text_json" if turn.hosted else None,
+    )
+    if options["method"] == "function_calling" or (
+        options["method"] == "json_schema" and not turn.model.profile.get("supports_json_schema_output", False)
+    ):
+        options = {"method": "text_json"}
+    return structured_output(schema, options, optional_draft=True)
+
+
+def _conversation(turn, capabilities, task):
     conversation = turn.history.conversation if turn.history else None
     if task:
         if task.conversation is not None:
@@ -719,17 +759,25 @@ async def _drive(turn, context, workspace, toolsets, capabilities, task):
             turn.history = None
         if not task.recovery:
             capabilities.extend(task.capabilities())
-    tools = native_tools(turn.tools.values(), turn)
+    return conversation
+
+
+async def _drive(turn, context, workspace, toolsets, capabilities, task, output_schema=None):
+    conversation = _conversation(turn, capabilities, task)
     limits = UsageLimits(
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
     )
     if turn.attempts.limit is None:
         turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or EnvConfig.AGENT_MODEL_CALL_LIMIT
     capabilities.append(read_failure_reporter(turn))
+    output_type = [str, DeferredToolRequests] if task and not task.recovery else str
+    if output_schema is not None:
+        output_type, suffix = _draft_output(turn, output_schema)
+        turn.prompt += suffix
     agent = Agent(
         _provider(turn), instructions=turn.prompt, deps_type=AgentContext,
-        tools=tools, toolsets=toolsets, capabilities=capabilities,
-        output_type=[str, DeferredToolRequests] if task and not task.recovery else str,
+        toolsets=toolsets, capabilities=capabilities,
+        output_type=output_type, retries=0 if output_schema is not None else None,
     )
     if task:
         notice = await task.run(
@@ -738,8 +786,21 @@ async def _drive(turn, context, workspace, toolsets, capabilities, task):
         )
         if notice:
             turn.state["messages"].append(TurnMessage(role="assistant", content=notice))
-    else:
-        await agent.run(
+        return
+    try:
+        result = await agent.run(
             turn.user_prompt, conversation=conversation, deps=context, workspace=workspace,
             usage_limits=limits, timeout=remaining_agent_time(),
         )
+    except (OutputRetriesExceeded, OutputTokenLimitExceeded) as exc:
+        if output_schema is None or (
+            isinstance(exc, OutputRetriesExceeded)
+            and (exc.tool_name is not None or exc.last_cause not in ("validation_error", "no_output"))
+        ):
+            raise
+        # Preserve search evidence when a prompted or native draft is invalid.
+        # Only the news service owns the remaining generation attempts.
+        turn.state["structured_response"] = None
+    else:
+        if output_schema is not None:
+            turn.state["structured_response"] = result.output

@@ -62,7 +62,10 @@ def tool_call(name, identifier='call'):
 async def run(responses, tools):
     model = scripted_model(responses)
     cognitive.create_agent_model = lambda **kwargs: model
-    cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
+    cognitive.agent_tools = SimpleNamespace(
+        restricted_tools=[],
+        is_read_only_tool=lambda item: any(item is t for t in (get_recent_conversation, web_search_exa, search_messages)),
+    )
     EnvConfig.ADVAN_MODEL = 'contract-model'
     EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
     agent = object.__new__(cognitive.ChatEngine)

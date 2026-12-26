@@ -8,6 +8,7 @@ from nonebot_plugin_alconna import Target, UniMessage
 
 from plugins.agent.adapters.qq import QqMessageAdapter, qq_artifact_messages
 from utils.agents import ChatEngine
+from utils.agents.artifacts import result_artifacts
 from utils.agents.group_turn import GroupRun
 from utils.agents.message_envelope import build_agent_message_payload, serialize_agent_payload
 from utils.agents.private_turn import SCHEDULED_SCOPES, PrivateRun
@@ -140,8 +141,8 @@ async def _run_direct_task(
     response = result.get("response") or {}
     response_messages = response.get("messages") or []
     output_summary = outgoing_message_content(response_messages[-1]).strip() if response_messages else ""
-    artifacts = result.get("artifacts", result.get("uni_messages", [])) or []
-    native_messages = qq_artifact_messages(artifacts) if artifacts and metadata.delivery_mode != "none" else []
+    artifacts = result_artifacts(result) if metadata.delivery_mode != "none" else ()
+    native_messages = qq_artifact_messages(artifacts) if artifacts else []
     send_text = metadata.delivery_mode == "final" and output_summary
     if not send_text and not native_messages:
         return TaskRunResult(output_summary=output_summary[:1000] or None)

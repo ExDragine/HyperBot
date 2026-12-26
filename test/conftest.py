@@ -60,7 +60,10 @@ def pytest_sessionstart(session):
     temporary_dir = tempfile.TemporaryDirectory(prefix="hyperbot-test-collection-", ignore_cleanup_errors=True)
     monkeypatch = pytest.MonkeyPatch()
     session.config.stash[_collection_env] = monkeypatch, temporary_dir
-    for key in ("HYPERBOT_CONFIG", "HYPERBOT_NEWS_CONFIG", "HYPERBOT_NEWS_DB", "HYPERBOT_TOKENIZER_JSON"):
+    for key in (
+        "HYPERBOT_CONFIG", "HYPERBOT_NEWS_CONFIG", "HYPERBOT_NEWS_DB", "HYPERBOT_TOKENIZER_JSON",
+        "HYPERBOT_DB_DIR", "HYPERBOT_CONFIG_READ_ONLY",
+    ):
         monkeypatch.delenv(key, raising=False)
     _ensure_env_file(monkeypatch, Path(temporary_dir.name))
 
@@ -142,6 +145,10 @@ def load_tool_module(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(tools_pkg, "__path__", [str(_tools_dir)], raising=False)
 
     def _load(module_name: str, *, skill: str | None = None):
+        if skill is None and module_name in {"paint", "video"}:
+            from utils.configs import EnvConfig
+
+            monkeypatch.setattr(EnvConfig, f"{module_name.upper()}_MODEL", "offline")
         if skill is None and module_name == "paint":
             from utils import paint_service
 

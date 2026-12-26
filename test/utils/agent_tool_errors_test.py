@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from nonebot.adapters.milky.exception import ActionFailed
 from pydantic_ai import BinaryContent
-from pydantic_ai.usage import RunUsage
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 from utils.agents.execution import managed_agent_turn
 from utils.agents.pydantic_tools import local_result, native_tool
@@ -146,10 +146,11 @@ def test_platform_credential_and_protocol_errors_are_not_network_retries():
 
 
 @pytest.mark.asyncio
-async def test_transport_retries_only_known_reads(monkeypatch):
+async def test_mcp_transport_does_not_infer_read_grants_from_names(monkeypatch):
     from utils.agents import tool_errors
-    from utils.mcp import _invoke_tool
+    from utils.mcp import BridgeClient
 
+    client = BridgeClient({"url": "https://example.test/mcp"}, tools=[])
     waits, calls = [], []
     async def wait(delay):
         waits.append(delay)
@@ -160,12 +161,10 @@ async def test_transport_retries_only_known_reads(monkeypatch):
 
     ctx = SimpleNamespace(deps=None, usage=RunUsage())
     monkeypatch.setattr(tool_errors.asyncio, "sleep", wait)
-    with pytest.raises(ReadFailure, match="暂时不可用"):
-        await _invoke_tool(ctx, fail, "web_search_exa", {})
-    assert waits == [0.5, 1.0] and calls == ["web_search_exa"] * 3
-    with pytest.raises(ToolExecutionUncertainError):
-        await _invoke_tool(ctx, fail, "get_unregistered", {})
-    assert len(waits) == 2 and calls[3:] == ["get_unregistered"]
+    for name in ("web_search_exa", "get_unregistered"):
+        with pytest.raises(ToolExecutionUncertainError):
+            await client.process(ctx, fail, name, {})
+    assert not waits and calls == ["web_search_exa", "get_unregistered"]
 
 
 @pytest.mark.asyncio
@@ -184,6 +183,33 @@ async def test_cancelling_backoff_stops_before_second_attempt(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await invoke(request("lookup"), fail, read_only=True)
     assert calls == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit", "waits", "attempts"), [(2, 0, 1), (3, 1, 1), (4, 1, 2)])
+async def test_read_retry_reserves_itself_and_rechecks_usage_after_backoff(monkeypatch, limit, waits, attempts):
+    from utils.agents import tool_errors
+
+    # Outside an SDK batch there is no reservation, but the current call is still in flight.
+    usage = RunUsage(tool_calls=1)
+    ctx = SimpleNamespace(usage=usage, usage_limits=UsageLimits(tool_calls_limit=limit))
+    calls = []
+    delays = []
+
+    async def timeout():
+        calls.append(1)
+        raise TimeoutError
+
+    async def another_call_finishes(delay):
+        delays.append(delay)
+        usage.incr(RunUsage(tool_calls=1))
+
+    monkeypatch.setattr(tool_errors, "asyncio", SimpleNamespace(sleep=another_call_finishes))
+    with pytest.raises(ReadFailure):
+        await tool_errors.invoke_tool(ctx, "lookup", {}, timeout, read_only=True)
+    assert (len(delays), len(calls)) == (waits, attempts)
+    # Only completed calls and actual intermediate attempts have been charged here.
+    assert usage.tool_calls == 1 + waits + (attempts - 1)
 
 
 @pytest.mark.asyncio

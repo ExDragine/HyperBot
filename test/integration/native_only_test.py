@@ -55,10 +55,14 @@ async def exercise():
     from utils.agents.assistant import assistant_agent
     from utils.agents.transcript import TurnMessage
     from utils.signal_llm import DecisionLLM
-    from utils.tool_registry import ToolSpec, tool
+    from utils.tool_registry import LocalQuery, ToolSpec, tool
 
     assert {"get_paint", "get_login_info", "get_china_earthquake"} <= agent_tools.tool_metadata.keys()
-    assert all(isinstance(t, ToolSpec) for group in agent_tools.subagent_tools.values() for t in group)
+    registered = [t for group in agent_tools.subagent_tools.values() for t in group]
+    assert all(isinstance(t, (ToolSpec, LocalQuery)) for t in registered)
+    assert {t.name for t in registered if isinstance(t, LocalQuery)} == {
+        "get_available_china_radar_areas", "get_weekly_quota", "comet_information", "comet_list",
+    }
 
     executions = []
 

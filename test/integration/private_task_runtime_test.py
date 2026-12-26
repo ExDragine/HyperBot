@@ -20,6 +20,7 @@ from test.integration.scripted_model import answer, exercise, scripted_model, pa
 from pydantic_ai.usage import RequestUsage
 from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
+from utils.agents.harness_controls import WeeklyQuota
 from utils.agents.private_turn import PrivateChatRun
 from utils.agents.group_turn import GroupRun
 from utils.agents.qq_tasks import GroupCheckpoint, GroupSources, QqTask
@@ -76,11 +77,17 @@ async def document_task(chat):
 
     document = dict(name="document-agent", description="Read reports", system_prompt="Read only",
                     middleware=[], model=scripted_model([answer("report-evidence-42, format missing")]))
-    question = await chat("compare reports", [delegate, answer(tool_calls=[ask])], document=document)
+    add = {"name":"add_task", "id":"item", "args":{"content":"compare-facts-42"}}
+    plan = {"name":"read_plan", "id":"plan", "args":{}}
+    question = await chat("compare reports", [answer(tool_calls=[add]), delegate, answer(tool_calls=[ask])],
+                          document=document)
     command = re.search(r"继续任务 [a-f0-9]+", question)[0] + " PDF"
-    assert await chat(command, [answer("done")], document=document) == "done"
+    await chat("other", [answer(tool_calls=[plan]), answer("fresh")])
+    assert "compare-facts-42" not in str(observed[-1][1])
+    assert await chat(command, [answer(tool_calls=[plan]), answer("done")], document=document) == "done"
     receipts = {p.tool_call_id:str(p.content) for p in observed[-1][1] if isinstance(p, pai.ToolReturnPart)}
     assert "report-evidence-42" in receipts["doc"] and "PDF" in receipts["question"], receipts
+    assert "compare-facts-42" in receipts["plan"], receipts
 
 async def group_tasks():
     question = await group("report", [answer(tool_calls=[ask])])
@@ -220,6 +227,20 @@ async def main():
         with bind_turn(scope):
             await exercise(scripted_model([message]), [], context=ctx, memory=memory)
         assert scope.low_weekly_quota is low
+
+    # A billable final answer violating the tool boundary is still charged exactly once.
+    EnvConfig.AGENT_MODEL_CALL_LIMIT = 1
+    EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT = 1
+    message = answer(tool_calls=[lookup])
+    message.usage = RequestUsage(input_tokens=17, output_tokens=2)
+    reads.clear()
+    try:
+        await run("finish", [message], actor="78")
+    except AgentBudgetExceeded:
+        pass
+    else:
+        raise AssertionError("expected final tool rejection")
+    assert not reads and await WeeklyQuota("78", 100).remaining() == 81
 
 asyncio.run(main())
 '''

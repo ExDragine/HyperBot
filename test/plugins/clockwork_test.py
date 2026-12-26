@@ -15,7 +15,7 @@ from sqlalchemy import event
 from sqlmodel import Session, create_engine
 
 from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
+from utils.agent_protocol import AgentArtifact, ConversationRef
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "plugins"
 
@@ -417,7 +417,12 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
 
     await _register_once(task_manager, account="99")
     task_manager.set_job_func(TaskExecutor(task_manager).execute)
-    chat = AsyncMock(return_value={"response": {"messages": [types.SimpleNamespace(text="ok")]}, "artifacts": [object()]})
+    receipt = AgentArtifact("image", b"chart", "image/png")
+    chat = AsyncMock(return_value={
+        "response": {"messages": [types.SimpleNamespace(text="ok")]},
+        "artifacts": [receipt, {"type": "file", "path": "untrusted.txt"}],
+        "uni_messages": [receipt],
+    })
     artifact = types.SimpleNamespace(send=AsyncMock())
     bot = types.SimpleNamespace(
         self_id="99", send_group_message=AsyncMock(),
@@ -431,7 +436,11 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
     monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
     monkeypatch.setattr(module, "resolve_qq_bot", {"99": bot}.__getitem__)
     monkeypatch.setattr(module, "ChatEngine", lambda: types.SimpleNamespace(chat_agent=chat))
-    monkeypatch.setattr(module, "qq_artifact_messages", lambda artifacts: [artifact])
+    def build_messages(artifacts):
+        assert artifacts == (receipt,)
+        return [artifact]
+
+    monkeypatch.setattr(module, "qq_artifact_messages", build_messages)
     await update_groups("once", GroupsUpdate(group_ids=[30, 30]), task_manager=task_manager)
     detail = await get_task("once", task_manager=task_manager)
     assert detail["metadata"]["target_id"] == "30" and detail["groups"] == [30]

@@ -13,6 +13,7 @@ from utils.providers.openai import images
 
 
 def _set_paint_config(monkeypatch, *, base_url: str = "https://media.example.com/v1", api_mode: str = "responses") -> None:
+    monkeypatch.setattr(images, "DefaultAsyncHttpxClient", lambda **kwargs: kwargs)
     monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL", "gpt-image-test")
     monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL_PROVIDER", "media")
     monkeypatch.setattr(images.EnvConfig, "PAINT_SIZE", "1536x1024")
@@ -67,7 +68,10 @@ async def test_paint_generates_with_responses_image_tool(monkeypatch):
     result = await paint_service.paint("a crystal fox")
 
     assert result == b"generated"
-    assert calls["client"] == {"api_key": "sk-media", "base_url": "https://media.example.com/v1"}
+    assert calls["client"] == {
+        "api_key": "sk-media", "base_url": "https://media.example.com/v1", "max_retries": 0,
+        "http_client": {"follow_redirects": False},
+    }
     assert calls["create"] == {
         "model": "gpt-image-test",
         "input": [

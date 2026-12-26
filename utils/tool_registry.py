@@ -1,15 +1,22 @@
 """Python tool declarations for Pydantic AI, with no model-owned context."""
 
 import inspect
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cached_property
 from types import FunctionType
 from typing import Any, NamedTuple, Protocol, get_args, get_type_hints
 
+from pydantic_ai import Tool
+from pydantic_ai.tools import ToolAnnotations
+
+from utils.agent_context import AgentContext
+
 # Only registered objects from the declared module may receive query privileges.
 # Tool names supplied by a provider, skill or MCP server cannot grant themselves access.
 PLATFORM_QUERIES = {
     "adapter": frozenset({"get_weekly_quota"}),
+    "memory": frozenset({"get_recent_conversation", "search_messages", "get_history_messages"}),
     "milky_file": frozenset({"get_private_file_download_url", "get_group_file_download_url", "get_group_files"}),
     "milky_friend": frozenset({"get_friend_requests"}),
     "milky_group": frozenset({"get_group_announcements", "get_group_essence_messages", "get_group_notifications"}),
@@ -74,6 +81,19 @@ class ToolResult(NamedTuple):
 
     content: str | list[dict]
     artifact: Any = None
+
+
+class LocalQuery(Tool[AgentContext]):
+    """Native text query. Only the host registry can grant read-only access."""
+
+    def __init__(
+        self, function: Callable[..., str | Awaitable[str]], *, name: str | None = None,
+        description: str | None = None,
+    ):
+        super().__init__(
+            function, name=name, description=description, sequential=True, max_retries=2,
+            annotations=ToolAnnotations(read_only=True), metadata={"hyperbot_local": True},
+        )
 
 
 @dataclass(frozen=True)

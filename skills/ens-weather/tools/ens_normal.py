@@ -10,9 +10,10 @@
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from nonebot import logger
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 
 from utils.alconna import UniMessage
 from utils.browser_capture import fetch_data_only, record_video, screenshot
@@ -69,6 +70,36 @@ _GLOBAL_SEA_COORDS: dict[str, tuple[float, float]] = _load_coords_table("global_
 
 class _QueryInputError(ValueError):
     """A local validation error safe to show to the caller."""
+
+
+class _LocationQuery(BaseModel):
+    model_config = ConfigDict(strict=True, str_strip_whitespace=True, str_min_length=1)
+
+    scenario: str
+    location: str
+
+
+# Show the model the item schema, but validate items separately to preserve partial results.
+_QUERY_BATCH = TypeAdapter(Annotated[list[object], Field(strict=True, min_length=1, max_length=3)])
+_BatchInput = Annotated[
+    list[object], WithJsonSchema({**_QUERY_BATCH.json_schema(), "items": _LocationQuery.model_json_schema()}),
+]
+
+
+def _parse_batch(queries: str | list[object]) -> list[object]:
+    try:
+        if isinstance(queries, str):
+            return _QUERY_BATCH.validate_json(queries)
+        return _QUERY_BATCH.validate_python(queries)
+    except ValidationError as exc:
+        kind = exc.errors(include_input=False, include_url=False)[0]["type"]
+        if kind == "json_invalid":
+            raise _QueryInputError("queries 参数 JSON 解析失败，请检查格式。") from None
+        if kind == "too_short":
+            raise _QueryInputError("查询列表为空，请提供至少一个地点。") from None
+        if kind == "too_long":
+            raise _QueryInputError("最多支持同时查询 3 个地点，请精简后重试。") from None
+        raise _QueryInputError("queries 需要包含 1 至 3 个地点的数组或对应的 JSON 字符串。") from None
 
 
 def _resolve_coords(location: str) -> tuple[float, float]:
@@ -279,32 +310,35 @@ def _build_batch_artifact(raw_parts: list[tuple[bytes, bool]]) -> UniMessage | N
     return artifact
 
 
-async def _execute_query_batch(queries: list[dict], time: str, no_video: bool) -> tuple[str, UniMessage | None]:
-    if len(queries) > 3:
-        return ToolFailure(f"最多支持同时查询 3 个地点，当前传入了 {len(queries)} 个。请精简后重试。"), None
-    if len(queries) == 0:
-        return ToolFailure("查询列表为空，请提供至少一个地点。"), None
+async def _execute_query_batch(queries: str | list[object], time: str, no_video: bool) -> tuple[str, UniMessage | None]:
+    try:
+        batch = _parse_batch(queries)
+    except _QueryInputError as e:
+        return ToolFailure(str(e)), None
 
     texts: list[str] = []
     successes = 0
     raw_parts: list[tuple[bytes, bool]] = []
 
-    for q in queries:
-        q_scenario = q.get("scenario", "")
-        q_location = q.get("location", "")
+    for index, item in enumerate(batch, start=1):
+        try:
+            query = _LocationQuery.model_validate(item)
+        except ValidationError:
+            texts.append(f"[第 {index} 项获取失败，请提供非空文本 scenario 和 location。]")
+            continue
         try:
             t, raw, is_video = await _execute_single_query(
-                q_scenario, q_location, time, no_video=no_video,
+                query.scenario, query.location, time, no_video=no_video,
             )
             texts.append(t)
             successes += 1
             if raw:
                 raw_parts.append((raw, is_video))
         except _QueryInputError as e:
-            texts.append(f"[{q_location}{q_scenario}获取失败: {e}]")
+            texts.append(f"[{query.location}{query.scenario}获取失败: {e}]")
         except Exception as e:
             logger.error(f"ens_normal 多地点失败: {type(e).__name__}")
-            texts.append(f"[{q_location}{q_scenario}获取失败]")
+            texts.append(f"[{query.location}{query.scenario}获取失败]")
 
     artifact = _build_batch_artifact(raw_parts)
 
@@ -320,7 +354,7 @@ async def run_ens_normal(
     lon: float | None = None,
     lat: float | None = None,
     zoom: int | None = None,
-    queries: list[dict] | None = None,
+    queries: str | list[object] | None = None,
     no_video: bool = False,
 ) -> tuple[str, UniMessage | None]:
     """普通模式核心逻辑。"""
@@ -347,7 +381,7 @@ async def run_ens_normal(
 async def ens_normal(
     scenario: str = "",
     location: str = "",
-    queries: str | list | None = None,
+    queries: str | _BatchInput | None = None,
     no_video: bool = False,
     time: str = "#current",
     lon: float | None = None,
@@ -379,9 +413,8 @@ async def ens_normal(
     Args:
         scenario: 场景中文名（单地点模式），必须从上方清单中精确选取
         location: 位置描述（单地点模式），国内城市/海域走内置坐标
-        queries: 多地点查询 JSON 数组（多地点模式），如 [{"scenario":"PM2.5","location":"北京"}]
+        queries: 多地点模式接收 1 至 3 项数组或对应的 JSON 字符串，每项需包含场景和地点，如 [{"scenario":"PM2.5","location":"北京"}]
         no_video: 用户明确说不要视频/只要数据时设为 True，只返回文字不返回媒体
-        cache_only: 缓存复用场景设为 True，缓存未命中直接返回过期提示而不重新录制
         time: 时间，默认 #current
         lon: 经度，传入后跳过坐标查询
         lat: 纬度
@@ -390,19 +423,9 @@ async def ens_normal(
     Returns:
         ToolResult: (文字摘要, 视频或截图)
     """
-    parsed_queries: list[dict] | None = None
-    if queries is not None:
-        if isinstance(queries, list):
-            parsed_queries = queries
-        elif isinstance(queries, str):
-            try:
-                parsed_queries = json.loads(queries)
-            except json.JSONDecodeError:
-                return ToolResult(ToolFailure("queries 参数 JSON 解析失败，请检查格式。"), None)
-        else:
-            return ToolResult(ToolFailure(f"queries 参数类型不支持（需要 JSON 字符串或数组），收到: {type(queries)}"), None)
-
-    async with tool_timer("ens_normal", {"scenario": scenario, "location": location, "queries": parsed_queries, "no_video": no_video, "time": time}):
+    async with tool_timer("ens_normal", {
+        "scenario": scenario, "location": location, "batch": queries is not None, "no_video": no_video, "time": time,
+    }):
         return ToolResult(*await run_ens_normal(
             scenario=scenario,
             location=location,
@@ -410,6 +433,6 @@ async def ens_normal(
             lon=lon,
             lat=lat,
             zoom=zoom,
-            queries=parsed_queries,
+            queries=queries,
             no_video=no_video,
         ))

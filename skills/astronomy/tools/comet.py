@@ -1,10 +1,9 @@
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure
 
 _COMET_BASE = "https://cobs.si/api"
 
 
-@tool
 async def comet_information(name: str) -> str:
     """
     获取彗星信息。
@@ -23,7 +22,6 @@ async def comet_information(name: str) -> str:
         return ToolFailure("❌ 彗星信息失败", cause=e)
 
 
-@tool
 async def comet_list(cur_mag: int = 15) -> str:
     """
     获取彗星列表。
@@ -39,3 +37,7 @@ async def comet_list(cur_mag: int = 15) -> str:
         return "\n".join(o["fullname"] for o in objs)
     except Exception as e:
         return ToolFailure("❌ 彗星列表失败", cause=e)
+
+
+_comet_information = LocalQuery(comet_information)
+_comet_list = LocalQuery(comet_list)

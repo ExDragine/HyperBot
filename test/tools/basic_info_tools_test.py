@@ -289,12 +289,14 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     assert {tool.name for tool in registry.direct_tools if registry.is_read_only_tool(tool)} == {
         "get_message", "get_login_info", "deepseek_web_search", "deepseek_web_fetch",
         "get_deepseek_api_balance", "deepseek_ocr",
+        "get_recent_conversation", "search_messages", "get_history_messages",
     }
     assert {tool.name for tool in registry.skill_tools if registry.is_read_only_tool(tool)} == {
         "get_china_earthquake", "get_usgs_significant_earthquakes",
         "get_available_china_radar_areas", "iching_divination",
     }
     assert not registry.is_read_only_tool(make_tool("get_china_earthquake"))
+    assert not registry.is_read_only_tool(make_tool("get_history_messages"))
 
     message_tools = {tool.name for tool in registry.direct_tools_for(frozenset({"qq:message"}))}
     assert "send_image" in message_tools

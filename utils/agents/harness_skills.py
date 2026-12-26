@@ -11,7 +11,7 @@ from pydantic_ai_harness.file_system import FileReadEvent, ReadFileReturnPart
 from pydantic_ai_harness.skills import SkillDefinition
 
 from .harness_controls import report_skipped_skills
-from .pydantic_tools import native_tools
+from .pydantic_tools import LocalFunctionToolset
 from .transcript import TurnMessage
 
 
@@ -122,7 +122,7 @@ async def skill_capabilities(turn, workspace, scanner=None):
         capabilities.append(Capability(
             id=skill.name, description=description.replace("\n", "\n  "),
             instructions=None if pinned else skill.render(), defer_loading=not pinned,
-            tools=native_tools((turn.registry[name] for name in names), turn),
+            toolsets=[LocalFunctionToolset((turn.registry[name] for name in names), turn, id=skill.name)],
         ))
         if not pinned:
             paths[skill.path] = skill.name

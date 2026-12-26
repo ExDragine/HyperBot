@@ -3,6 +3,7 @@
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from hashlib import sha256
 
 from opentelemetry import trace
@@ -24,6 +25,8 @@ from utils.configs import EnvConfig
 from utils.harness_profiles import tool_budgets
 from utils.timeutil import SHANGHAI
 
+from .context_tokens import text_tokens
+from .harness_compaction import ClampPlainReplies, FilePageCompaction
 from .tool_errors import WeeklyQuotaExceeded
 from .usage import record_harness_event
 
@@ -82,11 +85,14 @@ class _Observations(AbstractCapability):
         _metric("cache_not_enabled", input_tokens=event.input_tokens, step=event.step)
 
 
-def monitoring(window=None):
+def monitoring(window=None, *, model_name=""):
     return [
         _Observations(),
         WarnOnCacheBusts(warn=False),
-        ReportContextUsage(context_window=window, fallback_context_window=60_000, measure_after_compaction=True),
+        ReportContextUsage(
+            context_window=window, fallback_context_window=60_000, measure_after_compaction=True,
+            tokenizer=partial(text_tokens, model=model_name),
+        ),
     ]
 
 
@@ -186,7 +192,6 @@ def execution_controls(window, *, private=False, log=False):
         WorkLog,
         WrapUpAtLimits,
     )
-    from pydantic_ai_harness.compaction import SlidingWindowCompaction
     from pydantic_ai_harness.spend_limits import Budget
     from pydantic_ai_harness.tool_output_limits import Band, Truncate
     from pydantic_ai_harness.work_log import InMemoryWorkLogStore
@@ -202,7 +207,8 @@ def execution_controls(window, *, private=False, log=False):
         ReportRemainingBudget(spend_limits=spend),
         WrapUpAtLimits(),
         CompactionThreshold(fraction=0.8, context_window=window) if window else CompactionThreshold(tokens=48_000),
-        SlidingWindowCompaction(keep_messages=12, receipts=True),
+        FilePageCompaction(window),
+        ClampPlainReplies(max_part_chars=max(16_000, (window or 60_000) // 2), clamp_tool_call_args=False),
         ToolOutputLimits(bands=[Band(over=16000, action=Truncate())]),
         PromptInjectionDefender(block_high_risk=True),
     ]

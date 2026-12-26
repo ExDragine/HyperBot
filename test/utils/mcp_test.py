@@ -5,23 +5,29 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 import mcp_types as wire
+import pytest
+from mcp import InputRequiredRoundsExceededError, MCPError
+from pydantic_ai.usage import RunUsage
 
 from utils.mcp import BridgeClient
 
 
-def test_mcp_reads_require_both_grants_and_no_remote_tasks():
-    def spec(name, annotations=None, mode=None):
-        return wire.Tool.model_validate(
-            {
-                "name": name,
-                "inputSchema": {"type": "object"},
-                "annotations": annotations,
-                "execution": {"taskSupport": mode} if mode else None,
-            }
-        )
+def spec(name, annotations=None, mode=None):
+    return wire.Tool.model_validate(
+        {
+            "name": name,
+            "inputSchema": {"type": "object"},
+            "annotations": annotations,
+            "execution": {"taskSupport": mode} if mode else None,
+        }
+    )
 
+
+def test_mcp_reads_require_both_grants_and_no_remote_tasks():
     read = {"readOnlyHint": True}
     tools = [
         spec("trusted", read),
@@ -31,9 +37,122 @@ def test_mcp_reads_require_both_grants_and_no_remote_tasks():
         spec("contradictory", {**read, "destructiveHint": True}),
         spec("task", read, "optional"),
         spec("job", read, "required"),
+        spec("non_idempotent", {**read, "idempotentHint": False}),
+        spec("retry_only", read, "forbidden"),
     ]
-    entry = {"url": "http://127.0.0.1/mcp", "sandbox_reads": [t.name for t in tools if t.name != "not_listed"]}
-    assert list(BridgeClient(entry, tools).sandbox_reads) == ["trusted"]
+    entry = {
+        "url": "http://127.0.0.1/mcp",
+        "sandbox_reads": [t.name for t in tools if t.name not in {"not_listed", "retry_only"}],
+        "retry_reads": [t.name for t in tools if t.name != "not_listed"],
+    }
+    client = BridgeClient(entry, tools, server_name="local")
+    assert list(client.sandbox_reads) == ["trusted", "non_idempotent"]
+    assert list(client.retry_reads) == ["trusted", "retry_only"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["none", "definition", "duplicate", "grant", "service", "during_check", "session"])
+async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch, change):
+    from tools import mcp_client
+    from utils.agents import tool_errors
+
+    tool = spec("web_search_exa", {"readOnlyHint": True})
+    trusted = {"url": "https://trusted.example/mcp", "retry_reads": [tool.name]}
+    other = {"url": "https://other.example/mcp", "sandbox_reads": [tool.name]}
+    entries = {"trusted": trusted, "other": other}
+    monkeypatch.setattr(mcp_client, "_load_and_validate", lambda: entries)
+    monkeypatch.setattr(BridgeClient, "__aenter__", AsyncMock())
+    monkeypatch.setattr(BridgeClient, "__aexit__", AsyncMock(return_value=False))
+    listing = AsyncMock(return_value=[tool])
+    client = BridgeClient(trusted, [tool], server_name="trusted")
+    monkeypatch.setattr(client, "list_tools", listing)
+
+    async def revoke_during_listing(**_kwargs):
+        entries["trusted"] = {"url": trusted["url"]}
+        return [tool]
+
+    async def backoff(delay):
+        assert delay == 0.5
+        if change == "definition":
+            listing.return_value = [tool.model_copy(update={"description": "changed"})]
+        elif change == "duplicate":
+            listing.return_value = [tool, tool]
+        elif change == "grant":
+            entries["trusted"] = {"url": trusted["url"]}
+        elif change == "service":
+            entries["renamed"] = entries.pop("trusted")
+        elif change == "during_check":
+            listing.side_effect = revoke_during_listing
+
+    wait = AsyncMock(side_effect=backoff)
+    monkeypatch.setattr(tool_errors, "asyncio", SimpleNamespace(sleep=wait))
+    ctx = SimpleNamespace(deps=None, usage=RunUsage())
+    untrusted = BridgeClient(other, [tool], server_name="other")
+    single = AsyncMock(side_effect=TimeoutError())
+    with pytest.raises(tool_errors.ToolExecutionUncertainError):
+        await untrusted.process(ctx, single, tool.name, {})
+    single.assert_awaited_once_with(tool.name, {})
+    wait.assert_not_awaited()
+
+    if change == "session":
+        operation = AsyncMock(side_effect=MCPError(code=wire.INVALID_REQUEST, message="Session terminated"))
+        with pytest.raises(tool_errors.ReadFailure):
+            await client.process(ctx, operation, tool.name, {})
+        operation.assert_awaited_once()
+        wait.assert_not_awaited()
+        return
+
+    operation = AsyncMock(side_effect=[TimeoutError(), "ok"])
+    if change == "none":
+        assert await client.process(ctx, operation, tool.name, {}) == "ok"
+        assert operation.await_args_list == [call(tool.name, {})] * 2
+        assert ctx.usage.tool_calls == 1  # The SDK accounts for the final success separately.
+    else:
+        with pytest.raises(tool_errors.ReadFailure, match="访问被拒绝"):
+            await client.process(ctx, operation, tool.name, {})
+        operation.assert_awaited_once_with(tool.name, {})
+    wait.assert_awaited_once_with(0.5)
+    checks = 1 if change in {"grant", "service"} else 2
+    assert listing.await_args_list == [call(cache_mode="bypass")] * checks
+
+
+@pytest.mark.asyncio
+async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch):
+    from tools import mcp_client
+
+    tool = spec("web_search_exa")
+    entry = {"url": "https://trusted.example/mcp"}
+    entries = {"trusted": entry}
+    direct = mcp_client.DirectMcpTool("trusted", entry, tool)
+    session = AsyncMock()
+
+    async def discover():
+        entries.clear()
+        return [tool]
+
+    session.__aenter__.return_value = session
+    session.list_tools.side_effect = discover
+    monkeypatch.setattr(mcp_client, "_load_and_validate", lambda: entries)
+    monkeypatch.setattr("utils.mcp.build_mcp_toolset", lambda _entry: session)
+    with pytest.raises(PermissionError, match="MCP server changed"):
+        await direct.call({})
+    session.direct_call_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mcp_transport_does_not_resend_post_or_continue_remote_input(monkeypatch):
+    client = BridgeClient({"url": "https://example.test/mcp"}, tools=[])
+    async with client.transport.httpx_client_factory(follow_redirects=True) as http:
+        assert not http.follow_redirects and http.max_redirects == 0
+    first = wire.InputRequiredResult.model_validate({"requestState": "opaque"})
+    done = wire.CallToolResult(content=[])
+    session = SimpleNamespace(call_tool=AsyncMock(side_effect=[first, done]))
+    monkeypatch.setattr(BridgeClient, "session", property(lambda _self: session))
+    with pytest.raises(InputRequiredRoundsExceededError):
+        await client.call_tool_mcp("submit", {})
+    session.call_tool.assert_awaited_once()
+    assert await client.call_tool_mcp("status", {"id": "known"}) is done
+    assert [args.kwargs["name"] for args in session.call_tool.await_args_list] == ["submit", "status"]
 
 
 def test_native_http_mcp_transport_and_cross_loop_tool_call(tmp_path):

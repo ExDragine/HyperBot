@@ -27,11 +27,6 @@ class WeeklyQuotaExceeded(RuntimeError):
 
 
 BUDGET_ERRORS = (AgentBudgetExceeded,)
-WEB_SEARCH_TOOL_NAMES = frozenset({
-    "deepseek_web_search", "deepseek_web_fetch",
-    "web_search_exa", "web_fetch_exa", "tavily_search", "tavily_extract",
-    "tavily_map", "tavily_crawl", "tavily_research",
-})
 
 
 class ToolExecutionUncertainError(RuntimeError):

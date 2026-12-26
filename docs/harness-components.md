@@ -1,5 +1,7 @@
 # Harness 组件选型与离线评测
 
+本文记录当前实现。改动前的依据见基线 `0666e10` 的[置换审查](harness-audit.md)、[逐模块清单](harness-module-audit.md)和[生态组件对照](harness-ecosystem.md)。
+
 本次对照 `uv.lock` 中的 `pydantic-ai-slim 2.83.0`、`pydantic-ai-harness 0.83.0` 及对应安装包源码。官方文档会随版本更新。升级依赖时，先核对下表中的接口和触发条件。
 
 ## 已接入
@@ -14,12 +16,20 @@
 
 对应源码在 `pydantic_ai/agent/__init__.py`、`pydantic_ai/messages.py` 以及 `pydantic_ai_harness` 的 `wrap_up_at_limits`、`announce_current_time`、`label_cross_model_history`、`tool_output_limits` 各目录下的 `_capability.py`。本次接入仅使用公开接口。
 
-## 下一步最值得评估的两项
+## 本轮置换结果
 
-1. **长文档分段去重。** [TieredCompaction 与 DeduplicateFileReads](https://pydantic.dev/docs/ai/harness/compaction/) 可以先替换重复读取的内容，再按需要使用滑动窗口。SDK 让应用提供 `file_key`。仅按路径匹配会误删同一文件不同页的证据。即使加上 `offset` 和 `limit`，可写文件还存在不同版本及失败读取覆盖旧证据的问题。优先考虑不可变的技能资料。线上仍使用 `SlidingWindowCompaction(keep_messages=12, receipts=True)`。
-2. **定时任务读取技能参考资料。** [Skills(read_files=True)](https://pydantic.dev/docs/ai/harness/skills/) 可为已加载技能提供 `read_skill_file`。原型中，私聊和群聊定时任务加载 `rich-markdown` 后可以读到 `references/data.md`，加载前读取未成功。开启它会扩大可读文件范围，尤其要区分参考文档、技能源码及由业务工具包装的按需能力。线上继续关闭，保留现有 `load_capability` 权限。
+| 场景 | 使用的组件 | 仍由应用负责 |
+| --- | --- | --- |
+| [引用来源](../utils/agents/citations.py) | 先用 [`TextPart.citations`](https://pydantic.dev/docs/ai/core-concepts/citations/) 的来源组和锚点。内容锚点保留正文，标记锚点可替换原脚注。 | 验证网页 URL、编号和去重。保留旧注解补缺、容器文件和 DeepSeek 搜索证据。 |
+| [查询工具](../utils/agents/pydantic_tools.py) | 在 [`FunctionToolset`](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) 中包装本地执行。`LocalQuery` 继承原生 `Tool`，本人额度从 `RunContext.deps` 读取身份。 | 迁移雷达地区列表、本人周额度、彗星信息和列表。其余 126 个常规工具继续使用 `ToolSpec`。注册对象、当前会话和技能授权共同决定可见性。 |
+| [日报研究和修订](../plugins/news/editor.py) | [`TextOutput`、`PromptedOutput`、`NativeOutput`](https://pydantic.dev/docs/ai/core-concepts/output/) 直接返回 `NewsPayload`。研究保留原生联网记录，修订不启用联网。 | 日期、逐字引证、文章去重、最少篇数与总尝试次数仍由日报服务检查。格式错误不会丢掉已获得的来源。 |
+| [跨轮计划](../utils/agents/qq_tasks.py) | 普通请求用内存计划。AskUser 暂停时才用 [`SqlitePlanStore`](https://pydantic.dev/docs/ai/harness/planning/) 保存项目，随原问题一起发布。 | 绑定机器人、会话、发起人、问题编号与群来源。普通对话和只读恢复均不继承计划。 |
+| [媒体工件](../utils/agents/artifacts.py) | 沿用原生媒体块和 `ToolReturn.metadata` 中的本地回执。运行时和中性核心直接传递同一份 `AgentArtifact`。 | 发送前保留来源检查、顺序、文件名与语音标签。旧消息段只在[兼容入口](architecture.md#结果和错误)转换。 |
+| [上下文测量与压缩](../utils/agents/harness_compaction.py) | `ReportContextUsage` 绑定各自模型的离线分词器。[分级压缩](https://pydantic.dev/docs/ai/harness/compaction/)先去重同版本同页，必要时再使用保留 12 条消息的滑窗。 | `FileReadEvent` 提供已解析路径和整份文件版本。还要检查页段、返回内容和调用编号。单独限制超长模型文本，保留工具参数、原始引用和签名。 |
 
-两项实现可分别从 `pydantic_ai_harness/compaction/_deduplicate_file_reads.py` 与 `pydantic_ai_harness/skills/_capability.py` 查看。
+风险修正详见[执行边界](agent-execution-controls.md)、[MCP 配置](configuration.md#只读-mcp)、[媒体生成](openai-platform.md)和[日报投递](news-plugin.md#delivery-semantics)。ENS 普通模式按地点校验批量输入。容器从锁定的 Python 环境安装 Chromium，数据库可选择[目录挂载](configuration.md#使用独立的-sqlite-目录)。
+
+定时任务仍关闭 [`Skills(read_files=True)`](https://pydantic.dev/docs/ai/harness/skills/)。开启它会扩大可读文件范围，还需区分参考文档和技能源码。自动任务可使用已授权的技能工具，不能使用 Planning、AskUser、工作区或文档委派。
 
 ## 其他组件如何取舍
 
@@ -40,14 +50,14 @@
 uv run --no-env-file --isolated --locked --with pydantic-evals==2.83.0 python scripts/eval_harness.py
 ```
 
-四组报告共 11 个场景。每组串行运行，避免比较策略相互干扰。布尔值是约束，数值是对比指标。断言不满足或回放出错时脚本返回非零状态。
+四组报告共 12 个场景。每组串行运行，避免比较策略相互干扰。布尔值是约束，数值是对比指标。断言不满足或回放出错时脚本返回非零状态。
 
 | 报告 | 观察内容 |
 | --- | --- |
 | Deadline | 用仅限评测的 90 秒预留值和 60 / 180 秒两组剩余时间稳定触发两条分支。检查工具列表和 `wrap_up` 原因。生产沿用 SDK 默认预留值。 |
 | Private continuation | 续答、恢复总结分别组合相同和不同模型，检查时间、换模型提示、原始证据、工具权限及是否重放读取。 |
-| Scheduled access | 私聊及群聊自动任务均可加载技能，常规文件读写、技能文件读取、溢出读取与私聊发问保持关闭。 |
-| File evidence | 四个合成文件，九次分段读取，五个不同范围。最后请求一次压缩，对比工具调用与返回配对、两页目标证据及剩余字符数。字符数包含占位文本，不代表 token 或费用。 |
+| Scheduled access | 私聊及群聊自动任务均可加载技能，常规文件读写、技能文件读取、溢出读取、规划与发问保持关闭。 |
+| File evidence | 四个合成文件，九次分段读取，五个不同范围。比较纯滑窗、按路径、按页和当前实现。观察调用与返回配对、两页目标证据及剩余字符数。字符数包含占位文本，不能换算为实际费用。 |
 
 ### 接入前的原型观察
 
@@ -55,8 +65,8 @@ uv run --no-env-file --isolated --locked --with pydantic-evals==2.83.0 python sc
 
 | 策略 | 目标页保留 | 压缩后文件回执字符数 |
 | --- | ---: | ---: |
-| 现有滑动窗口 | 0 / 2 | 14,241 |
+| 原滑动窗口 | 0 / 2 | 14,241 |
 | 先按路径去重 | 1 / 2 | 19,042 |
 | 先按路径、起始行和行数去重 | 2 / 2 | 23,767 |
 
-按页去重在该样本中保留了更多证据，也比现有滑动窗口占用更多上下文。另一个带人工延迟的超时原型中，第二次请求可见工具从 23 个降至 0 个，收尾原因是 `timeout`。工具数量取决于当轮配置，因此回放检查工具是否可用，不依赖固定总数。
+按页去重在该样本中保留了更多证据，也比原滑动窗口占用更多上下文。另一个带人工延迟的超时原型中，第二次请求可见工具从 23 个降至 0 个，收尾原因是 `timeout`。工具数量取决于当轮配置，因此回放检查工具是否可用，不依赖固定总数。

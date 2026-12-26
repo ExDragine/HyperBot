@@ -1,14 +1,39 @@
 # ruff: noqa: S101
 
 import base64
+from unittest.mock import AsyncMock
 
 import pytest
 
 from utils.agent_context import AgentContext
+from utils.agent_protocol import AgentArtifact
+from utils.tool_registry import ToolFailure
 
 
 def _tiny_png_data_url(raw: bytes = b"current-image") -> str:
     return f"data:image/png;base64,{base64.b64encode(raw).decode()}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("module", "service"), [("paint", "paint"), ("video", "generate_video")])
+async def test_media_tool_distinguishes_missing_configuration_from_missing_result(
+    load_tool_module, monkeypatch, module, service,
+):
+    mod = load_tool_module(module)
+    submit = AsyncMock(return_value=None)
+    run = getattr(mod, f"get_{module}")
+    monkeypatch.setattr(mod, service, submit)
+    monkeypatch.setattr(mod.EnvConfig, f"{module.upper()}_MODULE_ENABLED", True)
+    model = f"{module.upper()}_MODEL"
+    monkeypatch.setattr(mod.EnvConfig, model, "")
+    failure, attachment = await run("draw", context=AgentContext("10001"))
+    assert isinstance(failure, ToolFailure) and failure.cause is None and attachment is None
+    submit.assert_not_awaited()
+
+    monkeypatch.setattr(mod.EnvConfig, model, "offline")
+    failure, attachment = await run("draw", context=AgentContext("10001"))
+    assert isinstance(failure, ToolFailure) and failure.cause is not None and attachment is None
+    submit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -27,7 +52,7 @@ async def test_get_paint_generate_uses_shared_paint_service(load_tool_module, mo
 
     assert captured == {"prompt": "a cat", "reference_images": []}
     assert "成功生成图片" in text
-    assert artifact[0].raw == b"img"
+    assert artifact == AgentArtifact("image", b"img", "image/png")
 
 
 @pytest.mark.asyncio
@@ -42,7 +67,7 @@ async def test_get_paint_returns_direct_artifact(load_tool_module, monkeypatch):
 
     text, artifact = await mod.get_paint("a cat")
 
-    assert artifact[0].raw == b"img"
+    assert artifact.data == b"img"
     assert "已加入本轮回复，将自动发送" in text
     assert "无需再调用 send_image 或 send_file" in text
 
@@ -92,7 +117,7 @@ async def test_get_paint_edit_uses_images_from_latest_user_message(load_tool_mod
     assert captured["reference_images"] == [b"quoted-image", b"current-image"]
     assert b"history-image" not in captured["reference_images"]
     assert "成功编辑图片" in text
-    assert artifact[0].raw == b"edited"
+    assert artifact.data == b"edited"
 
 
 @pytest.mark.asyncio
@@ -121,7 +146,7 @@ async def test_get_paint_automatically_edits_attached_images(load_tool_module, m
     text, artifact = await mod.get_paint("change only the background", context=AgentContext("10001"), state=state)
 
     assert captured == [("change only the background", references)]
-    assert "成功编辑图片" in text and artifact[0].raw == b"edited"
+    assert "成功编辑图片" in text and artifact.data == b"edited"
 
 
 @pytest.mark.asyncio
@@ -162,7 +187,7 @@ async def test_get_paint_explicit_generation_can_ignore_attachments(load_tool_mo
     })
 
     assert captured == [[]]
-    assert "成功生成图片" in text and artifact[0].raw == b"new"
+    assert "成功生成图片" in text and artifact.data == b"new"
 
 
 @pytest.mark.asyncio

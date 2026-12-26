@@ -9,7 +9,7 @@ import hashlib
 import json
 import shutil
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import time
 from uuid import uuid4
@@ -27,6 +27,7 @@ from pydantic_ai.messages import (
 from pydantic_ai_harness import AskUser, StepPersistence
 from pydantic_ai_harness.ask_user import TOOL_NAME, AskUserAnswer, AskUserRequest, AskUserResponse, ask_user_result
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
+from pydantic_ai_harness.planning import InMemoryPlanStore, SqlitePlanStore
 from pydantic_ai_harness.step_persistence import SqliteStepStore
 
 from .pydantic_tools import LocalResult
@@ -159,6 +160,7 @@ class QqTask:
     answers: DeferredToolResults | None = None
     recovery: bool = False
     group: GroupCheckpoint | None = None
+    plan: InMemoryPlanStore = field(default_factory=InMemoryPlanStore, init=False, repr=False)
 
     @classmethod
     def for_chat(cls, bot, actor, text):
@@ -227,7 +229,8 @@ class QqTask:
         code = (self.pending / "code").read_text()
         if len(parts) >= 2 and parts[1] != code:
             return "请使用问题中给出的继续任务编号。发送「继续任务」可重看问题。"
-        store = SqliteConversationStore(database=self.pending / "questions.db")
+        database = self.pending / "questions.db"
+        store = SqliteConversationStore(database=database)
         self.conversation = await store.load(code)
         if self.conversation is None:
             return _EXPIRED
@@ -241,6 +244,10 @@ class QqTask:
             self.answers = None
         if self.answers is None:
             return self._question(questions, code)
+        # begin() consumes the pending directory. Restore only this validated
+        # question's items before claiming it, never for a normal chat or recovery.
+        saved = SqlitePlanStore(database=str(database), session=code)
+        await self.plan.set_items(await saved.get_items())
         return None
 
     async def _recover(self):
@@ -295,8 +302,12 @@ class QqTask:
             live = _execution_messages(result.conversation.messages)
             paused = Conversation(messages=live, conversation_id=code, usage=result.conversation.usage,
                                   deferred_tool_requests=result.output)
-            store = SqliteConversationStore(database=self.active / "questions.db")
+            database = self.active / "questions.db"
+            store = SqliteConversationStore(database=database)
             await store.save(paused)
+            # Publish both stores together by renaming the active directory.
+            saved = SqlitePlanStore(database=str(database), session=code)
+            await saved.set_items(await self.plan.get_items())
             (self.active / "code").write_text(code)
             await self._discard(self.pending)
             self.active.rename(self.pending)

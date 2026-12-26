@@ -10,13 +10,46 @@ from pydantic_ai import ModelRetry
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai_harness.file_system import FileReadEvent
 
 from test.integration.scripted_model import answer, exercise, scripted_model
 from utils.agents import inputs, pydantic_runtime
+from utils.agents.harness_compaction import ClampPlainReplies, FilePageCompaction
 from utils.agents.harness_controls import VerifyWorkspace
 from utils.agents.media_inputs import MediaInputs
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_file_page_evidence_ignores_failed_missing_and_ambiguous_reads():
+    pages = FilePageCompaction(None)
+    history = []
+    for key, revision, outcome in (
+        ("old", "aaaa", "success"), ("new", "bbbb", "success"), ("failed", "aaaa", "failed"),
+        ("missing", "", "success"), ("reused", "aaaa", "success"), ("reused", "aaaa", "success"),
+    ):
+        if revision:
+            await pages.read(None, FileReadEvent(
+                tool_call_id=key, tool_name="read_file", path="note.md", root_dir="/", content_hash=revision,
+            ))
+        result = f"[note.md | 1 lines | hash:{revision}]\n1 evidence" if revision else "Path not found: note.md"
+        history.append(pai.ModelResponse(parts=[pai.ToolCallPart("read_file", {"path": "/note.md"}, key)]))
+        history.append(pai.ModelRequest(parts=[pai.ToolReturnPart("read_file", result, tool_call_id=key, outcome=outcome)]))
+    keys = pages._page_keys(history)
+    assert set(keys) == {"old", "new"} and keys["old"] != keys["new"]
+
+
+async def test_clamp_only_changes_unannotated_model_text():
+    text = "marker" * 3000
+    clamp = ClampPlainReplies(max_part_chars=16000, clamp_tool_call_args=False)
+    tool = pai.ToolCallPart("lookup", {"query": text}, "id")
+    plain = pai.ModelResponse(parts=[pai.TextPart(text), tool], provider_details={"finish_reason": "tool_calls"})
+    signed = pai.ModelResponse(parts=[pai.TextPart(text)], provider_details={"deepseek_content": []})
+    annotated = pai.ModelResponse(parts=[pai.TextPart(text, provider_details={"annotations": [{"url": "x"}]})])
+    prompt = pai.ModelRequest(parts=[pai.UserPromptPart(text)])
+    shortened, *protected = await clamp.compact([plain, signed, annotated, prompt], None)
+    assert len(shortened.parts[0].content) < len(text) and shortened.parts[1] is tool
+    assert plain.parts[0].content == text and protected == [signed, annotated, prompt]
 
 
 async def test_sdk_escapes_the_text_around_a_budgeted_attachment(monkeypatch):

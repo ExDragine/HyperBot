@@ -223,13 +223,15 @@ from types import SimpleNamespace
 
 sys.path.insert(0, sys.argv[1])
 import pytest
+from unittest.mock import patch
 from test.integration.scripted_model import scripted_model, pai
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.native_tools import WebSearchTool, WebFetchTool
 from plugins.news import editor
 from plugins.news.repository import NewsRepository
 from plugins.news.schemas import Article, Edition, NewsPayload
 from plugins.news.service import NewsService
-from utils.agents import cognitive
+from utils.agents import cognitive, pydantic_runtime
 from utils.agents.runtime_gateway import HyperBotRuntime
 from utils.configs import EnvConfig
 
@@ -254,7 +256,8 @@ def news_model(research, text):
         data = json.loads(task.content)
         assert data["mode"] == ("research" if research else "revision")
         assert ("articles" in data) is not research
-        assert data["schema"] == NewsPayload.model_json_schema()
+        assert "schema" not in data
+        assert system.count(json.dumps(NewsPayload.model_json_schema(), ensure_ascii=False)) == 1
         assert 'name="daily-news"' in pinned.content
         assert "`mode=revision` 时，只使用给定的 `articles` 修订" in pinned.content
     parts = []
@@ -317,6 +320,34 @@ async def main():
 
         model = news_model(False, expected.model_dump_json())
         assert await news.edit(edition, [article]) == expected
+
+        # A bad draft keeps the search evidence, without an SDK output retry.
+        model = news_model(True, "untrusted preamble " + expected.model_dump_json())
+        found, invalid = await news.research_and_edit(edition)
+        assert invalid is None and [item.url for item in found] == [url]
+        model = news_model(False, "{}")
+        with pytest.raises(ValueError, match="revised draft"):
+            await news.edit(edition, found)
+
+        for method, mode in (("json_mode", "prompted"), ("json_schema", "native")):
+            attempts = []
+
+            async def revise(messages, info):
+                params = info.model_request_parameters
+                assert params.output_mode == mode and params.output_object is not None
+                assert not info.function_tools and not params.native_tools and not params.output_tools
+                attempts.append(mode)
+                if len(attempts) == 1:
+                    return pai.ModelResponse(parts=[pai.TextPart('{"top_stories":[')], finish_reason="length")
+                return pai.ModelResponse(parts=[pai.TextPart(expected.model_dump_json())])
+
+            model = FunctionModel(revise, model_name="contract-model")
+            with patch.object(pydantic_runtime, "structured_output_options", return_value={"method": method}):
+                with pytest.raises(ValueError, match="revised draft"):
+                    await news.edit(edition, found)
+                assert attempts == [mode]
+                assert await news.edit(edition, found) == expected
+                assert attempts == [mode, mode]
 
 asyncio.run(main())
 '''

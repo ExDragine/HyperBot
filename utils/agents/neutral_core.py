@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from utils.agent_protocol import (
-    AgentArtifact,
     AgentRequest,
     AgentResponse,
     AudioPart,
@@ -255,21 +254,9 @@ class HyperBotCore:
             tool_overrides=tuple(tools),
         )
         result = await self._runtime.prompt(runtime_request, progress_reporter=progress_reporter)
-        artifacts = tuple(
-            AgentArtifact(
-                kind=item.kind,
-                data=item.data,
-                mime_type=item.mime_type,
-                name=item.name,
-                url=item.url,
-                path=item.path,
-                caption=item.caption,
-            )
-            for item in result.artifacts
-        )
         return AgentResponse(
             text=result.text,
-            artifacts=artifacts,
+            artifacts=result.artifacts,
             status=result.status,
             should_reply=result.status != "silent",
             run_id=result.run_id,

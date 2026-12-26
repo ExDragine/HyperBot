@@ -1,9 +1,8 @@
 """Pydantic AI calls outside the conversational harness."""
 
-import json
 from typing import Any
 
-from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOutput, UsageLimits
+from pydantic_ai import Agent, UsageLimits
 from pydantic_ai import messages as pai
 from pydantic_ai.capabilities import AbstractCapability, RetryOnModelErrors
 from pydantic_ai.models.wrapper import WrapperModel
@@ -12,14 +11,14 @@ from utils.agent_context import AgentContext
 from utils.configs import EnvConfig
 from utils.harness_profiles import repetition_guard, tool_budgets
 from utils.llm_factory import create_agent_model, structured_output_options
-from utils.structured_llm import parse_json_response
+from utils.structured_llm import structured_output
 
 from .pydantic_messages import _content, _feedback, _project
 from .pydantic_tools import (
     AuxiliaryToolState,
+    LocalFunctionToolset,
     LocalToolPolicy,
     charge_tool_attempt,
-    native_tools,
     read_failure_reporter,
     tool_succeeded,
 )
@@ -98,27 +97,6 @@ class _Usage(AbstractCapability):
             record_harness_tool(success)
 
 
-def _output(schema, options, *, allow_prose):
-    if options["method"] == "json_schema":
-        return NativeOutput(schema, strict=options.get("strict"))
-    if options["method"] == "function_calling":
-        return ToolOutput(schema)
-    if options["method"] == "json_mode":
-        return PromptedOutput(schema)
-    if options["method"] != "text_json":
-        raise ValueError("Unknown structured output method")
-
-    def validate(text: str):
-        if allow_prose and len(text) <= 150_000:
-            start, end = text.find("{"), text.rfind("}")
-            if 0 <= start < end:
-                text = text[start:end + 1]
-        return parse_json_response(schema, text)
-
-    # Some thinking models reject both forced tools and JSON response_format.
-    return TextOutput(validate)
-
-
 async def run_auxiliary(
     kwargs: dict[str, Any], instructions, content, *, schema=None, method=None, component="assistant",
     allow_prose=False, tools=None, capabilities=None, context: AgentContext | None = None, return_result=False,
@@ -130,31 +108,29 @@ async def run_auxiliary(
     output = str
     if schema is not None:
         options = structured_output_options(kwargs["model"], kwargs.get("provider"), method=method)
-        output = _output(schema, options, allow_prose=allow_prose)
-        if options["method"] == "text_json":
-            instructions += "\nReturn only valid JSON matching this schema:\n" + json.dumps(
-                schema.model_json_schema(), ensure_ascii=False,
-            )
+        output, suffix = structured_output(schema, options, allow_prose=allow_prose)
+        instructions += suffix
     context = context or AgentContext()
     prompt = TurnMessage(role="user", content=content)
     state = AuxiliaryToolState(state={"messages": [prompt]})
-    functions = native_tools(tools or (), state)
+    functions = LocalFunctionToolset(tools or (), state)
+    toolsets = [functions] if functions.tools else []
     attempt_limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or EnvConfig.AGENT_MODEL_CALL_LIMIT
-    attempts = ModelAttempts(attempt_limit if functions else min(max_attempts, attempt_limit))
+    attempts = ModelAttempts(attempt_limit if toolsets else min(max_attempts, attempt_limit))
     controls = [_Usage(attempts), *(capabilities or ())]
     if max_attempts > 1:
         controls.append(RetryOnModelErrors(max_attempts=max_attempts))
-    if functions:
+    if toolsets:
         controls.extend((LocalToolPolicy(state), repetition_guard(), read_failure_reporter(state)))
         controls.extend(tool_budgets())
     agent = Agent(
         _AuxiliaryProvider(model, component, attempts), instructions=instructions, output_type=output, deps_type=AgentContext,
-        capabilities=controls, tools=functions, retries=0,
+        capabilities=controls, toolsets=toolsets, retries=0,
     )
     # A classifier must not silently make a second decision after invalid output.
     limits = UsageLimits(
-        request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT if functions else 1,
-        tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT if functions else None,
+        request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT if toolsets else 1,
+        tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT if toolsets else None,
     )
     result = await agent.run(_content(prompt), deps=context, usage_limits=limits)
     if not return_result:

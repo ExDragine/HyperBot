@@ -63,8 +63,8 @@ async def main():
     artifact = result['artifacts'][0]
     assert artifact.kind == 'audio' and artifact.data == b'\x02#!SILK_V3voice', artifact
     from plugins.agent.adapters.qq import qq_artifact_messages
-    from utils.agents.runtime_gateway import _runtime_artifacts
-    assert _runtime_artifacts([artifact])[0].caption == 'AI 合成语音'
+    from utils.agents.artifacts import result_artifacts
+    assert result_artifacts(result) == (artifact,) and artifact.caption == 'AI 合成语音'
     messages = qq_artifact_messages([artifact])
     assert len(messages) == 2 and str(messages[0]) == 'AI 合成语音', messages
     assert 'torch' not in sys.modules and 'onnxruntime' not in sys.modules

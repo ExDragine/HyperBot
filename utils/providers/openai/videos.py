@@ -10,7 +10,7 @@ from typing import cast
 from urllib.parse import urljoin, urlsplit
 
 from nonebot import logger
-from openai import APIStatusError, AsyncOpenAI, DefaultAsyncHttpxClient
+from openai import DEFAULT_MAX_RETRIES, APIStatusError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.video_create_params import InputReference, VideoCreateParams
 from openai.types.video_seconds import VideoSeconds
 from openai.types.video_size import VideoSize
@@ -135,7 +135,7 @@ def _build_openai_client() -> AsyncOpenAI:
     if endpoint.hostname.rstrip(".").lower() == OPENAI_API_HOST:
         raise ValueError("OpenAI 官方视频接口已停用，视频生成需要兼容网关")
     return AsyncOpenAI(
-        api_key=str(profile.get("api_key", "")), base_url=base_url,
+        api_key=str(profile.get("api_key", "")), base_url=base_url, max_retries=0,
         http_client=DefaultAsyncHttpxClient(follow_redirects=False),
     )
 
@@ -307,6 +307,8 @@ async def generate_video(
     try:
         client = _build_openai_client()
         job = await _create_video_job(client, prompt, image=image, video=video)
+        # This client is local to one job. Only status and content GETs follow submission.
+        client.max_retries = DEFAULT_MAX_RETRIES
         if completed := await _poll_video_job(client, job):
             return await _video_result(client, completed)
         return None

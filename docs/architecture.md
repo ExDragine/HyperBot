@@ -72,6 +72,8 @@ QQ、用户定时任务和日报使用 `HyperBotRuntime.run(AgentRuntimeRequest)
 `AgentResult` 保留兼容的 `response`、`uni_messages`、`should_reply` 和 `total_time` 字段，
 包含 `status`、`run_id`、`usage`，失败时附加 `error` / `error_code`。调用预算、统计范围与工具异常规则见 [Agent 执行控制](agent-execution-controls.md)。
 
+媒体由[工件适配器](../utils/agents/artifacts.py)从已认证的本地回执和原生媒体块提取。运行时、核心与投递端共用不可变的 `AgentArtifact`，保留顺序、文件名和合成语音标签。`artifacts` 只接受类型化工件。仅当旧结果缺少这个字段时，运行时才从 `uni_messages` 读取兼容消息段。MCP 的普通返回字典没有投递权限。
+
 - `success`：生成完成；是否送达另由投递结果确定。
 - `silent`：主动选择不回复。
 - `failed`：初始化、调用或输出整理失败。

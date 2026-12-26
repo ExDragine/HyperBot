@@ -191,11 +191,15 @@ def _reload_env_config(config: dict | None = None):
     EnvConfig.reload(config)
 
 
+def _read_only() -> bool:
+    return os.getenv("HYPERBOT_CONFIG_READ_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 @router.get("/")
 async def get_settings(user: dict = AUTH_DEPENDENCY):
     """获取完整配置（敏感字段脱敏）"""
     config = await _read_settings()
-    return {"config": _sanitize_config(config)}
+    return {"config": _sanitize_config(config), "read_only": _read_only()}
 
 
 async def _read_settings() -> dict:
@@ -213,7 +217,7 @@ async def get_section(section: str, user: dict = AUTH_DEPENDENCY):
 
     if not isinstance(config[section], dict):
         raise HTTPException(status_code=422, detail=f"配置段 '{section}' 必须是表")
-    return {"section": section, "config": _sanitize_section(section, config[section])}
+    return {"section": section, "config": _sanitize_section(section, config[section]), "read_only": _read_only()}
 
 
 class SectionUpdate(BaseModel):
@@ -313,6 +317,8 @@ async def _reload_or_restore(new_config: dict, old_config: dict, backup_path: Pa
 async def _update_section(section: str, new_values: dict) -> dict:
     from utils.configs import EnvConfig
 
+    if _read_only():
+        raise HTTPException(status_code=403, detail="当前部署的配置为只读，请在宿主机修改后重启。")
     async with _settings_write_lock:
         old_config, new_config, backup_path, changed_fields = await asyncio.to_thread(
             _persist_section, section, new_values,

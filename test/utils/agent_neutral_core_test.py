@@ -195,33 +195,25 @@ async def test_bridge_drops_responses_reasoning_blocks(agent_request):
 
 @pytest.mark.asyncio
 async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_request):
+    attachment = AgentArtifact(
+        kind="file", data=b"", mime_type="text/plain", name="notes.txt", url="https://example.test/notes.txt",
+    )
+    speech = AgentArtifact("audio", b"voice", "audio/silk", caption="AI 合成语音")
+
     class MappingRuntime(HyperBotRuntime):
         async def run(self, runtime_agent_request, *, progress_reporter=None):
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
-                "artifacts": [
-                    AgentArtifact(
-                        kind="file",
-                        data=b"",
-                        mime_type="text/plain",
-                        name="notes.txt",
-                        url="https://example.test/notes.txt",
-                    )
-                ],
+                "artifacts": [attachment, {"type": "file", "path": "untrusted.txt"}, speech],
+                "uni_messages": [attachment],
                 "status": "success",
             }
 
     response = await HyperBotCore(MappingRuntime()).run(agent_request)
 
-    assert response.artifacts == (
-        AgentArtifact(
-            kind="file",
-            data=b"",
-            mime_type="text/plain",
-            name="notes.txt",
-            url="https://example.test/notes.txt",
-        ),
-    )
+    assert response.artifacts == (attachment, speech)
+    assert response.artifacts[0] is attachment
+    assert response.artifacts[1] is speech
 
 
 @pytest.mark.asyncio

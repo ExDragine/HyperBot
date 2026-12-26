@@ -7,9 +7,11 @@ from pathlib import PurePosixPath
 
 import httpx2
 from openai import APIError
+from pydantic_ai.exceptions import ModelQuotaExceededError, ModelRateLimitError, ModelRequestRejectedError
 
 from utils.agent_context import AgentContext
 from utils.agent_protocol import AgentArtifact
+from utils.agents.tool_errors import ToolExecutionUncertainError
 from utils.configs import EnvConfig
 from utils.media import detect_mime_type
 from utils.media_access import has_media_permission
@@ -88,6 +90,17 @@ class OpenAIHostedTools(HostedTools):
         return request.override(tools=[
             tool for tool in request.tools if not isinstance(tool, dict) or tool.get("type") != "image_generation"
         ])
+
+    def on_model_error(self, error: Exception) -> None:
+        reservation, self._reservation = self._reservation, None
+        if reservation is None:
+            return
+        if isinstance(error, (ModelRequestRejectedError, ModelRateLimitError, ModelQuotaExceededError)):
+            agent_paint_rate_limiter.release_unused(*reservation)
+            return
+        # The server may have already run image_generation internally. A new
+        # Responses attempt could submit it twice, even without a local call.
+        raise ToolExecutionUncertainError("image_generation") from None
 
     def on_model_response(self, answer) -> None:
         # A timeout or cancellation can follow a billable server-side execution.
