@@ -33,14 +33,16 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
     await store.add_many([SpendEntry(key=status.key, tokens=2500)])
     report = await query(context=private)
     assert report == await query(context=group)
-    assert "75%" in report and "■" * 15 + "□" * 5 in report
-    assert "100%" in await query(context=other)
+    assert "75%" in report and report.splitlines()[1] == "■" * 8 + "□" * 2
+    full = await query(context=other)
+    assert "100%" in full and full.splitlines()[1] == "■" * 10
     assert await quota.remaining() == 7500
     await store.add_many([SpendEntry(key=status.key, tokens=7499)])
-    assert "不足 0.1%" in await query(context=group)
+    low = await query(context=group)
+    assert "不足 0.1%" in low and low.splitlines()[1] == "■" + "□" * 9
     await store.add_many([SpendEntry(key=status.key, tokens=2)])
     report = await query(context=private)
-    assert "剩余 0%" in report and "□" * 20 in report
+    assert "剩余 0%" in report and report.splitlines()[1] == "□" * 10
 
 
 @pytest.mark.asyncio

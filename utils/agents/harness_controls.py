@@ -168,10 +168,11 @@ def _remaining_percent(remaining: int, limit: int) -> str:
 def _quota_report(remaining: int, limit: int) -> str:
     # Reserve an empty/full bar for exactly zero/unused, even for large limits.
     percent = _remaining_percent(remaining, limit)
-    filled = round(remaining / limit * 20)
+    width = 10
+    filled = round(remaining / limit * width)
     if 0 < remaining < limit:
-        filled = min(19, max(1, filled))
-    bar = "■" * filled + "□" * (20 - filled)
+        filled = min(width - 1, max(1, filled))
+    bar = "■" * filled + "□" * (width - filled)
     return f"本周聊天额度剩余 {percent}\n{bar}\n私聊和群聊共享，每周一北京时间 00:00 重置。"
 
 
