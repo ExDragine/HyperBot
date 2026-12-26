@@ -52,10 +52,10 @@ def test_mcp_reads_require_both_grants_and_no_remote_tasks():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["none", "definition", "duplicate", "grant", "service", "during_check", "session"])
-async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch, change):
-    from tools import mcp_client
+async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch, change, load_tool_module):
     from utils.agents import tool_errors
 
+    mcp_client = load_tool_module("mcp_client")
     tool = spec("web_search_exa", {"readOnlyHint": True})
     trusted = {"url": "https://trusted.example/mcp", "retry_reads": [tool.name]}
     other = {"url": "https://other.example/mcp", "sandbox_reads": [tool.name]}
@@ -117,8 +117,8 @@ async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch):
-    from tools import mcp_client
+async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch, load_tool_module):
+    mcp_client = load_tool_module("mcp_client")
 
     tool = spec("web_search_exa")
     entry = {"url": "https://trusted.example/mcp"}

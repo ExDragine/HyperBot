@@ -14,15 +14,15 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
     from sqlalchemy import create_engine
 
     from utils.agent_protocol import ConversationRef
+    from utils.agents import harness_controls
     from utils.agents.harness_controls import WeeklyQuota
-    from utils.configs import EnvConfig
     from utils.database import spend
     from utils.tool_registry import ToolFailure
 
     query = load_tool_module("adapter").get_weekly_quota
     engine = create_engine("sqlite://")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    monkeypatch.setattr(EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 10000)
+    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 10000)
     private = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     group = AgentContext("42", 123, conversation=ConversationRef("qq", "2", "group", "123"))
     other = AgentContext("43", 123, conversation=group.conversation)
@@ -48,10 +48,10 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
 @pytest.mark.asyncio
 async def test_disabled_quota_skips_storage(load_tool_module, monkeypatch):
     from utils.agent_protocol import ConversationRef
-    from utils.configs import EnvConfig
+    from utils.agents import harness_controls
     from utils.database import spend
 
-    monkeypatch.setattr(EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 0)
+    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 0)
     monkeypatch.setattr(spend, "get_engine", lambda: pytest.fail("disabled quota accessed the database"))
     context = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     report = await load_tool_module("adapter").get_weekly_quota(context=context)
