@@ -22,7 +22,7 @@ from .tool_errors import ReadFailure, invoke_tool
 from .transcript import TurnMessage
 from .usage import record_harness_tool
 
-_INJECTED = frozenset({"context", "state", "tool_call_id"})
+_INJECTED = frozenset({"context", "state", "tool_call_id", "workspace"})
 
 
 class ToolExecutionState(Protocol):
@@ -166,6 +166,8 @@ def bind_local_tool(impl: ToolSpec, turn: ToolExecutionState) -> Tool:
 
     async def execute(ctx: RunContext[AgentContext], /, **kwargs):
         supplied = {"context": ctx.deps, "state": turn.state, "tool_call_id": ctx.tool_call_id}
+        if "workspace" in injected:
+            supplied["workspace"] = getattr(ctx, "workspace", None)
         arguments = kwargs | {key: supplied[key] for key in injected}
 
         async def call():

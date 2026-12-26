@@ -61,7 +61,7 @@ OpenAI 保留 `openai_include_raw_annotations`，代码解释器继续从原始�
 ## 约束
 
 - `utils/providers/__init__.py` 与 `base.py` 在导入时不加载任何厂商 SDK；适配器在首次使用时加载（配置加载读取内置 profile 时会触发）。
-- DeepSeek 的余额和手动 OCR 工具放在 `deepseek/tools/`，由 Provider 注册表加入主 Agent 的直接工具。
+- DeepSeek 的余额和手动 OCR 工具由 `deepseek/tools/` 注册，在公开和执行前分别核对 QQ 身份。余额只允许超级用户在前台私聊中查询。手动 OCR 只允许前台私聊和点名群聊使用，详见[文件读取与外发限制](deepseek-media.md#手动-ocr)。
 - DeepSeek 的余额、OCR、语音及独立联网接口由各服务模块实现。`openai/images.py` 接入官方 Images API 和兼容网关绘图。`openai/videos.py` 只接入兼容视频网关。共享绘图和视频服务仍是应用入口。
 - `openai/audio.py` 提供文件转写与 Realtime 合成，`openai/platform.py` 提供显式调用的会话、后台任务、批处理、嵌入和内容审核。见 [OpenAI 媒体和平台接口](openai-platform.md)。
 - DeepSeek 托管媒体接口的 `credentials_profile` 只用于选择密钥；只有 `type = "deepseek"` 的 profile 在 `base_url` 为空时默认使用官方地址，其他 profile 必须显式填写 `base_url`，避免把别家的密钥发到 DeepSeek。

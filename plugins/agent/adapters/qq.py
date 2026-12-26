@@ -557,6 +557,21 @@ class _MediaSource(TypedDict, total=False):
     mimetype: str
 
 
+def _media_source(artifact: AgentArtifact) -> _MediaSource:
+    source: _MediaSource = {}
+    if artifact.data:
+        source["raw"] = artifact.data
+    elif artifact.url:
+        source["url"] = artifact.url
+    elif artifact.path:
+        source["path"] = artifact.path
+    else:
+        raise ValueError("empty_artifact")
+    if artifact.mime_type:
+        source["mimetype"] = artifact.mime_type
+    return source
+
+
 def qq_artifact_messages(artifacts: Sequence[AgentArtifact]):
     """Build native QQ messages from neutral artifacts at the adapter edge."""
 
@@ -565,20 +580,15 @@ def qq_artifact_messages(artifacts: Sequence[AgentArtifact]):
     messages = []
     media_builder = {"image": UniMessage.image, "audio": UniMessage.audio, "video": UniMessage.video}
     for artifact in artifacts:
-        source: _MediaSource = {}
-        if artifact.data:
-            source["raw"] = artifact.data
-        elif artifact.url:
-            source["url"] = artifact.url
-        elif artifact.path:
-            source["path"] = artifact.path
-        else:
-            raise ValueError("empty_artifact")
-
         if artifact.caption:
             messages.append(UniMessage.text(artifact.caption))
-        if artifact.mime_type:
-            source["mimetype"] = artifact.mime_type
+        if artifact.kind == "emoji":
+            if not isinstance(artifact.emoji_id, str) or not artifact.emoji_id.strip():
+                raise ValueError("empty_emoji_id")
+            messages.append(UniMessage.emoji(id=artifact.emoji_id))
+            continue
+
+        source = _media_source(artifact)
         if build_media := media_builder.get(artifact.kind):
             messages.append(build_media(**source))
         elif artifact.kind == "file":

@@ -1,10 +1,9 @@
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure
 
 NASA_WEATHER_URL = "https://mars.nasa.gov/rss/api/?feed=weather&category=msl&feedtype=json"
 
 
-@tool
 async def mars_weather() -> str:
     """
     获取火星天气
@@ -18,3 +17,6 @@ async def mars_weather() -> str:
         return f"火星天气: {data['descriptions']}"
     except Exception as e:
         return ToolFailure("❌ 火星天气失败", cause=e)
+
+
+_mars_weather = LocalQuery(mars_weather)

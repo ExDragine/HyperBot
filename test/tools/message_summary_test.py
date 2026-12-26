@@ -260,12 +260,12 @@ async def test_get_history_messages_is_locked_to_current_group_or_private_chat(l
 def test_history_tool_accepts_only_pagination_and_injected_config(load_tool_module):
     mod = load_tool_module("memory")
 
-    history_fields = set(inspect.signature(mod.get_history_messages.function).parameters)
+    history_fields = set(inspect.signature(mod.get_history_messages).parameters)
 
     assert history_fields == {"context", "start_message_seq", "limit"}
     assert {"message_scene", "peer_id"}.isdisjoint(history_fields)
 
-    recent_fields = set(inspect.signature(mod.get_recent_conversation.function).parameters)
+    recent_fields = set(inspect.signature(mod.get_recent_conversation).parameters)
     assert recent_fields == {"context", "limit", "content_max_chars"}
 
 

@@ -19,7 +19,8 @@ QQ 私聊和群聊使用 Pydantic AI Harness，历史对话从 QQ 消息库读�
 - **智能体运行时**使用 Pydantic AI Harness。主模型可按需加载技能、检索历史、使用工作区与记忆、委派文档分析并调用平台工具。
 - **富文本回复**：Markdown 正文与轻量组件按需渲染成长图，支持卡片、分区、步骤、表格、图表、公式、Mermaid、地图与网页快照；本地资源不依赖 CDN。
 - **多模型路由**：OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek 统一由供应商 profile 管理，模型目录提供上下文窗口与能力元数据。
-- **工具与集成**：平台、技能和供应商模块共提供 129 个 `@tool` 入口，覆盖平台操作、媒体生成、搜索、天文/地球、占卜、提醒与自动任务。MCP 工具通过 `mcp.json` 接入。
+- **工具与集成**覆盖平台操作、媒体生成、搜索、天文与地球科学、占卜、提醒与自动任务。[130 个常规工具](docs/harness-tool-audit.md)中，23 个查询直接声明为 Pydantic AI 工具。MCP 工具通过 `mcp.json` 接入。
+- **DeepSeek 服务工具**中，服务账号余额仅限超级用户私聊查询。手动 OCR 只在私聊和点名群聊中开放，会将选定文件上传给 DeepSeek。自动解析附件仍由 [`document_parsing`](docs/deepseek-media.md) 单独控制。
 - **运维能力**：FastAPI Dashboard、APScheduler 定时任务、独立新闻管线、Milky 申请事件处理、Wolfx 地震预警、QQ 持久会话与执行用量统计。
 
 ## 内置插件
@@ -252,7 +253,7 @@ uv run python scripts/database_maintenance.py diagnose
 
 ## 开发提示
 
-- 新工具：在 `tools/xxx.py` 中添加 `@tool`，必要时在 `tools/__init__.py` 的 `_TOOL_MODULE_GROUPS` 注册分组。
+- 新工具按[工具声明与权限](docs/harness-tool-audit.md)选择 `LocalQuery` 或 `@tool`。领域工具放在对应技能的 `tools/` 下，在 `SKILL.md` 的 `metadata.include_tools` 中声明。
 - 新插件：放入 `plugins/`，NoneBot 会按 `pyproject.toml` 的 `plugin_dirs` 加载。
 - 不要在 `utils/agents/cognitive.py` 顶层 import 具体工具模块，容易触发循环依赖；`UniMessage` 等 alconna import 尽量延迟到 NoneBot 环境就绪后。
 - 涉及消息主流程、DB schema、工具权限、Agent backend、LLM 路由的改动需要补测试，更多约定见 [AGENTS.md](AGENTS.md)。

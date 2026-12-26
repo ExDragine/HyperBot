@@ -7,7 +7,7 @@ from pathlib import Path
 
 from nonebot import logger
 
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure, tool
 
 TAROT_DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "tarot_cards.json"
 
@@ -274,7 +274,6 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
         return ToolFailure(f"❌ 塔罗占卜失败: {str(e)}", cause=e)
 
 
-@tool
 async def list_tarot_spreads() -> str:
     """列出所有可用的塔罗牌阵及其说明
 
@@ -320,3 +319,6 @@ async def list_tarot_spreads() -> str:
     except Exception as e:
         logger.error("列出牌阵失败", exc_info=e)
         return ToolFailure(f"❌ 列出牌阵失败: {str(e)}", cause=e)
+
+
+_list_tarot_spreads = LocalQuery(list_tarot_spreads)

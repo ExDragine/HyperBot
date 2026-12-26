@@ -22,6 +22,7 @@
 | [群聊](message_flow.md#群聊) | 点名、主动参与、跨成员追问、工具权限和撤回处理。 |
 | [Agent 执行控制](agent-execution-controls.md) | 主代理模型与工具调用预算、用量统计口径、工具错误分类和 Decision 结构化输出策略。 |
 | [Harness 组件选型与离线评测](harness-components.md) | 已接入的原生组件、候选方案的权限与数据边界，以及 Pydantic Evals 离线对比。 |
+| [Pydantic AI 工具迁移审查](harness-tool-audit.md) | 126 个工具逐项清单、已迁移的 19 个查询、服务权限与工件投递边界。 |
 | [Pydantic AI 与 Harness 置换审查](harness-audit.md) | 改造前的风险、权限差异和验收建议。实施情况见[本轮置换结果](harness-components.md#本轮置换结果)。 |
 | [逐模块审查清单](harness-module-audit.md) | 基线 `0666e10` 的 241 个非测试 Python 文件，另列技能、提示词、前端与部署。 |
 | [Harness 与生态组件对照](harness-ecosystem.md) | 改造前按用途核对的原生能力、项目已有依赖和第三方扩展的适用条件。 |

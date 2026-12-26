@@ -1,5 +1,7 @@
 from typing import Any, Literal
 
+from pydantic_ai import RunContext
+
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.milky_tools import (
     ToolInputError,
@@ -11,7 +13,7 @@ from utils.milky_tools import (
     truncate_text,
 )
 from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure, tool
 
 _GroupRequestType = Literal["join_request", "invited_join_request"]
 _REACTION_TYPES = {"face", "emoji"}
@@ -298,7 +300,6 @@ async def kick_group_member(
     return f"已将用户 {user_id} 移出群 {resolved_group_id}{suffix}"
 
 
-@tool
 @input_error_text
 async def get_group_announcements(
     group_id: int | None = None,
@@ -311,6 +312,11 @@ async def get_group_announcements(
     resolved_group_id = require_group_id(group_id, context)
     announcements = await require_qq_bot(context).get_group_announcements(group_id=resolved_group_id)
     return _format_announcements(resolved_group_id, announcements)
+
+
+@LocalQuery.with_context(get_group_announcements)
+async def _get_group_announcements(ctx: RunContext[AgentContext], group_id: int | None = None) -> str:
+    return await get_group_announcements(group_id=group_id, context=ctx.deps)
 
 
 @tool
@@ -355,7 +361,6 @@ async def delete_group_announcement(
     return f"已删除群 {resolved_group_id} 的公告 {announcement_id}"
 
 
-@tool
 @input_error_text
 async def get_group_essence_messages(
     page_index: int = 0,
@@ -379,6 +384,15 @@ async def get_group_essence_messages(
         page_size=page_size,
     )
     return _format_essence_messages(resolved_group_id, response, page_index)
+
+
+@LocalQuery.with_context(get_group_essence_messages)
+async def _get_group_essence_messages(
+    ctx: RunContext[AgentContext], page_index: int = 0, page_size: int = 20, group_id: int | None = None,
+) -> str:
+    return await get_group_essence_messages(
+        page_index=page_index, page_size=page_size, group_id=group_id, context=ctx.deps,
+    )
 
 
 @tool

@@ -2,6 +2,8 @@ import base64
 import logging
 from pathlib import Path
 
+from pydantic_ai import RunContext
+
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.milky_tools import (
     BinarySource,
@@ -13,7 +15,7 @@ from utils.milky_tools import (
     require_qq_bot,
     require_user_id,
 )
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure, tool
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +156,6 @@ async def get_group_file_download_url(
     return await require_qq_bot(context).get_group_file_download_url(group_id=resolved_group_id, file_id=file_id)
 
 
-@tool
 @input_error_text
 async def get_group_files(
     parent_folder_id: str | None = None,
@@ -169,6 +170,13 @@ async def get_group_files(
     resolved_group_id = require_group_id(group_id, context)
     info = await require_qq_bot(context).get_group_files(group_id=resolved_group_id, parent_folder_id=parent_folder_id)
     return format_files_info(resolved_group_id, info)
+
+
+@LocalQuery.with_context(get_group_files)
+async def _get_group_files(
+    ctx: RunContext[AgentContext], parent_folder_id: str | None = None, group_id: int | None = None,
+) -> str:
+    return await get_group_files(parent_folder_id=parent_folder_id, group_id=group_id, context=ctx.deps)
 
 
 @tool

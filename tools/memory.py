@@ -2,11 +2,13 @@ import datetime
 import zoneinfo
 from typing import Literal
 
+from pydantic_ai import RunContext
+
 from utils.agent_context import AgentContext
 from utils.attachment_refs import format_attachment_refs, message_segments
 from utils.database import Message, MessageDatabase, resolve_message_sender_user_id
 from utils.milky_tools import ToolInputError, format_messages, input_error_text, require_peer, require_qq_bot
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -140,7 +142,6 @@ def _format_recent_conversation(
     return "\n".join(lines)
 
 
-@tool
 @input_error_text
 async def get_recent_conversation(
     context: AgentContext,
@@ -182,7 +183,13 @@ async def get_recent_conversation(
     return _format_recent_conversation(messages, content_max_chars=max_chars, current_group_id=group_id)
 
 
-@tool
+@LocalQuery.with_context(get_recent_conversation)
+async def _get_recent_conversation(
+    ctx: RunContext[AgentContext], limit: int = 10, content_max_chars: int = 400,
+) -> str:
+    return await get_recent_conversation(ctx.deps, limit=limit, content_max_chars=content_max_chars)
+
+
 @input_error_text
 async def search_messages(
     context: AgentContext,
@@ -267,7 +274,28 @@ async def search_messages(
     )
 
 
-@tool
+@LocalQuery.with_context(search_messages)
+async def _search_messages(
+    ctx: RunContext[AgentContext],
+    query: str | None = None,
+    target_user_id: int | None = None,
+    target_user_name: str | None = None,
+    message_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    role: Literal["user", "assistant"] | None = None,
+    sort: Literal["auto", "time", "relevance"] = "auto",
+    limit: int = 10,
+    offset: int = 0,
+    content_max_chars: int = 400,
+) -> str:
+    return await search_messages(
+        ctx.deps, query=query, target_user_id=target_user_id, target_user_name=target_user_name,
+        message_id=message_id, start_date=start_date, end_date=end_date, role=role, sort=sort,
+        limit=limit, offset=offset, content_max_chars=content_max_chars,
+    )
+
+
 @input_error_text
 async def get_history_messages(
     context: AgentContext,
@@ -298,3 +326,10 @@ async def get_history_messages(
         recalled = await _database().qq_lifecycle.recalled(int(bot.self_id), group_id, sequences)
         messages = [message for message, sequence in zip(messages, sequences, strict=True) if str(sequence) not in recalled]
     return format_messages("当前会话历史消息", messages, next_message_seq)
+
+
+@LocalQuery.with_context(get_history_messages)
+async def _get_history_messages(
+    ctx: RunContext[AgentContext], start_message_seq: int | None = None, limit: int = 10,
+) -> str:
+    return await get_history_messages(ctx.deps, start_message_seq=start_message_seq, limit=limit)

@@ -1,3 +1,4 @@
+from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.configs import get_provider_profile
 from utils.tool_registry import ToolFailure, tool
 
@@ -28,8 +29,12 @@ def _format_balance(data: object) -> str:
 
 
 @tool
-async def get_deepseek_api_balance() -> str:
-    """查询 DeepSeek API 账户余额。"""
+async def get_deepseek_api_balance(context: AgentContext = EMPTY_CONTEXT) -> str:
+    """仅在机器人超级用户私聊中查询 DeepSeek API 账户余额。"""
+    from utils.agents.qq_turn import service_tool_allowed, turn_for_chat
+
+    if not service_tool_allowed("get_deepseek_api_balance", context, turn_for_chat(context.group_id)):
+        return ToolFailure("仅限机器人超级用户在私聊中查询服务余额。")
     profile = get_provider_profile("deepseek")
     api_key = str(profile.get("api_key", "")).strip()
     if not api_key:

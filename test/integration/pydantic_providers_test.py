@@ -71,6 +71,8 @@ def test_pydantic_provider_protocols(tmp_path):
     (tmp_path / "env.toml").write_text('config_version=2\n[agent]\nruntime="pydantic_ai"\n', encoding="utf-8")
     script = r'''
 import asyncio
+import importlib
+import inspect
 import json
 import os
 import sys
@@ -172,12 +174,22 @@ async def main():
             definition = native_tool(item, None).tool_def
             assert definition.name == item.name
             properties = definition.parameters_json_schema["properties"].keys()
-            assert not {"ctx", "context", "tool_call_id", "state"} & properties, item.name
+            assert not {"ctx", "context", "tool_call_id", "state", "workspace"} & properties, item.name
             if isinstance(item, LocalQuery):
                 assert isinstance(item, Tool) and registered.is_read_only_tool(item)
                 assert item.sequential and item.max_retries == 2
-                assert item.takes_ctx == (item.name == "get_weekly_quota")
-                assert properties == {"comet_information": {"name"}, "comet_list": {"cur_mag"}}.get(item.name, set())
+                assert item.annotations.read_only and item.metadata["hyperbot_local"]
+                original = getattr(importlib.import_module(item.function.__module__), item.name)
+                params = dict(inspect.signature(original).parameters)
+                assert item.takes_ctx == ("context" in params), item.name
+                params.pop("context", None)
+                assert properties == params.keys(), item.name
+                native = dict(inspect.signature(item.function).parameters)
+                native.pop("ctx", None)
+                assert native == params, item.name
+                assert item.function.__doc__ == original.__doc__, item.name
+                required = {key for key, p in params.items() if p.default is inspect.Parameter.empty}
+                assert set(definition.parameters_json_schema.get("required", ())) == required, item.name
     EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
     EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
     cognitive.detect_browser_capture_intent = no_capture

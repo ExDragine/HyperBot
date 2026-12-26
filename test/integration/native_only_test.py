@@ -62,6 +62,12 @@ async def exercise():
     assert all(isinstance(t, (ToolSpec, LocalQuery)) for t in registered)
     assert {t.name for t in registered if isinstance(t, LocalQuery)} == {
         "get_available_china_radar_areas", "get_weekly_quota", "comet_information", "comet_list",
+        "list_iching_hexagrams", "get_hexagram_detail", "list_tarot_spreads", "get_launches",
+        "mars_weather", "solar_flare", "realtime_solarwind", "soho_realtime_solarwind",
+        "get_china_earthquake", "get_usgs_significant_earthquakes",
+        "get_recent_conversation", "search_messages", "get_history_messages",
+        "get_group_info", "get_group_member_list", "get_group_member_info",
+        "get_group_announcements", "get_group_essence_messages", "get_group_files",
     }
 
     executions = []

@@ -8,7 +8,14 @@ from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
-from utils.tool_registry import PLATFORM_QUERIES, REVIEWED_TOOLS, LocalQuery, NamedTool, ToolSpec
+from utils.tool_registry import (
+    PLATFORM_ARTIFACT_QUERIES,
+    PLATFORM_QUERIES,
+    REVIEWED_TOOLS,
+    LocalQuery,
+    NamedTool,
+    ToolSpec,
+)
 
 _EXCLUDED_MODULES = {"__init__", "mcp_client"}
 
@@ -16,9 +23,17 @@ _ALL_TOOL_GROUPS = ("main", "skills", "restricted")
 
 _RESTRICTED_TOOL_MODULES = frozenset({"webpage_screenshot", "webpage_recording"})
 
-_READ_ONLY_MODULES = {
-    "comet", "deepseek_search", "earthquake", "iching", "radar",
-    "mars_weather", "rocket", "space_weather", "tarot",
+# Only approved functions in a skill can run as conversational queries.
+# Mixed modules (e.g. radar and space_weather) also produce delivery artifacts.
+_SKILL_QUERIES = {
+    ("astronomy", "comet"): frozenset({"comet_information", "comet_list"}),
+    ("astronomy", "rocket"): frozenset({"get_launches"}),
+    ("divination", "iching"): frozenset({"iching_divination", "list_iching_hexagrams", "get_hexagram_detail"}),
+    ("divination", "tarot"): frozenset({"tarot_reading", "list_tarot_spreads"}),
+    ("space-weather", "mars_weather"): frozenset({"mars_weather"}),
+    ("space-weather", "space_weather"): frozenset({"solar_flare", "realtime_solarwind", "soho_realtime_solarwind"}),
+    ("weather-hazards", "earthquake"): frozenset({"get_china_earthquake", "get_usgs_significant_earthquakes"}),
+    ("weather-hazards", "radar"): frozenset({"get_available_china_radar_areas"}),
 }
 
 _MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
@@ -29,7 +44,10 @@ _MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
     "milky_message": frozenset({"qq:message"}),
     "milky_system": frozenset({"qq:system"}),
 }
-_QQ_POLICY_MODULES = frozenset(_MODULE_REQUIRED_CAPABILITIES) | frozenset(PLATFORM_QUERIES) | {"reminder"}
+_QQ_POLICY_MODULES = (
+    frozenset(_MODULE_REQUIRED_CAPABILITIES) | frozenset(PLATFORM_QUERIES)
+    | frozenset(PLATFORM_ARTIFACT_QUERIES) | {"reminder"}
+)
 _QQ_SKILLS = {
     "milky_group": "qq-group",
     "milky_file": "qq-files",
@@ -86,7 +104,9 @@ def _discover_tools() -> tuple[
         group = "restricted" if mod_info.name in _RESTRICTED_TOOL_MODULES else "main"
         for tool in _module_tools(f".{mod_info.name}", __package__):
             if mod_info.name in _QQ_POLICY_MODULES and (
-                tool.name not in PLATFORM_QUERIES.get(mod_info.name, ()) and tool.name not in REVIEWED_TOOLS
+                tool.name not in PLATFORM_QUERIES.get(mod_info.name, ())
+                and tool.name not in PLATFORM_ARTIFACT_QUERIES.get(mod_info.name, ())
+                and tool.name not in REVIEWED_TOOLS
             ):
                 raise ValueError(f"Missing QQ tool policy: {mod_info.name}.{tool.name}")
             register(
@@ -190,10 +210,12 @@ class ModuleTools:
         elif not isinstance(tool, LocalQuery):
             return False
         metadata = self.tool_metadata.get(tool.name, {})
-        module = metadata.get("module", "")
+        module = str(metadata.get("module", ""))
+        if metadata.get("group") == "skills":
+            return tool.name in _SKILL_QUERIES.get((str(metadata["skill"]), module), ())
         return (
             metadata.get("read_only") is True
-            or module in _READ_ONLY_MODULES
+            or (module == "deepseek_search" and tool.name in DEEPSEEK_SEARCH_TOOLS)
             or tool.name in PLATFORM_QUERIES.get(module, ())
         )
 

@@ -70,6 +70,10 @@ def artifact_from_mapping(block: Mapping[str, object]) -> AgentArtifact | None:
 
 def _normalize_artifact(item: AgentArtifact) -> AgentArtifact | None:
     """Preserve the original receipt, including filenames and speech labels."""
+    # Only typed receipts may carry emoji IDs. Model blocks and legacy
+    # dictionaries must stay on the media-only path.
+    if item.kind == "emoji":
+        return item
     if (kind := _normalized_artifact_kind(item.kind)) is None:
         return None
     return item if item.kind == kind else replace(item, kind=kind)

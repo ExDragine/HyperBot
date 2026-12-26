@@ -11,4 +11,5 @@ def direct_tools() -> tuple[tuple[NamedTool, bool], ...]:
     from .balance import get_deepseek_api_balance
     from .ocr import deepseek_ocr
 
-    return ((get_deepseek_api_balance, True), (deepseek_ocr, True))
+    # An OCR request uploads a file and may already have been billed on timeout.
+    return ((get_deepseek_api_balance, True), (deepseek_ocr, False))

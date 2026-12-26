@@ -1,16 +1,15 @@
 import datetime
-from typing import Literal
+from typing import Literal, get_args
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 
 from utils.alconna import Image, UniMessage
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
 
 
-@tool
-async def solar_flare():
+async def solar_flare() -> str:
     """
     获取最近7天的太阳耀斑数据
 
@@ -40,8 +39,7 @@ async def solar_flare():
     return "最近没有X级别以上的FLR发生"
 
 
-@tool
-async def realtime_solarwind():
+async def realtime_solarwind() -> str:
     """
     获取实时太阳风数据
 
@@ -76,8 +74,7 @@ async def realtime_solarwind():
     )
 
 
-@tool
-async def soho_realtime_solarwind():
+async def soho_realtime_solarwind() -> str:
     """
     获取SOHO太阳风数据
 
@@ -116,6 +113,11 @@ async def soho_realtime_solarwind():
         f"磁场强度最大值：{mag_max} nT\n"
         "数据来源:https://space.umd.edu/pm/"
     )
+
+
+_solar_flare = LocalQuery(solar_flare)
+_realtime_solarwind = LocalQuery(realtime_solarwind)
+_soho_realtime_solarwind = LocalQuery(soho_realtime_solarwind)
 
 
 @tool
@@ -204,22 +206,24 @@ async def solar_image(imageType) -> ToolResult:
     return ToolResult("获取成功", UniMessage.image(url=imagesURL[imageType]))
 
 
+_SuviImageType = Literal["094", "94", "131", "171", "195", "284", "304", "map"]
+
+
 @tool
-async def goes_suvi(
-    type: Literal["094", "131", "171", "195", "284", "304", "map"] | None = "304",
-) -> ToolResult:
+async def goes_suvi(type: _SuviImageType = "304") -> ToolResult:
     """
-    获取GOES-16/17 SUVI图像，有094、131、171、195、284、304、map七种波段的图像，map为根据日面特征生成的特征图
+    获取 NOAA 主用 GOES 卫星的 SUVI 波段图像或日面特征图。
 
     Args:
-        type (str): 图像类型，可选值：094、131、171、195、284、304、map
+        type (str): 波段为 094（兼容 94）、131、171、195、284、304，map 表示日面特征图。
 
     Returns:
         ToolResult: 返回构建好的消息串
     """
-    if type not in ["94", "131", "171", "195", "284", "304", "map"]:
+    if type not in get_args(_SuviImageType):
         return ToolResult(ToolFailure("查无此图\n数据来源: NOAA SWPC"), None)
-    url = f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{type}/latest.png"
+    channel = "094" if type == "94" else type
+    url = f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{channel}/latest.png"
     return ToolResult("获取成功", UniMessage.image(url=url))
 
 

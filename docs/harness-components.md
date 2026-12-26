@@ -21,7 +21,7 @@
 | 场景 | 使用的组件 | 仍由应用负责 |
 | --- | --- | --- |
 | [引用来源](../utils/agents/citations.py) | 先用 [`TextPart.citations`](https://pydantic.dev/docs/ai/core-concepts/citations/) 的来源组和锚点。内容锚点保留正文，标记锚点可替换原脚注。 | 验证网页 URL、编号和去重。保留旧注解补缺、容器文件和 DeepSeek 搜索证据。 |
-| [查询工具](../utils/agents/pydantic_tools.py) | 在 [`FunctionToolset`](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) 中包装本地执行。`LocalQuery` 继承原生 `Tool`，本人额度从 `RunContext.deps` 读取身份。 | 迁移雷达地区列表、本人周额度、彗星信息和列表。其余 126 个常规工具继续使用 `ToolSpec`。注册对象、当前会话和技能授权共同决定可见性。 |
+| [查询工具](../utils/agents/pydantic_tools.py) | [`FunctionToolset`](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) 调用原生 `Tool`。13 个领域查询使用 `LocalQuery`，10 个 QQ 查询通过 `RunContext.deps` 读取身份。 | [本轮新增 19 个原生声明](harness-tool-audit.md)，另有 107 个常规工具沿用 `ToolSpec`。只读授权按注册对象、所属模块和工具名核对，业务回执和会话过滤保持独立。 |
 | [日报研究和修订](../plugins/news/editor.py) | [`TextOutput`、`PromptedOutput`、`NativeOutput`](https://pydantic.dev/docs/ai/core-concepts/output/) 直接返回 `NewsPayload`。研究保留原生联网记录，修订不启用联网。 | 日期、逐字引证、文章去重、最少篇数与总尝试次数仍由日报服务检查。格式错误不会丢掉已获得的来源。 |
 | [跨轮计划](../utils/agents/qq_tasks.py) | 普通请求用内存计划。AskUser 暂停时才用 [`SqlitePlanStore`](https://pydantic.dev/docs/ai/harness/planning/) 保存项目，随原问题一起发布。 | 绑定机器人、会话、发起人、问题编号与群来源。普通对话和只读恢复均不继承计划。 |
 | [媒体工件](../utils/agents/artifacts.py) | 沿用原生媒体块和 `ToolReturn.metadata` 中的本地回执。运行时和中性核心直接传递同一份 `AgentArtifact`。 | 发送前保留来源检查、顺序、文件名与语音标签。旧消息段只在[兼容入口](architecture.md#结果和错误)转换。 |

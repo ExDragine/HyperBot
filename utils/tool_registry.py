@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cached_property
 from types import FunctionType
-from typing import Any, NamedTuple, Protocol, get_args, get_type_hints
+from typing import Any, NamedTuple, Protocol, Self, get_args, get_type_hints
 
 from pydantic_ai import Tool
 from pydantic_ai.tools import ToolAnnotations
@@ -26,8 +26,10 @@ PLATFORM_QUERIES = {
         "get_group_list", "get_group_info", "get_group_member_list", "get_group_member_info",
         "get_peer_pins", "get_custom_face_url_list",
     }),
-    "scheduled_task": frozenset({"list_my_scheduled_tasks"}),
 }
+# The task snapshot belongs to the requesting user. Its card data must never
+# grant group visibility or automatic retries, even if its return type changes.
+PLATFORM_ARTIFACT_QUERIES = {"scheduled_task": frozenset({"list_my_scheduled_tasks"})}
 SENSITIVE_READS = frozenset({"get_cookies", "get_csrf_token"})
 PLATFORM_WRITES = frozenset({
     "send_plain_text", "send_private_message", "send_group_message", "send_image", "send_audio", "send_voice",
@@ -94,6 +96,20 @@ class LocalQuery(Tool[AgentContext]):
             function, name=name, description=description, sequential=True, max_retries=2,
             annotations=ToolAnnotations(read_only=True), metadata={"hyperbot_local": True},
         )
+        if self.function_schema.return_schema.get("type") != "string":
+            raise TypeError(f"LocalQuery {self.name} must declare a text return type")
+
+    @classmethod
+    def with_context(
+        cls, handler: Callable[..., Awaitable[str]],
+    ) -> Callable[[Callable[..., Awaitable[str]]], Self]:
+        """Reuse the public handler's name and docs, keeping the SDK entry's typed signature."""
+        def register(entry: Callable[..., Awaitable[str]]) -> Self:
+            # functools.wraps would make the SDK inspect the handler's private context parameter.
+            entry.__doc__ = handler.__doc__
+            return cls(entry, name=handler.__name__)
+
+        return register
 
 
 @dataclass(frozen=True)

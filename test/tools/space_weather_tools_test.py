@@ -102,7 +102,7 @@ async def test_noaa_enlil_predict(load_tool_module, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_solar_image_and_goes_suvi(load_tool_module):
+async def test_solar_image(load_tool_module):
     mod = load_tool_module("space_weather", skill="space-weather")
 
     text, artifact = await mod.solar_image("SN")
@@ -113,13 +113,38 @@ async def test_solar_image_and_goes_suvi(load_tool_module):
     assert "查无此图" in text2
     assert artifact2 is None
 
-    text3, artifact3 = await mod.goes_suvi("304")
-    assert text3.startswith("获取成功")
-    assert artifact3[0].type == "image"
 
-    text4, artifact4 = await mod.goes_suvi("094")
-    assert "查无此图" in text4
-    assert artifact4 is None
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["094", "94", "131", "171", "195", "284", "304", "map"])
+async def test_goes_suvi_uses_noaa_channel_directory(load_tool_module, channel):
+    from utils.agents.pydantic_tools import native_tool
+
+    mod = load_tool_module("space_weather", skill="space-weather")
+    tool = native_tool(mod.goes_suvi, None)
+    args = tool.function_schema.validator.validate_python({"type": channel})
+    text, artifact = await mod.goes_suvi(**args)
+    assert text.startswith("获取成功")
+    assert artifact[0].type == "image"
+    expected = "094" if channel == "94" else channel
+    assert artifact[0].url == f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{expected}/latest.png"
+
+
+@pytest.mark.asyncio
+async def test_goes_suvi_default_and_unknown_channel(load_tool_module):
+    from pydantic import ValidationError
+
+    from utils.agents.pydantic_tools import native_tool
+
+    mod = load_tool_module("space_weather", skill="space-weather")
+    validator = native_tool(mod.goes_suvi, None).function_schema.validator
+    _, default = await mod.goes_suvi(**validator.validate_python({}))
+    assert default[0].url.endswith("/304/latest.png")
+    for channel in (None, "BAD"):
+        with pytest.raises(ValidationError):
+            validator.validate_python({"type": channel})
+        text, artifact = await mod.goes_suvi(channel)
+        assert isinstance(text, mod.ToolFailure)
+        assert artifact is None
 
 
 @pytest.mark.asyncio

@@ -2,14 +2,13 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure
 
 CENC_EARTHQUAKE_CATALOG_URL = "https://www.cenc.ac.cn/prodlaunch-web-backend/open/data/catalogs"
 USGS_SIGNIFICANT_MONTH_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.geojson"
 CHINA_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
-@tool
 async def get_china_earthquake() -> str:
     """获取中国地震台网最近 7 条地震信息。
 
@@ -60,7 +59,6 @@ async def get_china_earthquake() -> str:
     return "\n".join(lines)
 
 
-@tool
 async def get_usgs_significant_earthquakes() -> str:
     """获取全球过去一个月内的全部重大地震信息。
 
@@ -122,3 +120,7 @@ async def get_usgs_significant_earthquakes() -> str:
         )
 
     return "\n".join(lines)
+
+
+_get_china_earthquake = LocalQuery(get_china_earthquake)
+_get_usgs_significant_earthquakes = LocalQuery(get_usgs_significant_earthquakes)

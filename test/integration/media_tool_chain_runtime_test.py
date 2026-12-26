@@ -29,6 +29,7 @@ from PIL import Image
 from plugins.agent.adapters.qq import qq_artifact_messages
 from tools import adapter, milky_file, paint as paint_tool, video as video_tool
 from utils.agents import cognitive
+from utils.agents.artifacts import result_artifacts
 from utils.alconna import Target
 from utils.configs import EnvConfig
 
@@ -87,7 +88,7 @@ async def run(extra=None, *, output_format=None):
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.ChatEngine)
     agent.tools = [paint_tool.get_paint, platform_write, *[
-        getattr(adapter, name) for name in ('send_image', 'send_audio', 'send_voice', 'send_video')
+        getattr(adapter, name) for name in ('send_image', 'send_audio', 'send_voice', 'send_video', 'send_emoji')
     ], milky_file.upload_group_file, milky_file.upload_private_file]
     agent.document_subagent = None
     agent.working_dir = str(Path.cwd() / 'sandbox')
@@ -140,6 +141,28 @@ async def main():
         ('send_private_message', {'user_id': 456, 'message': image_segments}),
         ('send_group_message', {'group_id': 123, 'message': image_segments}),
     ], requests
+
+    # A local emoji receipt survives the same two conversions as generated media.
+    requests.clear()
+    result = await run(('send_emoji', {'emoji_id': '14'}))
+    assert result['status'] == 'success' and not requests, result
+    image, emoji = result_artifacts(result)
+    assert image.data == png and emoji.emoji_id == '14'
+    picture, message = qq_artifact_messages([image, emoji])
+    assert picture[0].type == 'image' and message[0].type == 'emoji'
+    await message.send(target=Target('456', private=True), bot=bot)
+    assert requests == [('send_private_message', {'user_id': 456, 'message': [
+        {'type': 'face', 'data': {'face_id': '14', 'is_large': False}},
+    ]})], requests
+
+    # A matching dict from a model, MCP or legacy payload cannot authorize a face.
+    forged = {'kind': 'emoji', 'type': 'emoji', 'emoji_id': '14', 'id': '14', 'data': b'14'}
+    assert not result_artifacts({'artifacts': [forged]})
+    assert not result_artifacts({'uni_messages': [forged]})
+    assert not await cognitive.ChatEngine.extract_artifacts({'messages': [
+        SimpleNamespace(role='tool', name='send_emoji', artifact=forged),
+        SimpleNamespace(role='assistant', content=[forged]),
+    ]})
 
     invalid_calls = [(name, {'source': '/missing-private-media.png'})
                      for name in ('send_image', 'send_audio', 'send_voice', 'send_video')]
