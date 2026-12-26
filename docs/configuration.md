@@ -235,6 +235,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 - 主代理和文档子代理使用 Pydantic AI 模型，支持 OpenAI、DeepSeek 的 Chat Completions 和 Responses、Anthropic Messages 及 Google Gemini。DeepSeek 的 Messages 路由启用服务端联网时使用带协议扩展的原生 Anthropic 模型，按原顺序回传签名和引用。此路由沿用 4,096 个输出 token 的默认上限，避免 SDK 自动切换到流式传输时丢失签名。请求失败不会切换 SDK 重放。
 - 已授权的本地函数由 `LocalFunctionToolset` 交给 Pydantic AI 调用。只返回文本的查询可用 `LocalQuery` 和 `RunContext.deps`，带平台副作用、注入状态或工件的工具继续用 `@tool`。模型只提供业务参数。普通 SDK `Tool` 不会自动取得本地查询的重试或工件投递权限。兼容的 OpenAI Responses 模型使用原生 `ToolSearch` 按需搜索工具。
+- [查询授权](harness-tool-audit.md)只面向已登记的具体函数。DeepSeek 服务余额仅在超级用户 QQ 私聊开放，[手动 OCR](deepseek-media.md#手动-ocr) 仅在前台私聊和点名群聊开放。两者都要求绑定机器人账号，无须新增配置项。
 - MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
 - Pydantic AI 的请求和工具钩子负责技能授权、历史裁剪、媒体预算、联网回退和用量统计。临时模型错误通过 `RetryOnModelErrors` 重试当前请求，不重新执行已完成的工具。
 - Decision、兼容的 Signal 接口、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。

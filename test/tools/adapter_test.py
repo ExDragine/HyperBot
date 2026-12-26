@@ -140,11 +140,17 @@ async def test_send_video_local(load_tool_module, tmp_path):
 
 @pytest.mark.asyncio
 async def test_send_emoji(load_tool_module):
+    from utils.agent_protocol import AgentArtifact
+    from utils.tool_registry import ToolFailure
+
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_emoji("123")
     assert text == "构建了一个表情消息"
-    assert artifact[0].type == "emoji"
-    assert artifact[0].id == "123"
+    assert artifact == AgentArtifact(kind="emoji", data=b"", mime_type="", emoji_id="123")
+
+    failure, artifact = await adapter.send_emoji("  ")
+    assert isinstance(failure, ToolFailure)
+    assert artifact is None
 
 
 @pytest.mark.asyncio

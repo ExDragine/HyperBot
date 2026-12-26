@@ -133,10 +133,10 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 | `restricted` | `webpage_screenshot`、`webpage_recording` | Decision LLM 判断用户明确请求截图或录屏后才公开 |
 | `external` | MCP tools | `agent_tools.native_toolsets()` 按 `mcp.json` 加载 Pydantic AI 工具集，并检查重名 |
 
-- 新工具使用 `@tool` 装饰。领域工具的实现放在 `skills/<name>/tools/`，工具名在同一技能 `SKILL.md` 的 `metadata.include_tools` 中以空格分隔列出。仅供内部使用的模块名以 `_` 开头。
-- Provider 可在自己的 `tools/` 包中注册直连工具，例如 DeepSeek 的余额查询和手动 OCR。
+- 纯文本查询可用 `LocalQuery`，需要 QQ 身份时用 `LocalQuery.with_context` 声明带 `RunContext[AgentContext]` 的入口。只读授权按注册对象、技能、模块与名称核对，不授予整模块权限。领域工具放在 `skills/<name>/tools/`，工具名在同一技能 `SKILL.md` 的 `metadata.include_tools` 中以空格分隔列出。仅供内部使用的模块名以 `_` 开头。
+- Provider 可在自己的 `tools/` 包中注册直连工具。DeepSeek 服务余额仅限已绑定的超级用户 QQ 私聊查询，手动 OCR 只在前台私聊和点名群聊中可用，公开和执行时都要核对身份。
 - `utils/agents/harness_skills.py` 通过 `Skills` 扫描内置目录，带工具的技能绑定同名 `Capability`。显式加载和成功读取清单共用 SDK 的加载状态，下一次模型请求才能使用对应工具。固定技能首轮生效，QQ 续答重新授权。
-- 使用 `utils.tool_registry.tool` 声明 Python 工具，业务参数由 Pydantic AI 校验。`context`、`state`、`tool_call_id` 由运行时注入，不向模型公开。带工件的工具声明返回类型 `ToolResult`，返回 `ToolResult(content, artifact)`，由 `extract_artifacts()` 提取后投递。
+- 带工件、写操作或需要额外运行状态的工具沿用 `utils.tool_registry.tool`。业务参数由 Pydantic AI 校验。`context`、`state`、`workspace`、`tool_call_id` 由运行时按需注入，不向模型公开。带工件的工具声明返回类型 `ToolResult`，返回 `ToolResult(content, artifact)`。媒体和表情只通过可信回执提取后投递，任务列表快照供本轮卡片渲染。
 
 ---
 

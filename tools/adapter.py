@@ -6,6 +6,7 @@ from nonebot.adapters.milky.message import MessageSegment
 from pydantic_ai import RunContext
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
+from utils.agent_protocol import AgentArtifact
 from utils.alconna import UniMessage
 from utils.milky_tools import (
     BinarySource,
@@ -49,11 +50,9 @@ async def get_weekly_quota(context: AgentContext = EMPTY_CONTEXT) -> str:
     return await weekly_quota_text(context.user_id)
 
 
-async def _weekly_quota(ctx: RunContext[AgentContext]) -> str:
+@LocalQuery.with_context(get_weekly_quota)
+async def _weekly_quota_tool(ctx: RunContext[AgentContext]) -> str:
     return await get_weekly_quota(ctx.deps)
-
-
-_weekly_quota_tool = LocalQuery(_weekly_quota, name=get_weekly_quota.__name__, description=get_weekly_quota.__doc__)
 
 
 @tool
@@ -114,11 +113,15 @@ async def send_video(source: str, context: AgentContext = EMPTY_CONTEXT) -> Tool
 
 @tool
 async def send_emoji(emoji_id: str) -> ToolResult:
-    """发送 QQ 表情工具
+    """将 QQ 表情加入本轮回复，由系统在本轮结束后自动发送。
+
     Args:
-        emoji_id: 表情ID
+        emoji_id: QQ 表情 ID
     """
-    return ToolResult("构建了一个表情消息", UniMessage.emoji(id=emoji_id))
+    emoji_id = emoji_id.strip()
+    if not emoji_id:
+        return ToolResult(ToolFailure("请提供 QQ 表情 ID。"))
+    return ToolResult("构建了一个表情消息", AgentArtifact(kind="emoji", data=b"", mime_type="", emoji_id=emoji_id))
 
 
 def _safe_file_name(name: str | None, path_or_url: str, local_path: Path | None) -> str:

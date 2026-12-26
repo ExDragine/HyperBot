@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 
+from utils.agent_context import AgentContext
+
 from .group_turn import GroupRun, group_run
-from .private_turn import SCHEDULED_SCOPES, PrivateRun, private_run
+from .private_turn import SCHEDULED_SCOPES, PrivateChatRun, PrivateRun, private_run
 
 
 @contextmanager
@@ -19,6 +21,39 @@ def bind_turn(scope: PrivateRun | GroupRun | None):
 
 def turn_for_chat(group_id):
     return private_run.get() if group_id is None else group_run.get()
+
+
+def service_tool_allowed(name: str, context: AgentContext, scope: PrivateRun | GroupRun | None) -> bool:
+    """Check both disclosure and invocation of tools that reveal an account or upload a file."""
+    if name not in {"get_deepseek_api_balance", "deepseek_ocr"}:
+        return True
+    chat = context.conversation
+    if not (
+        scope and scope.permits("platform") and chat and context.bot_user_id
+        and context.user_id and scope.user_id == context.user_id
+        and (context.principal is None or context.principal.id == context.user_id)
+    ):
+        return False
+    if isinstance(scope, GroupRun):
+        return (
+            name == "deepseek_ocr" and scope.addressed and scope.group_id == context.group_id
+            and chat.kind == "group" and chat.conversation_id == str(scope.group_id)
+            and chat.account_id == scope.bot_id
+        )
+    if not (
+        isinstance(scope, PrivateChatRun) and context.group_id is None
+        and chat.kind == "private" and chat.conversation_id == scope.user_id
+    ):
+        return False
+    if name == "get_deepseek_api_balance":
+        from utils.milky_tools import ToolInputError
+        from utils.platform_authorization import require_bot_owner
+
+        try:
+            require_bot_owner(context)
+        except (ToolInputError, ValueError):  # No owner authorization without an initialized driver.
+            return False
+    return True
 
 
 def current_turn(user_id, group_id):

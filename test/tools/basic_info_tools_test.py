@@ -9,14 +9,28 @@ from pathlib import Path
 
 import pytest
 
+from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
 from utils.ens_gate import _ens_prefix
 from utils.http_client import ConnectError
 from utils.providers.deepseek import balance
 from utils.providers.deepseek.tools import balance as balance_tool
 
 
+@pytest.fixture
+def balance_owner(monkeypatch):
+    from nonebot import get_driver
+
+    from utils.agents.private_turn import PrivateChatRun
+    from utils.agents.qq_turn import bind_turn
+
+    monkeypatch.setattr(get_driver().config, "superusers", {"42"})
+    with bind_turn(PrivateChatRun("42")):
+        yield AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
+
+
 @pytest.mark.asyncio
-async def test_deepseek_balance_tool_formats_balance(monkeypatch):
+async def test_deepseek_balance_tool_formats_balance(monkeypatch, balance_owner):
     mod = balance_tool
     monkeypatch.setattr(mod, "get_provider_profile", lambda _name: {"api_key": "sk-test", "base_url": ""})
 
@@ -47,7 +61,7 @@ async def test_deepseek_balance_tool_formats_balance(monkeypatch):
 
     monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
-    result = await mod.get_deepseek_api_balance()
+    result = await mod.get_deepseek_api_balance(context=balance_owner)
 
     assert captured["url"] == "https://api.deepseek.com/user/balance"
     assert captured["headers"] == {"Authorization": "Bearer sk-test"}
@@ -56,17 +70,17 @@ async def test_deepseek_balance_tool_formats_balance(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_deepseek_balance_tool_reports_missing_key(monkeypatch):
+async def test_deepseek_balance_tool_reports_missing_key(monkeypatch, balance_owner):
     mod = balance_tool
     monkeypatch.setattr(mod, "get_provider_profile", lambda _name: {"api_key": "", "base_url": ""})
 
-    result = await mod.get_deepseek_api_balance()
+    result = await mod.get_deepseek_api_balance(context=balance_owner)
 
     assert result == "未配置 DeepSeek API Key：请在 env.toml 的 [providers.deepseek].api_key 中填写。"
 
 
 @pytest.mark.asyncio
-async def test_deepseek_balance_tool_normalizes_configured_base_url(monkeypatch):
+async def test_deepseek_balance_tool_normalizes_configured_base_url(monkeypatch, balance_owner):
     mod = balance_tool
     monkeypatch.setattr(
         mod,
@@ -90,14 +104,14 @@ async def test_deepseek_balance_tool_normalizes_configured_base_url(monkeypatch)
 
     monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
-    result = await mod.get_deepseek_api_balance()
+    result = await mod.get_deepseek_api_balance(context=balance_owner)
 
     assert captured["url"] == "https://api.deepseek.com/user/balance"
     assert result == "DeepSeek API 余额：不可用\n余额明细：无"
 
 
 @pytest.mark.asyncio
-async def test_deepseek_balance_tool_reports_http_error(monkeypatch):
+async def test_deepseek_balance_tool_reports_http_error(monkeypatch, balance_owner):
     mod = balance_tool
     monkeypatch.setattr(mod, "get_provider_profile", lambda _name: {"api_key": "sk-test", "base_url": ""})
 
@@ -107,7 +121,7 @@ async def test_deepseek_balance_tool_reports_http_error(monkeypatch):
 
     monkeypatch.setattr(balance, "get_http_client", lambda _name: DummyClient())
 
-    result = await mod.get_deepseek_api_balance()
+    result = await mod.get_deepseek_api_balance(context=balance_owner)
 
     assert result == "获取 DeepSeek API 余额失败: network down"
 
@@ -259,7 +273,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
 
     monkeypatch.setattr(module, "provider_tools", lambda: (
         (make_tool("get_deepseek_api_balance"), True),
-        (make_tool("deepseek_ocr"), True),
+        (make_tool("deepseek_ocr"), False),
     ))
     monkeypatch.setattr(module, "deepseek_search_available", lambda: True)
     assert module.agent_tools.direct_tools
@@ -288,7 +302,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     registry = module.agent_tools
     assert {tool.name for tool in registry.direct_tools if registry.is_read_only_tool(tool)} == {
         "get_message", "get_login_info", "deepseek_web_search", "deepseek_web_fetch",
-        "get_deepseek_api_balance", "deepseek_ocr",
+        "get_deepseek_api_balance",
         "get_recent_conversation", "search_messages", "get_history_messages",
     }
     assert {tool.name for tool in registry.skill_tools if registry.is_read_only_tool(tool)} == {
@@ -314,6 +328,43 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch):
     assert "get_message" in {tool.name for tool in registry.direct_tools}
     monkeypatch.setattr(module, "deepseek_search_available", lambda: True)
     assert "deepseek_web_search" in {tool.name for tool in registry.direct_tools}
+
+
+def test_native_query_requires_a_text_return_schema():
+    from utils.tool_registry import LocalQuery, ToolResult
+
+    async def image() -> ToolResult:
+        return ToolResult("image ready", object())
+
+    with pytest.raises(TypeError, match="text return type"):
+        LocalQuery(image)
+
+
+def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch):
+    import tools
+    from utils.tool_registry import LocalQuery
+
+    async def query() -> str:
+        return "text"
+
+    groups = {"main": [], "skills": [], "restricted": []}
+    metadata = {}
+    for skill, module, names in (
+        ("space-weather", "space_weather", (
+            "geospace", "noaa_enlil_predict", "solar_image", "goes_suvi", "sunspot", "swpc_page", "planets_weather",
+        )),
+        ("weather-hazards", "radar", ("get_static_china_radar",)),
+        (None, "scheduled_task", ("list_my_scheduled_tasks",)),
+    ):
+        group = "skills" if skill else "main"
+        for name in names:
+            groups[group].append(LocalQuery(query, name=name))
+            metadata[name] = {"group": group, "module": module, "skill": skill}
+
+    monkeypatch.setattr(tools, "_discover_tools", lambda: (groups, metadata))
+    registry = tools.ModuleTools()
+    for item in (*groups["main"], *groups["skills"]):
+        assert not registry.is_read_only_tool(item), item.name
 
 
 @pytest.mark.asyncio

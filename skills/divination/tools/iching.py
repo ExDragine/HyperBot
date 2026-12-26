@@ -8,7 +8,7 @@
 
 from nonebot import logger
 
-from utils.tool_registry import ToolFailure, tool
+from utils.tool_registry import LocalQuery, ToolFailure, tool
 
 from ._iching_reader import (
     IChingReader,
@@ -162,7 +162,6 @@ def _hexagrams_by_element(hexagrams: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-@tool
 async def list_iching_hexagrams(filter_type: str = "all") -> str:
     """列出周易64卦的信息
 
@@ -206,7 +205,6 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:
         return ToolFailure(f"❌ 列出卦象失败: {str(e)}", cause=e)
 
 
-@tool
 async def get_hexagram_detail(hexagram_name: str) -> str:
     """获取指定卦的详细信息
 
@@ -275,3 +273,7 @@ async def get_hexagram_detail(hexagram_name: str) -> str:
     except Exception as e:
         logger.error(f"获取卦象详情失败: {hexagram_name}", exc_info=e)
         return ToolFailure(f"❌ 获取卦象详情失败: {str(e)}", cause=e)
+
+
+_list_iching_hexagrams = LocalQuery(list_iching_hexagrams)
+_get_hexagram_detail = LocalQuery(get_hexagram_detail)

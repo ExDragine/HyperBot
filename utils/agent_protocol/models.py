@@ -167,7 +167,7 @@ class AgentRequest:
 
 @dataclass(frozen=True, slots=True)
 class AgentArtifact:
-    """A platform-neutral generated attachment."""
+    """An attachment or an opaque emoji reference for the delivery adapter."""
 
     kind: str
     data: bytes
@@ -176,6 +176,7 @@ class AgentArtifact:
     url: str | None = None
     path: str | None = None
     caption: str | None = None
+    emoji_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -352,6 +352,32 @@ async def test_qq_delivery_converts_neutral_artifacts_at_platform_boundary(monke
 
 
 @pytest.mark.asyncio
+async def test_emoji_delivery_requires_an_id_and_does_not_repeat_unknown_sends(monkeypatch):
+    from utils.alconna import UniMessage
+
+    attempts = []
+
+    async def timeout(message):
+        attempts.append((message[0].type, message[0].id))
+        raise TimeoutError
+
+    monkeypatch.setattr(UniMessage, "send", timeout)
+    receipt = await QqDelivery().send(
+        _direct(), AgentResponse(text="", artifacts=(AgentArtifact("emoji", b"", ""),)),
+    )
+    assert receipt.status is DeliveryStatus.FAILED
+    assert receipt.errors == ("empty_emoji_id",)
+    assert attempts == []
+
+    receipt = await QqDelivery().send(
+        _direct(), AgentResponse(text="", artifacts=(AgentArtifact("emoji", b"", "", emoji_id="14"),)),
+    )
+    assert receipt.status is DeliveryStatus.UNKNOWN
+    assert receipt.delivered_text is None
+    assert attempts == [("emoji", "14")]
+
+
+@pytest.mark.asyncio
 async def test_qq_reply_policy_accepts_injected_gate_and_has_conservative_fallback():
     current = InboundMessage(
         message_id="1",

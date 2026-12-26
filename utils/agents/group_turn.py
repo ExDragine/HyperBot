@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 _ACCOUNT_TOOLS = {
     "get_cookies",
     "get_csrf_token",
+    "get_deepseek_api_balance",
     "get_custom_face_url_list",
     "get_login_info",
     "get_impl_info",
@@ -38,7 +39,7 @@ _ACCOUNT_TOOLS = {
     "send_plain_text",
     "send_group_message",
 }
-_MEDIA = {"get_paint", "get_video", "get_speech", "webpage_screenshot", "webpage_recording"}
+_MEDIA = {"get_paint", "get_video", "get_speech", "deepseek_ocr", "webpage_screenshot", "webpage_recording"}
 
 
 _NOTES = Path("cache/hyperbot/groups")
@@ -75,7 +76,7 @@ class GroupRun(HarnessRun):
         return HarnessWorkspace.group_memory_store(_NOTES, self.room)
 
     def allow_business(self, name, domain):
-        if name == "get_weekly_quota":
+        if name in {"get_weekly_quota", "deepseek_ocr"}:
             return self.addressed and self.permits("platform")
         if name in _ACCOUNT_TOOLS or "private" in name or "friend" in name:
             return False

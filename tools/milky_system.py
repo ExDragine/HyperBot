@@ -1,3 +1,5 @@
+from pydantic_ai import RunContext
+
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.milky_tools import (
     MessageScene,
@@ -9,7 +11,7 @@ from utils.milky_tools import (
     require_qq_bot,
 )
 from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import tool
+from utils.tool_registry import LocalQuery, tool
 
 
 @tool
@@ -76,7 +78,6 @@ async def get_group_list(no_cache: bool = False, context: AgentContext = EMPTY_C
     return format_records("群列表", groups, ("group_id", "group_name", "member_count", "max_member_count", "remark"))
 
 
-@tool
 @input_error_text
 async def get_group_info(
     group_id: int | None = None,
@@ -93,7 +94,11 @@ async def get_group_info(
     return format_key_values(group)
 
 
-@tool
+@LocalQuery.with_context(get_group_info)
+async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = None, no_cache: bool = False) -> str:
+    return await get_group_info(group_id=group_id, no_cache=no_cache, context=ctx.deps)
+
+
 @input_error_text
 async def get_group_member_list(
     group_id: int | None = None,
@@ -110,7 +115,13 @@ async def get_group_member_list(
     return format_records(f"群 {resolved_group_id} 成员", members, ("user_id", "nickname", "card", "title", "role"))
 
 
-@tool
+@LocalQuery.with_context(get_group_member_list)
+async def _get_group_member_list(
+    ctx: RunContext[AgentContext], group_id: int | None = None, no_cache: bool = False,
+) -> str:
+    return await get_group_member_list(group_id=group_id, no_cache=no_cache, context=ctx.deps)
+
+
 @input_error_text
 async def get_group_member_info(
     user_id: int,
@@ -127,6 +138,13 @@ async def get_group_member_info(
     resolved_group_id = require_group_id(group_id, context)
     member = await require_qq_bot(context).get_group_member_info(group_id=resolved_group_id, user_id=user_id, no_cache=no_cache)
     return format_key_values(member)
+
+
+@LocalQuery.with_context(get_group_member_info)
+async def _get_group_member_info(
+    ctx: RunContext[AgentContext], user_id: int, group_id: int | None = None, no_cache: bool = False,
+) -> str:
+    return await get_group_member_info(user_id=user_id, group_id=group_id, no_cache=no_cache, context=ctx.deps)
 
 
 @tool

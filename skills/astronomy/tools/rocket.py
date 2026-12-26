@@ -2,13 +2,12 @@ import zoneinfo
 from datetime import UTC, datetime, timedelta
 
 from utils.http_client import get_http_client
-from utils.tool_registry import ToolFailure, ToolHTTPError, tool
+from utils.tool_registry import LocalQuery, ToolFailure, ToolHTTPError
 
 LAUNCH_API_URL = "https://ll.thespacedevs.com/2.3.0/launches/"
 
 
-@tool
-async def get_launches(days: int = 7):
+async def get_launches(days: int = 7) -> str:
     """获取未来指定天数内的火箭发射计划。
     Args:
         days (int): 未来天数，默认值为7天。
@@ -75,3 +74,6 @@ async def get_launches(days: int = 7):
         return messages
     except Exception as e:
         return ToolFailure("❌ 获取发射计划时发生错误。", cause=e)
+
+
+_get_launches = LocalQuery(get_launches)

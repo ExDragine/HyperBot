@@ -78,7 +78,7 @@ from .pydantic_tools import (
     reject_tool,
     tool_succeeded,
 )
-from .qq_turn import scope_for_profile
+from .qq_turn import scope_for_profile, service_tool_allowed
 from .runtime import remaining_agent_time
 from .session_context import qq_history, split_history
 from .tool_errors import AgentBudgetExceeded
@@ -536,23 +536,24 @@ def _members(document, workspace, context, reporter):
 
 def _scope_tools(profile, context, tools, skill_tools, document, mcp_loader, reads):
     scoped = scope_for_profile(profile, context.user_id, context.group_id)
+    domain = set()
     if scoped and scoped.scopes is not None:
         from tools import agent_tools
 
         domain = {id(t) for t in getattr(agent_tools, "skill_tools", ())}
-
-        def allowed(tool):
-            if tool.name in REVIEWED_TOOLS:
-                return False
-            return scoped.allow_tool(tool.name, reads, id(tool) in domain)
-
-        tools = [t for t in tools if allowed(t)]
-        skill_tools = [t for t in skill_tools if allowed(t)]
         if not scoped.can_delegate:
             document = None
         if not scoped.permits("mcp"):
             mcp_loader = None
-    return scoped, tools, skill_tools, document, mcp_loader
+
+    def allowed(tool):
+        if not service_tool_allowed(tool.name, context, scoped):
+            return False
+        if scoped is None or scoped.scopes is None:
+            return True
+        return tool.name not in REVIEWED_TOOLS and scoped.allow_tool(tool.name, reads, id(tool) in domain)
+
+    return scoped, [t for t in tools if allowed(t)], [t for t in skill_tools if allowed(t)], document, mcp_loader
 
 
 def _memory_capability(workspace, scoped, scanner, profile):

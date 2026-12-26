@@ -25,6 +25,10 @@ voice_id = "stella"
 
 收到文件消息时，启用 `[document_parsing]` 后，文件会在网关通过并落盘索引后自动进入 DeepSeek OCR。当前支持 PDF、Word、PowerPoint 和常见图片，OCR 文本按页截断后注入本轮上下文，同时保留原文件路径供 Agent 继续读取。`text_recognition` 适合纯文字文档，`rich_layout_recognition` 会尝试保留图表和图片信息，但会消耗更多输入资源。
 
-需要重新识别工作区文件时，Agent 可直接使用 `deepseek_ocr` 工具。它调用 `POST /v1/tools/ocr`，支持两种解析模式，文件必须先存在于当前 workspace 或 `/memory/...` 挂载路径。
-
 QQ SILK 的本地编解码只承担格式转换，媒体请求失败只影响当前转写、朗读或 OCR，不会阻塞普通文本回复。
+
+## 手动 OCR
+
+在绑定机器人账号的 QQ 私聊或明确点名机器人的群聊中，主 Agent 可通过 `deepseek_ocr` 将指定文件上传至 DeepSeek 的 `POST /v1/tools/ocr`，支持上述两种解析模式。未点名群聊、定时任务和缺少绑定身份的调用不可用。工具公开前和实际执行时均核对当前请求者和会话。
+
+文件必须同时位于当前会话允许的虚拟挂载和本轮 Harness 工作区内。工具通过 SDK 的 [Workspace](https://pydantic.dev/docs/ai/api/pydantic-ai/workspaces/) 读取文件，拒绝其他会话目录、内置技能、已屏蔽的撤回附件和群附件目录中的 `SOUL.md`。手动 OCR 无法确认调用结果时不会自动重试。以上限制不改变 `[document_parsing]` 的自动附件解析流程。
