@@ -22,6 +22,7 @@ sys.path.insert(0, sys.argv[1])
 import yaml
 from test.integration.scripted_model import answer, scripted_model
 from utils.tool_registry import tool
+from utils.agents.group_turn import GroupRun
 from utils.agents.pydantic_runtime import run_pydantic
 from utils.agent_context import AgentContext
 from tools import ModuleTools, _QQ_SKILLS
@@ -56,6 +57,11 @@ direct, deferred = registry.split_qq_tools(registry.direct_tools_for(frozenset({
 for name in set(_QQ_SKILLS.values()):
     assert manifests.pop(name) == {t.name for t in deferred if _QQ_SKILLS[registry.tool_metadata[t.name]["module"]] == name}
 assert {"get_message", "search_messages", "send_plain_text"} <= {t.name for t in direct}
+quota = next(t for t in direct if t.name == "get_weekly_quota")
+assert registry.is_read_only_tool(quota)
+for options, allowed in [({}, True), ({"addressed": False}, False), ({"scheduled": True}, False)]:
+    group = GroupRun("42", 123, bot_id="1", **options)
+    assert group.allow_tool(quota.name, {quota.name}, False) is allowed
 assert len(direct) + len(deferred) == len(registry.direct_tools)
 registered = {item.name for item in registry.subagent_tools["skills"]}
 declared = set().union(*manifests.values())

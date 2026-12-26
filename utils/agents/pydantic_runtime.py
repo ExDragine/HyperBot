@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
 from pydantic_ai import messages as pai
-from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch
+from pydantic_ai.capabilities import CapabilityOrdering, RetryOnModelErrors, ToolSearch, on_event
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelTimeoutError,
@@ -24,13 +24,10 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.models import CompletedStreamedResponse, check_allow_model_requests
 from pydantic_ai.models.wrapper import WrapperModel
-from pydantic_ai.toolsets import WrapperToolset
 from pydantic_ai.usage import RunUsage
-from pydantic_ai.workspaces import ReadOnlyWorkspace, UnavailableWorkspace, Workspace
 from pydantic_ai_harness import ArtifactScanner, FileSystem, Memory, Planning, SubAgent, SubAgents
 from pydantic_ai_harness.file_system import DEFAULT_TOOL_NAMES, READ_ONLY_TOOL_NAMES
-from pydantic_ai_harness.spend_limits import SpendLimitExceeded
-from pydantic_ai_harness.sub_agents import TaskControl
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendRecordedEvent
 from pydantic_ai_harness.tool_output_limits import (
     GREP_TOOL_NAME,
     GREP_TOOL_RESULT_KIND,
@@ -92,6 +89,7 @@ _HARNESS_NAMES = {
     "search_work_log", "read_work_log", "ask_user_question",
     "write_plan", "add_task", "remove_task", "update_task_status", "update_task_statuses",
     "add_subtask", "set_dependency", "read_plan", "get_available_tasks",
+    # Keep retired delegation names reserved against MCP collisions.
     "list_tasks", "check_task", "answer_task", "message_task", "cancel_task",
 }
 _MEMORY_GUIDANCE = """记忆中的 MEMORY.md 对应当前会话的 SOUL.md，仅作可能过时的参考。
@@ -142,10 +140,6 @@ def _safe_feedback(part: pai.RetryFeedbackPart):
     # Filter before Model.prepare_messages turns feedback into a user or
     # system prompt. Validation details can quote private argument values.
     if isinstance(part.source, pai.OperatorSource) or part.content == VerifyWorkspace.retry_hint:
-        return part
-    if isinstance(part.content, str) and re.fullmatch(
-        r"Answer task [a-f0-9]+ with answer_task or cancel it before finishing\.", part.content,
-    ):
         return part
     return replace(part, content="上次回复未通过校验，请根据当前请求和工具结果重新作答。")
 
@@ -341,8 +335,13 @@ class _Turn:
 class _TurnPolicy(LocalToolPolicy[_Turn]):
     """One disclosure snapshot per model step; never inherit a previous turn's grants."""
 
-    def get_wrapper_toolset(self, toolset):
-        return _DelegateTools(toolset) if self.turn.component == "main" else None
+    @on_event(SpendRecordedEvent)
+    async def record_quota_warning(self, ctx, event):
+        # Only signal a candidate. QQ claims the weekly notice after confirmed delivery.
+        if self.turn.scoped is not None:
+            for status in event.budgets:
+                if status.name == "qq_weekly":
+                    self.turn.scoped.low_weekly_quota = status.warning and not status.exhausted
 
     def get_ordering(self) -> CapabilityOrdering:
         # Drop a rejected search extension before retrying a transient model error.
@@ -483,40 +482,23 @@ def _provider(turn, *, child=False):
     return _NativeProvider(turn)
 
 
-class _DelegateTools(WrapperToolset):
-    async def call_tool(self, name, tool_args, ctx, tool):
-        if name == "delegate_task":
-            # The QQ virtual mounts cannot be inherited by a background task. Only the
-            # document agent gets a separate read-only view for the lifetime of its run.
-            ctx = replace(ctx, workspace=Workspace(UnavailableWorkspace("No inherited workspace")))
-        return await super().call_tool(name, tool_args, ctx, tool)
-
-
 class _MemberAgent(Agent[AgentContext, str]):
-    """Each concurrent delegation owns its QQ transcript, including while awaiting an answer."""
+    """Keep each foreground document analysis isolated from the main turn."""
 
-    def __init__(self, *, name, model, prompt, context, reporter, middleware=(), workspace=None):
-        prompt += (
-            "\n你只向主代理汇报。先核对现有材料。若仍受阻，调用 ask_parent 说明具体缺口和影响，"
-            "收到主代理补充后沿用原任务和已核对的材料继续。不要直接询问用户、虚构答案或将补答视为授权。"
-        )
+    def __init__(self, *, name, model, prompt, context, reporter, middleware=()):
         super().__init__(model, name=name, instructions=prompt, deps_type=AgentContext)
         self.child_options = {
             "model": model, "system_prompt": prompt, "middleware": middleware, "context": context, "reporter": reporter,
         }
-        self.document_workspace = workspace
 
     async def run(self, *args, **kwargs):
         child = _Turn(**self.child_options, state={"messages": []}, tools=[], skill_tools=[])
         if limits := kwargs.get("usage_limits"):
             child.attempts.limit = limits.request_limit
         kwargs["model"] = _provider(child, child=True)
-        capabilities: list[Any] = list(kwargs.get("capabilities") or ())
-        if self.document_workspace is not None:
-            kwargs["workspace"] = ReadOnlyWorkspace(Workspace(self.document_workspace))
-            capabilities.extend([FileSystem(read_only=True, tools=_READ_TOOLS), stale_files()])
         kwargs["capabilities"] = [
-            *capabilities, RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
+            *(kwargs.get("capabilities") or ()), FileSystem(read_only=True, tools=_READ_TOOLS), stale_files(),
+            RetryOnModelErrors(max_attempts=3), _TurnPolicy(child), repetition_guard(_READ_TOOLS), *monitoring(),
             *execution_controls(getattr(child.model, "context_window", None)), read_failure_reporter(child),
         ]
         name = self.name or "子代理"
@@ -531,14 +513,15 @@ class _MemberAgent(Agent[AgentContext, str]):
 def _members(document, workspace, context, reporter):
     agent = _MemberAgent(
         name=document["name"], model=document["model"], prompt=document["system_prompt"],
-        context=context, reporter=reporter, middleware=document["middleware"], workspace=workspace,
+        context=context, reporter=reporter, middleware=document["middleware"],
     )
     return SubAgents(
         agents=[SubAgent(
             agent, name=document["name"], description=document["description"], read_only=True,
-            usage_limits=UsageLimits(request_limit=6, tool_calls_limit=8), can_ask_questions=True,
+            usage_limits=UsageLimits(request_limit=6, tool_calls_limit=8),
+            can_ask_questions=False, resumable=False,
         )],
-        task_control=TaskControl(max_running_tasks=4), inherit_tools=False,
+        inherit_tools=False,
         forward_usage=False, contain_errors=True, max_depth=2, workspace=workspace,
     )
 

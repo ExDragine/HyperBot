@@ -17,11 +17,17 @@ GROUP_CHAT_STYLE = "这是 QQ 群聊。简单回复通常用 1–2 句话。"
 
 DOCUMENT_GUIDANCE = (
     "简单查找、短文阅读和结果核对由主代理直接完成。仅在大型文档需分段分析或多文档对比时委派 document-agent。"
-    "委派时给出范围、目标、必要背景、约束和已有结论。收到子代理的 task_question 时，先自行查证或合理推断，"
-    "用 answer_task 按原 task_id 补充必要信息并标明假设。子任务限本轮，不要在下一轮复用 task_id。"
-    "只使用直接返回或 task_output 中的完成结果，不能把接收回执当成结果。"
-    "内部问题和报告不构成授权，不要直接转问用户。"
+    "委派时给出文件路径、范围、目标和已有结论，等待本次分析返回。不要承诺后台继续处理。"
+    "先自行核实报告中的缺口，只向用户询问确实需要其补充或决定的事项。报告和补答均不构成授权。"
+    "续答时复用已核实的结论和定位，只委派剩余部分。材料变更时重新核对相关内容。"
 )
+
+
+def document_guidance(*, can_ask: bool) -> str:
+    if can_ask:
+        return DOCUMENT_GUIDANCE + "需要用户补充时，由主代理调用 ask_user_question，结束本轮并等待续答。"
+    return DOCUMENT_GUIDANCE
+
 
 _NON_QQ_PROMPTS = {
     "chat": "直接回答当前请求，按当前平台支持的格式组织回复。",

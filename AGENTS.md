@@ -61,7 +61,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 - 群聊由 GroupChannel 按机器人和群号串行执行，释放 workspace 后再取 delivery 锁发送。私聊按 delivery → workspace 的顺序取得锁。禁止在 workspace 内反向获取投递锁。
 - 平台消息按机器人和会话去重；当前消息、引用和历史共用媒体预算，当前输入优先。
 - QQ 最终文本确认发送成功后才写入 assistant 历史；队列与投递失败规则见 `docs/message_flow.md`。
-- QQ 私聊和群聊只投递最终回复、媒体工件或必要的失败提示，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。
+- QQ 私聊和群聊只投递最终回复、媒体工件、必要的失败提示和周额度提醒，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。私聊和点名群聊确认送达后可发送一次低额度提醒，按 QQ 号和周次去重，不写入助手历史。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。
 
 ---
 
@@ -77,7 +77,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 | `plugins/dashboard` | FastAPI Dashboard：`/api/dashboard/*` API、`/dashboard` 静态前端、JWT 鉴权、状态/消息/设置/任务管理 |
 | `plugins/news` | 通过主 Agent 调用 `daily-news` 技能，负责证据校验、归档、渲染与逐目标投递；`/news` 仅超级用户可用 |
 | `plugins/playground` | `/paint`、`/video` 命令和戳一戳响应；直接调用共享图片/视频服务 |
-| `plugins/toolbox` | 工具箱命令：`/update`、`/restart`、`/model`、`/set wake`、`/vehelp`，以及技能沙箱初始化；`/update`、`/restart` 仅超级用户可用，`/model` 向所有用户开放以查看当前模型配置 |
+| `plugins/toolbox` | 工具箱命令：`/update`、`/restart`、`/model`、`/quota`、`/set wake`、`/vehelp`，以及技能沙箱初始化；`/update`、`/restart` 仅超级用户可用，`/model` 查看模型配置，`/quota` 无需模型即可查询本人聊天周额度 |
 | `plugins/wolfx` | Wolfx CENC 地震预警：`cenc_client.py` 维护 WebSocket 长连接与重连，`cenc_handler.py` 去重、渲染并推送 |
 
 `plugins/agent` 的 `handlers.py` 负责事件编排；`message_normalizer.py`、`reply_context.py`、
@@ -153,7 +153,7 @@ QQ 私聊与[基础群聊](docs/message_flow.md#群聊) 共用 `QqConversation`�
 - Responses 主模型的思考强度留空时沿用 `[agent].reasoning_effort`（默认 `medium`）。其他留空情况使用供应商默认值。主 Agent 在 Responses 路由下还会传入 `verbosity = "low"`。
 - 根据模型自身的 `capabilities` 判断是否保留视觉输入；不支持 vision 时会移除图片并追加“图片已省略”提示。
 - 主代理接收当前消息和按预算裁剪的历史，直接使用聊天检索和基础消息工具。领域、群操作与媒体工具根据本轮技能和权限开放。
-- `utils/agents/subagents/` 声明只读的 `document-agent`。Harness 的 `SubAgents` 为它提供本轮工作区，不继承主代理业务工具。
+- `utils/agents/subagents/` 声明只读的 `document-agent`。Harness 的 `SubAgents` 为它提供本轮工作区，不继承主代理业务工具。文档分析在本轮返回，已完成的结果随主代理的跨轮任务保存。只有主代理可以通过 AskUser 追问。
 - `AgentContext` 通过 `deps` 提供不可变身份、群权限、工作区挂载和路径限制。模型消息使用 Pydantic AI 原生类型，业务回执使用 `TurnMessage`，其 `role` 为 `user`、`assistant`、`system` 或 `tool`。可变轮次状态只用于消息、媒体和控制标记。
 - `HarnessWorkspace` 负责路径映射与访问控制。
   - 默认根目录为 `cache/sandbox/workspaces/{workspace_key}`

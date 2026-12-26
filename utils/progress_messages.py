@@ -9,6 +9,7 @@ from __future__ import annotations
 
 _TOOL_MESSAGE_EXACT: dict[str, str] = {
     "search": "正在搜索相关信息…",
+    "get_weekly_quota": "正在查询本周聊天额度…",
     "load_capability": "正在加载技能…",
     "list_directory": "正在查看目录…",
     "find_files": "正在查找文件…",
@@ -26,12 +27,6 @@ _TOOL_MESSAGE_EXACT: dict[str, str] = {
     "write_memory": "正在更新会话记忆…",
     "delete_memory": "正在删除会话记忆…",
     "delegate_task": "正在委派子任务…",
-    "ask_parent": "正在向主代理请求补充信息…",
-    "answer_task": "正在补充子任务所需的信息…",
-    "message_task": "正在向子代理补充说明…",
-    "check_task": "正在核对子任务状态…",
-    "list_tasks": "正在查看子任务…",
-    "cancel_task": "正在取消子任务…",
     "read_file": "正在读取文件…",
     "write_file": "正在写入文件…",
     "edit_file": "正在编辑文件…",

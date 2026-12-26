@@ -40,6 +40,16 @@ def _resolve_message_source(source: str, context: AgentContext) -> tuple[Path | 
 
 
 @tool
+async def get_weekly_quota(context: AgentContext = EMPTY_CONTEXT) -> str:
+    """查询当前 QQ 发言者本周聊天 Token 额度的剩余百分比和进度条。只查本人，原样返回结果。"""
+    from utils.agents.harness_controls import weekly_quota_text
+
+    if not context.bot_user_id or not context.user_id:
+        return ToolFailure("需要当前 QQ 会话的发言者身份才能查询周额度。")
+    return await weekly_quota_text(context.user_id)
+
+
+@tool
 async def send_image(source: str, context: AgentContext = EMPTY_CONTEXT) -> ToolResult:
     """将已有图片加入本轮最终回复，由系统在本轮结束后自动发送。
 

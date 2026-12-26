@@ -162,6 +162,25 @@ def test_model_command_is_public():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/额度", "/周额度", "/quota"])
+async def test_quota_command_uses_sender_even_when_exhausted(monkeypatch, unimessage_text_sends, command):
+    from utils.agents import harness_controls
+
+    sent = unimessage_text_sends(toolbox)
+
+    async def report(user_id):
+        assert user_id == "456"
+        return "剩余 0%"
+
+    monkeypatch.setattr(harness_controls, "weekly_quota_text", report)
+    async with App().test_matcher(toolbox.quota_cmd) as ctx:
+        bot = ctx.create_bot(adapter=ctx.create_adapter(), self_id="1", auto_connect=False)
+        ctx.receive_event(bot, _group_message_event(command, sender_id=456))
+        ctx.should_finished()
+    assert sent == ["剩余 0%"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["/model", "/模型", "/模型设置"])
 @pytest.mark.parametrize("message_scene", ["group", "friend"])
 async def test_model_command_accepts_non_superuser(monkeypatch, command_card_texts, command, message_scene):

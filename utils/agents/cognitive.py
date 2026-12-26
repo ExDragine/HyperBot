@@ -37,7 +37,7 @@ from .progress import (
     ProgressReporter,
     emit_progress,
 )
-from .prompts import DOCUMENT_GUIDANCE, JobPrompt, PromptProfile
+from .prompts import JobPrompt, PromptProfile, document_guidance
 from .prompts import load_system_prompt as compose_system_prompt
 from .runtime import conversation_workspace_key, normalize_workspace_key
 from .session_context import QQ_TRIGGER_ID_PREFIX, SessionWindow, compact_history
@@ -633,7 +633,7 @@ class ChatEngine:
             system_prompt += "\n直接在本轮完成请求，简单问题按需查证后回答，无法完成时如实说明。"
 
         if document_subagent:
-            system_prompt += "\n" + DOCUMENT_GUIDANCE
+            system_prompt += "\n" + document_guidance(can_ask=qq_task is not None and not qq_task.recovery)
 
         messages, session_window, blocked_virtual_paths = await _session_inputs(
             messages, model, scoped=scoped, conversation=conversation, group_id=group_id,

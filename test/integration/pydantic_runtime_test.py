@@ -139,7 +139,8 @@ async def main():
         call("delegate_task", "delegate", task="read note", agent_name="document-agent"),
     ]), answer("finished"))
     assert len(calls) == 4, calls
-    assert calls[1][0] == {"ask_parent", "read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
+    assert not {"list_tasks", "check_task", "answer_task", "message_task", "cancel_task"} & calls[0][0]
+    assert calls[1][0] == {"read_file", "list_directory", "search_files", "find_files"}, calls[1][0]
     def last_tool(parts):
         return str(next(part.content for part in reversed(parts) if isinstance(part, pai.ToolReturnPart)))
     assert "sample-note" in last_tool(calls[2][1]) and "document result" in last_tool(calls[3][1])
@@ -195,7 +196,8 @@ async def main():
     await group_answer("42", 456, "123", answer("", tool_calls=[
         call("delegate_task", "group-delegate", task="read note", agent_name="document-agent"),
     ]), answer("finished"))
-    assert calls[1][0] == {"ask_parent", "read_file", "list_directory", "search_files", "find_files"}
+    assert not {"list_tasks", "check_task", "answer_task", "message_task", "cancel_task"} & calls[0][0]
+    assert calls[1][0] == {"read_file", "list_directory", "search_files", "find_files"}
     assert "group-only-note" in last_tool(calls[2][1]) and "group document result" in last_tool(calls[3][1])
     names, parts = await group_answer("42", 456, "123",
         answer("", tool_calls=[call("write_memory", "group-save", content="group-brief-style")]),

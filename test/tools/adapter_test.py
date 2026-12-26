@@ -9,6 +9,54 @@ _MEDIA_TOOLS = ["send_image", "send_audio", "send_voice", "send_video"]
 
 
 @pytest.mark.asyncio
+async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypatch):
+    from pydantic_ai_harness.spend_limits import SpendEntry
+    from sqlalchemy import create_engine
+
+    from utils.agent_protocol import ConversationRef
+    from utils.agents.harness_controls import WeeklyQuota
+    from utils.configs import EnvConfig
+    from utils.database import spend
+    from utils.tool_registry import ToolFailure
+
+    query = load_tool_module("adapter").get_weekly_quota
+    engine = create_engine("sqlite://")
+    monkeypatch.setattr(spend, "get_engine", lambda: engine)
+    monkeypatch.setattr(EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 10000)
+    private = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
+    group = AgentContext("42", 123, conversation=ConversationRef("qq", "2", "group", "123"))
+    other = AgentContext("43", 123, conversation=group.conversation)
+    assert isinstance(await query(), ToolFailure)
+    quota = WeeklyQuota("42", 10000)
+    (status,) = await quota.limits.status(scope=quota._scope())
+    store = spend.SqliteSpendStore(engine)
+    await store.add_many([SpendEntry(key=status.key, tokens=2500)])
+    report = await query(context=private)
+    assert report == await query(context=group)
+    assert "75%" in report and "■" * 15 + "□" * 5 in report
+    assert "100%" in await query(context=other)
+    assert await quota.remaining() == 7500
+    await store.add_many([SpendEntry(key=status.key, tokens=7499)])
+    assert "不足 0.1%" in await query(context=group)
+    await store.add_many([SpendEntry(key=status.key, tokens=2)])
+    report = await query(context=private)
+    assert "剩余 0%" in report and "□" * 20 in report
+
+
+@pytest.mark.asyncio
+async def test_disabled_quota_skips_storage(load_tool_module, monkeypatch):
+    from utils.agent_protocol import ConversationRef
+    from utils.configs import EnvConfig
+    from utils.database import spend
+
+    monkeypatch.setattr(EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 0)
+    monkeypatch.setattr(spend, "get_engine", lambda: pytest.fail("disabled quota accessed the database"))
+    context = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
+    report = await load_tool_module("adapter").get_weekly_quota(context=context)
+    assert "不限" in report and "%" not in report
+
+
+@pytest.mark.asyncio
 async def test_send_image_url(load_tool_module):
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_image("https://example.com/a.png")

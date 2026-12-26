@@ -75,6 +75,8 @@ class GroupRun(HarnessRun):
         return HarnessWorkspace.group_memory_store(_NOTES, self.room)
 
     def allow_business(self, name, domain):
+        if name == "get_weekly_quota":
+            return self.addressed and self.permits("platform")
         if name in _ACCOUNT_TOOLS or "private" in name or "friend" in name:
             return False
         if "group_" in name and not self.permits("platform"):

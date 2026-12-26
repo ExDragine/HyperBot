@@ -13,6 +13,7 @@ from utils.configs import EnvConfig, get_provider_profile
 from utils.database import GroupSettingsManager, get_engine
 
 model_cmd = on_command("model", priority=2, block=True, aliases={"模型", "模型设置"})
+quota_cmd = on_command("quota", priority=2, block=True, aliases={"额度", "周额度"})
 
 
 settings = on_alconna(
@@ -247,3 +248,17 @@ async def handle_set_wake_clear(event: MessageEvent):
 @model_cmd.handle()
 async def handle_model():
     await _send_current_model_summary()
+
+
+@quota_cmd.handle()
+async def handle_quota(event: MessageEvent):
+    """Stay available even when the next model request would be refused."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from utils.agents.harness_controls import weekly_quota_text
+
+    try:
+        report = await weekly_quota_text(event.get_user_id())
+    except SQLAlchemyError:
+        report = "暂时无法读取本周聊天额度，请稍后再试。"
+    await UniMessage.text(report).send()

@@ -10,6 +10,10 @@ from sqlalchemy import Connection, Engine
 
 from .engine import _run_database, get_engine
 
+# Reserved receipt, disjoint from the SDK's response IDs. Its parent key includes
+# the sender and Monday date, and deleting an expired counter cascades to it.
+_LOW_QUOTA_NOTICE = "hyperbot:low-quota"
+
 
 @lru_cache(maxsize=8)
 def _initialize(engine: Engine) -> None:
@@ -62,6 +66,30 @@ def _increment(conn: Connection, entry: SpendEntry, now: float) -> None:
 class SqliteSpendStore:
     def __init__(self, engine: Engine | None = None):
         self.engine = engine if engine is not None else get_engine()
+
+    async def claim_warning(self, key: str, tokens: int) -> bool:
+        """Deduplicate across chats and workers, only for a still-current reading."""
+        def claim():
+            _initialize(self.engine)
+            with self.engine.begin() as conn:
+                result = conn.exec_driver_sql(
+                    "INSERT OR IGNORE INTO qq_spend_receipt(key, token) "
+                    "SELECT key, ? FROM qq_spend WHERE key=? AND tokens=? AND (expires IS NULL OR expires>?)",
+                    (_LOW_QUOTA_NOTICE, key, tokens, time()),
+                )
+                return result.rowcount == 1
+
+        return await _run_database(self.engine, claim)
+
+    async def release_warning(self, key: str) -> None:
+        """Allow a later turn to notify only when QQ definitively rejected the send."""
+        def release():
+            with self.engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "DELETE FROM qq_spend_receipt WHERE key=? AND token=?", (key, _LOW_QUOTA_NOTICE),
+                )
+
+        await _run_database(self.engine, release)
 
     async def get_many(self, keys: Sequence[str]) -> dict[str, Spent]:
         def read():

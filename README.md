@@ -24,7 +24,7 @@ QQ 私聊和群聊使用 Pydantic AI Harness，历史对话从 QQ 消息库读�
 
 ## 内置插件
 
-`plugins/` 下由 NoneBot 加载 8 个插件包。管理命令中 `/update`、`/restart` 和 `/news` 仅超级用户可用。所有用户可通过 `/model` 查看当前模型配置。`/task` 按超级用户或任务属主判断权限。
+`plugins/` 下由 NoneBot 加载 8 个插件包。管理命令中 `/update`、`/restart` 和 `/news` 仅超级用户可用。所有用户可通过 `/model` 查看当前模型配置，发送 `/额度`、`/周额度` 或 `/quota` 查看本周聊天额度的剩余百分比和进度条。查询命令不消耗聊天额度。`/task` 按超级用户或任务属主判断权限。
 
 | 插件 | 功能 |
 | --- | --- |
@@ -34,7 +34,7 @@ QQ 私聊和群聊使用 Pydantic AI Harness，历史对话从 QQ 消息库读�
 | `plugins/events` | Milky 申请事件：独立持久化收件箱、规则/受限决策、执行校验与恢复；默认只记录，`/events` 仅超级用户私聊管理 |
 | `plugins/news` | 调用主 Agent 的 `daily-news` 技能，负责证据校验、归档、渲染与逐目标投递 |
 | `plugins/playground` | `/paint`、`/video` 命令和戳一戳响应，复用共享图片/视频服务 |
-| `plugins/toolbox` | `/update`、`/restart`、`/model`、`/set wake`、`/vehelp` 等管理命令 |
+| `plugins/toolbox` | `/update`、`/restart`、`/model`、`/quota`、`/set wake`、`/vehelp` 等管理命令 |
 | `plugins/wolfx` | Wolfx CENC 地震预警：WebSocket 长连接、事件去重、渲染与推送 |
 
 ## 核心架构

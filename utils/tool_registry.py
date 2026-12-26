@@ -9,6 +9,7 @@ from typing import Any, NamedTuple, Protocol, get_args, get_type_hints
 # Only registered objects from the declared module may receive query privileges.
 # Tool names supplied by a provider, skill or MCP server cannot grant themselves access.
 PLATFORM_QUERIES = {
+    "adapter": frozenset({"get_weekly_quota"}),
     "milky_file": frozenset({"get_private_file_download_url", "get_group_file_download_url", "get_group_files"}),
     "milky_friend": frozenset({"get_friend_requests"}),
     "milky_group": frozenset({"get_group_announcements", "get_group_essence_messages", "get_group_notifications"}),

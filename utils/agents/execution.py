@@ -70,7 +70,7 @@ def failure_code(exc: Exception) -> str | None:
 
 
 _ERROR_MESSAGES = {
-    "weekly_quota_exceeded": "本周的聊天额度已用完。私聊和群聊共用额度，每周一北京时间零点重置。",
+    "weekly_quota_exceeded": "这周的聊天额度用完啦，周一零点恢复。",
     "budget_exceeded": "本次任务已达到调用上限，已停止继续执行。请缩小任务范围后再试。",
     "repeated_tool_calls": "检测到重复工具调用，已停止本轮。请先核对已完成的操作。",
     "tool_execution_uncertain": "工具执行遇到异常，已停止后续操作。此前操作可能已经生效，请先核实执行结果。",

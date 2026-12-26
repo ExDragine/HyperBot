@@ -1155,7 +1155,7 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
     assert [tool.name for tool in captured["skill_tools"]] == ["ens_normal", "get_china_earthquake"]
     assert captured["document"] is chat_engine.document_subagent
     assert captured["system_prompt"].count("委派 document-agent") == 1
-    assert captured["system_prompt"].count("answer_task") == 1
+    assert "answer_task" not in captured["system_prompt"]
     assert "search_files" in captured["system_prompt"]
 
 

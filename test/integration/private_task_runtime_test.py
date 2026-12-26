@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 from test.integration.scripted_model import answer, exercise, scripted_model, pai
+from pydantic_ai.usage import RequestUsage
 from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
 from utils.agents.private_turn import PrivateChatRun
@@ -40,12 +41,12 @@ async def search_messages(long: bool = False) -> str:
         return "alpha line\n" * 2000 + "middle_needle\n" + "beta line\n" * 2000
     return 'evidence-123'
 
-async def run(text, responses, bot="11", actor="22"):
+async def run(text, responses, bot="11", actor="22", *, document=None):
     root, memory = prepare_workspace("sandbox", actor)
     ctx = AgentContext(actor, None, None, root, ConversationRef("qq", bot, "private", actor))
     model = scripted_model(responses, observe=lambda names, parts: observed.append((names, parts)))
     with bind_turn(PrivateChatRun(actor, input_text=text)):
-        result = await exercise(model, [search_messages], prompt=text, context=ctx, memory=memory)
+        result = await exercise(model, [search_messages], prompt=text, context=ctx, memory=memory, document=document)
     return result["messages"][-1].text
 
 ask = {"name":"ask_user_question", "id":"question", "args":{"questions":[
@@ -53,7 +54,7 @@ ask = {"name":"ask_user_question", "id":"question", "args":{"questions":[
 ]}}
 lookup = {"name":"search_messages", "id":"read", "args":{}}
 
-async def group(text, replies, *, bot="11", actor="22", room=42, addressed=True, valid=True):
+async def group(text, replies, *, bot="11", actor="22", room=42, addressed=True, valid=True, document=None):
     async def authorize(prior):
         assert "101" in prior.sequences
         return valid
@@ -63,8 +64,23 @@ async def group(text, replies, *, bot="11", actor="22", room=42, addressed=True,
     scope = GroupRun(actor, room, bot_id=bot, addressed=addressed, input_text=text, checkpoint=checkpoint)
     model = scripted_model(replies, observe=lambda names, parts: observed.append((names, parts)))
     with bind_turn(scope):
-        result = await exercise(model, [], prompt=text, context=ctx, memory=memory)
+        result = await exercise(model, [], prompt=text, context=ctx, memory=memory, document=document)
     return result["messages"][-1].text
+
+async def document_task(chat):
+    def delegate(messages, info):
+        tool_def = next(t for t in info.function_tools if t.name == "delegate_task")
+        assert not {"background", "resume"} & tool_def.parameters_json_schema["properties"].keys()
+        return answer(tool_calls=[{"name":"delegate_task", "id":"doc",
+                                   "args":{"agent_name":"document-agent", "task":"compare reports"}}])
+
+    document = dict(name="document-agent", description="Read reports", system_prompt="Read only",
+                    middleware=[], model=scripted_model([answer("report-evidence-42, format missing")]))
+    question = await chat("compare reports", [delegate, answer(tool_calls=[ask])], document=document)
+    command = re.search(r"继续任务 [a-f0-9]+", question)[0] + " PDF"
+    assert await chat(command, [answer("done")], document=document) == "done"
+    receipts = {p.tool_call_id:str(p.content) for p in observed[-1][1] if isinstance(p, pai.ToolReturnPart)}
+    assert "report-evidence-42" in receipts["doc"] and "PDF" in receipts["question"], receipts
 
 async def group_tasks():
     question = await group("report", [answer(tool_calls=[ask])])
@@ -187,9 +203,23 @@ async def main():
         assert "没有" in await run("继续任务", [])
     assert not task.pending.exists()
     await group_tasks()
+    await document_task(run)
+    await document_task(group)
     EnvConfig.PRIVATE_TASK_PERSISTENCE = False
     await run("normal", [answer("plain")])
     assert "ask_user_question" not in observed[-1][0] and not task.active.exists()
+
+    # The final provider response itself can reach the 90% spent threshold.
+    EnvConfig.QQ_WEEKLY_TOKEN_LIMIT = 100
+    root, memory = prepare_workspace("sandbox", "77")
+    ctx = AgentContext("77", None, None, root, ConversationRef("qq", "11", "private", "77"))
+    for tokens, low in [(89, False), (1, True), (10, False)]:
+        message = answer("ok")
+        message.usage = RequestUsage(input_tokens=tokens)
+        scope = PrivateChatRun("77")
+        with bind_turn(scope):
+            await exercise(scripted_model([message]), [], context=ctx, memory=memory)
+        assert scope.low_weekly_quota is low
 
 asyncio.run(main())
 '''

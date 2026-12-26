@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -18,6 +18,7 @@ class HarnessRun:
     scopes: frozenset[str] | None = None
     file_verifier: Any = None
     decision_factory: Any = None
+    low_weekly_quota: bool = field(default=False, init=False)
 
     def permits(self, scope):
         return self.scopes is None or scope in self.scopes

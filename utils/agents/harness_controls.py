@@ -111,10 +111,11 @@ class WeeklyQuota:
 
         # Bind the verified sender before delegation. Child deps cannot choose a different account.
         self._sender = sha256(f"qq:{user_id}".encode()).hexdigest()
+        self.store = SqliteSpendStore()
         self.limits = SpendLimits(
-            id="qq_weekly", store=SqliteSpendStore(), on_unpriced="zero",
+            id="qq_weekly", store=self.store, on_unpriced="zero",
             budgets=[Budget(
-                name="qq_weekly", window="total", tokens=tokens,
+                name="qq_weekly", window="total", tokens=tokens, warn_at=0.9,
                 scope=self._scope, retain=timedelta(days=8),
             )],
         )
@@ -127,6 +128,51 @@ class WeeklyQuota:
     async def check(self) -> None:
         if await self.limits.exhausted(scope=self._scope()):
             raise WeeklyQuotaExceeded
+
+    async def remaining(self) -> int:
+        (status,) = await self.limits.status(scope=self._scope())
+        if status.remaining_tokens is None:
+            raise RuntimeError("Missing weekly token ceiling")
+        # Concurrent responses can take the shared counter past the ceiling.
+        return max(0, status.remaining_tokens)
+
+    async def claim_warning(self) -> tuple[str, str] | None:
+        """Recheck the current week after delivery, including concurrent spend."""
+        scope = self._scope()
+        (status,) = await self.limits.status(scope=scope)
+        if not status.warning or status.exhausted or not status.token_limit or not status.remaining_tokens:
+            return None
+        if scope != self._scope() or not await self.store.claim_warning(status.key, status.spent.tokens):
+            return None
+        percent = _remaining_percent(status.remaining_tokens, status.token_limit)
+        return status.key, f"这周还剩 {percent} 的聊天额度，周一零点恢复。"
+
+
+async def weekly_quota_text(user_id: str) -> str:
+    """Read the same QQ partition as admission without recording a model request."""
+    limit = EnvConfig.QQ_WEEKLY_TOKEN_LIMIT
+    if not limit:
+        return "这周聊天不限额。"
+    remaining = await WeeklyQuota(user_id, limit).remaining()
+    return _quota_report(remaining, limit)
+
+
+def _remaining_percent(remaining: int, limit: int) -> str:
+    if 0 < remaining * 1000 < limit:
+        return "不足 0.1%"
+    if 0 < (limit - remaining) * 1000 < limit:
+        return "超过 99.9%"
+    return f"{remaining / limit:.1%}".replace(".0%", "%")
+
+
+def _quota_report(remaining: int, limit: int) -> str:
+    # Reserve an empty/full bar for exactly zero/unused, even for large limits.
+    percent = _remaining_percent(remaining, limit)
+    filled = round(remaining / limit * 20)
+    if 0 < remaining < limit:
+        filled = min(19, max(1, filled))
+    bar = "■" * filled + "□" * (20 - filled)
+    return f"本周聊天额度剩余 {percent}\n{bar}\n私聊和群聊共享，每周一北京时间 00:00 重置。"
 
 
 def execution_controls(window, *, private=False, log=False):

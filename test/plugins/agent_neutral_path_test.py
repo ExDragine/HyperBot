@@ -160,6 +160,56 @@ async def test_neutral_path_delivers_only_final_reply(agent, monkeypatch, group_
 
 
 @pytest.mark.asyncio
+async def test_weekly_warning_follows_confirmed_answers_only(agent, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from pydantic_ai_harness.spend_limits import SpendEntry
+    from sqlalchemy import create_engine
+
+    from utils.agents.harness_controls import WeeklyQuota
+    from utils.agents.qq_turn import current_turn
+    from utils.database import spend
+
+    engine = create_engine("sqlite://")
+    monkeypatch.setattr(spend, "get_engine", lambda: engine)
+    monkeypatch.setattr(agent.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 100)
+    quota = WeeklyQuota("7", 100)
+    (status,) = await quota.limits.status(scope=quota._scope())
+    await quota.store.add_many([SpendEntry(key=status.key, tokens=90)])
+    sent = []
+    notices = iter([DeliveryResult(1, 0), DeliveryResult(1, 0, uncertain=True)])
+
+    class Core:
+        async def run(self, request, **kwargs):
+            current_turn("7", agent_context.group_id).low_weekly_quota = True
+            return AgentResponse(text="ok")
+
+    async def send_messages(group, reply_id, response):
+        text = agent.outgoing_message_content(response["messages"][-1])
+        if text == "ok":
+            return DeliveryResult(1, int(agent_context.event_id != 8))
+        sent.append((group, reply_id, text))
+        return next(notices)
+
+    insert = AsyncMock(return_value=None)
+    monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
+    monkeypatch.setattr(agent, "send_messages", send_messages)
+    monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace(insert=insert))
+    for agent_context in (
+        _context(agent, direct_mention=False),  # Unsolicited group reply.
+        _context(agent, event_id=8),  # Answer failed.
+        _context(agent),  # QQ rejected the warning, so another turn can try.
+        _context(agent, group_id=None),  # Unknown outcome, never repeat.
+        _context(agent),
+    ):
+        await agent._run_qq_neutral(agent_context, [])
+    assert [(group, reply_id) for group, reply_id, _ in sent] == [(100, 9), (None, None)]
+    assert all("10%" in text for _, _, text in sent)
+    assert insert.await_count == 4
+    assert all(call.kwargs["content"] == "ok" for call in insert.await_args_list)
+
+
+@pytest.mark.asyncio
 async def test_media_neutral_passes_current_downloads_through_neutral_message(agent, monkeypatch):
     seen = []
 

@@ -203,7 +203,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 | `FileSystem` | 通过 `list_directory`、`find_files`、`search_files` 和 `read_file(path=...)` 定位、读取文件。只允许写入当前工作区，技能库与当前会话的记忆目录只读，不提供命令执行。 |
 | `Memory` | 主笔记 `MEMORY.md` 映射到当前会话的 `SOUL.md`，用 `write_memory` 更新。私聊主笔记位于下文的 SOUL 路径，其他笔记和写入记录在 `cache/sandbox/harness/{workspace_key}/`，群聊笔记按[机器人和群号隔离](agent-sessions.md#会话与长期记忆)，不对文件工具开放。日报归档不注入会话记忆。 |
 | `Planning` | 通过 `write_plan`、`read_plan` 等工具管理本轮步骤，下一轮重新开始。 |
-| `SubAgents` | `delegate_task` 可委派给只读的 `document-agent`。原生 `task_control` 支持子代理通过 `ask_parent` 等待主代理补充，不能再次委派。文件读取和提问合计最多 8 次，模型最多请求 6 次。 |
+| `SubAgents` | `delegate_task` 在本轮调用只读的 `document-agent`，最多请求模型 6 次、调用文件工具 8 次。子代理不能再次委派。跨轮追问由主代理按对应会话的任务持久化开关处理。 |
 
 本地工具顺序执行，主代理的模型与工具次数沿用现有配置。图片原件在本轮内存中传递，发送给模型前继续执行媒体预算。进度按模型整次返回和工具事件上报，尚未接入逐段文本流和自动摘要。
 
@@ -241,7 +241,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊和群聊分别额外预留 `private_model_retry_reserve` 和 `group_model_retry_reserve` 次尝试。显式设置正数尝试上限后不再额外预留。
 
-`[limits].qq_weekly_token_limit` 默认 0，关闭周额度。设为正整数后，每个 QQ 号在私聊和全部群共享这一周的总 Token，按北京时间每周一零点重置。主代理与文档子代理合并计量，已发出的请求可能超额。详见 [QQ 用户周额度](agent-execution-controls.md#qq-用户周额度)。
+`[limits].qq_weekly_token_limit` 默认 0，关闭周额度和提醒。设为正整数后，每个 QQ 号在私聊和全部群共享这一周的总 Token。余量降至 10% 或以下且尚未用尽时，每周提醒一次。额度和提醒标记按北京时间每周一零点重置。主代理与文档子代理合并计量，已发出的请求可能超额。详见 [QQ 用户周额度](agent-execution-controls.md#qq-用户周额度)。
 
 `agent_tool_budgets` 是工具名到正整数上限的表。显式填写会替换整张默认表，`{}` 仅关闭单工具限制。默认值见 [env.toml.example](../env.toml.example)，具体计数见[原生执行控制](agent-execution-controls.md#原生执行控制)。
 

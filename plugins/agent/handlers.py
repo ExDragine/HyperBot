@@ -401,6 +401,32 @@ async def _send_qq_neutral_notice(context: AgentRequestContext, text: str) -> bo
     return delivery.sent > 0
 
 
+async def _notify_low_quota(context: AgentRequestContext, outcome: TurnOutcome) -> None:
+    """Send a separate service notice without changing the settled reply or its history."""
+    if outcome.status != TurnStatus.DELIVERED or _allows_silent_reply(context):
+        return
+
+    async def notify():
+        from utils.agents.harness_controls import WeeklyQuota
+
+        limit = EnvConfig.QQ_WEEKLY_TOKEN_LIMIT
+        if not limit or not await _may_continue(context):
+            return
+        quota = WeeklyQuota(context.user_id, limit)
+        if warning := await quota.claim_warning():
+            key, text = warning
+            reply_id = context.event_id if context.group_id is not None else None
+            result = await send_messages(context.group_id, reply_id, {"messages": [agent_reply(text)]})
+            if not result.sent and not result.uncertain:
+                await quota.store.release_warning(key)
+
+    try:
+        await context.deliver(notify)
+    except Exception as exc:
+        # Never replay an uncertain send, or turn a confirmed answer into a failure.
+        logger.warning("QQ 周额度提醒失败: {}", type(exc).__name__)
+
+
 async def _run_qq_neutral(
     context: AgentRequestContext,
     history_messages: list[dict[str, Any]],
@@ -479,6 +505,8 @@ async def _run_qq_neutral(
             allow_silent_reply=_allows_silent_reply(context),
         )
         await delivery.settle(outcome)
+        if session.scope and session.scope.low_weekly_quota:
+            await _notify_low_quota(context, outcome)
     if outcome.status in {TurnStatus.DELIVERED, TurnStatus.HISTORY_APPEND_FAILED}:
         if outcome.status == TurnStatus.HISTORY_APPEND_FAILED:
             logger.warning("QQ 回复已送达但历史写入失败: trigger_id={}", trigger_id)
