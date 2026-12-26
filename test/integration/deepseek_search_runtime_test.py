@@ -17,12 +17,11 @@ import json
 import sys
 sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, Response
-from types import SimpleNamespace
 from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
-from utils.agents.transcript import TurnMessage
-from utils.agents.pydantic_messages import _messages, _parameters, _project
+from pydantic_ai import messages as pai
+from utils.agents.pydantic_messages import _parameters, _project
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model, native_web_search_tools
 
@@ -62,12 +61,11 @@ async def main():
         response.request = req
         return response
     model = create_agent_model(name, provider, hosted_web=True, max_retries=0)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(role="user", content="Find and read the original source")],
-        tools=[ToolDefinition(name="local_lookup"), *({"type": kind} for kind in native_web_search_tools(name, provider))],
-        system_message=TurnMessage(role="system", content="System"))
+    tools = [ToolDefinition(name="local_lookup"), *({"type": kind} for kind in native_web_search_tools(name, provider))]
+    request = pai.ModelRequest(parts=[pai.UserPromptPart("Find and read the original source")], instructions="System")
     with patch.object(AsyncClient, "send", send):
         response = await model.request(
-            _messages(request), model.settings, _parameters(ModelRequestParameters(), request.tools),
+            [request], model.settings, _parameters(ModelRequestParameters(), tools),
         )
         result = _project(response, model.system)
     search, read = deepseek_web_calls(result)
@@ -96,12 +94,11 @@ import json
 import sys
 sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, Response
-from types import SimpleNamespace
 from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
-from utils.agents.transcript import TurnMessage
-from utils.agents.pydantic_messages import _messages, _parameters, _project
+from pydantic_ai import messages as pai
+from utils.agents.pydantic_messages import _parameters, _project
 from utils.agents.citations import cited_message
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model, native_web_search_tools
@@ -157,25 +154,17 @@ async def run():
         return reply({"role": "assistant", "content": "done"})
 
     model = create_agent_model(NAME, "deepseek", hosted_web=True, max_retries=0)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(role="assistant",content="Previous reply"),
-        TurnMessage(role="user", content="Search and inspect the screenshot")],
-        tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, "deepseek"))],
-        system_message=TurnMessage(role="system", content="System"))
-    from pydantic_ai.messages import ToolReturnPart
-    live = []
+    tools = [ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, "deepseek"))]
+    live = [
+        pai.ModelResponse(parts=[pai.TextPart("Previous reply")]),
+        pai.ModelRequest(parts=[pai.UserPromptPart("Search and inspect the screenshot")], instructions="System"),
+    ]
     async def send(client, req, **kwargs):
         response = handle(req)
         response.request = req
         return response
     async def predict():
-        if live:
-            receipt = request.messages[-1]
-            live.append(ToolReturnPart(
-                tool_name=receipt.name, tool_call_id=receipt.tool_call_id, content=receipt.content,
-            ))
-        response = await model.request(
-            _messages(request, live), model.settings, _parameters(ModelRequestParameters(), request.tools),
-        )
+        response = await model.request(live, model.settings, _parameters(ModelRequestParameters(), tools))
         live.append(response)
         return _project(response, model.system)
     with patch.object(AsyncClient, "send", send):
@@ -186,8 +175,10 @@ async def run():
         search, read = deepseek_web_calls(result)
         assert search["action"]["sources"][0]["published_at"] == DATE
         assert read["page"]["url"] == URL
-        request.messages.extend([result, TurnMessage(role="tool", name="read_image", tool_call_id="call_image",
-            content=[{"type":"text", "text":"screenshot"}, {"type":"image", "base64":"aW1hZ2U=", "mime_type":"image/png"}])])
+        live.append(pai.ModelRequest(parts=[pai.ToolReturnPart(
+            tool_name="read_image", tool_call_id="call_image",
+            content=["screenshot", pai.BinaryContent(b"image", media_type="image/png")],
+        )], instructions="System"))
         assert (await predict()).text == "done"
         assert len(seen) == 2
 

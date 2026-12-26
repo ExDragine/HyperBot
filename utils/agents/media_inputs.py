@@ -1,23 +1,80 @@
-"""Apply media capabilities and budgets before each model request."""
+"""Apply QQ media limits to the native parts retained for this provider call."""
 
+from dataclasses import dataclass, replace
+
+from pydantic_ai import messages as pai
+
+from utils.media import normalize_image_for_model
 from utils.media_budget import InlineMediaBudget
 
-from .inputs import filter_messages_for_model_capabilities
+from . import inputs
+
+MEDIA_BUDGET_NOTICE = "[媒体未内联：超出本次预算或大小未知；如有附件路径，可分批读取]"
 
 
+@dataclass(frozen=True)
 class MediaInputs:
-    def __init__(self, model: str, *, role=None, max_images: int, max_bytes: int):
-        self.model = model
-        self.role = role
-        self.max_images = max(0, max_images)
-        self.max_bytes = max(0, max_bytes)
+    model: str
+    max_images: int
+    max_bytes: int
+    role: str | None = None
 
-    def prepare_request(self, request):
-        messages = filter_messages_for_model_capabilities(request.messages, self.model, role=self.role)
-        views = [{"content": message.content} for message in messages]
-        budget = InlineMediaBudget(self.max_bytes, self.max_images)
-        bounded = budget.history(views)
-        return request.override(messages=[
-            message.model_copy(update={"content": view["content"]})
-            for message, view in zip(messages, bounded, strict=True)
-        ])
+    def prepare_messages(self, messages: list[pai.ModelMessage]) -> list[pai.ModelMessage]:
+        """Newest prompt or tool return first, then attachments in their original order."""
+        budget = InlineMediaBudget(max(0, self.max_bytes), max(0, self.max_images))
+        result = list(messages)
+        for index in reversed(range(len(result))):
+            message = result[index]
+            if not isinstance(message, pai.ModelRequest):
+                continue
+            parts = list(message.parts)
+            changed = False
+            for offset in reversed(range(len(parts))):
+                part = parts[offset]
+                if isinstance(part, (pai.UserPromptPart, pai.ToolReturnPart)):
+                    content = self._bounded(part.content, budget)
+                    if content is not part.content:
+                        parts[offset] = replace(part, content=content)
+                        changed = True
+            if changed:
+                result[index] = replace(message, parts=parts)
+        return result
+
+    def _bounded(self, content, budget):
+        items = content if isinstance(content, (list, tuple)) else [content]
+        if not any(pai.is_multi_modal_content(item) for item in items):
+            return content
+
+        kept = []
+        notices = []
+        for item in items:
+            if not pai.is_multi_modal_content(item):
+                kept.append(item)
+                continue
+            bounded = self._attachment(item, budget)
+            if isinstance(bounded, str):
+                notices.append(bounded)
+            else:
+                kept.append(bounded)
+        if notices:
+            kept.append("\n".join(dict.fromkeys(notices)))
+        elif all(a is b for a, b in zip(items, kept, strict=True)):
+            return content
+        return kept if isinstance(content, (list, tuple)) else kept[0]
+
+    def _attachment(self, item, budget):
+        # The host cannot verify the size of a URL or an uploaded-file handle.
+        if not isinstance(item, pai.BinaryContent):
+            return MEDIA_BUDGET_NOTICE
+        kind = item.media_type.partition("/")[0]
+        if kind not in inputs.MEDIA_CAPABILITIES:
+            kind = "file"
+        if not inputs.model_supports(self.model, inputs.MEDIA_CAPABILITIES[kind], role=self.role):
+            return inputs.MEDIA_OMITTED_NOTICES[kind]
+        if kind == "image":
+            image = normalize_image_for_model(item.data)
+            if image is None:
+                return inputs.INVALID_IMAGE_NOTICE
+            if (item.data, item.media_type) != (image.data, image.mime_type):
+                item = replace(item, data=image.data, media_type=image.mime_type)
+        return item if budget.take(item.data, kind) else MEDIA_BUDGET_NOTICE

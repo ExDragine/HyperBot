@@ -146,3 +146,21 @@ def test_usage_calibration_only_reserves_more_within_current_main_model_turn():
         assert current_input_margin("demo") == 1.5
         assert current_input_margin("other") == 1
     assert current_input_margin("demo") == 1
+
+
+def test_qq_budget_removes_only_the_rejected_prefix_in_a_merged_request():
+    from types import SimpleNamespace
+
+    from pydantic_ai import messages as pai
+
+    context = SimpleNamespace(conversation=None, user_id="7", group_id=None)
+    prior = [TurnMessage(role="user", content="same", id=f"qq:session:turn:{i}") for i in range(2)]
+    history = qq_history(prior, context, SessionWindow(), "unknown")
+    parts, _ = split_history(history.conversation.messages)
+    current = pai.UserPromptPart("same")
+    request = pai.ModelRequest(parts=[*parts, current], metadata={"run": "test"})
+    history.window = SessionWindow(message_tokens(prior[0]))
+    (kept,), estimates = history.prepare([request], parts, [current], [])
+    assert len(kept.parts) == 2 and kept.parts[0] is parts[1] and kept.parts[1] is current
+    assert kept.metadata == request.metadata and len(request.parts) == 3
+    assert [entry["id"] for entry in estimates] == ["qq:session:turn:1"]

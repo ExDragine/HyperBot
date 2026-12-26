@@ -47,6 +47,7 @@ from utils.providers.web_search import HostedTools
 from utils.structured_llm import structured_output
 from utils.tool_registry import REVIEWED_TOOLS, LocalQuery, ToolSpec
 
+from .context_tokens import native_inputs
 from .group_turn import GroupRun
 from .harness_controls import (
     VerifyWorkspace,
@@ -59,15 +60,15 @@ from .harness_controls import (
 )
 from .harness_skills import project_skill_reads, skill_capabilities
 from .harness_workspace import HarnessWorkspace
+from .media_inputs import MediaInputs
 from .private_turn import PrivateChatRun
 from .progress import ProgressEvent, emit_progress
 from .pydantic_messages import (
+    TOOL_ERROR,
     _feedback,
-    _InputPrompt,
-    _messages,
     _parameters,
     _project,
-    _prompt_message,
+    input_messages,
     prepare_inputs,
 )
 from .pydantic_tools import (
@@ -110,31 +111,37 @@ _GROUP_MEMORY_GUIDANCE = """MEMORY.md 对应本群共享的 SOUL.md，仅作可�
 _API_KEY = re.compile(r"sk-[a-zA-Z0-9_-]{32,}")
 
 
-def _redact(message):
-    if message.role != "user":
-        return message
-    content = message.content
+def _redact_item(item):
+    if isinstance(item, str):
+        return _API_KEY.sub("[API key]", item)
+    if isinstance(item, pai.TextContent) and _API_KEY.search(item.content):
+        # StructuredContent.value could otherwise send the original value to a structured provider.
+        return pai.TextContent(_API_KEY.sub("[API key]", item.content))
+    if isinstance(item, dict) and isinstance(item.get("text"), str) and _API_KEY.search(item["text"]):
+        return {**item, "text": _API_KEY.sub("[API key]", item["text"])}
+    return item
+
+
+def _redact_content(content):
     if isinstance(content, str):
-        content = _API_KEY.sub("[API key]", content)
-    else:
-        content = [
-            _API_KEY.sub("[API key]", item) if isinstance(item, str)
-            else {**item, "text": _API_KEY.sub("[API key]", item["text"])}
-            if isinstance(item, dict) and isinstance(item.get("text"), str) else item
-            for item in content
-        ]
-    return message.model_copy(update={"content": content})
+        return _redact_item(content)
+    items = [_redact_item(item) for item in content]
+    return content if all(a is b for a, b in zip(items, content, strict=True)) else items
+
+
+def _redact(message):
+    if message.role == "user":
+        return message.model_copy(update={"content": _redact_content(message.content)})
+    return message
 
 
 @dataclass(frozen=True)
-class _ModelInput:
-    """An attempt-local view of the QQ transcript and disclosed functions."""
+class _AttemptOptions:
+    """Only instructions and tool disclosure depend on the hosted-tool policy."""
 
-    messages: list[TurnMessage]
     system_message: TurnMessage
     tools: list
     context: AgentContext
-    compaction: pai.CompactionPart | None = None
 
     def override(self, **changes):
         return replace(self, **changes)
@@ -148,15 +155,51 @@ def _safe_feedback(part: pai.RetryFeedbackPart):
     return replace(part, content="上次回复未通过校验，请根据当前请求和工具结果重新作答。")
 
 
-def _provider_view(message, skill_bodies):
+def _refused(part):
+    return isinstance(part.metadata, dict) and (
+        "prompt_injection" in part.metadata or "tool_call_judge" in part.metadata
+        or part.metadata.get("origin") == "pydantic-ai-harness.tool_budgets.refusal.v1"
+    )
+
+
+def _safe_part(part, hints):
+    if isinstance(part, pai.RetryFeedbackPart):
+        return _safe_feedback(part)
+    if isinstance(part, pai.ToolReturnPart):
+        if part.outcome != "success":
+            hint = hints.get((part.tool_name, part.tool_call_id))
+            text = hint if hint and hint == part.content else TOOL_ERROR
+            return replace(part, content=text, metadata=None)
+        if _refused(part):
+            return replace(part, outcome="failed", metadata=None)
+        # Never rebuild a result from LocalResult: the SDK may already have trimmed its content.
+        if part.metadata is not None:
+            return replace(part, metadata=None)
+    if isinstance(part, pai.UserPromptPart):
+        content = _redact_content(part.content)
+        if content is not part.content:
+            return replace(part, content=content)
+    return part
+
+
+def _prepare_for_sdk(message, skill_bodies):
     if not isinstance(message, pai.ModelRequest):
         return message
     message = project_skill_reads(message, skill_bodies)
-    if not any(isinstance(p, pai.RetryFeedbackPart) for p in message.parts):
+    if not any(isinstance(part, pai.RetryFeedbackPart) for part in message.parts):
         return message
     return replace(message, parts=[
-        _safe_feedback(p) if isinstance(p, pai.RetryFeedbackPart) else p for p in message.parts
+        _safe_feedback(part) if isinstance(part, pai.RetryFeedbackPart) else part for part in message.parts
     ])
+
+
+def _provider_view(message, hints):
+    if not isinstance(message, pai.ModelRequest):
+        return message
+    parts = [_safe_part(part, hints) for part in message.parts]
+    if all(a is b for a, b in zip(parts, message.parts, strict=True)):
+        return message
+    return replace(message, parts=parts)
 
 
 class _Turn:
@@ -167,18 +210,18 @@ class _Turn:
         self.model = model
         self.attempts = ModelAttempts()
         self.component = "main"
-        self.attempt: _ModelInput | None = None
+        self.attempt: _AttemptOptions | None = None
         self.instructions = ""
         self.pending_input = True
         self.scoped = None
         self.history = None
         self.failure_hints = {}
-        self.inputs: tuple[TurnMessage, ...] = ()
+        self.inputs: list[pai.ModelMessage] = []
         self.prompt = system_prompt
         self.state: Any = {**state, "messages": [TurnMessage.from_input(item) for item in state["messages"]]}
         self.context = context
         self.reporter = reporter
-        self.policies = middleware
+        self.media = [item for item in middleware if isinstance(item, MediaInputs)]
         self.hosted = [item for item in middleware if isinstance(item, HostedTools)]
         self.tools = {t.name: t for t in tools}
         self.registry = {**{t.name: t for t in skill_tools}, **self.tools}
@@ -199,10 +242,7 @@ class _Turn:
             if hint and hint == part.content:
                 feedback[0] = feedback[0].model_copy(update={"content": hint})
             return feedback
-        if isinstance(part.metadata, dict) and (
-            "prompt_injection" in part.metadata or "tool_call_judge" in part.metadata
-            or part.metadata.get("origin") == "pydantic-ai-harness.tool_budgets.refusal.v1"
-        ):
+        if _refused(part):
             feedback[0] = feedback[0].model_copy(update={"status": "error"})
         return feedback
 
@@ -219,41 +259,6 @@ class _Turn:
                 elif isinstance(part, pai.ToolReturnPart):
                     self.state["messages"].extend(self._tool_feedback(part))
         return "\n".join(instructions)
-
-    def _input_view(self, live):
-        """Pair each transient budget view with its native source, even for reused call IDs."""
-        rows: list[tuple[TurnMessage | None, pai.ModelResponse | pai.ModelRequestPart | None]] = []
-        for item in live:
-            if isinstance(item, pai.ModelResponse):
-                # Budget text and calls only. Keep native files, citations, thinking and
-                # provider signatures on the response without rebuilding delivery artifacts.
-                view = TurnMessage(
-                    role="assistant", content=item.text or "",
-                    tool_calls=[{"name": c.tool_name, "args": c.args_as_dict(), "id": c.tool_call_id} for c in item.tool_calls],
-                )
-                rows.append((view, item))
-                continue
-            extra = []
-            for part in item.parts:
-                if isinstance(part, pai.ToolReturnPart):
-                    receipt, *media = self._tool_feedback(part)
-                    rows.append((receipt, part))
-                    extra.extend((msg, None) for msg in media)
-                elif isinstance(part, _InputPrompt):
-                    rows.append((part.budget_view(self.inputs), None))
-                elif isinstance(part, (pai.UserPromptPart, pai.SystemPromptPart)):
-                    skill = isinstance(part.content, str) and '<pyai:context id="capability:' in part.content
-                    source = "skill" if skill else "harness"
-                    if isinstance(part, pai.SystemPromptPart):
-                        view = TurnMessage(role="system", content=part.content, context_source=source)
-                    else:
-                        view = _prompt_message(part.content, source)
-                    rows.append((view, part))
-                elif isinstance(part, (pai.ToolAvailabilityDeltaPart, pai.ModelSettingsDeltaPart)):
-                    # Native changes have a position in provider history, but no QQ text or media.
-                    rows.append((None, part))
-            rows.extend(extra)
-        return rows
 
     def closing(self, settings):
         return (
@@ -276,7 +281,7 @@ class _Turn:
             t for t in params.function_tools
             if t.name not in self.registry or t.capability_id is None or ctx.is_tool_available(t)
         ]
-        request = _ModelInput(list(self.inputs), TurnMessage(role="system", content=self.instructions), tools, self.context)
+        request = _AttemptOptions(TurnMessage(role="system", content=self.instructions), tools, self.context)
         if self.closing(request_context.model_settings):
             # Avoid advertising hosted tools or reserving their quota for a text-only answer.
             request = request.override(tools=[])
@@ -295,36 +300,33 @@ class _Turn:
         return replace(request_context, model_request_parameters=params)
 
     def bounded_input(self, messages, *, final=False):
-        # The SDK compacts *after* prepare_model_request. Apply media limits
-        # and select QQ history against the actual retained message list.
-        # SDK history may include pre-compaction entries for audit. Select its native
-        # window before moving any compaction receipt or prepending QQ records.
-        messages = pai.post_compaction_window(messages)
-        history, live = split_history(messages) if self.history else ([], messages)
-        # The SDK can poll a suspended provider job within the same request.
-        # Its partial response isn't a completed transcript turn yet.
-        continuation = live[-1] if live and isinstance(live[-1], pai.ModelResponse) and live[-1].state == "suspended" else None
-        if continuation is not None:
-            live = live[:-1]
-        note = next((part for item in reversed(live) if isinstance(item, pai.ModelRequest)
-                     for part in reversed(item.parts) if isinstance(part, pai.CompactionPart)), None)
-        rows = self._input_view(live)
+        """Apply QQ limits to the SDK window after compaction, including overflow retries."""
         if self.attempt is None:
             raise RuntimeError("Model request was not prepared")
-        request = self.attempt.override(messages=[_redact(item) for item, _ in rows if item is not None], compaction=note)
-        if history and self.history:
-            request = self.history.prepare(history, request)
-        for policy in self.policies:
-            if not isinstance(policy, HostedTools):
-                request = policy.prepare_request(request)
+        request = self.attempt
         if final:
             request = request.override(
                 tools=[], system_message=TurnMessage(role="system", content=request.system_message.text + "\n\n" + _FINAL_ANSWER),
             )
-        outgoing = _messages(request, [source for _, source in rows])
-        if continuation is not None:
-            outgoing.append(continuation)
-        return request, outgoing
+        # A suspended continuation can bypass Model.prepare_messages. Filter the actual
+        # prompts and tool returns here, including user-channel data rendered by the SDK.
+        outgoing = [_provider_view(m, self.failure_hints) for m in pai.post_compaction_window(messages)]
+        for policy in self.media:
+            outgoing = policy.prepare_messages(outgoing)
+        prior, live = split_history(outgoing) if self.history else ([], outgoing)
+        inputs = list(native_inputs(live))
+        if prior and self.history:
+            outgoing, history = self.history.prepare(outgoing, prior, [request.system_message, *inputs], request.tools)
+            inputs = [*history, *inputs]
+
+        # A suspended response must remain last. Keep request boundaries and SDK metadata.
+        for index in reversed(range(len(outgoing))):
+            message = outgoing[index]
+            if isinstance(message, pai.ModelRequest):
+                if message.instructions != request.system_message.text:
+                    outgoing[index] = replace(message, instructions=request.system_message.text)
+                break
+        return request, outgoing, [request.system_message, *inputs]
 
     async def record(self, answer):
         for call in answer.tool_calls:
@@ -434,8 +436,8 @@ class _NativeProvider(WrapperModel):
     def prepare_messages(self, messages, model_request_parameters=None):
         # Work on this provider's view only. The SDK needs its instruction
         # deltas intact to restore loaded skills across compaction.
-        messages = prepare_inputs(messages, self.turn.attempt)
-        projected = [_provider_view(m, self.turn.skill_bodies) for m in messages]
+        messages = prepare_inputs(messages, self.turn.inputs)
+        projected = [_prepare_for_sdk(m, self.turn.skill_bodies) for m in messages]
         return super().prepare_messages(projected, model_request_parameters)
 
     @asynccontextmanager
@@ -470,13 +472,10 @@ class _NativeProvider(WrapperModel):
             if parts is not None:
                 parts = [*parts, pai.InstructionPart(content=_FINAL_ANSWER, dynamic=True)]
             model_request_parameters = replace(params, function_tools=[], native_tools=[], instruction_parts=parts)
-        request, history = self.turn.bounded_input(messages, final=final)
+        request, history, inputs = self.turn.bounded_input(messages, final=final)
         # start() consumes a slot, so closing() would describe the next attempt.
         self.turn.final_request = final
         retry = self.turn.attempts.start()
-        inputs = [request.system_message, *request.messages]
-        if request.compaction and request.compaction.content:
-            inputs.append({"role": "system", "content": request.compaction.content})
         with native_model_call(self.turn.component, self.model_name, inputs, request.tools, retry=retry) as finish:
             if private:
                 try:
@@ -697,7 +696,6 @@ async def run_pydantic(
         )
     toolsets = await _toolsets(turn, capabilities, native_search, mcp_loader)
     await emit_progress(reporter, ProgressEvent("thinking", "正在思考…"))
-    turn.inputs = tuple(turn.state["messages"])
     try:
         await _drive(turn, context, workspace, toolsets, capabilities, qq_task, output_schema)
     except EndTurn:
@@ -755,7 +753,6 @@ def _conversation(turn, capabilities, task):
     conversation = turn.history.conversation if turn.history else None
     if task:
         if task.conversation is not None:
-            turn.inputs = ()
             turn.history = None
         if not task.recovery:
             capabilities.extend(task.capabilities())
@@ -764,6 +761,10 @@ def _conversation(turn, capabilities, task):
 
 async def _drive(turn, context, workspace, toolsets, capabilities, task, output_schema=None):
     conversation = _conversation(turn, capabilities, task)
+    # A resumed task already has its input. Decode fresh QQ attachments once per turn,
+    # then let each provider attempt frame and budget that same original input.
+    if not task or task.conversation is None:
+        turn.inputs = input_messages(turn.state["messages"])
     limits = UsageLimits(
         request_limit=EnvConfig.AGENT_MODEL_CALL_LIMIT, tool_calls_limit=EnvConfig.AGENT_TOOL_CALL_LIMIT,
     )

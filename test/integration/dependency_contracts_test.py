@@ -25,17 +25,15 @@ import json
 import httpx2
 from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
-from utils.agents.pydantic_messages import _messages
+from utils.agents.pydantic_messages import input_messages
 from utils.agents.transcript import TurnMessage
 from utils.llm_factory import create_agent_model
 from plugins.agent import reply_context
 from datetime import UTC, datetime
 from plugins.agent.adapters.qq import QqMessageAdapter
-from utils.agent_context import AgentContext
 from utils.agent_protocol import AgentRequest
 from utils.agents.media_inputs import MediaInputs
 from utils.agents.neutral_core import _current_message
-from utils.agents.pydantic_runtime import _ModelInput
 from utils.configs import EnvConfig
 from utils.database import MessageDatabase
 from plugins.agent.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
@@ -100,14 +98,11 @@ async def run():
                 quoted_payload=payload, quoted_images=images,
             )
             inbound = AgentRequest("request", current, (), "group-123", frozenset(), "qq")
-            request = _ModelInput([TurnMessage.from_input(_current_message(inbound))],
-                TurnMessage(role="system", content="inspect"), [], AgentContext())
-            filtered = MediaInputs(model_name, role="advanced", max_bytes=1024*1024, max_images=4).prepare_request(request)
+            native = input_messages([TurnMessage.from_input(_current_message(inbound))])
+            policy = MediaInputs(model_name, role="advanced", max_bytes=1024*1024, max_images=4)
             for model in models:
-                view = SimpleNamespace(model=model, messages=filtered.messages,
-                    tools=[], system_message=TurnMessage(role="system",content="inspect"))
                 with patch.object(httpx2.AsyncClient, "send", capture):
-                    await model.request(_messages(view), model.settings, ModelRequestParameters())
+                    await model.request(policy.prepare_messages(native), model.settings, ModelRequestParameters())
                 request = requests.pop()
                 outgoing = request.get("messages", request.get("input"))[-1]
                 assert outgoing["role"] == "user"

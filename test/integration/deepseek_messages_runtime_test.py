@@ -16,7 +16,7 @@ import json
 import sys
 sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, Response
-from utils.agents.transcript import TurnMessage
+from pydantic_ai import messages as pai
 from utils.agents.citations import cited_message
 from utils.configs import EnvConfig
 from utils.llm_factory import native_web_search_tools, provider_request_overrides
@@ -89,41 +89,34 @@ async def run():
         }
         return Response(200, json=body([{"type": "text", "text": "done"}], "end_turn"))
 
-    from types import SimpleNamespace
     from unittest.mock import patch
     from pydantic_ai.models import Model, ModelRequestParameters
     from pydantic_ai.tools import ToolDefinition
-    from utils.agents.pydantic_messages import _messages, _parameters, _project
+    from utils.agents.pydantic_messages import _parameters, _project
     from utils.llm_factory import create_agent_model
     model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
         NAME, PROVIDER, user_id="workspace-id", cache_key="test",
     ))
     assert isinstance(model, Model)
-    request = SimpleNamespace(model=model, messages=[TurnMessage(role="user", content="Search and read the source")],
-        tools=[ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))],
-        system_message=TurnMessage(role="system", content="System"))
-    from pydantic_ai.messages import ToolReturnPart
-    live = []
+    tools = [ToolDefinition(name="read_image"), *({"type": kind} for kind in native_web_search_tools(NAME, PROVIDER))]
+    live = [
+        pai.ModelRequest(parts=[pai.UserPromptPart("Search and read the source")], instructions="System"),
+    ]
     async def send(client, req, **kwargs):
         response = handle(req)
         response.request = req
         return response
     async def predict():
-        if live:
-            receipt = request.messages[-1]
-            live.append(ToolReturnPart(
-                tool_name=receipt.name, tool_call_id=receipt.tool_call_id, content=receipt.content,
-            ))
-        response = await model.request(
-            _messages(request, live), model.settings, _parameters(ModelRequestParameters(), request.tools),
-        )
+        response = await model.request(live, model.settings, _parameters(ModelRequestParameters(), tools))
         live.append(response)
         return _project(response, model.system)
     with patch.object(AsyncClient, "send", send):
         answer = await predict()
         check_evidence(answer)
-        request.messages.extend([answer, TurnMessage(role="tool", content=[{"type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png"}], tool_call_id="toolu_test",
-            name="read_image")])
+        live.append(pai.ModelRequest(parts=[pai.ToolReturnPart(
+            tool_name="read_image", tool_call_id="toolu_test",
+            content=[pai.BinaryContent(b"image", media_type="image/png")],
+        )], instructions="System"))
         assert (await predict()).text == "done"
     assert len(seen) == 2
 def check_evidence(result):
