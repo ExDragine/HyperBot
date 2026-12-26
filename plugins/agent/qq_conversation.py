@@ -2,6 +2,7 @@
 
 import logging
 import re
+from dataclasses import replace
 
 from utils.agent_protocol import AgentResponse
 from utils.agents.group_turn import GroupRun
@@ -82,6 +83,12 @@ class QqConversation:
     def _remember_recovery(self, task):
         self.recovery = task
 
+    @property
+    def can_notify_quota(self) -> bool:
+        return isinstance(self.scope, PrivateChatRun) or (
+            isinstance(self.scope, GroupRun) and self.scope.addressed
+        )
+
     async def run(self, request, *, tools=(), progress_reporter=None):
         ctx = self.context
         actor = str(ctx.user_id)
@@ -117,6 +124,11 @@ class QqConversation:
                 if current_turn(ctx.user_id, ctx.group_id) is not self.scope:
                     raise PermissionError("wrong QQ scope")
                 self.response = await self.core.run(request, tools=tools, progress_reporter=progress_reporter)
+            if self.response.error_code == "weekly_quota_exceeded" and not self.can_notify_quota:
+                # Settle a proactive turn silently before the orchestrator routes failures to QQ.
+                self.response = replace(
+                    self.response, status="silent", should_reply=False, text="", artifacts=(), citations=(),
+                )
         return self.response
 
     async def send(self, target, response):

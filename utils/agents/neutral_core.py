@@ -275,6 +275,7 @@ class HyperBotCore:
             run_id=result.run_id,
             usage=result.usage or {},
             citations=result.citations,
+            error_code=result.error_code,
         )
 
 

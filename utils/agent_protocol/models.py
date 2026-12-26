@@ -195,6 +195,7 @@ class AgentResponse:
     run_id: str | None = None
     usage: Mapping[str, object] = field(default_factory=dict)
     citations: tuple[WebCitation, ...] = ()
+    error_code: str | None = None
 
 
 class DeliveryStatus(StrEnum):

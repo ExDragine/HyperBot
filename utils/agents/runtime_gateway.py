@@ -74,6 +74,7 @@ class AgentRuntimeResult:
     run_id: str | None = None
     usage: dict[str, Any] | None = None
     citations: tuple[WebCitation, ...] = ()
+    error_code: str | None = None
 
 
 _VISIBLE_TEXT_BLOCK_TYPES = frozenset({"text", "output_text"})
@@ -358,6 +359,7 @@ async def normalize_result(result: AgentResult, user_text: str) -> AgentRuntimeR
         run_id=result.get("run_id"),
         usage=result.get("usage"),
         citations=citations,
+        error_code=result.get("error_code"),
     )
 
 

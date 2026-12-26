@@ -403,7 +403,7 @@ async def _send_qq_neutral_notice(context: AgentRequestContext, text: str) -> bo
 
 async def _notify_low_quota(context: AgentRequestContext, outcome: TurnOutcome) -> None:
     """Send a separate service notice without changing the settled reply or its history."""
-    if outcome.status != TurnStatus.DELIVERED or _allows_silent_reply(context):
+    if outcome.status != TurnStatus.DELIVERED:
         return
 
     async def notify():
@@ -505,7 +505,7 @@ async def _run_qq_neutral(
             allow_silent_reply=_allows_silent_reply(context),
         )
         await delivery.settle(outcome)
-        if session.scope and session.scope.low_weekly_quota:
+        if session.can_notify_quota and session.scope.low_weekly_quota:
             await _notify_low_quota(context, outcome)
     if outcome.status in {TurnStatus.DELIVERED, TurnStatus.HISTORY_APPEND_FAILED}:
         if outcome.status == TurnStatus.HISTORY_APPEND_FAILED:

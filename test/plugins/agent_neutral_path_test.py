@@ -160,6 +160,48 @@ async def test_neutral_path_delivers_only_final_reply(agent, monkeypatch, group_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("context_options", "error_code", "should_notify"),
+    [
+        pytest.param({"direct_mention": False}, "weekly_quota_exceeded", False, id="proactive"),
+        pytest.param({"direct_mention": True}, "weekly_quota_exceeded", True, id="mentioned"),
+        pytest.param(
+            {"direct_mention": False, "group_channel": SimpleNamespace(addressed=True, wake_prefix="bot")},
+            "weekly_quota_exceeded", True, id="wake-word",
+        ),
+        pytest.param({"group_id": None, "direct_mention": False}, "weekly_quota_exceeded", True, id="private"),
+        pytest.param({"direct_mention": False}, "budget_exceeded", True, id="other-limit"),
+    ],
+)
+async def test_weekly_exhaustion_obeys_qq_addressing(agent, monkeypatch, context_options, error_code, should_notify):
+    from unittest.mock import AsyncMock
+
+    # The same display text for both errors ensures routing uses the stable error code.
+    chat = AsyncMock(return_value={
+        "status": "failed", "error_code": error_code, "error": "LimitExceeded",
+        "response": {"messages": [agent.agent_reply("额度提示")]},
+    })
+    send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
+    db = SimpleNamespace(qq_sessions=SimpleNamespace(silent=AsyncMock()), insert=AsyncMock())
+    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "send_messages", send)
+    monkeypatch.setattr(agent.storage, "messages_db", db)
+    context = _context(agent, message_id=18, **context_options)
+    turn = agent.QqTurnContext(history=[], own_messages=[], group_background=[], later_replies=[])
+
+    assert await agent._run_qq_neutral(context, [], turn) is should_notify
+    chat.assert_awaited_once()
+    db.insert.assert_not_awaited()
+    if should_notify:
+        send.assert_awaited_once()
+        assert agent.outgoing_message_content(send.await_args_list[0].args[2]["messages"][0]) == "额度提示"
+        db.qq_sessions.silent.assert_not_awaited()
+    else:
+        send.assert_not_awaited()
+        db.qq_sessions.silent.assert_awaited_once_with(18)
+
+
+@pytest.mark.asyncio
 async def test_weekly_warning_follows_confirmed_answers_only(agent, monkeypatch):
     from unittest.mock import AsyncMock
 

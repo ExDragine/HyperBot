@@ -61,7 +61,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 - 群聊由 GroupChannel 按机器人和群号串行执行，释放 workspace 后再取 delivery 锁发送。私聊按 delivery → workspace 的顺序取得锁。禁止在 workspace 内反向获取投递锁。
 - 平台消息按机器人和会话去重；当前消息、引用和历史共用媒体预算，当前输入优先。
 - QQ 最终文本确认发送成功后才写入 assistant 历史；队列与投递失败规则见 `docs/message_flow.md`。
-- QQ 私聊和群聊只投递最终回复、媒体工件、必要的失败提示和周额度提醒，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。私聊和点名群聊确认送达后可发送一次低额度提醒，按 QQ 号和周次去重，不写入助手历史。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。
+- QQ 私聊和群聊只投递最终回复、媒体工件、必要的失败提示和周额度提醒，不发送思考、工具调用、子代理或过程发言等状态消息，也不为群聊状态分类调用 Signal。周额度提醒仅在私聊和点名群聊中发送。低额度提醒在回复确认送达后按 QQ 号和周次去重，不写入助手历史。未点名的群聊主动回复遇到 `weekly_quota_exceeded` 时静默结算。中性编排与运行时提供可选的 `progress_reporter`，QQ 入口省略该参数。
 
 ---
 
