@@ -166,7 +166,7 @@ QQ 私聊与[基础群聊](docs/message_flow.md#群聊) 共用 `QqConversation`�
 - `RetryOnModelErrors` 处理瞬时模型错误。前台私聊主模型同一步对同一模型的重试与退避共用 SDK 的 `request_timeout`。托管联网失败时优先按供应商策略在当前请求降级。只读工具异常返回脱敏提示，写操作和未分类工具异常终止当前轮次，禁止整轮重试。
 - 每次请求在 SDK 压缩后使用 `post_compaction_window` 选取原生消息。媒体预算直接作用于原生提示和工具返回，超限时只替换受影响的部分。按完整轮次裁剪 QQ 历史。禁止从投递回执或用量估算数据重建模型历史。
 - 前台 QQ 每轮创建独立的内存 WorkLog。经 QQ 身份校验的前台私聊和点名群聊可使用 `qq_tasks.py` 的 AskUser 续答和 StepPersistence 恢复。群聊按机器人、群号和发言者隔离，校验成员边界、撤回和取消记录。续答凭当轮用户原文和编号消费，不接受引用代答。恢复只能总结已完成步骤，结果不明的调用不得重放。
-- 主代理的逻辑请求、实际调用尝试和工具预算分别由 `[limits].agent_model_call_limit`、`agent_model_attempt_limit` 和 `agent_tool_call_limit` 控制。尝试上限为 0 时，前台私聊和群聊在请求上限之上分别增加 `private_model_retry_reserve` 和 `group_model_retry_reserve`，其他入口沿用请求上限。前台私聊和群聊都启用单轮计划和只读文档委派。文档子代理有独立调用预算，Token 用量计入发言者的 `qq_weekly_token_limit`，按 QQ 号跨私聊和群聊共享，北京时间周一零点重置，默认 0 关闭。
+- 主代理的逻辑请求、实际调用尝试和工具预算分别由 `[limits].agent_model_call_limit`、`agent_model_attempt_limit` 和 `agent_tool_call_limit` 控制。尝试上限为 0 时，前台私聊和群聊在请求上限之上分别增加 `private_model_retry_reserve` 和 `group_model_retry_reserve`，其他入口沿用请求上限。前台私聊和群聊都启用单轮计划和只读文档委派。文档子代理有独立调用预算，模型费用计入发言者的 `qq_weekly_usd_limit`，按 QQ 号跨私聊和群聊共享，北京时间周一零点重置，默认 1 美元，0 关闭。
 - 前台私聊分别计算排队和执行期限。最后一次主模型请求仅允许收尾。敏感工具调用前检查权限，发送前检查本轮文件版本。详见 `docs/agent-execution-controls.md`。
 - QQ 按机器人、群号和用户号保存个人轮次及两次触发之间的本人补充。所有群默认按引用或近期送达时间跨成员续接本群同一机器人的公开问答。每轮创建独立 Agent，确认送达的正文、回执索引和轮次原子落库。详见 `docs/agent-sessions.md`。
 - `managed_agent_turn` 收集模型请求和工具用量，成功/失败返回 `usage`，取消也保留进程内统计；Dashboard `/api/dashboard/status/usage` 返回最近 100 轮无正文记录。详见 `docs/agent-execution-controls.md`。

@@ -519,6 +519,15 @@ wheels = [
 ]
 
 [[package]]
+name = "chinesecalendar"
+version = "1.12.1"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/71/e6/978dff193c59923dc246142f9b9a92ff58dfbfa6d782cf7b22df71dadc8c/chinesecalendar-1.12.1.tar.gz", hash = "sha256:cf36d710c89a183b2050cc7b0cddc28a4c270e5a17ccfdfae626dba6c21fef95" }
+wheels = [
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/78/61/00ae63bc892f56e6c65f04fc29dd1708d71cd8bec9fd1c48618cd7fc5418/chinesecalendar-1.12.1-py3-none-any.whl", hash = "sha256:abad3683598f6de9bcd49f45438b6d88a2a409bb7819bfd9a271d0ff7ae42e1c" },
+]
+
+[[package]]
 name = "click"
 version = "8.5.1"
 source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
@@ -1186,6 +1195,7 @@ dependencies = [
     { name = "a2ui-agent-sdk" },
     { name = "bcrypt" },
     { name = "beautifulsoup4" },
+    { name = "chinesecalendar" },
     { name = "filelock" },
     { name = "gitpython" },
     { name = "httpx2", extra = ["http2"] },
@@ -1238,6 +1248,7 @@ requires-dist = [
     { name = "a2ui-agent-sdk", specifier = ">=0.13,<0.14" },
     { name = "bcrypt" },
     { name = "beautifulsoup4" },
+    { name = "chinesecalendar", specifier = ">=1.11,<2" },
     { name = "filelock", specifier = ">=4.0.12" },
     { name = "gitpython" },
     { name = "httpx2", extras = ["http2"] },

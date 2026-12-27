@@ -89,7 +89,7 @@ UniMessage 文本、图片、视频或文件回复
 
 部分工具是受限工具：网页截图/录屏只有在用户明确要求查看网页外观或录制页面时才暴露；ENS 专业气象工具有独立前缀和门控规则。调用预算、用量统计和错误处理约定见 [Agent 执行控制](docs/agent-execution-controls.md)。MCP 外部工具在首轮 Agent 执行时异步发现，单个服务故障不会使全部工具失效。
 
-上表列出机器人提供的工具。实际可用范围取决于[当前会话与权限](docs/message_flow.md#执行与投递检查)。前台私聊和群聊均支持规划和只读文档委派。只有私聊或点名群聊在 AskUser 追问时保存计划，发起人凭编号续答后才能接着使用。可通过 `[limits].qq_weekly_token_limit` 按 QQ 号设置跨私聊和群聊的每周总 Token 额度，默认关闭。详见[执行控制](docs/agent-execution-controls.md)。
+上表列出机器人提供的工具。实际可用范围取决于[当前会话与权限](docs/message_flow.md#执行与投递检查)。前台私聊和群聊均支持规划和只读文档委派。只有私聊或点名群聊在 AskUser 追问时保存计划，发起人凭编号续答后才能接着使用。每个 QQ 号跨私聊和群聊共享每周 1 美元的模型费用额度，可用 `[limits].qq_weekly_usd_limit` 调整，0 关闭。详见[执行控制](docs/agent-execution-controls.md)。
 
 ## 技术栈
 

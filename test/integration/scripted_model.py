@@ -1,7 +1,19 @@
 """Offline Pydantic AI models for exercising the real Harness in subprocesses."""
 
+from decimal import Decimal
+
 from pydantic_ai import messages as pai
 from pydantic_ai.models.function import FunctionModel
+
+
+class OfflineModel(FunctionModel):
+    """Synthetic calls are free unless a billing test supplies a cost."""
+
+    async def request(self, *args, **kwargs):
+        response = await super().request(*args, **kwargs)
+        if response.usage.cost is None and not response.usage.unmeasured_requests:
+            response.usage.cost = Decimal(0)
+        return response
 
 
 def answer(content="", *, tool_calls=()):
@@ -26,7 +38,7 @@ def scripted_model(responses, *, observe=None):
             raise AssertionError("Unexpected extra model call")
         return reply(messages, info) if callable(reply) else reply
 
-    return FunctionModel(respond, model_name="contract-model")
+    return OfflineModel(respond, model_name="contract-model")
 
 
 async def exercise(model, tools, *, prompt="test", context=None, policies=None, memory=None, document=None):

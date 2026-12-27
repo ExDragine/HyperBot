@@ -722,9 +722,9 @@ async def _configure_qq_turn(turn, capabilities, task):
         else EnvConfig.PRIVATE_MODEL_RETRY_RESERVE
     )
     turn.attempts.limit = EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT or (EnvConfig.AGENT_MODEL_CALL_LIMIT + reserve)
-    if not EnvConfig.QQ_WEEKLY_TOKEN_LIMIT:
+    if not EnvConfig.QQ_WEEKLY_USD_LIMIT:
         return None
-    quota = WeeklyQuota(turn.scoped.user_id, EnvConfig.QQ_WEEKLY_TOKEN_LIMIT)
+    quota = WeeklyQuota(turn.scoped.user_id, EnvConfig.QQ_WEEKLY_USD_LIMIT)
     # Check before MCP setup and before QqTask.begin claims the pending answer.
     await quota.check()
     capabilities.append(quota.limits)

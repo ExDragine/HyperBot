@@ -12,6 +12,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic_ai import exceptions as model_errors
 from pydantic_ai_harness.detect_loops import LoopDetectedError
+from pydantic_ai_harness.spend_limits import UnpricedModelError
 
 from utils.agent_protocol import AgentArtifact
 from utils.configs import EnvConfig
@@ -43,6 +44,8 @@ class AgentResult(TypedDict):
 
 def failure_code(exc: Exception) -> str | None:
     """Keep public error codes stable without translating native failures into SDK exceptions."""
+    if isinstance(exc, UnpricedModelError):
+        return "model_unpriced"
     if isinstance(exc, WeeklyQuotaExceeded):
         return "weekly_quota_exceeded"
     if isinstance(exc, BUDGET_ERRORS):
@@ -71,6 +74,7 @@ def failure_code(exc: Exception) -> str | None:
 
 
 _ERROR_MESSAGES = {
+    "model_unpriced": "无法核算本次模型费用，已停止本轮。请联系管理员检查模型单价或用量回报。",
     "weekly_quota_exceeded": "这周的聊天额度用完啦，周一零点恢复。",
     "budget_exceeded": "本次任务已达到调用上限，已停止继续执行。请缩小任务范围后再试。",
     "repeated_tool_calls": "检测到重复工具调用，已停止本轮。请先核对已完成的操作。",

@@ -2,6 +2,7 @@
 
 # ruff: noqa: S101
 
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -214,10 +215,10 @@ async def test_weekly_warning_follows_confirmed_answers_only(agent, monkeypatch)
 
     engine = create_engine("sqlite://")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    monkeypatch.setattr(agent.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 100)
+    monkeypatch.setattr(agent.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 100)
     quota = WeeklyQuota("7", 100)
     (status,) = await quota.limits.status(scope=quota._scope())
-    await quota.store.add_many([SpendEntry(key=status.key, tokens=90)])
+    await quota.store.add_many([SpendEntry(key=status.key, usd=Decimal(90))])
     sent = []
     notices = iter([DeliveryResult(1, 0), DeliveryResult(1, 0, uncertain=True)])
 

@@ -266,7 +266,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 主代理每次运行最多发起 `agent_model_call_limit` 次逻辑请求。供应商调用尝试（含重试）另受 `agent_model_attempt_limit` 限制。默认值 0 表示沿用本轮请求上限，前台私聊和群聊分别额外预留 `private_model_retry_reserve` 和 `group_model_retry_reserve` 次尝试。显式设置正数尝试上限后不再额外预留。
 
-`[limits].qq_weekly_token_limit` 默认 0，关闭周额度和提醒。设为正整数后，每个 QQ 号在私聊和全部群共享这一周的总 Token。余量降至 10% 或以下且尚未用尽时，每周提醒一次。额度和提醒标记按北京时间每周一零点重置。主代理与文档子代理合并计量，已发出的请求可能超额。详见 [QQ 用户周额度](agent-execution-controls.md#qq-用户周额度)。
+`[limits].qq_weekly_usd_limit` 默认 1.00，单位为美元，0 关闭周额度和提醒。每个 QQ 号在私聊和全部群共享本周模型费用额度。新字段优先。只有旧字段 `qq_weekly_token_limit` 时，原值 0 保持关闭，正数改用每周 1 美元。余量降至 10% 或以下且尚未用尽时，每周提醒一次。额度和提醒标记按北京时间每周一零点重置。主代理与文档子代理合并计量，已发出的请求可能超额。详见 [QQ 用户周额度](agent-execution-controls.md#qq-用户周额度)。
 
 `agent_tool_budgets` 是工具名到正整数上限的表。显式填写会替换整张默认表，`{}` 仅关闭单工具限制。默认值见 [env.toml.example](../env.toml.example)，具体计数见[原生执行控制](agent-execution-controls.md#原生执行控制)。
 

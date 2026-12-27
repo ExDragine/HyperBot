@@ -10,7 +10,7 @@ from pydantic_ai.exceptions import ModelRequestTimeout, ModelServerError, RetryM
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.wrap_up_at_limits import DEFAULT_WRAP_UP_PROMPT
 
-from test.integration.scripted_model import answer, exercise, scripted_model
+from test.integration.scripted_model import OfflineModel, answer, exercise, scripted_model
 from utils.agents import pydantic_auxiliary, pydantic_runtime
 from utils.agents.execution import failure_code
 from utils.agents.private_turn import PrivateChatRun
@@ -99,7 +99,7 @@ async def test_private_retry_uses_the_remaining_model_deadline(monkeypatch):
         return answer("done")
 
     monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_LLM_TIMEOUT_SECONDS", 30)
-    model = FunctionModel(respond, settings={"request_timeout": 10})
+    model = OfflineModel(respond, settings={"request_timeout": 10})
     with bind_turn(PrivateChatRun("test")):
         await exercise(model, [])
     first, retry = timeouts

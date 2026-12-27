@@ -215,6 +215,15 @@ class AutoReplyPolicy(_FrozenConfig):
     blacklist_group_list: tuple[int | str, ...] = ()
 
 
+class ModelRates(_FrozenConfig):
+    """USD per million text tokens. Cache writes default to regular input."""
+    input: float = Field(ge=0, allow_inf_nan=False)
+    output: float = Field(ge=0, allow_inf_nan=False)
+    cache_read: float = Field(ge=0, allow_inf_nan=False)
+    cache_write: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cache_write_1h: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
 class LimitConfig(_FrozenConfig):
     paint_rate_limit_max_requests: int = Field(default=3, ge=1)
     paint_rate_limit_window_seconds: int = Field(default=600, ge=1)
@@ -237,7 +246,8 @@ class LimitConfig(_FrozenConfig):
     private_queue_timeout_seconds: int = Field(default=0, ge=0)
     private_model_retry_reserve: int = Field(default=4, ge=0)
     group_model_retry_reserve: int = Field(default=4, ge=0)
-    qq_weekly_token_limit: int = Field(default=0, ge=0)
+    qq_weekly_usd_limit: float = Field(default=1.0, ge=0, allow_inf_nan=False)
+    model_rates: dict[str, ModelRates] = Field(default_factory=dict)
     private_task_persistence: bool = True
     group_task_persistence: bool = True
     private_run_token_limit: int = Field(default=0, ge=0)
@@ -532,6 +542,10 @@ def parse_config(config: Mapping[str, Any]) -> HyperBotSettings:
     for key in ("group_topic_concurrency", "private_review_timeout_seconds", "private_review_input_tokens", "private_daily_request_limit"):
         normalized["limits"].pop(key, None)
     normalized["limits"].pop("agent_ptc_call_limit", None)
+    # Old Token ceilings have no fixed USD equivalent. Preserve an explicit opt-out.
+    limits = normalized["limits"]
+    if limits.pop("qq_weekly_token_limit", None) == 0:
+        limits.setdefault("qq_weekly_usd_limit", 0.0)
     normalized["sessions"].pop("shared_group_ids", None)
     normalized["sessions"].pop("observe_group_ids", None)
     normalized["agent"].pop("tool_long_text_forward_threshold", None)
@@ -659,7 +673,8 @@ class EnvConfig:
     PRIVATE_QUEUE_TIMEOUT_SECONDS: ClassVar[int]
     PRIVATE_MODEL_RETRY_RESERVE: ClassVar[int]
     GROUP_MODEL_RETRY_RESERVE: ClassVar[int]
-    QQ_WEEKLY_TOKEN_LIMIT: ClassVar[int]
+    QQ_WEEKLY_USD_LIMIT: ClassVar[float]
+    MODEL_RATES: ClassVar[dict[str, ModelRates]]
     PRIVATE_TASK_PERSISTENCE: ClassVar[bool]
     GROUP_TASK_PERSISTENCE: ClassVar[bool]
     PRIVATE_RUN_TOKEN_LIMIT: ClassVar[int]

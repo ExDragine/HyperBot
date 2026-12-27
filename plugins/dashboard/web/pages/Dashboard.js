@@ -63,10 +63,18 @@ const DashboardPage = {
                         <p class="text-xl font-semibold">{{ overview.agent_usage?.input_tokens || 0 }} / {{ overview.agent_usage?.output_tokens || 0 }}</p>
                     </div>
                     <div>
-                        <p class="text-sm text-gray-500">缓存命中 / 推理 token</p>
-                        <p class="text-xl font-semibold">{{ overview.agent_usage?.cache_read_tokens || 0 }} / {{ overview.agent_usage?.reasoning_tokens || 0 }}</p>
+                        <p class="text-sm text-gray-500">缓存命中 / 写入 token</p>
+                        <p class="text-xl font-semibold">{{ overview.agent_usage?.cache_read_tokens || 0 }} / {{ overview.agent_usage?.cache_write_tokens || 0 }}</p>
                     </div>
                 </div>
+                <p class="text-sm text-gray-600 mt-3">
+                    已计价费用（美元）{{ ((overview.agent_usage?.estimated_usd_nano || 0) / 1e9).toFixed(6) }}
+                    · 普通输入 {{ overview.agent_usage?.uncached_input_tokens || 0 }}
+                    · 推理 {{ overview.agent_usage?.reasoning_tokens || 0 }} token
+                </p>
+                <p v-if="overview.agent_usage?.unpriced_calls" class="text-sm text-amber-700 mt-3">
+                    有 {{ overview.agent_usage.unpriced_calls }} 次调用未定价，未计入以上金额。
+                </p>
                 <p v-if="overview.agent_usage?.usage_missing_calls" class="text-sm text-amber-700 mt-3">
                     有 {{ overview.agent_usage.usage_missing_calls }} 次模型调用未返回用量，token 统计可能不完整。
                 </p>
@@ -76,7 +84,7 @@ const DashboardPage = {
                     <div class="overflow-x-auto">
                         <table class="w-full text-right text-sm whitespace-nowrap">
                             <thead class="text-gray-600">
-                                <tr><th v-for="label in ['调用', '模型', '系统', '工具声明', '历史', '技能', '当前输入', '工具结果', '助手', '输入', '缓存']"
+                                <tr><th v-for="label in ['调用', '模型', '系统', '工具声明', '历史', '技能', '当前输入', '工具结果', '助手', '输入', '缓存读取', '缓存写入', '输出', '估算费用（美元）']"
                                         :key="label" class="p-2">{{ label }}</th></tr>
                             </thead>
                             <tbody>
@@ -87,6 +95,9 @@ const DashboardPage = {
                                         :key="key" class="p-2">{{ call.estimated?.[key] ?? '—' }}</td>
                                     <td class="p-2 font-medium">{{ call.input_tokens ?? '—' }}</td>
                                     <td class="p-2">{{ call.cache_read_tokens ?? '—' }}</td>
+                                    <td class="p-2">{{ call.cache_write_tokens ?? '—' }}</td>
+                                    <td class="p-2">{{ call.output_tokens ?? '—' }}</td>
+                                    <td class="p-2">{{ call.estimated_usd_nano == null ? '—' : (call.estimated_usd_nano / 1e9).toFixed(6) }}</td>
                                 </tr>
                             </tbody>
                         </table>

@@ -12,6 +12,7 @@ import asyncio
 import os
 import re
 import sys
+from decimal import Decimal
 from time import time
 from unittest.mock import patch
 
@@ -217,12 +218,12 @@ async def main():
     assert "ask_user_question" not in observed[-1][0] and not task.active.exists()
 
     # The final provider response itself can reach the 90% spent threshold.
-    EnvConfig.QQ_WEEKLY_TOKEN_LIMIT = 100
+    EnvConfig.QQ_WEEKLY_USD_LIMIT = 100
     root, memory = prepare_workspace("sandbox", "77")
     ctx = AgentContext("77", None, None, root, ConversationRef("qq", "11", "private", "77"))
     for tokens, low in [(89, False), (1, True), (10, False)]:
         message = answer("ok")
-        message.usage = RequestUsage(input_tokens=tokens)
+        message.usage = RequestUsage(input_tokens=tokens * 1000, cost=Decimal(tokens))
         scope = PrivateChatRun("77")
         with bind_turn(scope):
             await exercise(scripted_model([message]), [], context=ctx, memory=memory)
@@ -232,7 +233,7 @@ async def main():
     EnvConfig.AGENT_MODEL_CALL_LIMIT = 1
     EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT = 1
     message = answer(tool_calls=[lookup])
-    message.usage = RequestUsage(input_tokens=17, output_tokens=2)
+    message.usage = RequestUsage(input_tokens=17, output_tokens=2, cost=Decimal(19))
     reads.clear()
     try:
         await run("finish", [message], actor="78")

@@ -16,12 +16,16 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
 
 from .context_tokens import context_breakdown, native_inputs
+from .pricing import normalize_cache, prepare_usage
 
-_TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "reasoning_tokens")
+_TOKEN_FIELDS = (
+    "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens",
+    "cache_write_tokens", "uncached_input_tokens", "reasoning_tokens",
+)
 
 
 def _counts() -> dict[str, int]:
-    return dict.fromkeys((*_TOKEN_FIELDS, "model_calls", "model_requests", "model_retries", "model_errors", "usage_reported_calls"), 0)
+    return dict.fromkeys((*_TOKEN_FIELDS, "estimated_usd_nano", "unpriced_calls", "model_calls", "model_requests", "model_retries", "model_errors", "usage_reported_calls"), 0)
 
 
 @dataclass(slots=True)
@@ -86,12 +90,12 @@ class MeteredModel(WrapperModel):
         with self._measure(*self._estimate_inputs(messages, model_request_parameters)) as finish:
             async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
                 yield stream
-            finish(stream.usage)
+            finish(prepare_usage(stream.get()))
 
     async def send(self, messages, settings, params, inputs, tools):
         with self._measure(inputs, tools) as finish:
             response = await super().request(messages, settings, params)
-            finish(response.usage)
+            finish(prepare_usage(response))
             return response
 
 
@@ -141,13 +145,25 @@ class RunUsage:
             if usage is None or usage.unmeasured_requests:
                 return
             counts["usage_reported_calls"] += 1
-            counts["input_tokens"] += usage.input_tokens
-            counts["output_tokens"] += usage.output_tokens
-            counts["total_tokens"] += usage.total_tokens
-            counts["cache_read_tokens"] += usage.cache_read_tokens
-            counts["reasoning_tokens"] += usage.output_reasoning_tokens
-            call["input_tokens"] = usage.input_tokens
-            call["cache_read_tokens"] = usage.cache_read_tokens
+            normalize_cache(usage)
+            counters = {
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "total_tokens": usage.total_tokens,
+                "cache_read_tokens": usage.cache_read_tokens,
+                "cache_write_tokens": usage.cache_write_tokens,
+                "uncached_input_tokens": max(0, usage.input_tokens - usage.cache_read_tokens - usage.cache_write_tokens),
+                "reasoning_tokens": usage.output_reasoning_tokens,
+            }
+            for field, value in counters.items():
+                counts[field] += value
+            call.update(counters)
+            if usage.cost is None:
+                counts["unpriced_calls"] += 1
+            else:
+                # Integer nanodollars keep Dashboard totals JSON-safe. Budgets use Decimal.
+                call["estimated_usd_nano"] = round(usage.cost * 1_000_000_000)
+                counts["estimated_usd_nano"] += call["estimated_usd_nano"]
 
     def record_harness_tool(self, success: bool) -> None:
         with self._lock:

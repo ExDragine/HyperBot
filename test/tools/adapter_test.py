@@ -1,5 +1,6 @@
 # ruff: noqa: S101
 import types
+from decimal import Decimal
 
 import pytest
 
@@ -22,7 +23,7 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
     query = load_tool_module("adapter").get_weekly_quota
     engine = create_engine("sqlite://")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 10000)
+    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 10000)
     private = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     group = AgentContext("42", 123, conversation=ConversationRef("qq", "2", "group", "123"))
     other = AgentContext("43", 123, conversation=group.conversation)
@@ -30,17 +31,17 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
     quota = WeeklyQuota("42", 10000)
     (status,) = await quota.limits.status(scope=quota._scope())
     store = spend.SqliteSpendStore(engine)
-    await store.add_many([SpendEntry(key=status.key, tokens=2500)])
+    await store.add_many([SpendEntry(key=status.key, usd=Decimal(2500))])
     report = await query(context=private)
     assert report == await query(context=group)
     assert "75%" in report and report.splitlines()[1] == "■" * 8 + "□" * 2
     full = await query(context=other)
     assert "100%" in full and full.splitlines()[1] == "■" * 10
     assert await quota.remaining() == 7500
-    await store.add_many([SpendEntry(key=status.key, tokens=7499)])
+    await store.add_many([SpendEntry(key=status.key, usd=Decimal(7499))])
     low = await query(context=group)
     assert "不足 0.1%" in low and low.splitlines()[1] == "■" + "□" * 9
-    await store.add_many([SpendEntry(key=status.key, tokens=2)])
+    await store.add_many([SpendEntry(key=status.key, usd=Decimal(2))])
     report = await query(context=private)
     assert "剩余 0%" in report and report.splitlines()[1] == "□" * 10
 
@@ -51,7 +52,7 @@ async def test_disabled_quota_skips_storage(load_tool_module, monkeypatch):
     from utils.agents import harness_controls
     from utils.database import spend
 
-    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_TOKEN_LIMIT", 0)
+    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 0)
     monkeypatch.setattr(spend, "get_engine", lambda: pytest.fail("disabled quota accessed the database"))
     context = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     report = await load_tool_module("adapter").get_weekly_quota(context=context)

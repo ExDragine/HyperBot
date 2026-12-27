@@ -35,6 +35,7 @@ dependencies = [
   "pydantic-ai-slim[anthropic,google,mcp,mcp-tasks,openai]>=2.83,<3",
   "pydantic-ai-harness[skills,prompt-injection-defender]>=0.83,<0.84",
   "pyyaml>=6.0.3",
+  "chinesecalendar>=1.11,<2",
 ]
 
 [project.optional-dependencies]

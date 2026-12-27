@@ -409,7 +409,7 @@ async def _notify_low_quota(context: AgentRequestContext, outcome: TurnOutcome) 
     async def notify():
         from utils.agents.harness_controls import WeeklyQuota
 
-        limit = EnvConfig.QQ_WEEKLY_TOKEN_LIMIT
+        limit = EnvConfig.QQ_WEEKLY_USD_LIMIT
         if not limit or not await _may_continue(context):
             return
         quota = WeeklyQuota(context.user_id, limit)

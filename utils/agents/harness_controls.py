@@ -27,6 +27,7 @@ from utils.timeutil import SHANGHAI
 
 from .context_tokens import text_tokens
 from .harness_compaction import ClampPlainReplies, FilePageCompaction
+from .pricing import response_price
 from .tool_errors import WeeklyQuotaExceeded
 from .usage import record_harness_event
 
@@ -111,7 +112,7 @@ def qq_context_controls(*, resumed):
 class WeeklyQuota:
     """One QQ sender across all foreground chats, including locally delegated work."""
 
-    def __init__(self, user_id: str, tokens: int):
+    def __init__(self, user_id: str, usd: float):
         from pydantic_ai_harness import SpendLimits
         from pydantic_ai_harness.spend_limits import Budget
 
@@ -121,9 +122,9 @@ class WeeklyQuota:
         self._sender = sha256(f"qq:{user_id}".encode()).hexdigest()
         self.store = SqliteSpendStore()
         self.limits = SpendLimits(
-            id="qq_weekly", store=self.store, on_unpriced="zero",
+            id="qq_weekly", store=self.store, price=response_price, on_unpriced="raise",
             budgets=[Budget(
-                name="qq_weekly", window="total", tokens=tokens, warn_at=0.9,
+                name="qq_weekly", window="total", usd=Decimal(str(usd)), warn_at=0.9,
                 scope=self._scope, retain=timedelta(days=8),
             )],
         )
@@ -137,35 +138,35 @@ class WeeklyQuota:
         if await self.limits.exhausted(scope=self._scope()):
             raise WeeklyQuotaExceeded
 
-    async def remaining(self) -> int:
+    async def remaining(self) -> Decimal:
         (status,) = await self.limits.status(scope=self._scope())
-        if status.remaining_tokens is None:
-            raise RuntimeError("Missing weekly token ceiling")
+        if status.remaining_usd is None:
+            raise RuntimeError("Missing weekly USD ceiling")
         # Concurrent responses can take the shared counter past the ceiling.
-        return max(0, status.remaining_tokens)
+        return max(Decimal(0), status.remaining_usd)
 
     async def claim_warning(self) -> tuple[str, str] | None:
         """Recheck the current week after delivery, including concurrent spend."""
         scope = self._scope()
         (status,) = await self.limits.status(scope=scope)
-        if not status.warning or status.exhausted or not status.token_limit or not status.remaining_tokens:
+        if not status.warning or status.exhausted or not status.usd_limit or not status.remaining_usd:
             return None
-        if scope != self._scope() or not await self.store.claim_warning(status.key, status.spent.tokens):
+        if scope != self._scope() or not await self.store.claim_warning(status.key, status.spent.usd):
             return None
-        percent = _remaining_percent(status.remaining_tokens, status.token_limit)
+        percent = _remaining_percent(status.remaining_usd, status.usd_limit)
         return status.key, f"这周还剩 {percent} 的聊天额度，周一零点恢复。"
 
 
 async def weekly_quota_text(user_id: str) -> str:
     """Read the same QQ partition as admission without recording a model request."""
-    limit = EnvConfig.QQ_WEEKLY_TOKEN_LIMIT
+    limit = EnvConfig.QQ_WEEKLY_USD_LIMIT
     if not limit:
         return "这周聊天不限额。"
     remaining = await WeeklyQuota(user_id, limit).remaining()
-    return _quota_report(remaining, limit)
+    return _quota_report(remaining, Decimal(str(limit)))
 
 
-def _remaining_percent(remaining: int, limit: int) -> str:
+def _remaining_percent(remaining: Decimal, limit: Decimal) -> str:
     if 0 < remaining * 1000 < limit:
         return "不足 0.1%"
     if 0 < (limit - remaining) * 1000 < limit:
@@ -173,7 +174,7 @@ def _remaining_percent(remaining: int, limit: int) -> str:
     return f"{remaining / limit:.1%}".replace(".0%", "%")
 
 
-def _quota_report(remaining: int, limit: int) -> str:
+def _quota_report(remaining: Decimal, limit: Decimal) -> str:
     # Reserve an empty/full bar for exactly zero/unused, even for large limits.
     percent = _remaining_percent(remaining, limit)
     width = 10
@@ -203,7 +204,7 @@ def execution_controls(window, *, private=False, log=False):
     budgets = []
     if usd or tokens:
         budgets.append(Budget(usd=Decimal(str(usd)) if usd else None, tokens=tokens or None, window="run"))
-    spend = SpendLimits(budgets=budgets, on_unpriced="raise" if usd else "zero")
+    spend = SpendLimits(budgets=budgets, price=response_price, on_unpriced="raise" if usd else "zero")
     controls = [
         spend,
         ReportRemainingBudget(spend_limits=spend),

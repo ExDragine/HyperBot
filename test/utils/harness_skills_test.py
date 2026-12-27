@@ -227,6 +227,9 @@ async def responses_wire():
         return httpx2.Response(200, json={
             "id": f"resp_{step}", "object": "response", "status": "completed", "created_at": 0,
             "model": "gpt-5.4", "output": [item],
+            "usage": {"input_tokens": 20, "output_tokens": 5, "total_tokens": 25,
+                      "input_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 0},
+                      "output_tokens_details": {"reasoning_tokens": 0}},
         })
 
     async with AsyncOpenAI(

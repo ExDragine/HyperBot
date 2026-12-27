@@ -10,7 +10,7 @@
 | `agent_model_attempt_limit` | 0 | 供应商调用尝试总上限，包含重试。0 时沿用本轮请求上限，前台 QQ 另加对应的重试预留 |
 | `private_model_retry_reserve` | 4 | 前台私聊额外尝试次数，显式设置尝试上限时忽略 |
 | `group_model_retry_reserve` | 4 | 前台群聊额外尝试次数，显式设置尝试上限时忽略 |
-| `qq_weekly_token_limit` | 0 | 每个 QQ 号跨私聊和群聊共享的每周总 Token，0 关闭 |
+| `qq_weekly_usd_limit` | 1.00 | 每个 QQ 号跨私聊和群聊共享的每周模型费用（美元），0 关闭 |
 | `agent_tool_call_limit` | 40 | 主代理单次运行的工具调用，包含子代理委托 |
 
 例如，请求上限为 20、尝试上限为 24 时，20 个逻辑请求最多可合计额外尝试 4 次。若提前耗尽任一预算，下一次调用会在发给供应商前停止。常见的模型瞬时错误由 [RetryOnModelErrors](https://pydantic.dev/docs/ai/capabilities/retry-on-model-errors/) 处理，主代理在同一模型上每步最多尝试 3 次。辅助 Agent 单独计算尝试次数，无工具的结构化调用只允许一次逻辑请求。
@@ -25,12 +25,30 @@
 
 ## QQ 用户周额度
 
-将 `[limits].qq_weekly_token_limit` 设为正整数，即可为每个 QQ 号设置相同的周额度。以当轮通过身份校验的发言者为准，同一数据库下的全部群聊、私聊和机器人账号共用。同群不同成员独立计量。引用他人的消息不会把用量转给被引用者。未点名但经门控触发的主动回复也计入触发者。
+`[limits].qq_weekly_usd_limit` 默认每周 1 美元，0 关闭。以当轮通过身份校验的发言者为准，同一数据库下的全部群聊、私聊和机器人账号共用。同群不同成员独立计量。引用他人的消息不会把用量转给被引用者。未点名但经门控触发的主动回复也计入触发者。
 
 - 北京时间每周一 00:00 切换计数。按模型响应记账时所在的周累计，跨周长任务可以落入两周。重启和修改上限不会清零。设为 0 时不读写周额度，重新开启后仍使用本周已有记录。
-- [Harness SpendLimits](https://pydantic.dev/docs/ai/harness/spend/) 累计前台主代理与本地文档子代理的供应商总 Token，包括实际回报用量的重试。历史上下文重新发给模型会产生新的输入用量。独立 Decision 调用、媒体服务、自动任务和日报不计入。供应商漏报的部分无法补计。
+- [Harness SpendLimits](https://pydantic.dev/docs/ai/harness/spend/) 累计前台主代理与本地文档子代理的模型费用，保留供应商总 Token 统计，包括实际回报用量的重试。历史上下文重新发给模型会产生新的输入用量。独立 Decision 调用、媒体服务、自动任务和日报不计入。供应商漏报的部分无法补计。
 - 在消费私聊待答编号前预查余额，之后每次模型请求都由 Harness 检查。耗尽时返回 `weekly_quota_exceeded`，本地重看问题和取消仍可用。正在执行的请求会完成，最后一次响应或多个并发请求可能超额。已生成的内容按实际用量记账，QQ 投递失败不退还。
 - `Budget(window="total")` 的分区包含本周一日期和发言者标识的摘要。[SQLite 存储](../utils/database/spend.py) 复用应用数据库，将计数与响应去重标记在同一事务中写入 `qq_spend`、`qq_spend_receipt`。无聊天正文。最后写入 8 天后过期，由后续写入清理。
+
+### 费用估算
+
+优先采用 SDK 识别的供应商费用，再查 `[limits].model_rates` 的域名与模型名组合、DeepSeek 官方分时价格和框架价格库。按响应模型名匹配，第三方网关建议显式配置。下例单价仅用于演示，单位为美元/百万 Token。
+
+```toml
+[limits]
+qq_weekly_usd_limit = 1.00
+
+[limits.model_rates."gateway.example.com/my-model"]
+input = 0.30
+cache_read = 0.006
+output = 1.20
+```
+
+普通输入从标准化输入扣除缓存读取与写入。可选 `cache_write` 默认按普通输入定价，`cache_write_1h` 默认沿用写入单价。推理已包含在输出。自定义价格适用于文本，额外服务费以供应商账单为准。开启美元上限时，未回报完整用量或缺少价格会停止当轮并记录异常，管理员应核对模型映射和回报字段。
+
+[DeepSeek 官方价](https://api-docs.deepseek.com/quick_start/pricing/)按服务端时间估算，缺失时按请求或响应时间。北京时间工作日周一至周五 09:00–12:00、14:00–18:00 为高峰，周末与中国公共假期全天半价。单价和节假日表随代码与依赖更新。升级沿用本周已累计的美元金额，不回算历史缓存折扣。Dashboard 显示进程内已计价调用及遗漏次数，统计范围包括后台任务，不能作为某个 QQ 号的周账单。
 
 ### 余量提醒
 
@@ -90,7 +108,8 @@ Clockwork 每次执行用户自动任务都按发起人、目标和机器人账�
 
 - `model_calls` 统计进入模型适配器的尝试总数，等于 `model_requests`（首次尝试）与 `model_retries`（同一步骤的后续尝试）之和。`model_errors` 记录失败次数。
 - `input_tokens`、`output_tokens`、`total_tokens`。
-- `cache_read_tokens`、`reasoning_tokens`：分别是输入和输出 token 的明细，不应再次加到总 token。
+- `uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens` 分别为普通输入、缓存读取和写入，三者已包含在输入中。`reasoning_tokens` 已计入输出。
+- `estimated_usd_nano` 为已计价费用，除以 10 亿得到美元。每次调用展示值四舍五入至十亿分之一美元，额度账本独立使用十进制金额。`unpriced_calls` 表示回报用量但无法确定价格的次数。
 - `usage_reported_calls` 和 `usage_missing_calls` 分别统计有、无供应商用量回报的尝试。原生 `RequestUsage.unmeasured_requests` 标记的缺报与明确上报 0 token 分开统计。
 - `tool_calls`、`tool_errors`：包含执行钩子记录的子代理调用，与主代理工具预算分别计数。
 - `models`：按模型及组件（如 `main`、`document`、`assistant`、`decision`）分项统计。

@@ -67,15 +67,15 @@ class SqliteSpendStore:
     def __init__(self, engine: Engine | None = None):
         self.engine = engine if engine is not None else get_engine()
 
-    async def claim_warning(self, key: str, tokens: int) -> bool:
+    async def claim_warning(self, key: str, usd: Decimal) -> bool:
         """Deduplicate across chats and workers, only for a still-current reading."""
         def claim():
             _initialize(self.engine)
             with self.engine.begin() as conn:
                 result = conn.exec_driver_sql(
                     "INSERT OR IGNORE INTO qq_spend_receipt(key, token) "
-                    "SELECT key, ? FROM qq_spend WHERE key=? AND tokens=? AND (expires IS NULL OR expires>?)",
-                    (_LOW_QUOTA_NOTICE, key, tokens, time()),
+                    "SELECT key, ? FROM qq_spend WHERE key=? AND usd=? AND (expires IS NULL OR expires>?)",
+                    (_LOW_QUOTA_NOTICE, key, str(usd), time()),
                 )
                 return result.rowcount == 1
 
