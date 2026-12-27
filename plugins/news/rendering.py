@@ -9,6 +9,8 @@ from jinja2 import Environment, FileSystemLoader
 from utils.markdown_render import html_to_image
 from utils.timeutil import SHANGHAI
 
+from .config import MAX_STORIES
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -16,8 +18,12 @@ def edition_time(report):
     return dt.datetime.fromtimestamp(report["scheduled_at"], SHANGHAI)
 
 
-def render_html(report):
+def _stories(report):
     payload = report["payload"]
+    return (payload["top_stories"] + payload.get("worth_reading", []))[:MAX_STORIES]
+
+
+def render_html(report):
     evidence = {item["article_id"]: item for item in report["evidence"]}
 
     def template_item(story):
@@ -33,22 +39,21 @@ def render_html(report):
     ).get_template("daily_news.html")
     scheduled = edition_time(report)
     return template.render(
-        current_time=scheduled.strftime("%Y-%m-%d"), period="简报",
+        current_time=scheduled.strftime("%Y-%m-%d"),
         report_time=scheduled.strftime("%H:%M"),
-        top_stories=[template_item(item) for item in payload["top_stories"]],
-        worth_reading=[template_item(item) for item in payload["worth_reading"]],
+        stories=[template_item(item) for item in _stories(report)],
     )
 
 
 async def render_image(report, timeout=30):
     css = (HERE / "templates" / "daily_news.css").read_text(encoding="utf-8")
     async with asyncio.timeout(timeout):
-        return await html_to_image(render_html(report), css=css)
+        return await html_to_image(render_html(report), css=css, width=1080)
 
 
 def render_text(report):
     lines = [f"HyperBot QQ 新闻简报 · {edition_time(report):%Y-%m-%d %H:%M}（北京时间）"]
-    stories = report["payload"]["top_stories"] + report["payload"]["worth_reading"]
+    stories = _stories(report)
     for index, story in enumerate(stories, 1):
         lines.append(f"{index}. {story['title']}\n{story['summary']}")
     return "\n\n".join(lines)

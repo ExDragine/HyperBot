@@ -12,6 +12,8 @@ Copy `news.toml.example` to `news.toml` when overrides are needed. Configure the
 
 The archives require sources with a usable date inside the edition window and a snippet that supports the quote. Unsupported main model routes fail before generating an archived edition.
 
+Each edition targets five stories in a single column. The first story leads. Legacy counts above five are capped at five. With fewer supported stories, the existing minimum still governs degraded delivery. The image and text fallback use the same ranking, including when rendering older two-section payloads.
+
 ## Draft validation
 
 The research and revision requests carry `NewsPayload` as their output schema. The editor consumes `result.output` through `response.structured_response`. It never searches older replies or embedded JSON fragments for a draft. Research uses `TextOutput` to preserve the hosted search protocol. Revisions use the configured provider strategy, with `PromptedOutput` for JSON mode and `NativeOutput` for supported JSON schemas. Tool-based output and unsupported native schemas fall back to a single validated JSON document. Revisions have no local or hosted search tools.

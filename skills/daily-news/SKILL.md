@@ -6,7 +6,7 @@ description: Use when asked to compile a daily news briefing, a roundup of recen
 
 # 每日新闻
 
-合并同一事件，按重要性整理「今日要闻」和「值得一看」。只写证据支撑的事实。日报用简体中文，不为政治选择排名，不预测选举结果。
+合并同一事件，按重要性从高到低排列要闻，最重要的一条放在首位。只写证据支撑的事实。日报用简体中文，不为政治选择排名，不预测选举结果。
 
 ## 按任务模式执行
 
@@ -14,4 +14,4 @@ description: Use when asked to compile a daily news briefing, a roundup of recen
 - `mode=revision` 时，只使用给定的 `articles` 修订，不进行联网检索。原样使用资料中的 `article_id`，保留逐字引文，按 `validation_error` 修正错误。
 - 普通聊天按请求中的时间窗口和主题用本轮可用工具查证，按北京时间理解「今天」。材料不足时减少条目并说明。用户要求订阅或定时推送时，按定时任务权限处理。
 
-归档和预览以 `target_stories` 为条数目标，两个栏目分别最多 6 条和 12 条。同一来源只支持一条新闻，补充证据也计入。归档和群投递由调用方处理。
+归档和预览以 `target_stories` 为条数目标，最多 5 条，全部写入 top_stories，worth_reading 返回空数组。首条标题尽量在 26 字内，其余尽量在 18 字内。摘要用 30 至 45 字补充关键事实、数字或影响，避免重复标题，不另写看点。同一来源只支持一条新闻，补充证据也计入。归档和群投递由调用方处理。

@@ -80,7 +80,10 @@ class NewsService:
                     raise InsufficientEvidence(
                         f"too few supported stories: {len(payload.stories)}/{self.cfg.min_stories}"
                     )
-                return payload
+                return payload.model_copy(update={
+                    "top_stories": payload.stories[:self.cfg.target_stories],
+                    "worth_reading": [],
+                })
             except (ValueError, InsufficientEvidence) as exc:
                 last = exc
         if last is None:

@@ -392,7 +392,7 @@ async def test_editor_receives_configured_story_target(monkeypatch, edition):
     run = AsyncMock(return_value=([], payload(2)))
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(edition, [article(str(i)) for i in range(2)])
-    assert editor.cfg.target_stories == 14
+    assert editor.cfg.target_stories == 5
     assert len(run.call_args.args[1]["articles"]) == 2
     assert run.call_args.kwargs == {"research": False}
 
@@ -443,3 +443,38 @@ async def test_expired_delivery_cannot_be_claimed_or_overwritten(repo):
     assert not await repo.claim_delivery("r", "1", ttl=30)
     with pytest.raises(RuntimeError, match="lease"):
         await repo.mark_delivery("r", "1", "sent", token=token)
+
+
+@pytest.mark.asyncio
+async def test_mobile_edition_caps_legacy_draft_before_archiving(repo, edition):
+    draft = payload(6)
+    draft.worth_reading = draft.top_stories[4:]
+    draft.top_stories = draft.top_stories[:4]
+    svc = service(repo, drafts=[draft])
+    svc.cfg = NewsConfig(target_stories=14)
+    svc.sources.collect.return_value = [article(str(i)) for i in range(6)]
+    result = await svc.generate_report(edition)
+    assert result["status"] == "ready"
+    assert result["payload"]["worth_reading"] == []
+    assert [story["title"] for story in result["payload"]["top_stories"]] == [
+        f"story {i}" for i in range(5)
+    ]
+
+
+@pytest.mark.parametrize("count", [3, 5, 14])
+def test_mobile_rendering_and_text_share_ranked_selection(count):
+    from plugins.news.rendering import render_html, render_text
+
+    assert NewsConfig().target_stories == 5
+    stories = [payload(1).top_stories[0].model_dump() | {"title": f"item-{i}!"} for i in range(count)]
+    data = report() | {
+        "payload": {"top_stories": stories[:4], "worth_reading": stories[4:]},
+        "evidence": [article("0").model_dump()],
+    }
+    html = render_html(data)
+    assert html.count("<section>") == min(count, 5)
+    assert f"共 {min(count, 5)} 条" in html
+    assert "值得一看" not in html
+    for rendered in (html, render_text(data)):
+        assert rendered.count("item-") == min(count, 5)
+        assert all(f"item-{i}!" in rendered for i in range(min(count, 5)))

@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+MAX_STORIES = 5
+
 
 class NewsConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -19,7 +21,7 @@ class NewsConfig(BaseModel):
     queries: tuple[str, ...] = ("中国 今日 主要新闻", "全球 今日 主要新闻", "科技 最新消息", "经济 社会 最新消息")
     window_hours: int = Field(default=24, ge=1, le=72)
     min_stories: int = Field(default=3, ge=1, le=18)
-    target_stories: int = Field(default=14, ge=1, le=18)
+    target_stories: int = Field(default=MAX_STORIES, ge=1, le=18)
     source_results: int = Field(default=8, ge=1, le=20)
     generation_timeout: int = Field(default=300, ge=10, le=900)
     model_timeout: int = Field(default=90, ge=1, le=300)
@@ -30,6 +32,12 @@ class NewsConfig(BaseModel):
     retention_days: int = Field(default=30, ge=2, le=365)
     bot_id: str = ""
     workspace_dir: str = "cache/sandbox/workspaces/news"
+
+    @field_validator("min_stories", "target_stories")
+    @classmethod
+    def mobile_limit(cls, value: int) -> int:
+        # Older installations configured up to 18 stories across two sections.
+        return min(value, MAX_STORIES)
 
     @field_validator("timezone")
     @classmethod

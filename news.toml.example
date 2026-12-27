@@ -7,7 +7,7 @@ timezone = "Asia/Shanghai"
 queries = ["中国 今日 主要新闻", "全球 今日 主要新闻", "科技 最新消息", "经济 社会 最新消息"]
 window_hours = 24
 min_stories = 3
-target_stories = 14
+target_stories = 5
 
 generation_timeout = 300
 render_timeout = 30
