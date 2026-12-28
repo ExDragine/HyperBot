@@ -1,11 +1,12 @@
+import logging
 import time
 from typing import Literal
 
-from nonebot import logger
-
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 FY4B_STATIC_IMAGE_PRODUCTS = {
     "china": (
@@ -38,7 +39,7 @@ async def get_fy4b_satellite_image(
         return ToolResult(ToolFailure("不支持的FY4B卫星图像产品，可选值为 china、sandwich"), None)
 
     description, url = selected
-    return ToolResult(f"成功获取{description}", UniMessage.image(url=url))
+    return ToolResult(f"成功获取{description}", media_artifact("image", url=url))
 
 
 @tool
@@ -90,7 +91,7 @@ async def get_fy4b_cloud_map(area: str, t: str) -> ToolResult:
         response.raise_for_status()
         if not response.content:
             return ToolResult(ToolFailure("FY4B卫星云图视频内容为空"))
-        result = UniMessage.video(raw=response.content)
+        result = media_artifact("video", response.content)
         end_time = time.time()
         logger.info(f"✅ 工具执行成功: get_fy4b_cloud_map (耗时: {end_time - start_time:.2f}s)")
         return ToolResult(f"成功获取{area}地区的卫星云图动画（最近{t.removesuffix('h')}小时）", result)
@@ -128,7 +129,7 @@ async def get_fy4b_geos_cloud_map(
         response.raise_for_status()
         if not response.content:
             return ToolResult(ToolFailure("FY4B卫星云图视频内容为空"))
-        return ToolResult("成功获取FY4B卫星全地球视角云图视频", UniMessage.video(raw=response.content))
+        return ToolResult("成功获取FY4B卫星全地球视角云图视频", media_artifact("video", response.content))
     except Exception:
         return ToolResult(ToolFailure("获取FY4B卫星全地球视角云图视频失败"), None)
 
@@ -143,8 +144,8 @@ async def get_himawari_satellite_image() -> ToolResult:
     start_time = time.time()
     logger.info("🛠️ 调用工具: get_himawari_satellite_image")
     try:
-        result = UniMessage.image(
-            url="https://www.storm-chasers.cn/wp-content/uploads/satimgs/Composite_TVIS_FDLK.jpg"
+        result = media_artifact(
+            "image", url="https://www.storm-chasers.cn/wp-content/uploads/satimgs/Composite_TVIS_FDLK.jpg"
         )
         end_time = time.time()
         logger.info(f"✅ 工具执行成功: get_himawari_satellite_image (耗时: {end_time - start_time:.2f}s)")

@@ -1,12 +1,14 @@
 import json
+import logging
 import time
 from pathlib import Path
 
-from nonebot import logger
 from playwright.async_api import async_playwright
 
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 
 def get_available_china_radar_areas() -> str:
@@ -51,7 +53,7 @@ async def get_static_china_radar(area: str) -> ToolResult:
 
         if result:
             logger.info(f"✅ 工具执行成功: get_static_china_radar (耗时: {end_time - start_time:.2f}s)")
-            return ToolResult(f"成功获取{area}地区的雷达图", UniMessage.image(url=result))
+            return ToolResult(f"成功获取{area}地区的雷达图", media_artifact("image", url=result))
         logger.info(f"❌ 工具执行失败: get_static_china_radar - 地区不存在 (耗时: {end_time - start_time:.2f}s)")
         return ToolResult(f"抱歉，找不到{area}地区的雷达图数据", None)
     except Exception as e:

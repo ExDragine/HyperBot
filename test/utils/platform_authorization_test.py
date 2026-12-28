@@ -18,6 +18,28 @@ def test_only_owner_identity_is_authorized(monkeypatch, owner):
     require_bot_owner(AgentContext(user_id='123'))
 
 
+def test_owner_check_uses_current_host_and_rejects_other_platforms(monkeypatch):
+    from unittest.mock import create_autospec
+
+    from utils import qq_services
+    from utils.agent_protocol import ConversationRef
+
+    monkeypatch.setattr(qq_services, "default_qq_services", lambda: pytest.fail("unexpected fallback"))
+    services = create_autospec(qq_services.QqServices, instance=True, spec_set=True)
+    check = services.is_bot_owner
+    check.side_effect = [True, False]
+    other = ConversationRef("other", "7", "private", "123")
+    with pytest.raises(ToolInputError):
+        require_bot_owner(AgentContext("123", conversation=other, qq_services=services))
+    check.assert_not_called()
+    chat = ConversationRef("qq", "7", "private", "123")
+    context = AgentContext("123", conversation=chat, qq_services=services)
+    require_bot_owner(context)
+    with pytest.raises(ToolInputError, match="超级用户"):
+        require_bot_owner(context)
+    assert [call.args for call in check.call_args_list] == [("123",), ("123",)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("module, name, args", [
     ("milky_friend", "accept_friend_request", {"initiator_uid": "u-456"}),

@@ -44,7 +44,7 @@
 | [`assistant.py:30`](../utils/agents/assistant.py#L30) | 收敛 | Agent.run + output_type | 保留角色路由。普通辅助请求走 result.output。遍历候选 JSON 的旧入口等日报迁移后再删。 |
 | [`capture.py:51`](../utils/agents/capture.py#L51) | 试点 | DecisionModel / 结构化输出 | 对照多题概率与布尔输出。无匹配或拒答继续隐藏捕获工具。候选命中时可能在周额度检查前产生独立决策费用。 |
 | [`citations.py:195`](../utils/agents/citations.py#L195) | 试点 | TextPart.citations | 优先读取类型化来源和锚点，保留原始注解回退、位置校验、链接去重与按需编号。 |
-| [`cognitive.py:381`](../utils/agents/cognitive.py#L381) | 收敛 | AgentArtifact + FilePart | 与 runtime_gateway 合并重复的媒体类型映射。只接受可信本地回执和原生输出，限制在本轮，保留投递回退。 |
+| [`cognitive.py:387`](../utils/agents/cognitive.py#L387) | 收敛 | AgentArtifact + FilePart | 与 runtime_gateway 合并重复的媒体类型映射。只接受可信本地回执和原生输出，限制在本轮，保留投递回退。 |
 | [`context_tokens.py:79`](../utils/agents/context_tokens.py#L79) | 试点 | Model.count_tokens / 本地分词 | 给 ReportContextUsage 传本地文本计数器做对照。保留最终请求分项和媒体占位，不能假定影响原生压缩阈值。 |
 | [`event_agent.py:9`](../utils/agents/event_agent.py#L9) | 保留 | 受限 choice | 只允许管理员规则列出的动作，拒答转 defer。不能接入带群工具的主代理。 |
 | [`execution.py:103`](../utils/agents/execution.py#L103) | 保留 | Agent.run(timeout=…) + 外层期限 | 初始化、等待工作区及提取工件也可能超时。保留错误码、取消统计及无整轮重试。 |
@@ -54,20 +54,20 @@
 | [`harness_workspace.py:159`](../utils/agents/harness_workspace.py#L159) | 保留 | WorkspaceBackend + FileMemoryStore | 技能只读、撤回路径、群笔记隔离及原子替换不等同于单目录工作区。保留版本冲突检查。 |
 | [`inputs.py:75`](../utils/agents/inputs.py#L75) | 试点 | BinaryContent / FileUnderstanding | 先统一文本和二进制输入。自动描述媒体会增加模型调用，必须显式授权并计量。 |
 | [`media_inputs.py:15`](../utils/agents/media_inputs.py#L15) | 保留 | InlineMediaBudget | 每次准备供应商视图都限制图片数及字节。后续工具回执也消耗预算，不能只管第一条输入。 |
-| [`message_envelope.py:164`](../utils/agents/message_envelope.py#L164) | 保留 | QQ 消息信封 | 发言人、附件索引、正文、引用及图片占位有顺序关系。原生 ModelRequest 不提供可信 QQ 身份。 |
-| [`neutral_core.py:213`](../utils/agents/neutral_core.py#L213) | 收敛 | AgentRuntimeRequest / AgentResponse | 保留首段引用语义和错误码。复用一个媒体映射入口，避免透传 reasoning。 |
+| [`message_envelope.py:178`](../utils/agents/message_envelope.py#L178) | 保留 | QQ 消息信封 | 发言人、附件索引、正文、引用及图片占位有顺序关系。原生 ModelRequest 不提供可信 QQ 身份。 |
+| [`neutral_core.py:216`](../utils/agents/neutral_core.py#L216) | 收敛 | AgentRuntimeRequest / AgentResponse | 保留首段引用语义和错误码。复用一个媒体映射入口，避免透传 reasoning。 |
 | [`private_turn.py:35`](../utils/agents/private_turn.py#L35) | 保留 | 受限 scope | 保留前台私聊与定时私聊的不同授权。定时任务声明中无 planning，但装配时仅检查群聊，私聊定时任务会额外挂上本轮计划。 |
-| [`progress.py:33`](../utils/agents/progress.py#L33) | 试点 | on_event / ProcessEventStream | 将观测通知与工具拦截分开，隔离 reporter 异常。QQ 默认仍不发过程通知。 |
-| [`prompts.py:78`](../utils/agents/prompts.py#L78) | 复用 | Agent.instructions | 沿用按配置版本装配，保留各入口人设、固定技能与实际可用追问条件。 |
-| [`pydantic_auxiliary.py:111`](../utils/agents/pydantic_auxiliary.py#L111) | 收敛 | NativeOutput / ToolOutput / PromptedOutput / TextOutput | 集中选择结构化输出，校验前保持单次分类预算。仅兼容路由保留手动文本解析。 |
-| [`pydantic_messages.py:139`](../utils/agents/pydantic_messages.py#L139) | 收敛 | 原生工具对象 | 让供应商适配层直接产出工具实例，逐步消除 type 字典二次转换。保留受信任回执与签名。 |
-| [`pydantic_runtime.py:460`](../utils/agents/pydantic_runtime.py#L460) | 先修 | after_model_request | 收尾违规时先让 SDK 看到计量结果，再阻止工具执行。保留压缩后裁剪、尝试上限及恢复禁用工具。 |
+| [`progress.py:12`](../utils/agents/progress.py#L12) | 试点 | on_event / ProcessEventStream | 将观测通知与工具拦截分开，隔离 reporter 异常。QQ 默认仍不发过程通知。 |
+| [`prompts.py:77`](../utils/agents/prompts.py#L77) | 复用 | Agent.instructions | 沿用按配置版本装配，保留各入口人设、固定技能与实际可用追问条件。 |
+| [`pydantic_auxiliary.py:60`](../utils/agents/pydantic_auxiliary.py#L60) | 收敛 | NativeOutput / ToolOutput / PromptedOutput / TextOutput | 集中选择结构化输出，校验前保持单次分类预算。仅兼容路由保留手动文本解析。 |
+| [`pydantic_messages.py:87`](../utils/agents/pydantic_messages.py#L87) | 收敛 | 原生工具对象 | 让供应商适配层直接产出工具实例，逐步消除 type 字典二次转换。保留受信任回执与签名。 |
+| [`pydantic_runtime.py:403`](../utils/agents/pydantic_runtime.py#L403) | 先修 | after_model_request | 收尾违规时先让 SDK 看到计量结果，再阻止工具执行。保留压缩后裁剪、尝试上限及恢复禁用工具。 |
 | [`pydantic_tools.py:161`](../utils/agents/pydantic_tools.py#L161) | 收敛 | Tool + RunContext + ToolReturn | 从无副作用的工具先迁移。新签名直接取 ctx.deps，不能绕过错误脱敏、回执认证和重试计数。 |
 | [`qq_tasks.py:253`](../utils/agents/qq_tasks.py#L253) | 复用 | AskUser / StepPersistence / ConversationStore | 已用步骤与会话存储，默认含媒体外置。保留身份、撤回、编号和未决副作用拦截。inspect_recovery 只适合诊断。 |
-| [`qq_turn.py:24`](../utils/agents/qq_turn.py#L24) | 保留 | ContextVar + deps | 绑定前台与受限入口，核实用户和群身份，正确恢复嵌套作用域。 |
+| [`qq_turn.py:13`](../utils/agents/qq_turn.py#L13) | 保留 | ContextVar + deps | 绑定前台与受限入口，核实用户和群身份，正确恢复嵌套作用域。 |
 | [`runtime.py:66`](../utils/agents/runtime.py#L66) | 保留 | 按键串行与 deadline | 模型并发限制无法保证 QQ 会话保序、排队取消及投递锁顺序。 |
-| [`runtime_gateway.py:257`](../utils/agents/runtime_gateway.py#L257) | 收敛 | AgentResult 兼容层 | 逐步清理旧 uni_messages 和媒体别名，先查定时任务、日报和注入式调用方。保留结构化错误码。 |
-| [`session_context.py:173`](../utils/agents/session_context.py#L173) | 保留 | Conversation + SessionWindow | 引用优先、完整轮次裁剪、历史预算及当前输入预留独立于 SDK 压缩。保留送达过滤。 |
+| [`runtime_gateway.py:271`](../utils/agents/runtime_gateway.py#L271) | 收敛 | AgentResult 兼容层 | 逐步清理旧 uni_messages 和媒体别名，先查定时任务、日报和注入式调用方。保留结构化错误码。 |
+| [`session_context.py:171`](../utils/agents/session_context.py#L171) | 保留 | Conversation + SessionWindow | 引用优先、完整轮次裁剪、历史预算及当前输入预留独立于 SDK 压缩。保留送达过滤。 |
 | [`subagents/__init__.py:1`](../utils/agents/subagents/__init__.py#L1) | 保留 | 文档代理导出 | 保留最薄接口，导入包不提前建立模型。 |
 | [`subagents/document.py:11`](../utils/agents/subagents/document.py#L11) | 复用 | SubAgent(read_only=True) | 仅本轮文件工具、独立 6 次请求和 8 次工具预算。主代理负责追问，禁用后台和继承业务工具。 |
 | [`tool_errors.py:110`](../utils/agents/tool_errors.py#L110) | 先修 | UsageLimits + 预留计数适配 | 保持 SDK 私有 reserved_tool_calls 只在一处使用，升级前核对同批预留。保留 Retry-After，写失败不自动重放。 |
@@ -85,19 +85,19 @@
 | --- | --- | --- | --- |
 | [`__init__.py:1`](../plugins/agent/__init__.py#L1) | 保留 | NoneBot 插件入口 | 只在插件加载时注册，不能因引入常驻 Agent 而在普通导入中启动事件监听。 |
 | [`adapters/__init__.py:1`](../plugins/agent/adapters/__init__.py#L1) | 保留 | 平台接口导出 | 导入适配器保持纯净，避免离线脚本与测试触发 matcher。 |
-| [`adapters/qq.py:604`](../plugins/agent/adapters/qq.py#L604) | 收敛 | Toolset / DeliveryReceipt | 可拆出媒体与工具投影，保留按账号和会话读写、工件→正文→引用顺序、部分送达及文本回执索引。 |
+| [`adapters/qq.py:592`](../plugins/agent/adapters/qq.py#L592) | 收敛 | Toolset / DeliveryReceipt | 可拆出媒体与工具投影，保留按账号和会话读写、工件→正文→引用顺序、部分送达及文本回执索引。 |
 | [`attachments.py:102`](../plugins/agent/attachments.py#L102) | 收敛 | 受限下载器 + 工作区 | 先把整包读取改为共用有界下载，再给 SDK 文件引用。保留 Milky 链接获取、路径独占创建、入库失败清理及取消保护。 |
 | [`document_parsing.py:47`](../plugins/agent/document_parsing.py#L47) | 试点 | 本地文档提取 / 现有 OCR | ConvertFiles 只转图片。可离线比较有文本层的 PDF 或 Office 文档提取，保留 OCR 开关、页码、字符总额、超时和原件。 |
-| [`gateway.py:148`](../plugins/agent/gateway.py#L148) | 试点 | DecisionModel | 适合先验证单题概率。保留访问策略、活跃群跳过、冷却预占和失败静默，媒体下载仍在门控之后。 |
+| [`gateway.py:146`](../plugins/agent/gateway.py#L146) | 试点 | DecisionModel | 适合先验证单题概率。保留访问策略、活跃群跳过、冷却预占和失败静默，媒体下载仍在门控之后。 |
 | [`group_channel.py:42`](../plugins/agent/group_channel.py#L42) | 保留 | 群聊队列 | 点名、提及他人、撤回竞争和按机器人与群串行由 QQ 入口判定，通用并发限制无法表达。 |
-| [`handlers.py:1042`](../plugins/agent/handlers.py#L1042) | 保留 | 平台单轮编排 | 保留先存触发、补归一化、门控后下载与独立结算。低额度提醒只在确认送达后另发，结果不明保留锁。 |
+| [`handlers.py:578`](../plugins/agent/handlers.py#L578) | 保留 | 平台单轮编排 | 保留先存触发、补归一化、门控后下载与独立结算。低额度提醒只在确认送达后另发，结果不明保留锁。 |
 | [`historical_attachments.py:117`](../plugins/agent/historical_attachments.py#L117) | 保留 | 按需附件读取 | 保留撤回复核、发言来源、段索引、数量限制与缺失时刷新，不能交给自动文件扫描。 |
 | [`message_normalizer.py:53`](../plugins/agent/message_normalizer.py#L53) | 收敛 | QQ 消息归一化 | 转发的深度与节点规则可和引用解析共用。派生消息、原文顺序、失败标志继续供搜索与重建使用。 |
 | [`monitoring.py:50`](../plugins/agent/monitoring.py#L50) | 复用 | Logfire / OpenTelemetry | 已关闭正文、二进制、请求参数和历史采集。只聚合确实发出的调用，保留运行 ID 关联及失败降级。 |
 | [`private_account.py:13`](../plugins/agent/private_account.py#L13) | 复用 | ArtifactScanner | 私聊任务已有凭据模式筛查，保留 bot 在线、自发限制和访问策略。扫描命中或未命中都不单独决定授权。 |
-| [`qq_conversation.py:92`](../plugins/agent/qq_conversation.py#L92) | 保留 | QQ 轮次与 Conversation | 新轮次核验身份，群续答复核来源。保留主动回复额度静默、发送前文件版本核验、已送达后才清恢复标记。 |
+| [`qq_conversation.py:147`](../plugins/agent/qq_conversation.py#L147) | 保留 | QQ 轮次与 Conversation | 新轮次核验身份，群续答复核来源。保留主动回复额度静默、发送前文件版本核验、已送达后才清恢复标记。 |
 | [`reply_context.py:756`](../plugins/agent/reply_context.py#L756) | 收敛 | 引用归一化 | 与当前消息共用转发限额和段解析，保留机器人、私聊对端、撤回核验及完整缓存与部分缓存的区别。 |
-| [`session_admission.py:55`](../plugins/agent/session_admission.py#L55) | 保留 | QQ 排队与取消 | 同成员保序，按序号和相关来源取消、释放后唤醒下一项。保留群级串行之外的这层约束。 |
+| [`session_admission.py:70`](../plugins/agent/session_admission.py#L70) | 保留 | QQ 排队与取消 | 同成员保序，按序号和相关来源取消、释放后唤醒下一项。保留群级串行之外的这层约束。 |
 | [`storage.py:8`](../plugins/agent/storage.py#L8) | 保留 | 共享消息库 | 使用启动时绑定的数据库，工具单独开库会破坏同一轮的身份与事务边界。 |
 
 验证参考可查 [`agent_delivery_test.py`](../test/plugins/agent_delivery_test.py)、[`agent_group_test.py`](../test/plugins/agent_group_test.py)、[`qq_group_replay_runtime_test.py`](../test/integration/qq_group_replay_runtime_test.py)、[`qq_session_runtime_test.py`](../test/integration/qq_session_runtime_test.py)、[`agent_monitoring_test.py`](../test/plugins/agent_monitoring_test.py)。
@@ -108,15 +108,15 @@
 
 | 入口 | 结论 | 对照实现 | 处理依据 |
 | --- | --- | --- | --- |
-| [`agent_context.py:14`](../utils/agent_context.py#L14) | 复用 | RunContext.deps | 不可变身份和挂载继续作为 deps，动态消息、工件和控制标记留在轮次状态。 |
-| [`agent_orchestration.py:262`](../utils/agent_orchestration.py#L262) | 保留 | ConversationOrchestrator | 原生运行可结束于未送达状态。保留部分送达、正文单独确认、历史写失败和禁止自动重发逻辑。 |
+| [`agent_context.py:15`](../utils/agent_context.py#L15) | 复用 | RunContext.deps | 不可变身份和挂载继续作为 deps，动态消息、工件和控制标记留在轮次状态。 |
+| [`agent_orchestration.py:256`](../utils/agent_orchestration.py#L256) | 保留 | ConversationOrchestrator | 原生运行可结束于未送达状态。保留部分送达、正文单独确认、历史写失败和禁止自动重发逻辑。 |
 | [`agent_protocol/__init__.py:1`](../utils/agent_protocol/__init__.py#L1) | 保留 | 平台契约导出 | 维持工具、历史与投递端口的轻量入口，平台层无须依赖 SDK 私有类型。 |
 | [`agent_protocol/identity.py:9`](../utils/agent_protocol/identity.py#L9) | 保留 | workspace key | 保留可读旧键和异常值散列策略。工作区名不能由模型或任意 conversation_id 直接指定。 |
-| [`agent_protocol/models.py:211`](../utils/agent_protocol/models.py#L211) | 保留 | 平台值对象 | 引用、提及、投递状态与文本回执属于平台事实。仅模型视图中的重复消息类型适合收敛。 |
+| [`agent_protocol/models.py:236`](../utils/agent_protocol/models.py#L236) | 保留 | 平台值对象 | 引用、提及、投递状态与文本回执属于平台事实。仅模型视图中的重复消息类型适合收敛。 |
 | [`agent_protocol/ports.py:65`](../utils/agent_protocol/ports.py#L65) | 保留 | 平台端口 | 保留历史、门控、调用、发送和选工具的依赖方向。SDK 仅实现模型与工具层。 |
 | [`attachment_refs.py:48`](../utils/attachment_refs.py#L48) | 保留 | 附件索引 | 保留段位置与后补记录去重，避免同一附件的旧记录重复进入预算。 |
 | [`delivery.py:7`](../utils/delivery.py#L7) | 保留 | 投递结果 | 多段消息汇总应保留部分成功和不确定状态，不能折叠成 Agent 输出是否有值。 |
-| [`platform_authorization.py:10`](../utils/platform_authorization.py#L10) | 保留 | 平台授权 | QQ 超级用户资格来自当前身份和配置，工具可见性、审批或模型选择均不可替代。 |
+| [`platform_authorization.py:8`](../utils/platform_authorization.py#L8) | 保留 | 平台授权 | QQ 超级用户资格来自当前身份和配置，工具可见性、审批或模型选择均不可替代。 |
 
 验证参考可查 [`agent_protocol_test.py`](../test/utils/agent_protocol_test.py)、[`agent_orchestration_test.py`](../test/utils/agent_orchestration_test.py)、[`agent_platform_boundary_test.py`](../test/utils/agent_platform_boundary_test.py)、[`platform_authorization_test.py`](../test/utils/platform_authorization_test.py)。
 
@@ -149,7 +149,7 @@
 
 | 入口 | 结论 | 对照实现 | 处理依据 |
 | --- | --- | --- | --- |
-| [`__init__.py:102`](../utils/providers/__init__.py#L102) | 保留 | Provider 注册表 | 保留按协议找适配器、按官方地址再选语义的两级分派，不能把兼容网关提升为官方服务。 |
+| [`__init__.py:109`](../utils/providers/__init__.py#L109) | 保留 | Provider 注册表 | 保留按协议找适配器、按官方地址再选语义的两级分派，不能把兼容网关提升为官方服务。 |
 | [`anthropic/__init__.py:23`](../utils/providers/anthropic/__init__.py#L23) | 试点 | AnthropicModelSettings / 缓存 | 固定前缀可评估原生缓存设置，现有顶层 cache_control、结构化方法和第三方 Messages 限制需分别比对。 |
 | [`base.py:41`](../utils/providers/base.py#L41) | 保留 | Route + Provider | 保留 HTTPS 主机和路径核验、角色配置。协议对象可以只持有路由与强类型 SDK 设置。 |
 | [`deepseek/__init__.py:1`](../utils/providers/deepseek/__init__.py#L1) | 保留 | 供应商包入口 | 保持轻量导出，不在模块初始化时注册工具或打开客户端。 |
@@ -169,9 +169,9 @@
 | [`openai/client.py:19`](../utils/providers/openai/client.py#L19) | 复用 | AsyncOpenAI | 复用官方端点和密钥检查、禁重定向、零重试客户端，可注入原生转写模型。兼容网关另建客户端。 |
 | [`openai/decisions.py:62`](../utils/providers/openai/decisions.py#L62) | 试点 | OpenAIDecisionsModel | 适合单题。先处理拒答映射、输入形式、题数上限、分数标签和答案校验严格度，再缩减手写协议。 |
 | [`openai/hosted_tools.py:111`](../utils/providers/openai/hosted_tools.py#L111) | 保留 | NativeToolReturnPart / FilePart | 能从结构化段读取的先复用，容器引用仍需限量下载和本轮确认。绘图准入不得因换接口而失效。 |
-| [`openai/images.py:224`](../utils/providers/openai/images.py#L224) | 先修 | ImageGenerator | 先明确生成与编辑客户端重试。通用静图可试 SDK，保留标注图、多帧、代理改写和 URL 下载路径。 |
+| [`openai/images.py:226`](../utils/providers/openai/images.py#L226) | 先修 | ImageGenerator | 先明确生成与编辑客户端重试。通用静图可试 SDK，保留标注图、多帧、代理改写和 URL 下载路径。 |
 | [`openai/platform.py:89`](../utils/providers/openai/platform.py#L89) | 试点 | Embedder / Batch | 若增加跨供应商嵌入再用 Embedder。现有运维 API 暴露原生对象，批次、后台响应和内容审核仍归管理脚本。 |
-| [`openai/videos.py:127`](../utils/providers/openai/videos.py#L127) | 先修 | 网关客户端 | 明确创建与编辑的重试上限，和只读轮询分开。保留端点不支持才降级、超时、下载校验与大小上限。 |
+| [`openai/videos.py:129`](../utils/providers/openai/videos.py#L129) | 先修 | 网关客户端 | 明确创建与编辑的重试上限，和只读轮询分开。保留端点不支持才降级、超时、下载校验与大小上限。 |
 | [`pydantic_models.py:34`](../utils/providers/pydantic_models.py#L34) | 复用 | 原生 Model / Provider | 四类协议已用 SDK。进一步拆分各模型的类型化设置，保留显式凭据隔离、Responses 存储策略和 DeepSeek 开关。 |
 | [`web_search.py:10`](../utils/providers/web_search.py#L10) | 收敛 | WebSearchTool / WebFetchTool | 原生声明直接传给请求。仅保留本地候选筛选、提示和按端点的降级状态，逐步移除字典往返。 |
 
@@ -183,30 +183,30 @@
 
 | 入口 | 结论 | 对照实现 | 处理依据 |
 | --- | --- | --- | --- |
-| [`tools/__init__.py:183`](../tools/__init__.py#L183) | 收敛 | FunctionToolset.filtered | 可以在已授权快照上过滤公开集合，保留注册对象身份与缺失策略即拒绝的检查。当前原生 Tool 不会进入 ToolSpec 只读分支。 |
-| [`tools/adapter.py:43`](../tools/adapter.py#L43) | 试点 | RunContext / ToolReturn | 把本人额度查询作为零业务参数试点，保留账号校验、点名限制与十格格式。分清延期媒体工件和即时上传或提及。 |
+| [`tools/__init__.py:198`](../tools/__init__.py#L198) | 收敛 | FunctionToolset.filtered | 可以在已授权快照上过滤公开集合，保留注册对象身份与缺失策略即拒绝的检查。当前原生 Tool 不会进入 ToolSpec 只读分支。 |
+| [`tools/adapter.py:46`](../tools/adapter.py#L46) | 试点 | RunContext / ToolReturn | 把本人额度查询作为零业务参数试点，保留账号校验、点名限制与十格格式。分清延期媒体工件和即时上传或提及。 |
 | [`tools/deepseek_search.py:20`](../tools/deepseek_search.py#L20) | 复用 | 本地 Tool | 维持搜索与抓取各自的结果格式、工作区落盘和受管重试。托管工具可用时不要重复列出。 |
 | [`tools/mcp_client.py:139`](../tools/mcp_client.py#L139) | 保留 | MCPToolset / FastMCP | 保留配置权限校验、逐服务发现隔离、撤销过滤与重名优先级。直接调用也要检查同名服务的选取。 |
-| [`tools/memory.py:73`](../tools/memory.py#L73) | 保留 | 受限历史查询 | 继续绑定本机器人和当前群或私聊对端，保留时间、发言人和撤回过滤。不能直接暴露步骤日志供搜索。 |
+| [`tools/memory.py:72`](../tools/memory.py#L72) | 保留 | 受限历史查询 | 继续绑定本机器人和当前群或私聊对端，保留时间、发言人和撤回过滤。不能直接暴露步骤日志供搜索。 |
 | [`tools/milky_file.py:28`](../tools/milky_file.py#L28) | 保留 | Milky 文件能力 | 虚拟路径、文件名和 URI 需单独校验，管理动作复核群权限，变更失败不可自动重放。 |
 | [`tools/milky_friend.py:39`](../tools/milky_friend.py#L39) | 保留 | Milky 好友动作 | 好友请求处理与删除继续复核所有者。只读请求列表与点赞、戳一戳的副作用分开登记。 |
 | [`tools/milky_group.py:31`](../tools/milky_group.py#L31) | 保留 | 群管理员复核 | 保留当前群、当轮角色和 no_cache 实时复核。Guardrails、AskUser 与模型审批均不授予群权限。 |
-| [`tools/milky_message.py:122`](../tools/milky_message.py#L122) | 保留 | 消息查询与投递 | 获取历史附件复用撤回检查。直接发送、撤回、已读和自动最终投递分别结算，不重放不确定的写入。 |
+| [`tools/milky_message.py:123`](../tools/milky_message.py#L123) | 保留 | 消息查询与投递 | 获取历史附件复用撤回检查。直接发送、撤回、已读和自动最终投递分别结算，不重放不确定的写入。 |
 | [`tools/milky_system.py:144`](../tools/milky_system.py#L144) | 保留 | 机器人所有者检查 | 账号资料、置顶和敏感读取需本人权限。普通资料查询与敏感读取不能合并到同一通用查询策略。 |
-| [`tools/paint.py:21`](../tools/paint.py#L21) | 保留 | ImageGenerationTool / 本地绘图 | 入口继续执行权限、限流与参考图检查。SDK 可替换后端，不得绕开编辑缺图失败与单次工件发送。 |
+| [`tools/paint.py:22`](../tools/paint.py#L22) | 保留 | ImageGenerationTool / 本地绘图 | 入口继续执行权限、限流与参考图检查。SDK 可替换后端，不得绕开编辑缺图失败与单次工件发送。 |
 | [`tools/reminder.py:24`](../tools/reminder.py#L24) | 复用 | Clockwork 任务入口 | 共享注册路径、北京时间与未来时间限制，持续提醒有持久所有者，不能改作单轮计时器。 |
-| [`tools/scheduled_task.py:54`](../tools/scheduled_task.py#L54) | 保留 | 定时任务所有权 | 保留机器人、目标可达性和本人任务筛选。查询返回的 ToolResult 包含模板快照，改成纯文本会同时影响渲染与只读分类。 |
-| [`tools/speech.py:20`](../tools/speech.py#L20) | 保留 | ToolReturn + 语音工件 | 保留开关、限额、错误码和合成标签。转写接口不负责 TTS。 |
-| [`tools/video.py:35`](../tools/video.py#L35) | 保留 | ToolReturn + 视频工件 | 保留当前输入优先、缺参考媒体失败、限流和单次投递，网关轮询留给服务层。 |
-| [`tools/webpage_recording.py:14`](../tools/webpage_recording.py#L14) | 保留 | 受限 Playwright | 保留显式录屏意图、录制时长控制及超时返回静态截图。通用浏览代理会扩大操作范围。 |
-| [`tools/webpage_screenshot.py:17`](../tools/webpage_screenshot.py#L17) | 保留 | 受限 Playwright | 保留截屏意图、选择器和视觉模型回传条件，不能默认公开交互式浏览器。 |
+| [`tools/scheduled_task.py:55`](../tools/scheduled_task.py#L55) | 保留 | 定时任务所有权 | 保留机器人、目标可达性和本人任务筛选。查询返回的 ToolResult 包含模板快照，改成纯文本会同时影响渲染与只读分类。 |
+| [`tools/speech.py:21`](../tools/speech.py#L21) | 保留 | ToolReturn + 语音工件 | 保留开关、限额、错误码和合成标签。转写接口不负责 TTS。 |
+| [`tools/video.py:36`](../tools/video.py#L36) | 保留 | ToolReturn + 视频工件 | 保留当前输入优先、缺参考媒体失败、限流和单次投递，网关轮询留给服务层。 |
+| [`tools/webpage_recording.py:16`](../tools/webpage_recording.py#L16) | 保留 | 受限 Playwright | 保留显式录屏意图、录制时长控制及超时返回静态截图。通用浏览代理会扩大操作范围。 |
+| [`tools/webpage_screenshot.py:19`](../tools/webpage_screenshot.py#L19) | 保留 | 受限 Playwright | 保留截屏意图、选择器和视觉模型回传条件，不能默认公开交互式浏览器。 |
 | [`utils/mcp.py:104`](../utils/mcp.py#L104) | 先修 | MCPToolset.process_tool_call | 普通 MCP 按工具名推断可重试。绑定管理员授权、服务、定义、只读注解与任务模式，未知操作结果禁止重放。 |
-| [`utils/milky_errors.py:72`](../utils/milky_errors.py#L72) | 保留 | 异常脱敏 | 保留平台状态码、返回码、参数脱敏和长度上限，工具汇报只暴露可纠正信息。 |
-| [`utils/milky_tools.py:58`](../utils/milky_tools.py#L58) | 保留 | 平台与路径解析 | 保留账号在线检查、场景、挂载根和禁用路径，统一与工作区的解析样例，不允许模型声明身份。 |
+| [`utils/milky_errors.py:82`](../utils/milky_errors.py#L82) | 保留 | 异常脱敏 | 保留平台状态码、返回码、参数脱敏和长度上限，工具汇报只暴露可纠正信息。 |
+| [`utils/milky_tools.py:131`](../utils/milky_tools.py#L131) | 保留 | 平台与路径解析 | 保留账号在线检查、场景、挂载根和禁用路径，统一与工作区的解析样例，不允许模型声明身份。 |
 | [`utils/progress_messages.py:221`](../utils/progress_messages.py#L221) | 收敛 | SDK 事件映射 | 保留非 QQ 入口的可读短语。当前内置子代理仅 document-agent，另三个代码代理标签先核对外部调用方。QQ 不发送进度。 |
 | [`utils/task_list_reply.py:46`](../utils/task_list_reply.py#L46) | 保留 | A2UI + 工具快照 | 仅使用当前用户输入之后成功的任务查询回执，保留纯文本兜底。不可由模型重写任务 ID 或状态。 |
-| [`utils/tool_helpers.py:16`](../utils/tool_helpers.py#L16) | 试点 | RunContext + BinaryContent | 优先将已筛选的媒体引用传给工具，禁止直接扫描原生历史替代最新用户消息与预算筛选。 |
-| [`utils/tool_registry.py:100`](../utils/tool_registry.py#L100) | 收敛 | Tool / ToolDefinition | 保留来源、写操作和敏感读策略，逐步替换反射签名及返回类型推断。失败带 cause 的语义不能丢。 |
+| [`utils/tool_helpers.py:17`](../utils/tool_helpers.py#L17) | 试点 | RunContext + BinaryContent | 优先将已筛选的媒体引用传给工具，禁止直接扫描原生历史替代最新用户消息与预算筛选。 |
+| [`utils/tool_registry.py:106`](../utils/tool_registry.py#L106) | 收敛 | Tool / ToolDefinition | 保留来源、写操作和敏感读策略，逐步替换反射签名及返回类型推断。失败带 cause 的语义不能丢。 |
 | [`utils/tool_rendering.py:28`](../utils/tool_rendering.py#L28) | 保留 | Jinja2 | 共用本地模板和样式加载，交给 UI 层处理，工具调用框架不承担图片排版。 |
 
 验证参考可查 [`mcp_test.py`](../test/utils/mcp_test.py)、[`adapter_test.py`](../test/tools/adapter_test.py)、[`agent_tool_errors_test.py`](../test/utils/agent_tool_errors_test.py)、[`milky_group_test.py`](../test/tools/milky_group_test.py)、[`milky_file_test.py`](../test/tools/milky_file_test.py)、[`milky_system_test.py`](../test/tools/milky_system_test.py)。
@@ -220,22 +220,22 @@
 | [`skills/astronomy/tools/comet.py:7`](../skills/astronomy/tools/comet.py#L7) | 试点 | RunContext / Tool | 纯文本查询适合作为无平台身份依赖的第二个样例，保留 HTTP 错误原因、亮度字段和列表输出。 |
 | [`skills/astronomy/tools/heavens_above.py:7`](../skills/astronomy/tools/heavens_above.py#L7) | 收敛 | ToolReturn.metadata | 复用图像工件构造，确认下载状态、大小和图像格式后再交付，不能仅凭非空响应判断成功。 |
 | [`skills/astronomy/tools/rocket.py:11`](../skills/astronomy/tools/rocket.py#L11) | 试点 | Pydantic 数据模型 | 校验发射窗口、结果时间与字段缺失，保留时区换算和本地格式化。无需为结构化 HTTP 数据增加模型请求。 |
-| [`skills/divination/tools/_iching_reader.py:76`](../skills/divination/tools/_iching_reader.py#L76) | 保留 | 本地计算 | 索引、卦象推导、变爻和排版是领域算法。恢复时使用原始结果，随机起卦不得自动再做一次。 |
-| [`skills/divination/tools/iching.py:32`](../skills/divination/tools/iching.py#L32) | 试点 | Literal / args_validator | 把方法及关联参数约束移入工具参数校验，索引与已有错误提示继续复用。 |
-| [`skills/divination/tools/tarot.py:177`](../skills/divination/tools/tarot.py#L177) | 试点 | 条件校验 | 预设牌阵与自定义张数约束适合类型化。只对输入纠正，结果已生成时不能把随机抽牌当作可重放读取。 |
-| [`skills/ens-weather/tools/ens_normal.py:313`](../skills/ens-weather/tools/ens_normal.py#L313) | 先修 | TypeAdapter / BaseModel | queries 允许无元素约束的列表与 JSON，逐项调用 get 在 try 之前。统一校验 1 至 3 个结构化对象，再保留逐地点容错。 |
-| [`skills/ens-weather/tools/ens_professional.py:194`](../skills/ens-weather/tools/ens_professional.py#L194) | 保留 | 原文门控 + 类型校验 | 保留 vep 的显式原文检查，产品、缩放和场景联动可由参数模型表达。加载技能不授予专业模式。 |
-| [`skills/nrc-game/tools/NRCeggs_details.py:161`](../skills/nrc-game/tools/NRCeggs_details.py#L161) | 试点 | TypeAdapter | 外部响应先归一化为蛋尺寸、概率和分组，再共用文字与图片投影，保留无匹配与服务失败差异。 |
-| [`skills/nrc-game/tools/NRCeggs_groups.py:109`](../skills/nrc-game/tools/NRCeggs_groups.py#L109) | 收敛 | 共用查询模型 | 单宠、双宠和分组查询可共用已校验的精灵记录，保留交集与名称歧义处理。 |
-| [`skills/nrc-game/tools/NRCevent_calendar.py:20`](../skills/nrc-game/tools/NRCevent_calendar.py#L20) | 保留 | Playwright 固定流程 | 使用固定导航及截图，保留页面释放和元素缺失提示。无需向主模型开放浏览器控制。 |
-| [`skills/nrc-game/tools/NRCmerchant_current.py:120`](../skills/nrc-game/tools/NRCmerchant_current.py#L120) | 试点 | Pydantic 别名 / 转换 | 主、备源经同一类型校验，继续保留优先级、字段映射、空结果和来源标记。 |
-| [`skills/space-weather/tools/aurora.py:10`](../skills/space-weather/tools/aurora.py#L10) | 收敛 | 图像工件 | 构造远端图像引用不代表已下载或已送达。统一用待发送回执，由 QQ 发送器结算。 |
+| [`skills/divination/tools/_iching_reader.py:77`](../skills/divination/tools/_iching_reader.py#L77) | 保留 | 本地计算 | 索引、卦象推导、变爻和排版是领域算法。恢复时使用原始结果，随机起卦不得自动再做一次。 |
+| [`skills/divination/tools/iching.py:34`](../skills/divination/tools/iching.py#L34) | 试点 | Literal / args_validator | 把方法及关联参数约束移入工具参数校验，索引与已有错误提示继续复用。 |
+| [`skills/divination/tools/tarot.py:178`](../skills/divination/tools/tarot.py#L178) | 试点 | 条件校验 | 预设牌阵与自定义张数约束适合类型化。只对输入纠正，结果已生成时不能把随机抽牌当作可重放读取。 |
+| [`skills/ens-weather/tools/ens_normal.py:299`](../skills/ens-weather/tools/ens_normal.py#L299) | 先修 | TypeAdapter / BaseModel | queries 允许无元素约束的列表与 JSON，逐项调用 get 在 try 之前。统一校验 1 至 3 个结构化对象，再保留逐地点容错。 |
+| [`skills/ens-weather/tools/ens_professional.py:196`](../skills/ens-weather/tools/ens_professional.py#L196) | 保留 | 原文门控 + 类型校验 | 保留 vep 的显式原文检查，产品、缩放和场景联动可由参数模型表达。加载技能不授予专业模式。 |
+| [`skills/nrc-game/tools/NRCeggs_details.py:163`](../skills/nrc-game/tools/NRCeggs_details.py#L163) | 试点 | TypeAdapter | 外部响应先归一化为蛋尺寸、概率和分组，再共用文字与图片投影，保留无匹配与服务失败差异。 |
+| [`skills/nrc-game/tools/NRCeggs_groups.py:112`](../skills/nrc-game/tools/NRCeggs_groups.py#L112) | 收敛 | 共用查询模型 | 单宠、双宠和分组查询可共用已校验的精灵记录，保留交集与名称歧义处理。 |
+| [`skills/nrc-game/tools/NRCevent_calendar.py:22`](../skills/nrc-game/tools/NRCevent_calendar.py#L22) | 保留 | Playwright 固定流程 | 使用固定导航及截图，保留页面释放和元素缺失提示。无需向主模型开放浏览器控制。 |
+| [`skills/nrc-game/tools/NRCmerchant_current.py:121`](../skills/nrc-game/tools/NRCmerchant_current.py#L121) | 试点 | Pydantic 别名 / 转换 | 主、备源经同一类型校验，继续保留优先级、字段映射、空结果和来源标记。 |
+| [`skills/space-weather/tools/aurora.py:11`](../skills/space-weather/tools/aurora.py#L11) | 收敛 | 图像工件 | 构造远端图像引用不代表已下载或已送达。统一用待发送回执，由 QQ 发送器结算。 |
 | [`skills/space-weather/tools/mars_weather.py:8`](../skills/space-weather/tools/mars_weather.py#L8) | 复用 | 文本工具 | 保留固定端点与本地数据提取，可跟彗星工具共用只读失败策略，避免按 URL 任意抓取。 |
 | [`skills/space-weather/tools/space_weather.py:44`](../skills/space-weather/tools/space_weather.py#L44) | 收敛 | 类型化观测数据 | 磁场、等离子体和指数的时间与缺测规则留在业务层。共用有界读取、图片和多图回执。 |
 | [`skills/weather-hazards/tools/earthquake.py:64`](../skills/weather-hazards/tools/earthquake.py#L64) | 试点 | TypeAdapter | 分别校验两种震情响应，同一展示层格式化。主动订阅和按需查询仍分开。 |
-| [`skills/weather-hazards/tools/radar.py:63`](../skills/weather-hazards/tools/radar.py#L63) | 收敛 | 共享 browser_runtime | 地区列表只格式化静态数据，适合首个同步 Tool 试点。雷达页面另起 Chromium，改用共享进程和独立上下文。 |
-| [`skills/weather-hazards/tools/satellite.py:104`](../skills/weather-hazards/tools/satellite.py#L104) | 收敛 | Literal / 枚举 | Literal 与 str 联合仍接受任意字符串。先确认兼容产品及时长集合，再收紧工具 schema 并限制视频读取。 |
-| [`skills/weather-hazards/tools/typhoon.py:321`](../skills/weather-hazards/tools/typhoon.py#L321) | 保留 | 结构化数据与浏览器渲染 | 路径、预报机构、登陆摘要与叠图是专业逻辑。可共用页面隔离与资源限额，避免模型重新生成轨迹。 |
+| [`skills/weather-hazards/tools/radar.py:65`](../skills/weather-hazards/tools/radar.py#L65) | 收敛 | 共享 browser_runtime | 地区列表只格式化静态数据，适合首个同步 Tool 试点。雷达页面另起 Chromium，改用共享进程和独立上下文。 |
+| [`skills/weather-hazards/tools/satellite.py:105`](../skills/weather-hazards/tools/satellite.py#L105) | 收敛 | Literal / 枚举 | Literal 与 str 联合仍接受任意字符串。先确认兼容产品及时长集合，再收紧工具 schema 并限制视频读取。 |
+| [`skills/weather-hazards/tools/typhoon.py:323`](../skills/weather-hazards/tools/typhoon.py#L323) | 保留 | 结构化数据与浏览器渲染 | 路径、预报机构、登陆摘要与叠图是专业逻辑。可共用页面隔离与资源限额，避免模型重新生成轨迹。 |
 | [`skills/weather-hazards/tools/wind_map.py:6`](../skills/weather-hazards/tools/wind_map.py#L6) | 试点 | Literal / 枚举 | 允许的产品来源已经是固定映射，可由同一数据生成参数选择，继续交付受信工件。 |
 | [`utils/ens_common.py:57`](../utils/ens_common.py#L57) | 复用 | ENS 公共组件 | 普通与专业路径已共用 URL、等待和坐标规则，不交给通用浏览器代理推断。 |
 | [`utils/ens_gate.py:5`](../utils/ens_gate.py#L5) | 保留 | ContextVar | vep 从原始输入进入轮次。若并入依赖，必须证明原身份来源和异步任务隔离一致。 |
@@ -329,14 +329,14 @@
 | --- | --- | --- | --- |
 | [`browser_capture.py:140`](../utils/browser_capture.py#L140) | 保留 | Playwright 固定操作 | 只在浏览器崩溃时重建并重试既定采集，保留等待条件、录屏与页面数据提取。无需新增浏览器操控工具。 |
 | [`browser_runtime.py:57`](../utils/browser_runtime.py#L57) | 复用 | 共享浏览器 | 启动锁、连接检查、重启和停机共用。页面和 context 按用途隔离，雷达可接入。 |
-| [`http_client.py:30`](../utils/http_client.py#L30) | 复用 | httpx2 | 继续按名称管理连接和关闭。统一审查传输连接重试、SDK 重试与工具重试的叠加，记录各层实际语义。 |
+| [`http_client.py:38`](../utils/http_client.py#L38) | 复用 | httpx2 | 继续按名称管理连接和关闭。统一审查传输连接重试、SDK 重试与工具重试的叠加，记录各层实际语义。 |
 | [`media.py:182`](../utils/media.py#L182) | 收敛 | BinaryContent | 共享嗅探、解码和缩放，再转成原生多模态值。保留 MIME 更正、异常媒体丢弃和模型能力选择。 |
 | [`media_access.py:17`](../utils/media_access.py#L17) | 保留 | QQ 媒体策略 | 黑名单优先，命令、普通工具和托管生成共用策略，不能仅按模型支持情况公开。 |
 | [`media_budget.py:10`](../utils/media_budget.py#L10) | 保留 | 平台媒体总量 | 图片数量与原始字节按当前输入优先分配。SDK token 上限不等价于下载、解码或内联字节限制。 |
 | [`paint_service.py:19`](../utils/paint_service.py#L19) | 保留 | 媒体频率限制 | 保留按用户的滑动次数窗口和未使用名额归还。模型 token 额度没有相同语义，跨进程需求出现再引入共享存储。 |
 | [`speech_codec.py:32`](../utils/speech_codec.py#L32) | 保留 | 隔离编解码 | 保留子进程超时、取消终止与 WAV 到 SILK 处理。Transcriber 接受的音频在这一层之后产生。 |
 | [`speech_decode.py:15`](../utils/speech_decode.py#L15) | 保留 | PCM 上限 | 子进程限定解码输出大小和时长，模型输入限制无法保护解码过程。 |
-| [`speech_recognition.py:28`](../utils/speech_recognition.py#L28) | 试点 | Transcriber | 以已解码的 OpenAI WAV 为唯一试点，保留多音频条数、字节、时长、转写长度及失败占位。 |
+| [`speech_recognition.py:31`](../utils/speech_recognition.py#L31) | 试点 | Transcriber | 以已解码的 OpenAI WAV 为唯一试点，保留多音频条数、字节、时长、转写长度及失败占位。 |
 | [`speech_synthesis.py:29`](../utils/speech_synthesis.py#L29) | 保留 | 合成服务 | 两种后端、时长和稳定错误码继续统一封装，与转写 API 分离。 |
 | [`video_service.py:3`](../utils/video_service.py#L3) | 保留 | 媒体服务导出 | 维持命令和工具的单一接口，改动集中在供应商客户端，避免两处创建独立任务。 |
 

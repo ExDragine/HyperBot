@@ -42,11 +42,18 @@ class GroupChannel:
     async def route(self, *, addressed, proactive=True, opportunity=None):
         from .reply_context import segments_directly_mention_user
 
+        if self.event is None:
+            return False
         self.addressed = addressed or segments_directly_mention_user(self.segments, self.event.self_id)
         if not self.addressed and (not proactive or any(p.get("type") == "mention" for p in self.segments)):
             return False
         self.decision = self.addressed or bool(opportunity and await opportunity())
         return self.decision and not self.withdrawn
+
+    def detach_event(self):
+        """Once routed, only the channel identity and withdrawal state are needed."""
+        self.event = None
+        self.segments = []
 
     def attach(self, admission):
         self.admission = admission

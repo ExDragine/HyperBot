@@ -4,11 +4,19 @@
 shutdown 时调用 aclose_all() 统一关闭所有客户端。
 """
 
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Protocol
 from weakref import WeakSet
 
 import httpx2
-from nonebot import logger
-from nonebot.drivers import Driver
+
+logger = logging.getLogger(__name__)
+
+
+class _ShutdownHost(Protocol):
+    def on_shutdown(self, func: Callable[[], Awaitable[object]], /) -> object: ...
+
 
 HTTP_BACKEND_NAME = "httpx2"
 AsyncClient = httpx2.AsyncClient
@@ -17,10 +25,10 @@ HTTPError = httpx2.HTTPError
 ConnectError = httpx2.ConnectError
 
 _clients: dict[str, AsyncClient] = {}
-_drivers: WeakSet[Driver] = WeakSet()
+_drivers: WeakSet[_ShutdownHost] = WeakSet()
 
 
-def register_http_shutdown(driver: Driver) -> None:
+def register_http_shutdown(driver: _ShutdownHost) -> None:
     """Register once before scheduler hooks, which shut down in reverse order."""
     if driver not in _drivers:
         driver.on_shutdown(aclose_all)

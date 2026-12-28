@@ -238,6 +238,27 @@ async def test_history_text_cannot_override_config_or_supply_missing_identity(lo
 
 
 @pytest.mark.asyncio
+async def test_injected_history_service_observes_recall_before_read(load_tool_module):
+    from unittest.mock import AsyncMock, create_autospec
+
+    from utils.agent_protocol import ConversationRef
+    from utils.qq_services import QqServices
+
+    bot = types.SimpleNamespace(self_id="99", get_message=AsyncMock())
+    host = create_autospec(QqServices, instance=True, spec_set=True)
+    host.get_bot.return_value = bot
+    host.message_recalled.return_value = True
+    ctx = AgentContext("456", 123, conversation=ConversationRef("qq", "99", "group", "123"), qq_services=host)
+    history = load_tool_module("milky_message")
+    assert "当前会话" in await history.get_message("group", 77, peer_id=456, context=ctx)
+    host.get_bot.assert_not_called()
+    assert await history.get_message("group", 77, context=ctx) == "该消息已撤回。"
+    host.get_bot.assert_called_once_with("99")
+    host.message_recalled.assert_awaited_once_with(99, 123, 77)
+    bot.get_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_tool_module, monkeypatch, tmp_path):
     from plugins.agent import historical_attachments
     from utils.agent_protocol import ConversationRef

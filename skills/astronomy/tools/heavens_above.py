@@ -1,4 +1,4 @@
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.tool_registry import ToolFailure, ToolResult, tool
 
@@ -20,5 +20,5 @@ async def station_location(name) -> ToolResult:
     )
     content = (await get_http_client("heavens_above").get(ENDPOINT)).content
     if content:
-        return ToolResult("空间站位置获取成功", UniMessage.image(raw=content))
+        return ToolResult("空间站位置获取成功", media_artifact("image", content))
     return ToolResult(ToolFailure("空间站位置获取失败"), None)

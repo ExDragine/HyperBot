@@ -1,14 +1,17 @@
 import datetime
 import zoneinfo
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic_ai import RunContext
 
 from utils.agent_context import AgentContext
 from utils.attachment_refs import format_attachment_refs, message_segments
-from utils.database import Message, MessageDatabase, resolve_message_sender_user_id
 from utils.milky_tools import ToolInputError, format_messages, input_error_text, require_peer, require_qq_bot
+from utils.qq_services import services_for
 from utils.tool_registry import LocalQuery, ToolFailure
+
+if TYPE_CHECKING:
+    from utils.database import Message
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -16,12 +19,6 @@ _MAX_OFFSET = 5000
 _MAX_MEMORY_MESSAGES = 1000
 _MIN_CONTENT_CHARS = 100
 _MAX_CONTENT_CHARS = 4000
-
-
-def _database() -> MessageDatabase:
-    from plugins.agent.storage import get_database
-
-    return get_database()
 
 
 def _parse_datetime_to_ms(value: str, *, end_of_day: bool = False) -> int:
@@ -101,6 +98,8 @@ def _truncate_content(content: str, limit: int) -> str:
 
 
 def _format_message_line(msg: Message, content_max_chars: int, current_group_id: int | None) -> str:
+    from utils.database import resolve_message_sender_user_id
+
     timestamp = datetime.datetime.fromtimestamp(msg.time / 1000, tz=_SHANGHAI).strftime("%Y-%m-%d %H:%M:%S")
     scope = f"群{msg.group_id}" if msg.group_id is not None else "私聊"
     message_id = msg.msg_id if msg.msg_id is not None else "无"
@@ -161,7 +160,7 @@ async def get_recent_conversation(
     query_limit = max(1, min(limit, 100))
     max_chars = max(_MIN_CONTENT_CHARS, min(content_max_chars, _MAX_CONTENT_CHARS))
     try:
-        messages = await _database().search_messages(
+        messages = await services_for(context).search_messages(
             group_id=group_id,
             user_id=user_id,
             content_query=None,
@@ -245,7 +244,7 @@ async def search_messages(
     resolved_sort = "relevance" if content_query and sort != "time" else "time"
 
     try:
-        messages = await _database().search_messages(
+        messages = await services_for(context).search_messages(
             group_id=group_id,
             user_id=current_user_id,
             content_query=content_query,
@@ -323,7 +322,7 @@ async def get_history_messages(
         return ToolFailure("平台历史消息获取失败，请稍后重试。", cause=exc)
     if group_id is not None and str(getattr(bot, "self_id", "")).isdigit():
         sequences = [getattr(message, "message_seq", None) for message in messages]
-        recalled = await _database().qq_lifecycle.recalled(int(bot.self_id), group_id, sequences)
+        recalled = await services_for(context).recalled_history(int(bot.self_id), group_id, sequences)
         messages = [message for message, sequence in zip(messages, sequences, strict=True) if str(sequence) not in recalled]
     return format_messages("当前会话历史消息", messages, next_message_seq)
 

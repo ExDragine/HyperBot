@@ -49,18 +49,18 @@ plugins/agent on_message(priority=10)
   ↓
 message_gateway 门控（黑白名单 / @ / 唤醒词 / Decision LLM）
   ↓
-媒体下载与附件索引 → 排队 → 读取本轮 QQ 历史
+媒体下载与附件索引 → QqRequest → QqTurnService 排队并准备本轮 QQ 历史
   ↓
 ConversationOrchestrator → QqConversation（核对身份，绑定本轮权限）
   ↓
-HyperBotCore → HyperBotRuntime.run → ChatEngine.chat_agent()
+HyperBotCore → HyperBotRuntime.prompt → ChatEngine.chat_agent() → EntryPolicy
   ↓
 Pydantic AI Agent.run → Harness 技能、工作区、记忆、规划与子代理 → 工具执行与结果提取
   ↓
-UniMessage 文本、图片、视频或文件回复
+QqDelivery → UniMessage 文本、图片、视频或文件回复 → 回执结算
 ```
 
-关键边界：
+通讯、会话编排和 Harness 通过进程内接口协作。详见[各层职责与独立调用示例](docs/agent-boundaries.md)。
 
 - 先存储、后门控、再下载媒体，未触发回复的图片和视频不会被下载。
 - 群聊主动回复判断按需读取最多 4 条历史，私聊和直接点名跳过这次查询。

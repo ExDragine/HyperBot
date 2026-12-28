@@ -1,17 +1,18 @@
 """Speech synthesis with automatically delivered QQ voice artifacts."""
 
+import logging
 import time
-
-from nonebot import logger
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.configs import EnvConfig
 from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
 from utils.paint_service import PaintRateLimiter
 from utils.speech_synthesis import SpeechSynthesisError, synthesize_speech
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 speech_rate_limiter = PaintRateLimiter()
 
@@ -47,10 +48,10 @@ async def get_speech(
     try:
         result = await synthesize_speech(text, settings=settings)
     except SpeechSynthesisError as exc:
-        logger.warning("语音合成失败 backend={} code={}", settings.backend, exc.code)
+        logger.warning("语音合成失败 backend=%s code=%s", settings.backend, exc.code)
         return ToolResult(ToolFailure(f"语音生成失败，错误码：{exc.code}；可改用文字回复。"), None)
     logger.info(
-        "语音合成完成 backend={} audio_seconds={:.2f} elapsed_seconds={:.2f} chars={}",
+        "语音合成完成 backend=%s audio_seconds=%.2f elapsed_seconds=%.2f chars=%s",
         settings.backend,
         result.audio_seconds,
         result.elapsed_seconds,
@@ -59,6 +60,6 @@ async def get_speech(
     artifact = (
         AgentArtifact(kind="audio", data=result.silk, mime_type="audio/silk", caption="AI 合成语音")
         if settings.backend == "openai"
-        else UniMessage.voice(raw=result.silk)
+        else media_artifact("voice", result.silk)
     )
     return ToolResult("语音已加入本轮回复，将自动发送，无需再调用 send_voice 或 send_audio。", artifact)

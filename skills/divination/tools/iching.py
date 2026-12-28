@@ -6,7 +6,7 @@
 3. 报数起卦法 - 通过数字起卦
 """
 
-from nonebot import logger
+import logging
 
 from utils.tool_registry import LocalQuery, ToolFailure, tool
 
@@ -16,6 +16,8 @@ from ._iching_reader import (
     load_iching_index,
     load_trigrams_data,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "IChingReader",
@@ -126,7 +128,7 @@ async def iching_divination(
         logger.error(f"周易占卜参数错误: {e}")
         return ToolFailure(f"❌ 参数错误: {str(e)}", cause=e)
     except Exception as e:
-        logger.error("周易占卜失败", exc_info=e)
+        logger.error("周易占卜失败")
         return ToolFailure(f"❌ 周易占卜失败: {str(e)}", cause=e)
 
 
@@ -201,7 +203,7 @@ async def list_iching_hexagrams(filter_type: str = "all") -> str:
         return result
 
     except Exception as e:
-        logger.error("列出卦象失败", exc_info=e)
+        logger.error("列出卦象失败")
         return ToolFailure(f"❌ 列出卦象失败: {str(e)}", cause=e)
 
 
@@ -271,7 +273,7 @@ async def get_hexagram_detail(hexagram_name: str) -> str:
         return result
 
     except Exception as e:
-        logger.error(f"获取卦象详情失败: {hexagram_name}", exc_info=e)
+        logger.error(f"获取卦象详情失败: {hexagram_name}")
         return ToolFailure(f"❌ 获取卦象详情失败: {str(e)}", cause=e)
 
 

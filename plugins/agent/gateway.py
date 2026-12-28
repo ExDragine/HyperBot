@@ -13,6 +13,7 @@ from utils.database import GroupSettingsManager, get_engine
 from utils.decision import LLMDecisionProvider, score_reply_gate
 
 from . import storage
+from .qq_request import ACTIVE_TRIGGER_STRIP_CHARS
 
 type HistoryLoader = Callable[[int], Awaitable[list[dict[str, Any]]]]
 
@@ -57,9 +58,6 @@ ACTIVE_TRIGGER_LOW_INFO_PHRASES = {
     "啊",
     "诶",
 }
-
-
-ACTIVE_TRIGGER_STRIP_CHARS = " \t\r\n:：,，.。!！?？~～…、/\\|[]()（）【】"
 
 
 _reply_check_next_at: dict[int, float] = {}

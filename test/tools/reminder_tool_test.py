@@ -35,9 +35,6 @@ def reminder_mod(load_tool_module, monkeypatch):
     clockwork_stub.__dict__["task_manager"] = mock_tm
     monkeypatch.setitem(sys.modules, "plugins.clockwork", clockwork_stub)
 
-    if "plugins" not in sys.modules:
-        plugins_stub = types.ModuleType("plugins")
-        monkeypatch.setitem(sys.modules, "plugins", plugins_stub)
     tools_stub = types.ModuleType("tools")
     tools_stub.__path__ = [str(Path(__file__).resolve().parents[2] / "tools")]
     monkeypatch.setitem(sys.modules, "tools", tools_stub)

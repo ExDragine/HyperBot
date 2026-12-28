@@ -4,17 +4,18 @@ API 数据 → Jinja2 模板渲染 HTML → Playwright 截图 → QQ 发送。
 """
 
 import datetime as dt
+import logging
 import time
 import zoneinfo
 
-from nonebot import logger
-
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
 from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
 from utils.tool_rendering import load_css, render_template
+
+logger = logging.getLogger(__name__)
 
 API_URL = "https://roco-eggs.tsuki-world.com/api/merchant/current"
 BACKUP_API_URL = "https://rocokingdomworld.org/api/merchant/live"
@@ -232,7 +233,7 @@ async def get_nrc_merchant_current() -> ToolResult:
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
         summary = _summary_text(data)
-        return ToolResult(summary, UniMessage.image(raw=image))
+        return ToolResult(summary, media_artifact("image", image))
     except Exception as e:
         logger.error(f"NRC 商人渲染失败: {e}")
         return ToolResult(_summary_text(data), None)

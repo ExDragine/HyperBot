@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from utils.agent_protocol import (
     AgentRequest,
@@ -15,22 +15,20 @@ from utils.agent_protocol import (
     ImagePart,
     MentionPart,
     MessagePart,
+    ProgressReporter,
     QuotePart,
     TextPart,
     VideoPart,
 )
 from utils.media import resolve_media, standard_media_block
 
-from .message_envelope import AGENT_CONTEXT_SCHEMA
+from .message_envelope import AGENT_CONTEXT_SCHEMA, legacy_citation_parts, session_fields
 from .runtime_gateway import (
     AgentRuntimeMedia,
     AgentRuntimeRequest,
     HyperBotRuntime,
+    PromptRuntime,
 )
-from .session_context import QQ_TRIGGER_ID_PREFIX
-
-if TYPE_CHECKING:
-    from .progress import ProgressReporter
 
 
 def _part_text(part: MessagePart) -> str:
@@ -152,7 +150,7 @@ def _history_message(message: ChatMessage) -> dict[str, Any]:
     return result
 
 
-def _current_content(request: AgentRequest) -> list[object]:
+def _current_content(request: AgentRequest, session_context) -> list[object]:
     current = request.current
     context = {
         "schema": AGENT_CONTEXT_SCHEMA,
@@ -166,7 +164,7 @@ def _current_content(request: AgentRequest) -> list[object]:
         },
         "directly_mentioned": current.mentions_agent,
     }
-    if session_context := current.metadata.get("qq_session_context"):
+    if session_context:
         context["session"] = session_context
     return [
         {"type": "text", "text": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
@@ -175,12 +173,17 @@ def _current_content(request: AgentRequest) -> list[object]:
 
 
 def _current_message(request: AgentRequest) -> dict[str, Any]:
+    current = request.current
+    state_id, session = current.state_id, current.session_context
+    if state_id is None and session is None and current.metadata:
+        # Accept previously recorded envelopes that predate the typed fields.
+        state_id, session = session_fields(current.metadata)
     message: dict[str, Any] = {
         "role": "user",
-        "content": _current_content(request),
+        "content": _current_content(request, session),
     }
-    if (current_id := request.current.metadata.get("qq_trigger_id")) is not None:
-        message["id"] = f"{QQ_TRIGGER_ID_PREFIX}{current_id}"
+    if state_id is not None:
+        message["id"] = state_id
     return message
 
 
@@ -207,8 +210,8 @@ def _current_media(request: AgentRequest) -> tuple[
 class HyperBotCore:
     """Implement the neutral ``AgentCore`` port using the Pydantic AI Harness."""
 
-    def __init__(self, runtime: HyperBotRuntime | None = None) -> None:
-        self._runtime = runtime or HyperBotRuntime()
+    def __init__(self, runtime: PromptRuntime | None = None) -> None:
+        self._runtime = runtime if runtime is not None else HyperBotRuntime()
 
     async def run(
         self,
@@ -221,12 +224,10 @@ class HyperBotCore:
         messages = [_history_message(message) for message in request.history]
         messages.append(_current_message(request))
         sender = request.current.sender
-        # The QQ adapter places the triggering text first. Later parts may be
-        # attachment descriptions, prior media or the content of a quoted reply.
-        parts = request.current.parts
-        if request.current.conversation.platform in {"qq", "milky"}:
-            parts = parts[:1]
-        user_text = "\n".join(part.text for part in parts if isinstance(part, TextPart))
+        user_text = request.current.citation_request_text
+        if user_text is None:
+            parts = legacy_citation_parts(request.current.conversation.platform, request.current.parts)
+            user_text = "\n".join(part.text for part in parts if isinstance(part, TextPart))
         # ``request_id`` identifies this single orchestration attempt and is
         # intentionally regenerated for every inbound message.  It must not
         # be used as the Harness session/thread ID, otherwise every turn is

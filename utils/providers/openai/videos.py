@@ -3,13 +3,13 @@
 import asyncio
 import base64
 import binascii
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 from urllib.parse import urljoin, urlsplit
 
-from nonebot import logger
 from openai import DEFAULT_MAX_RETRIES, APIStatusError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.video_create_params import InputReference, VideoCreateParams
 from openai.types.video_seconds import VideoSeconds
@@ -19,6 +19,8 @@ from utils.configs import EnvConfig, get_provider_profile
 from utils.http_client import get_http_client
 from utils.markdown_media import MAX_BYTES, PublicFetcher, failure_reason
 from utils.providers.openai import OPENAI_API_HOST, resolve_openai_base_url
+
+logger = logging.getLogger(__name__)
 
 _PENDING_STATUSES = frozenset({"queued", "pending", "in_progress", "processing", "running", "generating"})
 _COMPLETED_STATUSES = frozenset({"completed", "succeeded", "success", "done", "ready"})
@@ -195,7 +197,7 @@ async def _poll_video_job(client: AsyncOpenAI, job):
                 await asyncio.sleep(max(0, EnvConfig.VIDEO_POLL_INTERVAL_SECONDS))
                 job = await client.videos.retrieve(job_id)  # ty: ignore[deprecated]
     except TimeoutError:
-        logger.warning("视频网关轮询超时: timeout={}s", timeout_seconds)
+        logger.warning("视频网关轮询超时: timeout=%ss", timeout_seconds)
         return None
 
     status = _job_status(job)
@@ -246,7 +248,7 @@ async def _fetch_video_url(url: str) -> bytes | None:
         raw, _mime = await fetcher.get(url, limit=MAX_BYTES)
         return raw or None
     except Exception as exc:
-        logger.warning("下载视频来源失败: {}", failure_reason(exc))
+        logger.warning("下载视频来源失败: %s", failure_reason(exc))
         return None
 
 
@@ -258,9 +260,9 @@ async def _download_video_content_result(client: AsyncOpenAI, job_id: str | None
     except APIStatusError as exc:
         if exc.response.is_redirect and (location := exc.response.headers.get("location")):
             return None, urljoin(str(exc.request.url), location)
-        logger.warning("视频网关内容接口返回 HTTP {}", exc.status_code)
+        logger.warning("视频网关内容接口返回 HTTP %s", exc.status_code)
     except Exception as exc:
-        logger.warning("读取视频网关内容失败: {}", type(exc).__name__)
+        logger.warning("读取视频网关内容失败: %s", type(exc).__name__)
     return None, None
 
 
@@ -302,7 +304,7 @@ async def generate_video(
         logger.warning("VIDEO_MODEL 未配置，视频请求失败")
         return None
 
-    logger.info("调用兼容视频网关, model={}, prompt_length={}", EnvConfig.VIDEO_MODEL, len(prompt))
+    logger.info("调用兼容视频网关, model=%s, prompt_length=%s", EnvConfig.VIDEO_MODEL, len(prompt))
     client: AsyncOpenAI | None = None
     try:
         client = _build_openai_client()
@@ -313,10 +315,10 @@ async def generate_video(
             return await _video_result(client, completed)
         return None
     except ValueError as exc:
-        logger.warning("视频网关配置或结果无效: {}", exc)
+        logger.warning("视频网关配置或结果无效: %s", exc)
         return None
     except Exception as exc:
-        logger.warning("调用兼容视频网关失败: {}", type(exc).__name__)
+        logger.warning("调用兼容视频网关失败: %s", type(exc).__name__)
         return None
     finally:
         if client is not None:

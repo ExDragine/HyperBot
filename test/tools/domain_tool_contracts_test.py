@@ -65,7 +65,7 @@ async def test_egg_matches_deduplicate_groups_and_preserve_breedable_order(load_
     text, artifact = await module.get_nrc_eggs_groups("find_matches", "自己")
     assert "共找到 2 只" in text
     assert [pet["name"] for pet in rendered["matches"]] == ["能孵", "不能孵"]
-    assert artifact[0].raw == b"eggs"
+    assert artifact.data == b"eggs"
 
 
 async def test_typhoon_partial_render_failure_preserves_order_and_overlay(load_tool_module, monkeypatch):
@@ -89,7 +89,7 @@ async def test_typhoon_partial_render_failure_preserves_order_and_overlay(load_t
     monkeypatch.setattr(module, "_render_single_typhoon", render)
     text, artifact = await module.get_typhoon_info(overlay="radar")
     assert "已叠加雷达 12:00" in text
-    assert [segment.raw for segment in artifact] == ["甲".encode(), "丙".encode()]
+    assert [item.data for item in artifact] == ["甲".encode(), "丙".encode()]
 
 
 @pytest.mark.parametrize("parameters", [{"p1": 9}, {"p3": 9}, {"p5": 9}, {"p4": 99}, {"p1": 6, "bio_annot": 9}])
@@ -153,8 +153,8 @@ async def test_ens_batch_keeps_successful_media_when_another_query_fails(
     text, artifact = await module.ens_normal(queries=json.dumps(queries) if encoded else queries)
     assert text.index("北京") < text.index(failure) < text.index("上海")
     assert requested == (["北京", "未知", "上海"] if failure == "unknown location" else ["北京", "上海"])
-    assert [segment.type for segment in artifact] == ["video", "image"]
-    assert [segment.raw for segment in artifact] == ["北京".encode(), "上海".encode()]
+    assert [item.kind for item in artifact] == ["video", "image"]
+    assert [item.data for item in artifact] == ["北京".encode(), "上海".encode()]
 
 
 @pytest.mark.parametrize(
@@ -199,4 +199,5 @@ async def test_fire_query_retains_required_visual_even_when_text_only_requested(
     arguments = {"queries": [query]} if batch else query
     text, artifact = await module.run_ens_normal(**arguments, no_video=True)
     assert "活跃火点" in text
-    assert artifact[0].raw == b"fire-map"
+    item = artifact[0] if batch else artifact
+    assert item.data == b"fire-map" and item.kind == "video"

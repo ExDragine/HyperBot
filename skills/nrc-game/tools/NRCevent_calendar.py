@@ -4,12 +4,14 @@
 从页面 DOM 中提取活动日历图片链接，下载到内存后返回。
 """
 
-from nonebot import logger
+import logging
 
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.markdown_render import _get_browser
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 TARGET_URL = "https://rocom.qq.com/"
 CALENDAR_DATA_INDEX = "4"
@@ -30,7 +32,7 @@ async def get_nrc_event_calendar() -> ToolResult:
 
     try:
         await page.goto(TARGET_URL, wait_until="networkidle", timeout=30000)
-        logger.info("NRC 活动日历：已打开 {}", TARGET_URL)
+        logger.info("NRC 活动日历：已打开 %s", TARGET_URL)
 
         nav_item = await page.wait_for_selector(NAV_SELECTOR, timeout=10000)
         if nav_item is None:
@@ -56,15 +58,15 @@ async def get_nrc_event_calendar() -> ToolResult:
         if image_url.startswith("//"):
             image_url = "https:" + image_url
 
-        logger.info("NRC 活动日历图片链接: {}", image_url)
+        logger.info("NRC 活动日历图片链接: %s", image_url)
 
         resp = await get_http_client("nrc_event_calendar").get(image_url)
         resp.raise_for_status()
         image_bytes = resp.content
 
-        logger.info("NRC 活动日历图片已下载，大小: {:.1f} KB", len(image_bytes) / 1024)
+        logger.info("NRC 活动日历图片已下载，大小: %.1f KB", len(image_bytes) / 1024)
 
-        return ToolResult("NRC 活动日历", UniMessage.image(raw=image_bytes))
+        return ToolResult("NRC 活动日历", media_artifact("image", image_bytes))
 
     except Exception as e:
         logger.error(f"NRC 活动日历获取失败: {e}")

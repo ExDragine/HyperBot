@@ -1,11 +1,12 @@
 # ruff: noqa: S101, S105, S106
 
 import json
+import sys
 
 import pytest
 from nonebot.adapters.milky.exception import ActionFailed
 
-from utils.milky_errors import milky_error_details
+from utils.milky_errors import is_milky_transport_error, milky_error_details
 
 
 def test_milky_diagnostics_only_extract_known_fields():
@@ -77,3 +78,16 @@ def test_milky_diagnostics_unwrap_chained_errors_and_stop_at_cycles():
     assert "private wrapper" not in milky_error_details(wrapper)
     wrapper.__cause__ = wrapper
     assert milky_error_details(wrapper) == ""
+
+
+def test_adapter_lookalikes_get_neither_retries_nor_platform_diagnostics(monkeypatch):
+    module_name = "nonebot.adapters.milky.exception"
+    network = type("NetworkError", (Exception,), {"__module__": module_name})()
+    failure = type("ActionFailed", (Exception,), {"__module__": module_name, "info": {"message": "raw"}})()
+    assert not is_milky_transport_error(network)
+    assert milky_error_details(failure) == ""
+
+    monkeypatch.delitem(sys.modules, module_name)
+    assert not is_milky_transport_error(network)
+    assert milky_error_details(failure) == ""
+    assert module_name not in sys.modules

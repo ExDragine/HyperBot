@@ -31,7 +31,9 @@ _VENDORS: dict[str, tuple[str, str]] = {
 }
 _FALLBACK_ADAPTER = "openai"
 _PROFILE_ORDER = ("openai", "google", "anthropic", "deepseek")
-_TOOL_PACKAGES = ("utils.providers.deepseek.tools",)
+# Provider tools may require a platform identity even though their model
+# adapter is shared. Select their package before importing tool implementations.
+_TOOL_PACKAGES = {"utils.providers.deepseek.tools": "qq"}
 
 
 def _load(entry: tuple[str, str]):
@@ -73,9 +75,14 @@ def adapter_protocol(adapter_type: str) -> tuple[str, frozenset[str]]:
     return adapter.default_api_mode, adapter.api_modes
 
 
-def provider_tools() -> tuple[tuple[NamedTool, bool], ...]:
+def provider_tools(*, include_qq: bool = True) -> tuple[tuple[NamedTool, bool], ...]:
     """Collect direct tools and their read-only flags from provider packages."""
-    return tuple(entry for package in _TOOL_PACKAGES for entry in import_module(package).direct_tools())
+    return tuple(
+        entry
+        for package, platform in _TOOL_PACKAGES.items()
+        if include_qq or platform != "qq"
+        for entry in import_module(package).direct_tools()
+    )
 
 
 def standalone_web_search_hint(tool_names: set[str]) -> str:

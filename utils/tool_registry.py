@@ -48,6 +48,12 @@ PLATFORM_WRITES = frozenset({
     "cancel_my_scheduled_task",
 })
 REVIEWED_TOOLS = PLATFORM_WRITES | SENSITIVE_READS
+QQ_SERVICE_TOOLS = frozenset({"get_deepseek_api_balance", "deepseek_ocr"})
+# Keep the names reserved even when a host never imports the corresponding
+# modules. A tool override or MCP server cannot reintroduce an absent QQ tool.
+QQ_TOOL_NAMES = REVIEWED_TOOLS.union(
+    QQ_SERVICE_TOOLS, *PLATFORM_QUERIES.values(), *PLATFORM_ARTIFACT_QUERIES.values(),
+)
 
 
 class ToolHTTPError(Exception):
@@ -101,7 +107,7 @@ class LocalQuery(Tool[AgentContext]):
 
     @classmethod
     def with_context(
-        cls, handler: Callable[..., Awaitable[str]],
+        cls, handler: FunctionType,
     ) -> Callable[[Callable[..., Awaitable[str]]], Self]:
         """Reuse the public handler's name and docs, keeping the SDK entry's typed signature."""
         def register(entry: Callable[..., Awaitable[str]]) -> Self:

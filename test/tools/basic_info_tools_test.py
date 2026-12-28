@@ -6,6 +6,7 @@ import json
 import sys
 import types
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -277,7 +278,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch, tools_pack
     monkeypatch.setattr("pkgutil.iter_modules", fake_iter_modules)
     monkeypatch.setattr(importlib, "import_module", fake_import_module)
 
-    monkeypatch.setattr(module, "provider_tools", lambda: (
+    monkeypatch.setattr(module, "provider_tools", lambda **_kwargs: (
         (make_tool("get_deepseek_api_balance"), True),
         (make_tool("deepseek_ocr"), False),
     ))
@@ -299,6 +300,15 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch, tools_pack
         "get_nrc_event_calendar",
     }
     assert {tool.name for tool in module.agent_tools.skill_tools} == skill_names
+    common = module.standalone_tools()
+    assert {tool.name for tool in common.direct_tools} == {
+        "get_paint", "get_video", "deepseek_web_search", "deepseek_web_fetch", "mystery_tool",
+    }
+    assert {tool.name for tool in common.skill_tools} == skill_names
+    assert {tool.name for tool in common.direct_tools_for(frozenset({"qq:tools"}))} == {
+        tool.name for tool in common.direct_tools
+    }
+    assert {tool.name for tool in module.agent_tools.direct_tools} == direct_names
     token = _ens_prefix.set("vep")
     try:
         assert {tool.name for tool in module.agent_tools.skill_tools} == skill_names | {"ens_professional"}
@@ -343,7 +353,7 @@ def test_native_query_requires_a_text_return_schema():
         return ToolResult("image ready", object())
 
     with pytest.raises(TypeError, match="text return type"):
-        LocalQuery(image)
+        LocalQuery(cast(Any, image))
 
 
 def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch, tools_package):
@@ -366,7 +376,7 @@ def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch, t
             groups[group].append(LocalQuery(query, name=name))
             metadata[name] = {"group": group, "module": module, "skill": skill}
 
-    monkeypatch.setattr(tools_package, "_discover_tools", lambda: (groups, metadata))
+    monkeypatch.setattr(tools_package, "_discover_tools", lambda **_options: (groups, metadata))
     registry = tools_package.ModuleTools()
     for item in (*groups["main"], *groups["skills"]):
         assert not registry.is_read_only_tool(item), item.name
@@ -388,7 +398,7 @@ async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_modu
             return [types.SimpleNamespace(name=self.name)]
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_toolset = Adapter
+    adapter_module.__dict__["build_mcp_toolset"] = Adapter
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {
@@ -472,7 +482,7 @@ async def test_mcp_concurrent_discovery_caches_empty_servers(load_tool_module, m
             return []
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_toolset = lambda entry: Adapter()
+    adapter_module.__dict__["build_mcp_toolset"] = lambda entry: Adapter()
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"empty": {"url": "https://example.com/mcp"}})
@@ -497,7 +507,7 @@ async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_modu
             return [types.SimpleNamespace(name="recovered")]
 
     adapter_module = types.ModuleType("utils.mcp")
-    adapter_module.build_mcp_toolset = lambda entry: Adapter()
+    adapter_module.__dict__["build_mcp_toolset"] = lambda entry: Adapter()
     monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
     mod = load_tool_module("mcp_client")
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"server": {"url": "https://example.com/mcp"}})
@@ -513,5 +523,5 @@ async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_modu
 def test_mcp_remote_errors_do_not_echo_credentials(load_tool_module, monkeypatch):
     mod = load_tool_module("mcp_client")
     error = RuntimeError("https://example.com/mcp?key=private-key")
-    error.response = types.SimpleNamespace(status_code=401)
+    monkeypatch.setattr(error, "response", types.SimpleNamespace(status_code=401), raising=False)
     assert mod._error_summary(ExceptionGroup("secret", [error])) == "RuntimeError (HTTP 401)"

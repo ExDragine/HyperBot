@@ -4,6 +4,7 @@
 import pytest
 
 from utils.agent_context import AgentContext
+from utils.agent_protocol import AgentArtifact
 from utils.configs import SpeechSynthesisConfig
 from utils.media_access import MEDIA_ACCESS_DENIED
 from utils.speech_synthesis import SpeechSynthesisError, SynthesizedSpeech
@@ -18,14 +19,24 @@ def speech_tool(load_tool_module, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_voice_is_an_automatic_artifact_without_an_extra_platform_send(speech_tool, monkeypatch):
+@pytest.mark.parametrize(
+    ("backend", "name", "caption"),
+    [("deepseek", "voice.wav", None), ("openai", None, "AI 合成语音")],
+)
+async def test_voice_is_an_automatic_artifact_without_an_extra_platform_send(
+    speech_tool, monkeypatch, backend, name, caption,
+):
+    silk = b"\x02#!SILK_V3payload"
+
     async def synthesize(text, *, settings):
         assert text == "你好" and settings.enabled
-        return SynthesizedSpeech(b"wav", b"silk", 0.2, 0.3)
+        return SynthesizedSpeech(b"wav", silk, 0.2, 0.3)
 
+    monkeypatch.setattr(speech_tool.EnvConfig, "SPEECH_SYNTHESIS", SpeechSynthesisConfig(enabled=True, backend=backend))
     monkeypatch.setattr(speech_tool, "synthesize_speech", synthesize)
     message, artifact = await speech_tool.get_speech("你好", context=AgentContext(user_id='123'))
-    assert "自动发送" in message and artifact is not None
+    assert "自动发送" in message
+    assert artifact == AgentArtifact("audio", silk, "audio/silk", name=name, caption=caption)
 
 
 @pytest.mark.asyncio

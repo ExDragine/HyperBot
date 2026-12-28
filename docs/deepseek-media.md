@@ -31,4 +31,4 @@ QQ SILK 的本地编解码只承担格式转换，媒体请求失败只影响当
 
 在绑定机器人账号的 QQ 私聊或明确点名机器人的群聊中，主 Agent 可通过 `deepseek_ocr` 将指定文件上传至 DeepSeek 的 `POST /v1/tools/ocr`，支持上述两种解析模式。未点名群聊、定时任务和缺少绑定身份的调用不可用。工具公开前和实际执行时均核对当前请求者和会话。
 
-文件必须同时位于当前会话允许的虚拟挂载和本轮 Harness 工作区内。工具通过 SDK 的 [Workspace](https://pydantic.dev/docs/ai/api/pydantic-ai/workspaces/) 读取文件，拒绝其他会话目录、内置技能、已屏蔽的撤回附件和群附件目录中的 `SOUL.md`。手动 OCR 无法确认调用结果时不会自动重试。以上限制不改变 `[document_parsing]` 的自动附件解析流程。
+文件必须同时位于当前会话允许的虚拟挂载和本轮 Harness 工作区内。[文件访问接口](../utils/agent_files.py)核对两个挂载解析到同一文件，通过 SDK 的 [Workspace](https://pydantic.dev/docs/ai/api/pydantic-ai/workspaces/) 读取内容，拒绝其他会话目录、内置技能、已屏蔽的撤回附件和群附件目录中的 `SOUL.md`。手动 OCR 无法确认调用结果时不会自动重试。以上限制不改变 `[document_parsing]` 的自动附件解析流程。

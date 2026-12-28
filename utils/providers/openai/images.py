@@ -3,11 +3,11 @@
 import base64
 import binascii
 import io
+import logging
 from pathlib import Path
 from typing import Any, Literal, cast
 from xml.etree import ElementTree
 
-from nonebot import logger
 from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.image_edit_params import ImageEditParamsNonStreaming
 from openai.types.image_generate_params import ImageGenerateParamsNonStreaming
@@ -25,6 +25,8 @@ from utils.configs import EnvConfig, get_provider_profile
 from utils.http_client import get_http_client
 from utils.markdown_media import PublicFetcher, failure_reason
 from utils.providers.openai import is_official_openai_base, resolve_openai_base_url
+
+logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_BYTES = 20_000_000
 _IMAGE_26_MODELS = ("gpt-image-2.6-sunburst", "gpt-image-2.6-flare")
@@ -148,7 +150,7 @@ async def _image_bytes_from_images_response(response: Any, *, output_format: str
             if output_format == "png" or _validate_result_format(image, output_format):
                 return image
         except Exception as exc:
-            logger.warning("下载生成图片失败: {}", failure_reason(exc))
+            logger.warning("下载生成图片失败: %s", failure_reason(exc))
     logger.warning("Images API 响应中没有可用的图片")
     return None
 
@@ -231,7 +233,7 @@ async def _paint_with_openai(prompt: str, reference_images: list[bytes], options
     _validate_image_options(options, model=model, official=official, reference_count=len(reference_images))
     use_responses = profile.get("api_mode") == "responses" and not official
     logger.info(
-        "🎨 调用 {} 绘图 API, model={}, prompt_length={}, references={}",
+        "🎨 调用 %s 绘图 API, model=%s, prompt_length=%s, references=%s",
         "Responses" if use_responses else "Images",
         EnvConfig.PAINT_MODEL, len(prompt), len(reference_images),
     )
@@ -245,7 +247,7 @@ async def _paint_with_openai(prompt: str, reference_images: list[bytes], options
             return await _paint_responses(client, prompt, reference_images)
         return await _paint_images(client, prompt, reference_images, options, model=model)
     except APIError as exc:
-        logger.warning("绘图 API 调用失败: {}", type(exc).__name__)
+        logger.warning("绘图 API 调用失败: %s", type(exc).__name__)
         return None
     finally:
         await client.close()
@@ -265,5 +267,5 @@ async def paint(
     except ImageOptionError:
         raise
     except Exception as exc:
-        logger.warning("调用绘图 API 失败: {}", type(exc).__name__)
+        logger.warning("调用绘图 API 失败: %s", type(exc).__name__)
         return None

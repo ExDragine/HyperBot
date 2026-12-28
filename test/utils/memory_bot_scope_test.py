@@ -2,6 +2,8 @@
 
 # ruff: noqa: S101
 
+from unittest.mock import create_autospec
+
 import pytest
 from sqlmodel import create_engine
 
@@ -10,6 +12,7 @@ from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
 from utils.database import MessageDatabase
 from utils.database.fts import ensure_message_fts
+from utils.qq_services import QqServices
 
 
 @pytest.fixture
@@ -66,11 +69,15 @@ async def test_database_search_and_details_filter_bot_before_pagination(database
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group_id", [None, 20])
-async def test_memory_tools_use_bound_bot_for_recent_and_search(database, load_tool_module, monkeypatch, group_id):
+async def test_memory_tools_use_bound_bot_for_recent_and_search(database, load_tool_module, group_id):
     await _populate(database, group_id)
     memory = load_tool_module("memory")
-    monkeypatch.setattr(memory, "_database", lambda: database)
-    config = AgentContext("10", group_id, conversation=ConversationRef("qq", "99", "group" if group_id else "private", str(group_id or 10)))
+    host = create_autospec(QqServices, instance=True, spec_set=True)
+    host.search_messages.side_effect = database.search_messages
+    config = AgentContext(
+        "10", group_id, conversation=ConversationRef("qq", "99", "group" if group_id else "private", str(group_id or 10)),
+        qq_services=host,
+    )
 
     recent = await memory.get_recent_conversation(context=config)
     search = await memory.search_messages(context=config, query="needle")
@@ -83,16 +90,15 @@ async def test_memory_tools_use_bound_bot_for_recent_and_search(database, load_t
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bot_id", ["invalid", "", 0, True])
-async def test_invalid_bound_bot_never_falls_back_to_unscoped_read(load_tool_module, monkeypatch, bot_id):
+async def test_invalid_bound_bot_never_falls_back_to_unscoped_read(load_tool_module, bot_id):
     memory = load_tool_module("memory")
-
-    def reject():
-        raise AssertionError("invalid bot identity must not query history")
-
-    monkeypatch.setattr(memory, "_database", reject)
-    config = AgentContext("10", conversation=ConversationRef("qq", bot_id, "private", "10"))
+    host = create_autospec(QqServices, instance=True, spec_set=True)
+    config = AgentContext(
+        "10", conversation=ConversationRef("qq", bot_id, "private", "10"), qq_services=host,
+    )
     assert "机器人上下文错误" in await memory.get_recent_conversation(context=config)
     assert "机器人上下文错误" in await memory.search_messages(context=config, query="needle")
+    host.search_messages.assert_not_called()
 
 
 @pytest.mark.asyncio

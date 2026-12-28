@@ -6,16 +6,21 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。私聊与�
 
 | 宿主组件 | 职责 |
 | --- | --- |
+| `QqTurnService` | 排队、历史、撤回、超时、额度提示和投递结算 |
+| `ConversationOrchestrator` | 通过中性端口驱动单轮对话，复用已完成的门控判断 |
+| `QqConversation` / `QqServices` | 绑定 QQ 当轮权限与投递目标，按需解析宿主账号和资源 |
 | `HyperBotCore` | 平台中性请求和回复的转换 |
 | `HyperBotRuntime` | 调用入口、运行结果和超时控制 |
-| `ChatEngine` | 装配模型、工具与 Harness |
+| `ChatEngine` / `EntryPolicy` | 选择模型、筛选工具、组装入口允许的 Harness 能力 |
 | `AgentContext` / `AgentState` | 单轮身份、权限和工具输入 |
 | `HyperBotSettings` | 校验宿主配置 |
+
+详见[通讯、会话编排与 Harness](agent-boundaries.md)，其中包含独立接入示例和各层的接口约定。
 
 ### QQ 前台轮次
 
 1. [事件入口](../plugins/agent/handlers.py) 在下载媒体前调用回复网关。群聊通过 `GroupChannel` 判断点名，按配置对主动参与候选调用 Decision。
-2. 排队后，`ConversationOrchestrator` 通过 `QqHistoryStore` 加载本轮历史。[QqConversation](../plugins/agent/qq_conversation.py) 核对机器人、会话、发言者和工作区，绑定私聊或群聊权限。
+2. [QqTurnService](../plugins/agent/qq_orchestration.py) 使用脱离原生事件的请求排队并准备会话。`ConversationOrchestrator` 通过 `QqHistoryStore` 加载本轮历史，复用门控结果。[QqConversation](../plugins/agent/qq_conversation.py) 核对机器人、会话、发言者和工作区，绑定私聊或群聊权限。
 3. 调用模型时，宿主绑定本轮权限和笔记存储。群聊通过已校验的群身份挂载笔记，缺少挂载时跳过 Memory。工作区键只含群号，不能用来选择群笔记。具体路径见[会话与长期记忆](agent-sessions.md#会话与长期记忆)。
 4. 发送前由场景策略复核投递条件。确认送达后才处理回执，退出时释放本轮资源。失败与部分投递的结算见[消息投递边界](message_flow.md)。
 
@@ -26,7 +31,7 @@ HyperBot QQ 是 NoneBot2 宿主，Python 项目名为 `hyperbot-qq`。私聊与�
 
 | 目录 | 组件 |
 |------|------|
-| `plugins/agent` | `handlers.py` 编排 QQ 事件；`message_normalizer.py` 展开消息段和转发；`reply_context.py` 处理引用；`gateway.py` 判断是否回复；`attachments.py` 暂存入站文件；`adapters/` 提供 QQ 平台适配器 |
+| `plugins/agent` | `handlers.py` 接入 NoneBot 事件，`message_normalizer.py` 展开消息段和转发，`reply_context.py` 处理引用，`gateway.py` 判断是否回复，`attachments.py` 暂存文件。`session_admission.py`、`qq_request.py` 和 `qq_orchestration.py` 管理准入、请求和轮次，`adapters/` 提供 QQ 平台适配器。 |
 | `plugins/clockwork` | 定时任务实现、任务命令和执行历史；`daily_news` 只注册任务，处理器指向 `plugins.news.scheduler` |
 | `plugins/dashboard` | FastAPI Dashboard API（auth/status/tasks/messages/settings）与 `/dashboard` 静态前端 |
 | `plugins/news` | 主 Agent 日报的证据校验、`news.db` 归档、`templates/daily_news.*` 渲染和逐目标投递 |

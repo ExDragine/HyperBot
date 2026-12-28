@@ -5,12 +5,11 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, get_args
 from urllib.parse import ParseResult, unquote, urlparse
 
-from nonebot import get_bot
-from nonebot.adapters.milky import Bot
-
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
+from utils.agent_files import resolve_local_path, resolve_virtual_path
 from utils.attachment_refs import format_attachment_refs
 from utils.card_message import card_message_text
+from utils.qq_services import QqServices, default_qq_services
 from utils.tool_registry import ToolFailure
 
 MISSING_GROUP_ID = "缺少群号：请在群聊中使用，或显式传入 group_id。"
@@ -27,74 +26,6 @@ class BinarySource(TypedDict, total=False):
     base64: str
 
 
-def resolve_local_path(source: str, root_dir: str | None = None) -> Path | None:
-    """Resolve *source* to an existing :class:`Path`.
-
-    When *root_dir* is given, *source* MUST stay inside that sandbox —
-    otherwise ``None`` is returned.  Absolute paths without *root_dir* are
-    rejected for the same reason.
-    """
-    if root_dir:
-        root = Path(root_dir).resolve()
-        normalized = source.lstrip("/")
-        candidate = (root / normalized).resolve()
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            return None
-        if candidate.is_file():
-            return candidate
-        return None
-
-    path = Path(source)
-    if path.is_absolute():
-        return None
-    resolved = path.resolve()
-    if resolved.is_file():
-        return resolved
-    return None
-
-
-def resolve_virtual_path(source: str, virtual_roots: Mapping[str, str], *, blocked_paths=()) -> Path | None:
-    """Resolve an agent virtual path against its explicitly mounted roots.
-
-    Routes use the same virtual prefixes as the Harness workspace. The longest
-    matching route wins, and reserved mounts cannot fall through to the default
-    workspace route.
-    """
-    raw = source.strip()
-    if not raw:
-        return None
-    virtual_path = raw if raw.startswith("/") else f"/{raw}"
-
-    normalized_routes: list[tuple[str, Path]] = []
-    for prefix, root_dir in virtual_roots.items():
-        normalized_prefix = f"/{prefix.strip('/')}" if prefix != "/" else "/"
-        if normalized_prefix != "/":
-            normalized_prefix += "/"
-        normalized_routes.append((normalized_prefix, Path(root_dir).resolve()))
-
-    for prefix, root in sorted(normalized_routes, key=lambda item: len(item[0]), reverse=True):
-        if prefix == "/":
-            if virtual_path.startswith(("/memory/", "/skills/")):
-                continue
-            relative = virtual_path.lstrip("/")
-        elif virtual_path.startswith(prefix):
-            relative = virtual_path[len(prefix) :]
-        else:
-            continue
-
-        candidate = (root / relative).resolve()
-        try:
-            canonical = prefix + candidate.relative_to(root).as_posix()
-        except ValueError:
-            return None
-        if any(canonical == blocked or (blocked.endswith("/") and canonical.startswith(blocked)) for blocked in blocked_paths):
-            return None
-        return candidate if candidate.is_file() else None
-    return None
-
-
 def validate_url(url: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -105,20 +36,21 @@ class ToolInputError(Exception):
     """工具入参或权限校验失败；文案可直接作为工具返回值给模型。"""
 
 
-def require_qq_bot(context: AgentContext) -> Bot:
+def require_qq_bot(context: AgentContext) -> Any:
     """Resolve only the QQ account that owns this turn, including after reconnects."""
-    return resolve_qq_bot(context.bot_user_id)
+    return resolve_qq_bot(context.bot_user_id, services=context.qq_services)
 
 
-def resolve_qq_bot(account: str | None) -> Bot:
+def resolve_qq_bot(account: str | None, *, services: QqServices | None = None) -> Any:
     """Resolve a bound Milky account for a live turn or scheduled delivery."""
     if not account:
         raise ToolInputError("当前会话未绑定 QQ 机器人账号。")
     try:
-        bot = get_bot(str(account))
-    except (KeyError, ValueError) as exc:
+        host = services if services is not None else default_qq_services()
+        bot = host.get_bot(str(account))
+    except (KeyError, ValueError, ImportError) as exc:
         raise ToolInputError("当前 QQ 机器人未连接。") from exc
-    if not isinstance(bot, Bot) or str(bot.self_id) != str(account):
+    if str(getattr(bot, "self_id", "")) != str(account):
         raise ToolInputError("当前 QQ 机器人账号不匹配。")
     return bot
 

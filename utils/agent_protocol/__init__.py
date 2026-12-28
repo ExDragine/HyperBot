@@ -20,12 +20,13 @@ from .models import (
     MessagePart,
     MessageRef,
     Participant,
+    ProgressEvent,
     QuotePart,
     TextPart,
     VideoPart,
     WebCitation,
 )
-from .ports import AgentCore, DeliveryPort, HistoryStore, PlatformToolProvider, ReplyPolicy
+from .ports import AgentCore, DeliveryPort, HistoryStore, PlatformToolProvider, ProgressReporter, ReplyPolicy
 
 __all__ = [
     "AgentArtifact",
@@ -50,6 +51,8 @@ __all__ = [
     "MessageRef",
     "Participant",
     "PlatformToolProvider",
+    "ProgressEvent",
+    "ProgressReporter",
     "QuotePart",
     "ReplyPolicy",
     "TextPart",

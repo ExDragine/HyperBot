@@ -395,7 +395,7 @@ async def test_radar_tool(load_tool_module, monkeypatch):
     monkeypatch.setattr(mod, "china_static_radar", ok)
     text, artifact = await mod.get_static_china_radar("北京")
     assert "成功获取" in text
-    assert artifact[0].url == "https://img/radar.png"
+    assert artifact.url == "https://img/radar.png"
 
     async def none_url(_area):
         return None
@@ -424,21 +424,21 @@ async def test_satellite_tools(load_tool_module, monkeypatch):
 
     image_text, image_artifact = await mod.get_fy4b_satellite_image("china")
     assert image_text == "成功获取FY4B 中国区域真彩色云图"
-    assert image_artifact[0].type == "image"
-    assert image_artifact[0].url == "https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/GCLR/FY4B_REGC_GCLR.JPG"
+    assert image_artifact.kind == "image"
+    assert image_artifact.url == "https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/GCLR/FY4B_REGC_GCLR.JPG"
 
     sandwich_text, sandwich_artifact = await mod.get_fy4b_satellite_image("sandwich")
     assert sandwich_text == "成功获取FY4B 全盘三明治云图"
-    assert sandwich_artifact[0].type == "image"
-    assert sandwich_artifact[0].url == "https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/SWCI/FY4B_DISK_SWCI.JPG"
+    assert sandwich_artifact.kind == "image"
+    assert sandwich_artifact.url == "https://img.nsmc.org.cn/CLOUDIMAGE/FY4B/AGRI/SWCI/FY4B_DISK_SWCI.JPG"
 
     text, artifact = await mod.get_fy4b_cloud_map("china", "72h")
     assert text == "成功获取china地区的卫星云图动画（最近72小时）"
-    assert artifact[0].type == "video"
+    assert artifact.kind == "video"
 
     text2, artifact2 = await mod.get_fy4b_geos_cloud_map("MOS", "24h")
     assert text2.startswith("成功获取FY4B卫星全地球视角云图视频")
-    assert artifact2[0].type == "video"
+    assert artifact2.kind == "video"
 
     invalid = await mod.get_fy4b_geos_cloud_map("BAD", "24h")
     assert isinstance(invalid.content, mod.ToolFailure)
@@ -451,7 +451,7 @@ async def test_satellite_tools(load_tool_module, monkeypatch):
 
     text3, artifact3 = await mod.get_himawari_satellite_image()
     assert "成功获取Himawari静止气象卫星最新可见光合成图像" in text3
-    assert artifact3[0].type == "image"
+    assert artifact3.kind == "image"
 
 
 @pytest.mark.asyncio
@@ -476,4 +476,4 @@ async def test_weather_tools(load_tool_module, monkeypatch):
     wind_map = load_tool_module("wind_map", skill="weather-hazards")
     text, artifact = await wind_map.get_wind_map("wind_shear")
     assert text.startswith("获取成功")
-    assert artifact[0].type == "image"
+    assert artifact.kind == "image"

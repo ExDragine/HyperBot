@@ -4,7 +4,7 @@ from typing import Literal, get_args
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 
-from utils.alconna import Image, UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
 
@@ -134,7 +134,7 @@ async def geospace() -> ToolResult:
         "https://services.swpc.noaa.gov/images/animations/geospace/pressure/latest.png",
     ]
     message = "这是来自地磁场的径向速度，密度与压力图"
-    return ToolResult(message, UniMessage([Image(url=url) for url in urls]))
+    return ToolResult(message, tuple(media_artifact("image", url=url) for url in urls))
 
 
 @tool
@@ -152,7 +152,7 @@ async def noaa_enlil_predict() -> ToolResult:
     images = [a["href"] for a in page.select("a[href]")]
     link = images[-2][:17]
     link = f"{enlil}{link}{time}0000.jpg"
-    return ToolResult("这是当下的太阳风预测，基于NOAA Enlil模型", UniMessage(Image(url=link)))
+    return ToolResult("这是当下的太阳风预测，基于NOAA Enlil模型", media_artifact("image", url=link))
 
 
 @tool
@@ -203,7 +203,7 @@ async def solar_image(imageType) -> ToolResult:
 
     if imageType not in imagesURL:
         return ToolResult(ToolFailure("查无此图\n数据来源: NOAA SWPC"), None)
-    return ToolResult("获取成功", UniMessage.image(url=imagesURL[imageType]))
+    return ToolResult("获取成功", media_artifact("image", url=imagesURL[imageType]))
 
 
 _SuviImageType = Literal["094", "94", "131", "171", "195", "284", "304", "map"]
@@ -224,7 +224,7 @@ async def goes_suvi(type: _SuviImageType = "304") -> ToolResult:
         return ToolResult(ToolFailure("查无此图\n数据来源: NOAA SWPC"), None)
     channel = "094" if type == "94" else type
     url = f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{channel}/latest.png"
-    return ToolResult("获取成功", UniMessage.image(url=url))
+    return ToolResult("获取成功", media_artifact("image", url=url))
 
 
 @tool
@@ -244,11 +244,11 @@ async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> ToolResult:
         case "SOHO":
             url = "https://soho.nascom.nasa.gov/data/synoptic/sunspots_earth/mdi_sunspots_1024.jpg"
             content = (await get_http_client("space_weather").get(url)).content
-            return ToolResult("获取成功", UniMessage.image(raw=content))
+            return ToolResult("获取成功", media_artifact("image", content))
         case "SDO":
             url = "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_HMIIC.jpg"
             content = (await get_http_client("space_weather").get(url)).content
-            return ToolResult("获取成功", UniMessage.image(raw=content))
+            return ToolResult("获取成功", media_artifact("image", content))
         case "ASO-S" | _:
             url = "http://aso-s.pmo.ac.cn:80/asosToday/getLastImg"
             payload = {
@@ -258,7 +258,7 @@ async def sunspot(source: Literal["SOHO", "SDO", "ASO-S"] | None) -> ToolResult:
             }
             aso_s_url = await get_http_client("space_weather").post(url, data=payload)
             aso_s_img = (await get_http_client("space_weather").get(aso_s_url.json()["msg"])).content
-            return ToolResult("获取成功", UniMessage.image(raw=aso_s_img))
+            return ToolResult("获取成功", media_artifact("image", aso_s_img))
 
 
 @tool
@@ -285,7 +285,7 @@ async def swpc_page() -> ToolResult:
             if element_handle:
                 picture = await element_handle.screenshot()
                 message = picture
-            return ToolResult("获取成功", UniMessage.image(raw=message))
+            return ToolResult("获取成功", media_artifact("image", message))
         except Exception:
             return ToolResult(ToolFailure("获取超时，请稍后再试"), None)
         finally:
@@ -387,6 +387,6 @@ async def planets_weather(planet) -> ToolResult:
         if p[0] == planet:
             return ToolResult(
                 f"> {p[0]}天气\n最高气温: {p[1]} ℃ / 最低气温 {p[2]} ℃\n气压: {p[3]}\n",
-                UniMessage(Image(url=p[4])),
+                media_artifact("image", url=p[4]),
             )
     return ToolResult("你要找的是太阳系的货吗", None)

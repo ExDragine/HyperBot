@@ -27,7 +27,7 @@ HyperBot 是基于 Pydantic AI Harness 的 QQ 应用。新增能力、修复问�
 
 ## Request Lifecycle
 
-一条普通 QQ 消息的主要路径在 `plugins/agent/handlers.py`：
+一条普通 QQ 消息由 `plugins/agent/handlers.py` 接入，平台服务和轮次职责见[通讯、会话编排与 Harness](docs/agent-boundaries.md)。
 
 ```
 Milky MessageEvent → NoneBot on_message(priority=10)
@@ -48,9 +48,9 @@ Milky MessageEvent → NoneBot on_message(priority=10)
   │
   └─ Agent 执行
        等待同一成员的前序请求，群聊按机器人和群号排队，私聊独占 delivery
-       _process_agent_request 开始 QQ 会话轮次并准备历史 → _run_qq_neutral
+       QqRequest → QqTurnService.queue → process 开始 QQ 会话轮次并准备历史 → run
        → ConversationOrchestrator → QqConversation（私聊或群聊策略）→ HyperBotCore
-       → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent
+       → HyperBotRuntime.prompt → HyperBotRuntime.run → ChatEngine.chat_agent → EntryPolicy
        managed_agent_turn 在 workspace 锁内管理初始化、超时、取消和结果
        run_pydantic → Agent.run → 工具调用 → extract_artifacts → send_artifacts/send_messages
 ```
@@ -80,8 +80,10 @@ Milky MessageEvent → NoneBot on_message(priority=10)
 | `plugins/toolbox` | 工具箱命令：`/update`、`/restart`、`/model`、`/quota`、`/set wake`、`/vehelp`，以及技能沙箱初始化；`/update`、`/restart` 仅超级用户可用，`/model` 查看模型配置，`/quota` 无需模型即可查询本人聊天周额度 |
 | `plugins/wolfx` | Wolfx CENC 地震预警：`cenc_client.py` 维护 WebSocket 长连接与重连，`cenc_handler.py` 去重、渲染并推送 |
 
-`plugins/agent` 的 `handlers.py` 负责事件编排；`message_normalizer.py`、`reply_context.py`、
-`gateway.py`、`attachments.py` 分别负责归一化、引用、回复门控和附件暂存。模型请求的媒体预算由 `utils/agents/media_inputs.py` 执行。
+`plugins/agent` 的 `handlers.py` 接入 NoneBot 事件并装配平台回调。`message_normalizer.py`、`reply_context.py`、
+`gateway.py`、`attachments.py` 分别负责归一化、引用、回复门控和附件暂存。`session_admission.py` 管理准入和取消，
+`qq_request.py` 分离原文与模型输入，`qq_orchestration.py` 通过中性端口执行单轮编排，`qq_conversation.py` 绑定 QQ 权限和一次性投递。
+模型请求的媒体预算由 `utils/agents/media_inputs.py` 执行。
 Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常见展示字段，提取来源、标题、摘要和 HTTP(S) 链接并标记为未核实用户数据；当前消息、引用、转发和平台历史工具共用此解析，不自动下载封面或链接正文，失败保留未解析提示。
 `plugins/agent/adapters/` 提供 QQ 适配器；`adapters/__init__.py` 只加载纯 facade，不注册 matcher。
 `plugins/toolbox` 分为 `settings.py`、`update.py`、`menu.py`，模型和设置列表、VE 参数菜单与 `/task` 查询共用 `utils/command_cards.py` 的 A2UI 卡片和纯文本回退，简短操作回执直接发文本。
@@ -98,6 +100,8 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 | `providers/` | Provider 协议与实现：`base.py` 定义 `Route`、`ChatAdapter`（按 `type` 声明协议）和 `Vendor`（官方端点的请求语义）；`openai/`、`anthropic/`、`google/` 和 `deepseek/` 各自实现；详见 `docs/providers.md` |
 | `agent_protocol/` | 平台无关契约：`models.py` 值对象（消息段、参与者、会话、请求/响应、投递回执）、`ports.py` 的 `AgentCore`/`ReplyPolicy`/`HistoryStore`/`DeliveryPort`/`PlatformToolProvider`、`identity.py` 的 workspace key 归一化 |
 | `agent_orchestration.py` | `ConversationOrchestrator`：历史 → 门控 → Agent → 投递的平台中性单轮生命周期；QQ 生产入口已接入 |
+| `qq_services.py` | QQ 平台工具能力表与可信宿主服务协议。生产实现为 `plugins/agent/adapters/milky_services.py` |
+| `agents/entry_policy.py` | 按当轮身份选择工具、工作区、规划、记忆、预算和续答能力，复核群聊工具参数 |
 | `decision/` | 平台无关 Decision provider：`llm.py`（LLM 决策）、`reply_gate.py`（回复门控打分）、`models.py`（决策契约） |
 | `database/` | SQLite/SQLModel 包：`engine`（连接、线程调度）、`models`（表模型）、`schema`（索引与结构校验）、`fts`（FTS5）、`rows`/`store`（历史构造与 `MessageDatabase`）、`attachments`、`search`、`settings`、`events`、`maintenance`；公开 API 由 `__init__.py` 再导出 |
 | `agents/execution.py` / `agents/runtime_gateway.py` | 内置 Agent 的统一请求/结果、运行 ID、超时和取消边界 |
@@ -112,7 +116,8 @@ Milky `light_app` / `xml` 卡片通过 `utils/card_message.py` 本地解析常�
 | `paint_service.py` / `video_service.py` | 共享图片和视频生成服务，供命令和 Agent 工具复用 |
 | `speech_recognition.py` / `speech_synthesis.py` | DeepSeek 与 OpenAI 托管语音识别与合成的限额、超时和错误码封装；`get_speech` 工件自动发送 |
 | `speech_decode.py` | 隔离子进程中的 SILK 解码，供托管识别前转换 QQ 语音 |
-| `milky_tools.py` | Milky API 参数解析、路径/URL/base64 输入处理、结果格式化 |
+| `agent_files.py` | 工具文件路径与虚拟挂载解析，手动 OCR 外发前复核 SDK 工作区 |
+| `milky_tools.py` | Milky API 参数解析、路径/URL/base64 输入处理、结果格式化和文件解析兼容导出 |
 | `http_client.py` | 命名 httpx2 AsyncClient 注册表，统一关闭生命周期 |
 | `tool_helpers.py` | 读取工具的可信上下文、用户和群身份以及图片与视频输入 |
 | `ens_gate.py` | ENS 气象工具上下文门控 |
@@ -261,7 +266,7 @@ from utils.agents import assistant_agent  # 放在函数内，避免循环依赖
 }
 ```
 
-`_process_agent_request()` 准备并记录 QQ 会话轮次，然后把请求交给 `_run_qq_neutral()`。普通文本沿用模型供应商的内容策略，本地不做独立分类或改写。媒体工件和最终文本/图片回复由 `QqDelivery` 经中立投递端口发送。确认送达的正文与轮次结算在同一个事务提交。发送函数返回 `DeliveryResult`，生成成功和送达成功分别判断。
+`QqTurnService` 负责排队、准备会话和结算，`_run_qq_neutral()` 装配中性端口。QQ 复用下载前的 `GateDecision`。普通文本沿用模型供应商的内容策略，本地不做独立分类或改写。媒体工件和最终文本/图片回复由 `QqDelivery` 经中立投递端口发送。确认送达的正文与轮次结算在同一个事务提交。发送函数返回 `DeliveryResult`，生成成功和送达成功分别判断。
 
 ### 输出发送规则
 
@@ -273,7 +278,7 @@ from utils.agents import assistant_agent  # 放在函数内，避免循环依赖
 
 ### 权限与高影响操作
 
-QQ 工具通过 `require_qq_bot(context)` 获取会话绑定的 Milky 账号。账号缺失或离线时拒绝平台调用。历史和附件工具使用 `plugins.agent.storage.get_database()` 获取启动时初始化的共享消息库。
+QQ 工具通过 `require_qq_bot(context)` 获取会话绑定的 Milky 账号。账号缺失或离线时拒绝平台调用。平台服务由宿主注入 `AgentContext.qq_services`，历史和附件工具通过该接口访问共享消息库。中性执行层、通用工具和技能不要导入 NoneBot 或插件。独立入口显式传入非 QQ 的 `ConversationRef`，只加载通用工具。媒体由工具返回 `AgentArtifact`，只在平台投递端构造消息段。
 
 调整会话置顶、修改机器人头像、昵称和签名，以及读取 Cookie 或 CSRF 令牌时，工具执行前必须通过 `require_bot_owner(context)` 校验超级用户身份。
 

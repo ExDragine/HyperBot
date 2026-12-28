@@ -5,14 +5,16 @@ API 数据 → Jinja2 模板渲染 HTML → Playwright 截图 → QQ 发送。
 """
 
 
-from nonebot import logger
+import logging
 
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
 from utils.nrc_eggs import get_danzu_color, parse_danzu_names
 from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
+
+logger = logging.getLogger(__name__)
 
 API_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxfdcaijiListByZjzl"
 IMAGE_BASE = "https://images.xiaopiaa.com/static/storage/"
@@ -185,7 +187,7 @@ async def get_nrc_eggs_details(zj: str, zl: str) -> ToolResult:
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
         summary = _summary_text(zj=zj, zl=zl, items=items)
-        return ToolResult(summary, UniMessage.image(raw=image))
+        return ToolResult(summary, media_artifact("image", image))
     except Exception as e:
         logger.error(f"孵蛋查询渲染失败: {e}")
         return ToolResult(_summary_text(zj=zj, zl=zl, items=items), None)

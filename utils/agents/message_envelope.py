@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import NotRequired, TypedDict
 
 AGENT_CONTEXT_SCHEMA = "hyperbot.message_context.v1"
+QQ_TRIGGER_ID_PREFIX = "qq:session:trigger:"
 AGENT_MESSAGE_SCHEMA = "hyperbot.qq_message.v1"
 AGENT_MESSAGE_REF_SCHEMA = "hyperbot.qq_message_ref.v1"
 DIRECT_MENTION_CONTEXT_MARKER = "[你被主动@了，这条消息是明确对你说的]"
@@ -21,6 +22,19 @@ EMPTY_MESSAGE_CONTEXT_MARKER = "[用户叫了你一声]"
 ATTACHMENT_ONLY_CONTEXT_MARKER = "[消息内容见附件]"
 REPLY_ONLY_CONTEXT_MARKER = "[消息仅包含引用]"
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
+
+
+def session_fields(metadata: Mapping[str, object]) -> tuple[str | None, Mapping[str, object] | None]:
+    """Read the QQ session envelope also used in previously captured inputs."""
+    trigger = metadata.get("qq_trigger_id")
+    session = metadata.get("qq_session_context")
+    state_id = f"{QQ_TRIGGER_ID_PREFIX}{trigger}" if trigger is not None else None
+    return state_id, session if isinstance(session, Mapping) else None
+
+
+def legacy_citation_parts[T](platform: str, parts: Sequence[T]) -> Sequence[T]:
+    """Older QQ envelopes put generated attachment descriptions after the triggering text."""
+    return parts[:1] if platform in {"qq", "milky"} else parts
 
 
 class AgentSender(TypedDict):
@@ -274,6 +288,7 @@ __all__ = [
     "AgentAttachment",
     "DIRECT_MENTION_CONTEXT_MARKER",
     "EMPTY_MESSAGE_CONTEXT_MARKER",
+    "QQ_TRIGGER_ID_PREFIX",
     "REPLY_ONLY_CONTEXT_MARKER",
     "build_agent_attachment_payload",
     "build_agent_message_payload",
@@ -281,5 +296,7 @@ __all__ = [
     "build_agent_sender_payload",
     "count_image_placeholders",
     "content_for_persisted_images",
+    "legacy_citation_parts",
     "serialize_agent_payload",
+    "session_fields",
 ]

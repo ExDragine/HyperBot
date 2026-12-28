@@ -8,14 +8,15 @@
 """
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Annotated, Any
 
-from nonebot import logger
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 
-from utils.alconna import UniMessage
+from utils.agent_protocol import AgentArtifact
+from utils.agents.artifacts import media_artifact
 from utils.browser_capture import fetch_data_only, record_video, screenshot
 from utils.ens_common import (
     CITY_COORDS,
@@ -28,6 +29,8 @@ from utils.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
 from utils.ens_common import format_time_text as _format_time_text
 from utils.tool_helpers import tool_timer
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 _BAA_LEVEL_MEANING: dict[str, str] = {
     "无压力": "海温正常，未超过珊瑚耐热阈值，珊瑚健康无白化风险",
@@ -293,24 +296,7 @@ async def _execute_single_query(
     return text, media, is_video
 
 
-def _build_batch_artifact(raw_parts: list[tuple[bytes, bool]]) -> UniMessage | None:
-    artifact: UniMessage | None = None
-    if raw_parts:
-        first_bytes, first_is_video = raw_parts[0]
-        artifact = (
-            UniMessage.video(raw=first_bytes) if first_is_video
-            else UniMessage.image(raw=first_bytes)
-        )
-        for raw, is_video in raw_parts[1:]:
-            if is_video:
-                artifact.video(raw=raw)
-            else:
-                artifact.image(raw=raw)
-
-    return artifact
-
-
-async def _execute_query_batch(queries: str | list[object], time: str, no_video: bool) -> tuple[str, UniMessage | None]:
+async def _execute_query_batch(queries: str | list[object], time: str, no_video: bool) -> tuple[str, tuple[AgentArtifact, ...] | None]:
     try:
         batch = _parse_batch(queries)
     except _QueryInputError as e:
@@ -318,7 +304,7 @@ async def _execute_query_batch(queries: str | list[object], time: str, no_video:
 
     texts: list[str] = []
     successes = 0
-    raw_parts: list[tuple[bytes, bool]] = []
+    artifacts: list[AgentArtifact] = []
 
     for index, item in enumerate(batch, start=1):
         try:
@@ -332,19 +318,17 @@ async def _execute_query_batch(queries: str | list[object], time: str, no_video:
             )
             texts.append(t)
             successes += 1
-            if raw:
-                raw_parts.append((raw, is_video))
+            if item_artifact := media_artifact("video" if is_video else "image", raw):
+                artifacts.append(item_artifact)
         except _QueryInputError as e:
             texts.append(f"[{query.location}{query.scenario}获取失败: {e}]")
         except Exception as e:
             logger.error(f"ens_normal 多地点失败: {type(e).__name__}")
             texts.append(f"[{query.location}{query.scenario}获取失败]")
 
-    artifact = _build_batch_artifact(raw_parts)
-
     summary = "\n\n".join(texts)
     summary += "\n\n——以上为本次多地点查询的全部结果。"
-    return summary if successes else ToolFailure(summary), artifact
+    return summary if successes else ToolFailure(summary), tuple(artifacts) or None
 
 
 async def run_ens_normal(
@@ -356,7 +340,7 @@ async def run_ens_normal(
     zoom: int | None = None,
     queries: str | list[object] | None = None,
     no_video: bool = False,
-) -> tuple[str, UniMessage | None]:
+) -> tuple[str, AgentArtifact | tuple[AgentArtifact, ...] | None]:
     """普通模式核心逻辑。"""
 
     if queries is not None:
@@ -368,7 +352,7 @@ async def run_ens_normal(
         )
         if no_video and not raw_bytes:
             return text, None
-        artifact = UniMessage.video(raw=raw_bytes) if is_video else UniMessage.image(raw=raw_bytes)
+        artifact = media_artifact("video" if is_video else "image", raw_bytes)
         return text, artifact
     except _QueryInputError as e:
         return ToolFailure(f"获取失败: {e}"), None

@@ -11,6 +11,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Any, Literal
+
+
+@dataclass
+class ProgressEvent:
+    """Optional per-turn updates for clients that opt in to them."""
+
+    type: Literal[
+        "thinking",
+        "tool_call_start",
+        "tool_call",
+        "tool_result",
+        "subagent_start",
+        "subagent_done",
+        "assistant_preamble",
+        "text_delta",
+        "done",
+    ]
+    message: str
+    detail: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +138,11 @@ class InboundMessage:
     reply_to: MessageRef | None = None
     mentions_agent: bool = False
     metadata: Mapping[str, object] = field(default_factory=dict)
+    # The adapter identifies the history boundary independently of the
+    # platform message ID. These fields never confer authority.
+    state_id: str | None = None
+    session_context: Mapping[str, object] | None = None
+    citation_request_text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +263,7 @@ __all__ = [
     "MessagePart",
     "MessageRef",
     "Participant",
+    "ProgressEvent",
     "QuotePart",
     "TextPart",
     "VideoPart",

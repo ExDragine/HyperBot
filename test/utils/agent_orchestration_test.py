@@ -4,6 +4,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any, cast
 
 import pytest
 
@@ -78,14 +79,14 @@ class FakeCore:
         self.requests = []
         self.tools = []
 
-    async def run(self, request, *, tools=()):
+    async def run(self, request, *, tools=(), progress_reporter=None):
         self.requests.append(request)
         self.tools.append(tuple(tools))
         return AgentResponse(text="hi", run_id="run-1")
 
 
 class FailedCore(FakeCore):
-    async def run(self, request, *, tools=()):
+    async def run(self, request, *, tools=(), progress_reporter=None):
         self.requests.append(request)
         self.tools.append(tuple(tools))
         return AgentResponse(
@@ -158,6 +159,23 @@ async def test_gate_rejection_stops_before_agent_and_delivery(message):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("admitted", [False, True])
+async def test_early_gate_is_reused_without_repeating_the_policy(message, admitted):
+    gate = GateDecision(admitted, reason="before_media")
+    core = FakeCore()
+    history = FakeHistory()
+    delivery = FakeDelivery(DeliveryStatus.DELIVERED)
+
+    outcome = await ConversationOrchestrator(core).handle(
+        message, policy=gate, history=history, delivery=delivery,
+    )
+
+    assert outcome.gate is gate
+    assert outcome.status == (TurnStatus.DELIVERED if admitted else TurnStatus.GATED)
+    assert len(core.requests) == len(delivery.calls) == len(history.appended) == int(admitted)
+
+
+@pytest.mark.asyncio
 async def test_success_passes_workspace_and_capabilities_and_appends_after_delivery(message):
     history = FakeHistory()
     core = FakeCore()
@@ -192,7 +210,7 @@ async def test_success_passes_workspace_and_capabilities_and_appends_after_deliv
 @pytest.mark.asyncio
 async def test_artifact_only_delivery_does_not_append_empty_assistant_history(message):
     class ArtifactCore(FakeCore):
-        async def run(self, request, *, tools=()):
+        async def run(self, request, *, tools=(), progress_reporter=None):
             return AgentResponse(
                 text="",
                 artifacts=(AgentArtifact(kind="image", data=b"x", mime_type="image/png"),),
@@ -239,11 +257,11 @@ async def test_orchestrator_forwards_progress_reporter_to_the_core(message):
 async def test_orchestrator_keeps_two_argument_cores_working(message):
     """A core that never asked for progress keeps the plain call shape."""
 
-    class LegacyCore(FakeCore):
+    class LegacyCore:
         async def run(self, request, *, tools=()):
             return AgentResponse(text="hi")
 
-    outcome = await ConversationOrchestrator(LegacyCore()).handle(
+    outcome = await ConversationOrchestrator(cast(Any, LegacyCore())).handle(
         message,
         policy=FakePolicy(True),
         history=FakeHistory(),
@@ -270,10 +288,10 @@ async def test_history_boundary_uses_final_delivery_message(message):
 @pytest.mark.asyncio
 async def test_invalid_core_response_is_reported_as_agent_failure(message):
     class InvalidCore:
-        async def run(self, request, *, tools=()):
+        async def run(self, request, *, tools=(), progress_reporter=None):
             return {"text": "not an AgentResponse"}
 
-    outcome = await ConversationOrchestrator(InvalidCore()).handle(
+    outcome = await ConversationOrchestrator(cast(Any, InvalidCore())).handle(
         message,
         policy=FakePolicy(True),
         history=FakeHistory(),
@@ -335,7 +353,7 @@ async def test_explicit_workspace_key_is_normalized_before_agent_execution(messa
 @pytest.mark.asyncio
 async def test_partial_delivery_persists_only_confirmed_text_and_still_reports_failure(message):
     class PartialDelivery:
-        async def send(self, _target, _response):
+        async def send(self, target, response):
             return DeliveryReceipt(
                 DeliveryStatus.PARTIAL,
                 errors=("image_failed",),
@@ -349,4 +367,4 @@ async def test_partial_delivery_persists_only_confirmed_text_and_still_reports_f
     assert outcome.status == TurnStatus.DELIVERY_FAILED
     assert outcome.history_appended
     assert history.appended[0].content == "confirmed text"
-    assert len(outcome.receipt.errors) == 1
+    assert outcome.receipt is not None and outcome.receipt.errors == ("image_failed",)

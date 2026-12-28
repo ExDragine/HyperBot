@@ -41,7 +41,7 @@ async def test_history_refs_survive_truncation_and_do_not_leak_foreign_scope(loa
         async def search_messages(self, **kwargs):
             return [message]
 
-    monkeypatch.setattr(mod, "_database", lambda: Db())
+    monkeypatch.setattr(mod, "services_for", lambda _context: Db())
     for tool in [mod.get_recent_conversation, mod.search_messages]:
         result = await tool(context=_context(user_id='456', group_id=123), content_max_chars=100)
         assert '"segment_index":1' in result and '"segment_index":2' in result
@@ -67,7 +67,7 @@ async def test_get_recent_conversation_is_current_scope_only_and_chronological(
             captured.update(kwargs)
             return [newer, older]
 
-    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    monkeypatch.setattr(mod, "services_for", lambda _context: DummyMessageDb())
     result = await mod.get_recent_conversation(
         context=_context(user_id='456', group_id=123),
         limit=999,
@@ -104,7 +104,7 @@ async def test_search_messages_forwards_filters_and_uses_relevance_for_query(loa
             captured.update(kwargs)
             return [_message()]
 
-    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    monkeypatch.setattr(mod, "services_for", lambda _context: DummyMessageDb())
     result = await mod.search_messages(
         query="Python",
         context=_context(user_id='456', group_id=123),
@@ -147,7 +147,7 @@ async def test_search_messages_without_filters_returns_recent_current_scope(load
             captured.update(kwargs)
             return [_message(role="assistant")]
 
-    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    monkeypatch.setattr(mod, "services_for", lambda _context: DummyMessageDb())
     result = await mod.search_messages(context=_context(user_id='456', group_id=123))
 
     assert captured["group_id"] == 123
@@ -176,7 +176,7 @@ async def test_private_assistant_search_result_uses_true_sender_not_peer_scope(l
         async def search_messages(self, **_kwargs):
             return [message]
 
-    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    monkeypatch.setattr(mod, "services_for", lambda _context: DummyMessageDb())
     result = await mod.search_messages(context=_context(user_id='456', group_id=None))
 
     assert "user_id=999" in result
@@ -193,7 +193,7 @@ async def test_search_messages_parses_iso_time_and_clamps_page_options(load_tool
             captured.update(kwargs)
             return [_message(content="x" * 200)]
 
-    monkeypatch.setattr(mod, "_database", lambda: DummyMessageDb())
+    monkeypatch.setattr(mod, "services_for", lambda _context: DummyMessageDb())
     result = await mod.search_messages(
         context=_context(user_id='456', group_id=123),
         start_date="2026-07-20T00:00:00+08:00",
@@ -279,7 +279,7 @@ async def test_memory_defaults_offer_short_previews_and_explicit_expansion(load_
             limits.append(kwargs["limit"])
             return [_message(content="记" * 600)]
 
-    monkeypatch.setattr(mod, "_database", lambda: Store())
+    monkeypatch.setattr(mod, "services_for", lambda _context: Store())
     config = _context(user_id='456', group_id=123)
     for tool in (mod.get_recent_conversation, mod.search_messages):
         preview = await tool(context=config)

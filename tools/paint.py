@@ -1,7 +1,6 @@
+import logging
 import time
 from typing import Literal
-
-from nonebot import logger
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
@@ -13,6 +12,8 @@ from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
 from utils.paint_service import agent_paint_rate_limiter as paint_rate_limiter
 from utils.tool_helpers import ToolStateView
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 PaintMode = Literal["auto", "generate", "edit"]
 

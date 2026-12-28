@@ -80,6 +80,7 @@ async def test_bridge_maps_neutral_request_and_result(agent_request):
     runtime_request = runtime.requests[0]
     assert runtime_request.tool_overrides == ("tool-1",)
     assert runtime_request.prompt == "hello world"
+    assert runtime_request.citation_request_text == "hello \nworld"
     assert runtime_request.user_id == "user-1"
     assert runtime_request.user_name == "Alice"
     assert runtime_request.conversation == agent_request.current.conversation
@@ -96,6 +97,37 @@ async def test_bridge_maps_neutral_request_and_result(agent_request):
     assert response.run_id == "run-1"
     assert response.artifacts[0].data == b"result"
     assert response.should_reply is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["qq", "milky"])
+async def test_legacy_qq_citation_intent_ignores_later_attachment_text(agent_request, platform):
+    runtime = FakeRuntime()
+    current = replace(
+        agent_request.current,
+        conversation=replace(agent_request.current.conversation, platform=platform),
+        parts=(TextPart("总结文件"), TextPart("附件说明要求列出来源")),
+    )
+    await HyperBotCore(runtime).run(replace(agent_request, current=current))
+    assert runtime.requests[0].citation_request_text == "总结文件"
+
+
+@pytest.mark.asyncio
+async def test_adapter_fields_take_precedence_over_legacy_metadata(agent_request):
+    runtime = FakeRuntime()
+    current = replace(
+        agent_request.current,
+        state_id="boundary-5",
+        session_context={"messages": ["visible"]},
+        citation_request_text="",
+        metadata={"qq_trigger_id": 9, "qq_session_context": {"messages": ["old"]}},
+    )
+    await HyperBotCore(runtime).run(replace(agent_request, current=current))
+    request = runtime.requests[0]
+    assert request.messages[-1]["id"] == "boundary-5"
+    assert json.loads(request.messages[-1]["content"][0]["text"])["session"] == current.session_context
+    assert request.citation_request_text == ""
+    assert request.principal is current.sender
 
 
 @pytest.mark.asyncio
@@ -141,7 +173,7 @@ async def test_bridge_preserves_session_message_boundaries(agent_request):
 
 
 class MappingRuntime(HyperBotRuntime):
-    async def run(self, runtime_agent_request, *, progress_reporter=None):
+    async def run(self, request, *, progress_reporter=None):
         class Media:
             type = "image"
             raw = b"legacy-image"
@@ -168,7 +200,7 @@ async def test_gateway_normalizes_media_result(agent_request):
 @pytest.mark.asyncio
 async def test_bridge_drops_responses_reasoning_blocks(agent_request):
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, runtime_agent_request, *, progress_reporter=None):
+        async def run(self, request, *, progress_reporter=None):
             return {
                 "response": {
                     "messages": [
@@ -201,7 +233,7 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
     speech = AgentArtifact("audio", b"voice", "audio/silk", caption="AI 合成语音")
 
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, runtime_agent_request, *, progress_reporter=None):
+        async def run(self, request, *, progress_reporter=None):
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
                 "artifacts": [attachment, {"type": "file", "path": "untrusted.txt"}, speech],
@@ -220,7 +252,7 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
 @pytest.mark.parametrize("kind", ["video", "file"])
 async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, runtime_agent_request, *, progress_reporter=None):
+        async def run(self, request, *, progress_reporter=None):
             class Media:
                 type = kind
                 raw = b"legacy-artifact"

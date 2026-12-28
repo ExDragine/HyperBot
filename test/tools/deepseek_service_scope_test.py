@@ -1,6 +1,7 @@
 # ruff: noqa: S101
 """Service credentials and file bytes stay inaccessible outside the active QQ scope."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -71,14 +72,21 @@ async def test_manual_ocr_requires_both_context_and_workspace_path_access(monkey
         virtual_roots={"/memory/dm-7/": str(memory)}, blocked_virtual_paths=("/memory/dm-7/revoked.pdf",),
     )
     with bind_turn(PrivateChatRun("7")):
-        assert isinstance(await ocr.deepseek_ocr("/file.pdf", context=context), ToolFailure)
-        for path in ("/memory/dm-7/revoked.pdf", "/skills/qq-media/SKILL.md", "/../root/file.pdf"):
-            assert isinstance(await ocr.deepseek_ocr(path, context=context, workspace=workspace), ToolFailure)
+        denied = await ocr.deepseek_ocr("/file.pdf", context=context)
+        assert isinstance(denied, ToolFailure) and json.loads(denied)["code"] == "permission_denied"
+        for path, code in (
+            ("/memory/dm-7/revoked.pdf", "file_not_found"),
+            ("/skills/qq-media/SKILL.md", "file_not_found"),
+            ("/../root/file.pdf", "invalid_file_path"),
+        ):
+            denied = await ocr.deepseek_ocr(path, context=context, workspace=workspace)
+            assert isinstance(denied, ToolFailure) and json.loads(denied)["code"] == code
         other = tmp_path / "other"
         other.mkdir()
         (other / "file.pdf").write_bytes(b"other")
         mismatched = Workspace(HarnessWorkspace(other, memory))
-        assert isinstance(await ocr.deepseek_ocr("/file.pdf", context=context, workspace=mismatched), ToolFailure)
+        denied = await ocr.deepseek_ocr("/file.pdf", context=context, workspace=mismatched)
+        assert isinstance(denied, ToolFailure) and json.loads(denied)["code"] == "invalid_file_path"
         result = await ocr.deepseek_ocr("/file.pdf", context=context, workspace=workspace)
     assert not isinstance(result, ToolFailure)
     assert uploads == [(b"file", "file.pdf", "text_recognition")]

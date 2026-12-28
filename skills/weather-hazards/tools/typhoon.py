@@ -4,19 +4,21 @@ API 数据 → Jinja2 渲染 HTML → Playwright 截图 → QQ 发送。
 """
 
 import base64
+import logging
 import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
-from nonebot import logger
-
-from utils.alconna import UniMessage
+from utils.agent_protocol import AgentArtifact
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.markdown_render import TEMPLATES_DIR, _get_browser
 from utils.reverse_geocode import reverse_geocode
 from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
+
+logger = logging.getLogger(__name__)
 
 IMAGES_DIR = TEMPLATES_DIR / "images"
 
@@ -92,7 +94,7 @@ async def _fetch_typhoon_data() -> list[dict] | None:
         resp.raise_for_status()
         data = resp.json()
         if not isinstance(data, list):
-            logger.warning("台风 API 返回格式异常: {}", type(data))
+            logger.warning("台风 API 返回格式异常: %s", type(data))
             return None
         return data
     except Exception as e:
@@ -122,7 +124,7 @@ async def _fetch_latest_overlay(overlay_type: str) -> dict[str, Any] | None:
         b64 = base64.b64encode(img_bytes).decode("ascii")
         data_url = f"data:image/png;base64,{b64}"
         logger.info(
-            "图层 {} 下载完成: {} bytes → data URL {} chars",
+            "图层 %s 下载完成: %s bytes → data URL %s chars",
             overlay_type, len(img_bytes), len(data_url),
         )
 
@@ -297,7 +299,7 @@ async def _screenshot_card(html: str) -> bytes:
 
     browser = await _get_browser()
     page = await browser.new_page(viewport={"width": 1200, "height": 800})
-    page.on("pageerror", lambda exc: logger.error("[台风渲染 JS 错误] {}", exc))
+    page.on("pageerror", lambda exc: logger.error("[台风渲染 JS 错误] %s", exc))
     try:
         await page.goto(f"file://{Path(cache_file).resolve()}")
         await page.wait_for_load_state("networkidle")
@@ -315,7 +317,7 @@ async def _screenshot_card(html: str) -> bytes:
         try:
             Path(cache_file).unlink(missing_ok=True)
         except Exception as e:
-            logger.warning("删除临时文件失败: {}", e)
+            logger.warning("删除临时文件失败: %s", e)
 
 
 async def _render_single_typhoon(target: dict, overlay_data: dict[str, Any] | None = None) -> bytes | None:
@@ -382,14 +384,14 @@ def _build_typhoon_summary(active: list[dict], targets: list[dict], overlay_data
     return summary
 
 
-async def _render_typhoon_images(targets: list[dict], overlay: str | None) -> tuple[list[UniMessage], dict | None]:
+async def _render_typhoon_images(targets: list[dict], overlay: str | None) -> tuple[list[AgentArtifact], dict | None]:
     overlay_data = None
     if overlay:
         overlay_data = await _fetch_latest_overlay(overlay)
         if overlay_data:
-            logger.info("叠加图层 {} 已就绪，传入模板渲染", overlay)
+            logger.info("叠加图层 %s 已就绪，传入模板渲染", overlay)
         else:
-            logger.warning("叠加图层 {} 获取失败，将不叠加", overlay)
+            logger.warning("叠加图层 %s 获取失败，将不叠加", overlay)
 
     import asyncio
 
@@ -397,13 +399,13 @@ async def _render_typhoon_images(targets: list[dict], overlay: str | None) -> tu
         *[_render_single_typhoon(t, overlay_data) for t in targets], return_exceptions=True
     )
 
-    images: list[UniMessage] = []
+    images: list[AgentArtifact] = []
     for t, r in zip(targets, results, strict=True):
         if isinstance(r, BaseException):
-            logger.error("台风「{}」渲染失败: {}", t.get("name", "?"), r)
+            logger.error("台风「%s」渲染失败: %s", t.get("name", "?"), r)
             continue
-        if r is not None:
-            images.append(UniMessage.image(raw=r))
+        if r is not None and (image := media_artifact("image", r)):
+            images.append(image)
 
     return images, overlay_data
 
@@ -465,8 +467,4 @@ async def get_typhoon_info(
 
     summary = _build_typhoon_summary(active, targets, overlay_data)
 
-    result_msg = images[0]
-    for m in images[1:]:
-        result_msg += m
-
-    return ToolResult(summary, result_msg)
+    return ToolResult(summary, tuple(images))

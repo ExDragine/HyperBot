@@ -11,12 +11,12 @@ async def test_aurora_live_success_and_failure(load_tool_module, monkeypatch):
 
     text, artifact = await mod.aurora_live()
     assert "成功获取北极光实时图像" in text
-    assert artifact[0].type == "image"
+    assert artifact.kind == "image"
 
-    def broken_image(**_kwargs):
+    def broken_image(_kind, **_kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(mod.UniMessage, "image", broken_image)
+    monkeypatch.setattr(mod, "media_artifact", broken_image)
     text2, artifact2 = await mod.aurora_live()
     assert "失败" in text2
     assert artifact2 is None
@@ -74,7 +74,7 @@ async def test_station_location(load_tool_module, monkeypatch):
     monkeypatch.setattr(mod, "get_http_client", lambda _name: DummyClient())
     text, artifact = await mod.station_location("国际空间站")
     assert text.startswith("空间站位置获取成功")
-    assert artifact[0].raw == b"img"
+    assert artifact.data == b"img"
 
 
 @pytest.mark.asyncio

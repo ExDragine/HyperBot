@@ -8,6 +8,7 @@ from typing import NotRequired
 from typing_extensions import TypedDict
 
 from utils.agent_protocol import ConversationRef, Participant
+from utils.qq_services import QqServices
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,8 @@ class AgentContext:
     capabilities: frozenset[str] = frozenset()
     virtual_roots: Mapping[str, str] = field(default_factory=dict, hash=False)
     blocked_virtual_paths: tuple[str, ...] = ()
+    # Host-owned service handle, never part of a prompt, tool schema or identity.
+    qq_services: QqServices | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         roots = dict(self.virtual_roots)

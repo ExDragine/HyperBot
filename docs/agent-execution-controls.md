@@ -1,5 +1,7 @@
 # Agent 执行控制
 
+[入口策略](../utils/agents/entry_policy.py)按已核验的当轮身份选择工具、只读范围、工作区、记忆、预算及续答能力。执行层仍由 Pydantic AI 负责模型请求、重试和工具分派。QQ 账号、群权限复核及确认送达后的处理见[通讯与会话编排](agent-boundaries.md)。
+
 ## 调用预算
 
 在 `env.toml` 的 `[limits]` 中配置。请求数和工具数至少为 1，尝试次数允许设为 0。

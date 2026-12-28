@@ -1,10 +1,8 @@
 """Owner authorization for bot-wide QQ account operations."""
 
-from nonebot import get_driver
-from nonebot.adapters.milky import Adapter
-
 from utils.agent_context import AgentContext
 from utils.milky_tools import ToolInputError
+from utils.qq_services import services_for
 
 
 def require_bot_owner(context: AgentContext) -> None:
@@ -12,7 +10,9 @@ def require_bot_owner(context: AgentContext) -> None:
     user_id = context.user_id
     if not user_id or (context.conversation is not None and context.conversation.platform != "qq"):
         raise ToolInputError(denied)
-    owners = get_driver().config.superusers
-    prefix = Adapter.get_name().split(maxsplit=1)[0].lower()
-    if str(user_id) not in owners and f"{prefix}:{user_id}" not in owners:
+    try:
+        authorized = services_for(context).is_bot_owner(str(user_id))
+    except ImportError as exc:
+        raise ToolInputError(denied) from exc
+    if authorized is not True:
         raise ToolInputError(denied)

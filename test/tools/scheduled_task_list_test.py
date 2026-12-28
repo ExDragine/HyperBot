@@ -2,14 +2,32 @@
 
 import sys
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 from utils.agent_context import AgentContext
+from utils.agent_protocol import ConversationRef
 from utils.agents import cognitive
 from utils.agents.runtime_gateway import normalize_result
 from utils.agents.transcript import TurnMessage
 from utils.markdown_render import markdown_to_text
+from utils.qq_services import QqServices, ScheduledTasks
 from utils.task_list_reply import TASK_LIST_MARKER, current_task_list, result_messages, task_list_source
+
+
+async def test_task_management_rechecks_owner_on_injected_host(load_tool_module):
+    manager = create_autospec(ScheduledTasks, instance=True, spec_set=True)
+    manager.user_can_manage_task.side_effect = [True, False]
+    manager.disable_task.return_value = True
+    services = create_autospec(QqServices, instance=True, spec_set=True)
+    services.task_manager.return_value = manager
+    chat = ConversationRef("qq", "99", "group", "42")
+    context = AgentContext("17", 42, conversation=chat, qq_services=services)
+    pause = load_tool_module("scheduled_task").pause_my_scheduled_task
+
+    assert await pause("job-1", context=context) == "任务 job-1 已暂停"
+    assert await pause("job-1", context=context) == "没有权限管理任务 job-1"
+    assert [call.args for call in manager.user_can_manage_task.await_args_list] == [("job-1", "17")] * 2
+    manager.disable_task.assert_awaited_once_with("job-1")
 
 
 async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(load_tool_module, monkeypatch):
@@ -45,7 +63,7 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
     transcript = result_messages(messages, messages[-1], include_messages=True, rich=True)
     assert transcript[-1].content == final.text and transcript[-2] is result and messages[-1].content == TASK_LIST_MARKER
     analysis = TurnMessage(role="assistant", content="有一个任务已归档。")
-    assert (await normalize_result({"response": {"messages": [*messages, analysis]}}, "")).text == analysis.content
+    assert (await normalize_result({**returned, "response": {"messages": [*messages, analysis]}}, "")).text == analysis.content
     manager.list_tasks.return_value = []
     empty, snapshot = await tool(context=AgentContext(user_id='17'))
     assert task_list_source(snapshot["tasks"], empty) == "你还没有自动任务。"

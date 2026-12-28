@@ -3,14 +3,16 @@
 使用 Playwright 对指定网页进行截图，通过 browser_capture 模块复用持久化浏览器实例。
 """
 
-from nonebot import logger
+import logging
 
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.browser_capture import screenshot
 from utils.configs import EnvConfig
 from utils.llm_factory import model_supports
 from utils.media import resolve_media, standard_media_block
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 
 @tool
@@ -67,7 +69,7 @@ async def webpage_screenshot(
                 {"type": "text", "text": summary},
                 standard_media_block(resolve_media(image_bytes, "image")),
             ]
-        return ToolResult(content, UniMessage.image(raw=image_bytes))
+        return ToolResult(content, media_artifact("image", image_bytes))
     except Exception as e:
         logger.error(f"网页截图失败 [{url}]: {e}")
         return ToolResult(ToolFailure("网页截图失败，请稍后再试。"), None)

@@ -1,7 +1,6 @@
+import logging
 import time
 from typing import Literal
-
-from nonebot import logger
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.agent_protocol import AgentArtifact
@@ -15,6 +14,8 @@ from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.video_service import MediaReference as MediaReference
 from utils.video_service import VideoGenerationResult as VideoGenerationResult
 from utils.video_service import generate_video
+
+logger = logging.getLogger(__name__)
 
 video_rate_limiter = PaintRateLimiter()
 VideoInputType = Literal["text", "image", "video"]
@@ -51,7 +52,7 @@ async def get_video(
         (描述信息, 待自动发送的视频工件)；返回工件不代表已送达。
     """
     start_time = time.time()
-    logger.info("🛠️ 调用工具: video, input_type={}, prompt_length={}", input_type, len(prompt))
+    logger.info("🛠️ 调用工具: video, input_type=%s, prompt_length=%s", input_type, len(prompt))
 
     if EnvConfig.VIDEO_MODULE_ENABLED is False:
         return ToolResult(ToolFailure("视频功能没开"), None)

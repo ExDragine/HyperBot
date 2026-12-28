@@ -5,14 +5,17 @@ API 数据 → Jinja2 模板渲染 HTML → Playwright 截图 → QQ 发送。
 """
 
 
-from nonebot import logger
+import logging
 
-from utils.alconna import UniMessage
+from utils.agent_protocol import AgentArtifact
+from utils.agents.artifacts import media_artifact
 from utils.http_client import get_http_client
 from utils.markdown_render import html_to_image
 from utils.nrc_eggs import get_danzu_color, parse_danzu_id_set, parse_danzu_names
 from utils.tool_registry import ToolFailure, ToolResult, tool
 from utils.tool_rendering import API_HEADERS, load_css, render_template
+
+logger = logging.getLogger(__name__)
 
 API1_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxjltujianListByName"
 API2_URL = "https://ap.xiaopidd.com/api.AppletXCX/getXcxjltujianListByDanzu"
@@ -106,7 +109,7 @@ def _load_css() -> str:
     return load_css("nrc_eggs_groups.css")
 
 
-async def _compare_pets(name1: str, name2: str) -> tuple[str, UniMessage | None]:
+async def _compare_pets(name1: str, name2: str) -> tuple[str, AgentArtifact | None]:
     if not name2:
         return ToolFailure("比较模式需要提供两只精灵的名称，请补充第二只精灵名称"), None
 
@@ -163,13 +166,13 @@ async def _compare_pets(name1: str, name2: str) -> tuple[str, UniMessage | None]
         html = _render_html("compare", **context)
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
-        return result_text, UniMessage.image(raw=image)
+        return result_text, media_artifact("image", image)
     except Exception as e:
         logger.error(f"蛋组对比渲染失败: {e}")
         return result_text, None
 
 
-async def _find_pet_matches(name1: str) -> tuple[str, UniMessage | None]:
+async def _find_pet_matches(name1: str) -> tuple[str, AgentArtifact | None]:
     pet = await _fetch_pet_by_name(name1)
     if pet is None:
         return f"未找到精灵「{name1}」，请检查名称是否正确", None
@@ -213,7 +216,7 @@ async def _find_pet_matches(name1: str) -> tuple[str, UniMessage | None]:
         html = _render_html("find_matches", **context)
         css = _load_css()
         image = await html_to_image(html, css=css, width=480)
-        return result_text, UniMessage.image(raw=image)
+        return result_text, media_artifact("image", image)
     except Exception as e:
         logger.error(f"蛋组配偶查询渲染失败: {e}")
         return result_text, None

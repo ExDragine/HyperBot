@@ -1,33 +1,12 @@
 """Progress events for Harness execution."""
 
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, Literal
+
+from utils.agent_protocol import ProgressEvent, ProgressReporter
+
+__all__ = ["ProgressEvent", "ProgressReporter", "emit_progress"]
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class ProgressEvent:
-    """Agent 执行过程中的用户可读进度事件。"""
-
-    type: Literal[
-        "thinking",
-        "tool_call_start",
-        "tool_call",
-        "tool_result",
-        "subagent_start",
-        "subagent_done",
-        "assistant_preamble",
-        "text_delta",
-        "done",
-    ]
-    message: str
-    detail: dict[str, Any] | None = None
-
-
-ProgressReporter = Callable[[ProgressEvent], Awaitable[None]]
 
 
 async def emit_progress(reporter: ProgressReporter | None, event: ProgressEvent) -> None:

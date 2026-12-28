@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
-from utils.agent_protocol import AgentArtifact, ConversationRef, Participant, WebCitation, normalize_workspace_key
-from utils.agents.progress import ProgressReporter
+from utils.agent_protocol import (
+    AgentArtifact,
+    ConversationRef,
+    Participant,
+    ProgressReporter,
+    WebCitation,
+    normalize_workspace_key,
+)
 from utils.media import MediaKind, resolve_media, standard_media_block
 
 if TYPE_CHECKING:
@@ -68,6 +74,14 @@ class AgentRuntimeResult:
     usage: dict[str, Any] | None = None
     citations: tuple[WebCitation, ...] = ()
     error_code: str | None = None
+
+
+class PromptRuntime(Protocol):
+    """The neutral bridge consumes final text, artifacts and status, never SDK internals."""
+
+    async def prompt(
+        self, request: AgentRuntimeRequest, /, *, progress_reporter: ProgressReporter | None = None,
+    ) -> AgentRuntimeResult: ...
 
 
 _VISIBLE_TEXT_BLOCK_TYPES = frozenset({"text", "output_text"})
@@ -279,4 +293,5 @@ __all__ = [
     "AgentRuntimeRequest",
     "AgentRuntimeResult",
     "HyperBotRuntime",
+    "PromptRuntime",
 ]

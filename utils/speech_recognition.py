@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass
 
@@ -10,6 +11,8 @@ from utils.configs import EnvConfig, SpeechRecognitionConfig
 from utils.providers.deepseek.media import DeepSeekMediaError
 from utils.providers.deepseek.media import transcribe_audio as _transcribe_audio
 from utils.providers.openai import audio as openai_audio
+
+logger = logging.getLogger(__name__)
 
 
 class SpeechRecognitionError(Exception):
@@ -62,16 +65,12 @@ async def transcribe_message_audio(text: str, audio: list[bytes]) -> tuple[str, 
         try:
             result = await transcribe_audio(data, settings=settings)
             additions.append(f"[用户语音 {index} 自动转写，可能有识别错误]\n{result.text}\n[语音转写结束]")
-            from nonebot import logger
-
             logger.info(
-                "语音识别完成 backend={} audio_seconds={:.2f} elapsed_seconds={:.2f} chars={}",
+                "语音识别完成 backend=%s audio_seconds=%.2f elapsed_seconds=%.2f chars=%s",
                 settings.backend, result.audio_seconds, result.elapsed_seconds, len(result.text),
             )
         except SpeechRecognitionError as exc:
-            from nonebot import logger
-
-            logger.warning("语音识别失败 backend={} code={}", settings.backend, exc.code)
+            logger.warning("语音识别失败 backend=%s code=%s", settings.backend, exc.code)
             additions.append(f"[用户语音 {index} 识别失败，错误码：{exc.code}；可请用户改发文字]")
     if len(audio) > settings.max_audio_per_message:
         additions.append("[其余语音超出本条消息的识别数量限制，尚未识别]")

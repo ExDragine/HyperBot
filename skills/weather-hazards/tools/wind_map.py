@@ -1,4 +1,4 @@
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
@@ -21,4 +21,4 @@ async def get_wind_map(name: str) -> ToolResult:
     }
     if name not in url:
         return ToolResult(ToolFailure("❌ 图像名称无效"), None)
-    return ToolResult("获取成功", UniMessage.image(url=url[name]))
+    return ToolResult("获取成功", media_artifact("image", url=url[name]))

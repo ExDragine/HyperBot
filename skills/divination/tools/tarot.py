@@ -1,13 +1,14 @@
 """塔罗牌占卜工具 - 完整版"""
 
 import json
+import logging
 import random
 import secrets
 from pathlib import Path
 
-from nonebot import logger
-
 from utils.tool_registry import LocalQuery, ToolFailure, tool
+
+logger = logging.getLogger(__name__)
 
 TAROT_DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "tarot_cards.json"
 
@@ -28,7 +29,7 @@ def load_tarot_data() -> dict:
         logger.error(f"塔罗牌数据JSON解析失败: {e}")
         return {}
     except Exception as e:
-        logger.error(f"加载塔罗牌数据失败: {e}", exc_info=e)
+        logger.error(f"加载塔罗牌数据失败: {e}")
         return {}
 
 
@@ -270,7 +271,7 @@ async def tarot_reading(spread_type: str = "three_card", question: str = "", car
         return result
 
     except Exception as e:
-        logger.error("塔罗占卜失败", exc_info=e)
+        logger.error("塔罗占卜失败")
         return ToolFailure(f"❌ 塔罗占卜失败: {str(e)}", cause=e)
 
 
@@ -317,7 +318,7 @@ async def list_tarot_spreads() -> str:
         return result
 
     except Exception as e:
-        logger.error("列出牌阵失败", exc_info=e)
+        logger.error("列出牌阵失败")
         return ToolFailure(f"❌ 列出牌阵失败: {str(e)}", cause=e)
 
 

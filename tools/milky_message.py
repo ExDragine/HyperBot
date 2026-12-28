@@ -14,6 +14,7 @@ from utils.milky_tools import (
     require_qq_bot,
     require_user_id,
 )
+from utils.qq_services import services_for
 from utils.tool_registry import ToolFailure, tool
 
 _MAX_INLINE_TEXT_CHARS = 1000
@@ -150,10 +151,7 @@ async def get_message(
         raise ToolInputError("指定 attachment_index 时需设置 include_attachments=true。")
     bot = require_qq_bot(context)
     if message_scene == "group" and str(getattr(bot, "self_id", "")).isdigit():
-        from utils.database import get_engine
-        from utils.database.qq_lifecycle import QqLifecycleStore
-
-        if await QqLifecycleStore(get_engine()).recalled(int(bot.self_id), resolved_peer_id, [message_seq]):
+        if await services_for(context).message_recalled(int(bot.self_id), resolved_peer_id, message_seq):
             return "该消息已撤回。"
     message = await bot.get_message(
         message_scene=message_scene,
@@ -180,17 +178,13 @@ def _message_target(message_scene, peer_id, context):
 
 
 async def _message_with_attachments(current_scene, message_seq, current_peer, attachment_index, context):
-    from plugins.agent.historical_attachments import load_historical_attachments
-    from plugins.agent.reply_context import MessageSource
-    from plugins.agent.storage import get_database
-
     workspace_key = conversation_workspace_key(current_peer, current_peer if current_scene == "group" else None)
     memory_dir = context.virtual_roots.get(f"/memory/{workspace_key}/")
     if not memory_dir:
         raise ToolInputError("当前会话未挂载附件目录，无法读取历史附件。")
     bot = require_qq_bot(context)
-    result = await load_historical_attachments(
-        bot, MessageSource(str(bot.self_id), current_scene, current_peer), message_seq, get_database(),
+    result = await services_for(context).load_attachments(
+        bot, current_scene, current_peer, message_seq,
         workspace_key=workspace_key, memory_dir=memory_dir, attachment_index=attachment_index,
     )
     text = json.dumps(result, ensure_ascii=False)

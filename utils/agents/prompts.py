@@ -4,6 +4,7 @@ import logging
 from typing import Literal
 
 from utils.configs import EnvConfig
+from utils.qq_services import QqServices, default_qq_services
 
 from .workspace import PROJECT_ROOT
 
@@ -42,7 +43,7 @@ _NON_QQ_PROMPTS = {
 }
 
 
-def load_base_system_prompt(group_id: int | None) -> str:
+def load_base_system_prompt(group_id: int | None, *, qq_services: QqServices | None = None) -> str:
     toml_prompt = EnvConfig.SYSTEM_PROMPT.strip()
     if not toml_prompt:
         logger.error("❌ env.toml 中未配置 bot.system_prompt")
@@ -51,11 +52,9 @@ def load_base_system_prompt(group_id: int | None) -> str:
     name = EnvConfig.BOT_NAME
     if group_id is not None:
         try:
-            from utils.database import GroupSettingsManager, get_engine
-
-            words = GroupSettingsManager(get_engine()).get(group_id, "wake_word")
-            if words:
-                name = words[0]
+            services = qq_services if qq_services is not None else default_qq_services()
+            if wake_word := services.group_wake_word(group_id):
+                name = wake_word
         except Exception as exc:
             logger.debug("Wake word injection skipped: %s: %s", type(exc).__name__, exc)
 
@@ -79,12 +78,13 @@ def load_system_prompt(
     group_id: int | None = None,
     *,
     profile: PromptProfile = "qq",
+    qq_services: QqServices | None = None,
 ) -> str:
     """Compose the shared rules with the active entry point's instructions."""
     shared = load_prompt_fragment("AGENTS.md", "Agent 操作规范")
     if profile == "qq":
         parts = (
-            load_base_system_prompt(group_id),
+            load_base_system_prompt(group_id, qq_services=qq_services),
             shared,
             load_prompt_fragment("qq.md", "QQ 会话规范"),
             GROUP_CHAT_STYLE if group_id is not None else PRIVATE_CHAT_STYLE,

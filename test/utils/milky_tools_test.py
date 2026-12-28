@@ -1,19 +1,22 @@
 # ruff: noqa: S101
 
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
 
 def test_require_qq_bot_only_uses_bound_account(monkeypatch):
+    import nonebot
+    from nonebot.adapters.milky import Bot
+
     from utils import milky_tools
     from utils.agent_context import AgentContext
     from utils.agent_protocol.models import ConversationRef
 
-    bot = Mock(spec=milky_tools.Bot, self_id="99")
+    bot = Mock(spec=Bot, self_id="99")
     lookup = Mock(return_value=bot)
-    monkeypatch.setattr(milky_tools, "get_bot", lookup)
+    monkeypatch.setattr(nonebot, "get_bot", lookup)
     with pytest.raises(milky_tools.ToolInputError):
         milky_tools.require_qq_bot(AgentContext())
     lookup.assert_not_called()
@@ -23,9 +26,41 @@ def test_require_qq_bot_only_uses_bound_account(monkeypatch):
     bot.self_id = "100"
     with pytest.raises(milky_tools.ToolInputError):
         milky_tools.require_qq_bot(context)
+    lookup.return_value = Mock(self_id="99")
+    with pytest.raises(milky_tools.ToolInputError):
+        milky_tools.require_qq_bot(context)
     lookup.side_effect = KeyError("99")
     with pytest.raises(milky_tools.ToolInputError):
         milky_tools.require_qq_bot(context)
+
+
+def test_injected_qq_services_recheck_account_without_falling_back(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils import milky_tools
+    from utils.agent_context import AgentContext
+    from utils.agent_protocol import ConversationRef
+    from utils.qq_services import QqServices
+
+    monkeypatch.setattr(milky_tools, "default_qq_services", lambda: pytest.fail("unbound account lookup"))
+    old = SimpleNamespace(self_id="99")
+    new = SimpleNamespace(self_id=99)
+    services = create_autospec(QqServices, instance=True, spec_set=True)
+    lookup = services.get_bot
+    lookup.side_effect = [old, new, SimpleNamespace(self_id="100"), KeyError("99")]
+    chat = ConversationRef("qq", "99", "group", "7")
+    ctx = AgentContext("42", 7, conversation=chat, qq_services=services)
+    for other in (None, ConversationRef("other", "99", "group", "7")):
+        with pytest.raises(milky_tools.ToolInputError, match="未绑定"):
+            milky_tools.require_qq_bot(AgentContext("42", 7, conversation=other, qq_services=services))
+    lookup.assert_not_called()
+    assert milky_tools.require_qq_bot(ctx) is old
+    assert milky_tools.require_qq_bot(ctx) is new
+    with pytest.raises(milky_tools.ToolInputError, match="不匹配"):
+        milky_tools.require_qq_bot(ctx)
+    with pytest.raises(milky_tools.ToolInputError, match="未连接"):
+        milky_tools.require_qq_bot(ctx)
+    assert [call.args for call in lookup.call_args_list] == [("99",)] * 4
 
 
 def test_resolve_local_path_resolves_against_root_dir(tmp_path):

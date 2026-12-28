@@ -2,9 +2,16 @@
 
 import json
 import re
+import sys
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
-from nonebot.adapters.milky.exception import ActionFailed, NetworkError
+if TYPE_CHECKING:
+    from nonebot.adapters.milky.exception import ActionFailed
+
+# A genuine adapter exception already has its defining module loaded. The
+# shared retry path must not import the QQ driver while handling other errors.
+_EXCEPTIONS = "nonebot.adapters.milky.exception"
 
 _HEADERS = re.compile(r'''(?im)["']?\b(?:authorization|proxy-authorization|cookie|set-cookie)["']?\s*[:=]\s*[^\r\n]*''')
 _SECRETS = re.compile(
@@ -23,7 +30,7 @@ _IDENTIFIERS = re.compile(r"(?<!\w)\d{5,}(?!\w)")
 
 def is_milky_transport_error(exc: Exception) -> bool:
     # Subclasses include InvalidAccessToken and UnsupportedApi, which never benefit from retrying.
-    return type(exc) is NetworkError
+    return type(exc) is getattr(sys.modules.get(_EXCEPTIONS), "NetworkError", None)
 
 
 def _sensitive_strings(value: object, depth: int = 0) -> Iterator[str]:
@@ -59,10 +66,13 @@ def _redact_message(message: str, sensitive: object) -> str:
 
 
 def milky_action_failure(exc: BaseException) -> ActionFailed | None:
+    failure_type = getattr(sys.modules.get(_EXCEPTIONS), "ActionFailed", None)
+    if failure_type is None:
+        return None
     seen = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen and len(seen) < 8:
-        if isinstance(current, ActionFailed):
+        if isinstance(current, failure_type):
             return current
         seen.add(id(current))
         current = current.__cause__ or current.__context__

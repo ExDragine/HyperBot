@@ -1,4 +1,4 @@
-"""Bind QQ's authorized tools to the read-only Harness skill catalog."""
+"""Bind the entry point's authorized tools to the read-only Harness skill catalog."""
 
 from dataclasses import replace
 from functools import lru_cache
@@ -94,7 +94,7 @@ def _pin(turn, skill: SkillDefinition):
     ))
 
 
-async def skill_capabilities(turn, workspace, scanner=None):
+async def skill_capabilities(turn, workspace, scanner=None, *, excluded_prefixes: tuple[str, ...] = ()):
     """Use the SDK catalog for discovery, validation, scanning and rendering."""
     skills = Skills("/skills", include=None if turn.local_enabled else turn.pins, scanner=scanner)
     catalog = await skills.load(workspace)
@@ -103,8 +103,9 @@ async def skill_capabilities(turn, workspace, scanner=None):
     paths = {}
     instructions_only = set()
     for skill in catalog.skills:
+        # Suppressed platform skills must not reappear as instruction-only skills.
         pinned = skill.name in turn.pins
-        if not pinned and not skill.model_invocable:
+        if skill.name.startswith(excluded_prefixes) or (not pinned and not skill.model_invocable):
             continue
         manifest = workspace.scanned_manifest(skill.path)
         if manifest is None:

@@ -3,14 +3,17 @@
 import logging
 import re
 from dataclasses import replace
+from functools import partial
 
-from utils.agent_protocol import AgentResponse
+from utils.agent_protocol import AgentCore, AgentRequest, AgentResponse, ConversationRef, DeliveryPort, DeliveryReceipt
 from utils.agents.group_turn import GroupRun
 from utils.agents.private_turn import PrivateChatRun
 from utils.agents.qq_turn import bind_turn, current_turn
 from utils.agents.runtime import conversation_workspace_key
 from utils.configs import EnvConfig
 from utils.llm_factory import create_agent_model
+
+from .qq_request import QqRequest
 
 logger = logging.getLogger(__name__)
 
@@ -30,38 +33,32 @@ def decision_model():
     )
 
 
-def _task_text(event, wake_prefix="") -> str:
-    # Model input can include forward summaries, attachment labels, OCR and transcriptions.
-    # Only text written in this message may select a checkpoint or answer AskUser.
-    segments = getattr(getattr(event, "data", None), "segments", ())
-    text = "\n".join(
-        segment.get("data", {}).get("text" if kind == "text" else "content") or ""
-        for segment in segments if (kind := segment.get("type")) in {"text", "markdown"}
-    ).strip()
-    if wake_prefix and text.startswith(wake_prefix):
-        from .gateway import ACTIVE_TRIGGER_STRIP_CHARS
+async def claim_weekly_warning(user_id: str, limit: float):
+    """Reserve a warning. Only a known unsuccessful delivery may release it."""
+    if not limit:
+        return None
+    from utils.agents.harness_controls import WeeklyQuota
 
-        return text.removeprefix(wake_prefix).lstrip(ACTIVE_TRIGGER_STRIP_CHARS)
-    return text
+    quota = WeeklyQuota(user_id, limit)
+    if warning := await quota.claim_warning():
+        key, text = warning
+        return text, partial(quota.store.release_warning, key)
+    return None
 
 
-def _group_checkpoint(ctx):
+def _group_checkpoint(ctx: QqRequest, database):
     """Attach provenance to the current admission before reading any stored model messages."""
     from utils.agents.qq_tasks import GroupCheckpoint, GroupSources
 
-    from . import storage
-
-    admission = getattr(ctx, "admission", None)
+    admission = ctx.admission
     if admission is None or ctx.message_id is None:
         return None
     key = admission.key
-    if (key.bot_id, key.group_id, key.user_id) != (int(ctx.event.self_id), ctx.group_id, int(ctx.user_id)):
-        raise PermissionError("QQ task admission mismatch")
 
     async def authorize(prior):
         if ctx.group_channel:
             ctx.group_channel.sources.update(prior.sequences)
-        valid = await storage.get_database().qq_lifecycle.permits_checkpoint(
+        valid = await database.qq_lifecycle.permits_checkpoint(
             key.bot_id, ctx.group_id, key.user_id, prior.trigger_id, prior.sequences,
         )
         if valid:
@@ -72,10 +69,64 @@ def _group_checkpoint(ctx):
     return GroupCheckpoint(sources, authorize)
 
 
+def _authorize(ctx: QqRequest, target: ConversationRef, request: AgentRequest, *, database, on_recovery):
+    """Bind only authenticated source facts, never model input or quoted text."""
+    actor = str(ctx.user_id)
+    bot = ctx.source.bot_id
+    kind, peer = ("private", actor) if ctx.group_id is None else ("group", str(ctx.group_id))
+    if (
+        not bot
+        or not ctx.admitted
+        or request.workspace_key != conversation_workspace_key(actor, ctx.group_id)
+        or request.current.conversation != target
+        or target.platform != "qq"
+        or (target.kind, target.conversation_id, target.account_id) != (kind, peer, bot)
+        or request.current.sender.id != actor
+        or request.current.sender.role != ctx.source.member_role
+        or request.current.message_id != str(ctx.event_id)
+        or request.execution_profile != "qq"
+        or request.allow_silent_reply != ctx.allow_silent_reply
+    ):
+        raise PermissionError("QQ identity mismatch or reused turn")
+    if ctx.group_id is None:
+        return PrivateChatRun(
+            actor, decision_factory=decision_model, input_text=ctx.task_text, on_recovery=on_recovery,
+        )
+    addressed = not ctx.allow_silent_reply
+    checkpoint = _group_checkpoint(ctx, database) if addressed and EnvConfig.GROUP_TASK_PERSISTENCE else None
+    return GroupRun(
+        actor, ctx.group_id, bot_id=bot, addressed=addressed, checkpoint=checkpoint,
+        input_text=ctx.task_text, on_recovery=on_recovery,
+    )
+
+
+async def _confirm_delivery(
+    target: ConversationRef, response: AgentResponse, receipt: DeliveryReceipt, *, checkpoint, recovery,
+) -> None:
+    """Commit task effects only after the text was confirmed, including partial sends."""
+    if not receipt.delivered_text:
+        return
+    if checkpoint:
+        try:
+            refs = receipt.text_message_refs if receipt.text_message_refs is not None else receipt.message_refs
+            checkpoint.record_delivery({ref.message_id for ref in refs if ref.conversation == target})
+        except OSError as exc:
+            logger.warning("群聊待答问题回执记录失败 (%s)", type(exc).__name__)
+    if recovery and response.status == "success":
+        try:
+            await recovery.clear_recovery()
+        except OSError as exc:
+            # A cleanup failure must not turn confirmed delivery into a failed send.
+            logger.warning("QQ 恢复记录清理失败 (%s)", type(exc).__name__)
+
+
 class QqConversation:
-    def __init__(self, context, target, core, delivery):
+    """Bind one validated request and the exact response eligible for one delivery."""
+
+    def __init__(self, context: QqRequest, target: ConversationRef, core: AgentCore, delivery: DeliveryPort, *, database=None):
         self.context, self.target = context, target
         self.core, self.delivery = core, delivery
+        self.database = database
         self.scope = self.response = None
         self.recovery = None
         self.closed = self.sent = False
@@ -89,34 +140,17 @@ class QqConversation:
             isinstance(self.scope, GroupRun) and self.scope.addressed
         )
 
+    @property
+    def should_notify_quota(self) -> bool:
+        return self.scope is not None and self.can_notify_quota and self.scope.low_weekly_quota
+
     async def run(self, request, *, tools=(), progress_reporter=None):
-        ctx = self.context
-        actor = str(ctx.user_id)
-        bot = str(ctx.event.self_id)
-        kind, peer = ("private", actor) if ctx.group_id is None else ("group", str(ctx.group_id))
-        if (
-            self.closed
-            or self.scope is not None
-            or request.workspace_key != conversation_workspace_key(actor, ctx.group_id)
-            or request.current.conversation != self.target
-            or self.target.platform != "qq"
-            or (self.target.kind, self.target.conversation_id, self.target.account_id) != (kind, peer, bot)
-            or request.current.sender.id != actor
-        ):
+        if self.closed or self.scope is not None:
             raise PermissionError("QQ identity mismatch or reused turn")
-        if ctx.group_id is None:
-            self.scope = PrivateChatRun(
-                actor, decision_factory=decision_model, input_text=_task_text(ctx.event),
-                on_recovery=self._remember_recovery,
-            )
-        else:
-            addressed = not request.allow_silent_reply
-            checkpoint = _group_checkpoint(ctx) if addressed and EnvConfig.GROUP_TASK_PERSISTENCE else None
-            self.scope = GroupRun(
-                actor, ctx.group_id, bot_id=bot, addressed=addressed, checkpoint=checkpoint,
-                input_text=_task_text(ctx.event, getattr(getattr(ctx, "group_channel", None), "wake_prefix", "")),
-                on_recovery=self._remember_recovery,
-            )
+        ctx = self.context
+        self.scope = _authorize(
+            ctx, self.target, request, database=self.database, on_recovery=self._remember_recovery,
+        )
         if _RETIRED.match(ctx.text.strip()):
             self.response = AgentResponse(text="这条指令已下线，请直接发消息提问。")
         else:
@@ -145,18 +179,10 @@ class QqConversation:
             if verifier and not await verifier.current():
                 raise PermissionError("workspace changed after verification")
             receipt = await self.delivery.send(target, response)
-            if isinstance(self.scope, GroupRun) and self.scope.checkpoint and receipt.delivered_text:
-                try:
-                    refs = receipt.text_message_refs if receipt.text_message_refs is not None else receipt.message_refs
-                    self.scope.checkpoint.record_delivery({ref.message_id for ref in refs if ref.conversation == target})
-                except OSError as exc:
-                    logger.warning("群聊待答问题回执记录失败 (%s)", type(exc).__name__)
-            if self.recovery and response.status == "success" and receipt.delivered_text:
-                try:
-                    await self.recovery.clear_recovery()
-                except OSError as exc:
-                    # A cleanup failure must not turn confirmed delivery into a failed send.
-                    logger.warning("QQ 恢复记录清理失败 (%s)", type(exc).__name__)
+            await _confirm_delivery(
+                target, response, receipt, recovery=self.recovery,
+                checkpoint=self.scope.checkpoint if isinstance(self.scope, GroupRun) else None,
+            )
             return receipt
 
     async def close(self):
@@ -164,5 +190,5 @@ class QqConversation:
         self.response = self.scope = self.recovery = None
 
 
-def conversation_for(context, target, core, delivery):
-    return QqConversation(context, target, core, delivery)
+def conversation_for(context, target, core, delivery, *, database=None):
+    return QqConversation(context, target, core, delivery, database=database)

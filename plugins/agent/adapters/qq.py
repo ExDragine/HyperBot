@@ -37,27 +37,11 @@ from utils.agent_protocol import (
     VideoPart,
     WebCitation,
 )
+from utils.agents.message_envelope import session_fields
+from utils.qq_services import BROAD_QQ_CAPABILITIES, QQ_MODULE_CAPABILITIES, QQ_TOOL_MODULES
 
 QQ_PLATFORMS = frozenset({"qq", "milky"})
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-QQ_TOOL_MODULES = frozenset(
-    {
-        "adapter",
-        "milky_file",
-        "milky_friend",
-        "milky_group",
-        "milky_message",
-        "milky_system",
-    }
-)
-QQ_MODULE_CAPABILITIES = {
-    "adapter": frozenset({"qq:message"}),
-    "milky_file": frozenset({"qq:file"}),
-    "milky_friend": frozenset({"qq:friend"}),
-    "milky_group": frozenset({"qq:group"}),
-    "milky_message": frozenset({"qq:message"}),
-    "milky_system": frozenset({"qq:system"}),
-}
 
 
 class QqMessageAdapter:
@@ -135,6 +119,7 @@ class QqMessageAdapter:
             images=quoted_images,
         ):
             parts.append(quote)
+        state_id, session_context = session_fields(metadata or {})
         return InboundMessage(
             message_id=str(message_id),
             conversation=conversation,
@@ -144,6 +129,9 @@ class QqMessageAdapter:
             reply_to=reply_to,
             mentions_agent=mentions_agent,
             metadata=dict(metadata or {}),
+            state_id=state_id,
+            session_context=session_context,
+            citation_request_text=text,
         )
 
     @staticmethod
@@ -757,7 +745,7 @@ class QqToolProvider:
         return agent_tools
 
     def tools(self, capabilities: frozenset[str]) -> Sequence[object]:
-        broad_qq_capability = bool({"qq", "platform:qq", "qq:tools"} & capabilities)
+        broad_qq_capability = bool(BROAD_QQ_CAPABILITIES & capabilities)
         has_qq_capability = broad_qq_capability or any(
             capability.startswith("qq:") for capability in capabilities
         )

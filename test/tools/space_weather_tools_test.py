@@ -70,7 +70,9 @@ async def test_geospace(load_tool_module):
     mod = load_tool_module("space_weather", skill="space-weather")
     text, artifact = await mod.geospace()
     assert "地磁场" in text
-    assert len(artifact) == 3
+    assert isinstance(artifact, tuple) and len(artifact) == 3
+    assert [item.url.split("/")[-2] for item in artifact] == ["velocity", "density", "pressure"]
+    assert all(item.kind == "image" and item.mime_type == "image/png" for item in artifact)
 
 
 @pytest.mark.asyncio
@@ -96,9 +98,9 @@ async def test_noaa_enlil_predict(load_tool_module, monkeypatch):
 
     text, artifact = await mod.noaa_enlil_predict()
     assert "NOAA Enlil模型" in text
-    assert artifact[0].type == "image"
-    assert artifact[0].url.startswith("https://services.swpc.noaa.gov/images/animations/enlil/")
-    assert artifact[0].url.endswith(".jpg")
+    assert artifact.kind == "image"
+    assert artifact.url.startswith("https://services.swpc.noaa.gov/images/animations/enlil/")
+    assert artifact.url.endswith(".jpg")
 
 
 @pytest.mark.asyncio
@@ -107,7 +109,7 @@ async def test_solar_image(load_tool_module):
 
     text, artifact = await mod.solar_image("SN")
     assert text.startswith("获取成功")
-    assert artifact[0].type == "image"
+    assert artifact.kind == "image"
 
     text2, artifact2 = await mod.solar_image("BAD")
     assert "查无此图" in text2
@@ -124,9 +126,9 @@ async def test_goes_suvi_uses_noaa_channel_directory(load_tool_module, channel):
     args = tool.function_schema.validator.validate_python({"type": channel})
     text, artifact = await mod.goes_suvi(**args)
     assert text.startswith("获取成功")
-    assert artifact[0].type == "image"
+    assert artifact.kind == "image"
     expected = "094" if channel == "94" else channel
-    assert artifact[0].url == f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{expected}/latest.png"
+    assert artifact.url == f"https://services.swpc.noaa.gov/images/animations/suvi/primary/{expected}/latest.png"
 
 
 @pytest.mark.asyncio
@@ -138,7 +140,7 @@ async def test_goes_suvi_default_and_unknown_channel(load_tool_module):
     mod = load_tool_module("space_weather", skill="space-weather")
     validator = native_tool(mod.goes_suvi, None).function_schema.validator
     _, default = await mod.goes_suvi(**validator.validate_python({}))
-    assert default[0].url.endswith("/304/latest.png")
+    assert default.url.endswith("/304/latest.png")
     for channel in (None, "BAD"):
         with pytest.raises(ValidationError):
             validator.validate_python({"type": channel})
@@ -172,11 +174,11 @@ async def test_sunspot(load_tool_module, monkeypatch):
 
     text, artifact = await mod.sunspot("SOHO")
     assert text.startswith("获取成功")
-    assert artifact[0].raw == b"soho"
+    assert artifact.data == b"soho"
 
     text2, artifact2 = await mod.sunspot("ASO-S")
     assert text2.startswith("获取成功")
-    assert artifact2[0].raw == b"aso"
+    assert artifact2.data == b"aso"
 
 
 @pytest.mark.asyncio
@@ -222,7 +224,7 @@ async def test_swpc_page(load_tool_module, monkeypatch):
 
     text, artifact = await mod.swpc_page()
     assert text.startswith("获取成功")
-    assert artifact[0].raw == b"swpc"
+    assert artifact.data == b"swpc"
 
 
 @pytest.mark.asyncio

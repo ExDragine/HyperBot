@@ -13,11 +13,9 @@ from pydantic_ai import messages as pai
 from pydantic_ai.messages import ModelMessage, TextPart, UserPromptPart
 
 from .context_tokens import message_tokens, tool_tokens
+from .message_envelope import QQ_TRIGGER_ID_PREFIX as QQ_TRIGGER_ID_PREFIX
 from .transcript import TurnMessage
 from .usage import current_input_margin
-
-QQ_TRIGGER_ID_PREFIX = "qq:session:trigger:"
-
 
 T = TypeVar("T")
 

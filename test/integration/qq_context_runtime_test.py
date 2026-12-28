@@ -23,10 +23,12 @@ from utils.configs import EnvConfig
 from utils.database import MessageDatabase
 from tools import agent_tools
 from unittest.mock import Mock
-from utils import milky_tools
-bot = Mock(spec=milky_tools.Bot)
+from nonebot.adapters.milky import Bot
+from plugins.agent.adapters.milky_services import MilkyServices
+bot = Mock(spec=Bot)
 bot.self_id = "99"
-milky_tools.get_bot = lambda account: bot if account == "99" else None
+host = MilkyServices()
+host.get_bot = Mock(side_effect=lambda account: bot if account == "99" else None)
 
 seen = []
 def observe(names, parts):
@@ -48,7 +50,7 @@ async def main():
         answer("你好"),
     ])
     cognitive.create_agent_model = lambda **kwargs: model
-    agent = cognitive.ChatEngine()
+    agent = cognitive.ChatEngine(qq_services=host)
     async def run(i):
         current = {"role":"user", "content":"改群名" if i == 1 else "你好","id":QQ_TRIGGER_ID_PREFIX+str(i)}
         history = [
@@ -71,6 +73,7 @@ async def main():
     assert all("rich-markdown" not in str(m.content) for _,msgs in seen for m in msgs if isinstance(m, pai.UserPromptPart))
     receipt = next(m for m in seen[2][1] if isinstance(m, pai.ToolReturnPart) and m.tool_call_id == "change")
     assert "管理员" in str(receipt.content), receipt
+    host.get_bot.assert_called_once_with("99")
     bot.set_group_name.assert_not_called()
     parts = [call["estimated"] for call in calls]
     assert parts[0]["history"] and parts[0]["tools"] and parts[0]["current"], parts

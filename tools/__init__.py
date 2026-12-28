@@ -1,6 +1,7 @@
 import importlib
 import pkgutil
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import cast
 
@@ -8,9 +9,11 @@ from utils.ens_gate import _ens_prefix
 from utils.providers import provider_tools
 from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
 from utils.providers.deepseek.web import deepseek_search_available
+from utils.qq_services import BROAD_QQ_CAPABILITIES, QQ_MODULE_CAPABILITIES, QQ_TOOL_MODULES
 from utils.tool_registry import (
     PLATFORM_ARTIFACT_QUERIES,
     PLATFORM_QUERIES,
+    QQ_TOOL_NAMES,
     REVIEWED_TOOLS,
     LocalQuery,
     NamedTool,
@@ -36,16 +39,8 @@ _SKILL_QUERIES = {
     ("weather-hazards", "radar"): frozenset({"get_available_china_radar_areas"}),
 }
 
-_MODULE_REQUIRED_CAPABILITIES: dict[str, frozenset[str]] = {
-    "adapter": frozenset({"qq:message"}),
-    "milky_file": frozenset({"qq:file"}),
-    "milky_friend": frozenset({"qq:friend"}),
-    "milky_group": frozenset({"qq:group"}),
-    "milky_message": frozenset({"qq:message"}),
-    "milky_system": frozenset({"qq:system"}),
-}
 _QQ_POLICY_MODULES = (
-    frozenset(_MODULE_REQUIRED_CAPABILITIES) | frozenset(PLATFORM_QUERIES)
+    QQ_TOOL_MODULES | frozenset(PLATFORM_QUERIES)
     | frozenset(PLATFORM_ARTIFACT_QUERIES) | {"reminder"}
 )
 _QQ_SKILLS = {
@@ -59,7 +54,6 @@ _QQ_SKILLS = {
     "scheduled_task": "qq-tasks",
     "reminder": "qq-tasks",
 }
-_BROAD_QQ_CAPABILITIES = frozenset({"qq", "platform:qq", "qq:tools"})
 
 
 def _module_tools(name: str, package: str | None = None) -> Iterator[NamedTool]:
@@ -83,7 +77,7 @@ def _discover_skill_tools(skills_dir: Path) -> Iterator[tuple[str, str, NamedToo
                 yield skill, module.name, tool
 
 
-def _discover_tools() -> tuple[
+def _discover_tools(*, include_qq: bool = True) -> tuple[
     dict[str, list[NamedTool]],
     dict[str, dict[str, object]],
 ]:
@@ -99,7 +93,7 @@ def _discover_tools() -> tuple[
         tool_metadata[tool.name] = {"group": group, **metadata}
 
     for mod_info in pkgutil.iter_modules([str(tools_dir)]):
-        if mod_info.name in _EXCLUDED_MODULES:
+        if mod_info.name in _EXCLUDED_MODULES or (not include_qq and mod_info.name in _QQ_POLICY_MODULES):
             continue
         group = "restricted" if mod_info.name in _RESTRICTED_TOOL_MODULES else "main"
         for tool in _module_tools(f".{mod_info.name}", __package__):
@@ -111,25 +105,26 @@ def _discover_tools() -> tuple[
                 raise ValueError(f"Missing QQ tool policy: {mod_info.name}.{tool.name}")
             register(
                 tool, group, module=mod_info.name,
-                platform="qq" if mod_info.name in _MODULE_REQUIRED_CAPABILITIES else None,
-                required_capabilities=_MODULE_REQUIRED_CAPABILITIES.get(mod_info.name, frozenset()),
+                platform="qq" if mod_info.name in QQ_MODULE_CAPABILITIES else None,
+                required_capabilities=QQ_MODULE_CAPABILITIES.get(mod_info.name, frozenset()),
             )
 
     for skill, module, tool in _discover_skill_tools(tools_dir.parent / "skills"):
         register(tool, "skills", module=module, skill=skill)
 
-    for tool, read_only in provider_tools():
-        register(tool, "main", read_only=read_only)
+    for tool, read_only in provider_tools(include_qq=include_qq):
+        if include_qq or tool.name not in QQ_TOOL_NAMES:
+            register(tool, "main", read_only=read_only)
 
     return grouped_tools, tool_metadata
 
 
 class ModuleTools:
-    def __init__(self):
+    def __init__(self, *, include_qq: bool = True):
         (
             self.subagent_tools,
             self.tool_metadata,
-        ) = _discover_tools()
+        ) = _discover_tools(include_qq=include_qq)
 
         self._registered_tools = {
             tool.name: tool for group in ("main", "skills") for tool in self.subagent_tools[group]
@@ -138,7 +133,7 @@ class ModuleTools:
     async def native_toolsets(self, reserved: set[str]) -> list:
         from .mcp_client import native_mcp_toolsets
 
-        return await native_mcp_toolsets(reserved.union(self.tool_metadata))
+        return await native_mcp_toolsets(reserved.union(self.tool_metadata, QQ_TOOL_NAMES))
 
     @property
     def restricted_tools(self):
@@ -169,7 +164,7 @@ class ModuleTools:
         required = cast("frozenset[str]", metadata.get("required_capabilities") or frozenset())
         if not required:
             return True
-        if _BROAD_QQ_CAPABILITIES & capabilities and metadata.get("platform") == "qq":
+        if BROAD_QQ_CAPABILITIES & capabilities and metadata.get("platform") == "qq":
             return True
         return bool(required & capabilities)
 
@@ -218,6 +213,12 @@ class ModuleTools:
             or (module == "deepseek_search" and tool.name in DEEPSEEK_SEARCH_TOOLS)
             or tool.name in PLATFORM_QUERIES.get(module, ())
         )
+
+
+@cache
+def standalone_tools() -> ModuleTools:
+    """Discover common tools without importing any QQ tool module."""
+    return ModuleTools(include_qq=False)
 
 
 _AGENT_TOOLS: ModuleTools | None = None

@@ -4,12 +4,12 @@
 所有模式默认播放动画，用户可传 animoff 暂停。
 """
 
+import logging
 import re
 import time as _time
 
-from nonebot import logger
-
-from utils.alconna import UniMessage
+from utils.agent_protocol import AgentArtifact
+from utils.agents.artifacts import media_artifact
 from utils.browser_capture import record_video, screenshot
 from utils.ens_common import (
     CITY_COORDS,
@@ -22,6 +22,8 @@ from utils.ens_common import format_time_text as _format_time_text
 from utils.ens_gate import _ens_prefix
 from utils.tool_helpers import tool_timer
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 _ens_cache: dict = {}
 _ENS_CACHE_TTL = 1800
@@ -203,7 +205,7 @@ async def run_ens_professional(
     p9: str = "0",
     p10: str = "0",
     bio_annot: int = 0,
-) -> tuple[str, UniMessage | None]:
+) -> tuple[str, AgentArtifact | None]:
     """专业模式核心逻辑。"""
     if _ens_prefix.get() != "vep":
         logger.info("ens_professional 被非 vep 前缀触发，拒绝执行")
@@ -249,12 +251,12 @@ async def run_ens_professional(
         if paused:
             image_bytes = await screenshot(**earth_capture_options(url, page_data))
             text = _build_return_text(location_text, time_text, mode_name, page_data)
-            artifact = UniMessage.image(raw=image_bytes)
+            artifact = media_artifact("image", image_bytes)
             _ens_cache[url] = (text, artifact, _time.time())
             return text, artifact
         video_bytes = await record_video(duration=3, **earth_capture_options(url, page_data))
         text = _build_return_text(location_text, time_text, mode_name, page_data)
-        artifact = UniMessage.video(raw=video_bytes)
+        artifact = media_artifact("video", video_bytes)
         _ens_cache[url] = (text, artifact, _time.time())
         return text, artifact
     except _ProfessionalInputError as e:

@@ -3,11 +3,13 @@
 使用 Playwright 对指定网页进行视频录制，通过 browser_capture 模块复用持久化浏览器实例。
 """
 
-from nonebot import logger
+import logging
 
-from utils.alconna import UniMessage
+from utils.agents.artifacts import media_artifact
 from utils.browser_capture import PageLoadTimeoutError, record_video
 from utils.tool_registry import ToolFailure, ToolResult, tool
+
+logger = logging.getLogger(__name__)
 
 
 @tool
@@ -58,10 +60,10 @@ async def webpage_recording(
             ready_timeout=ready_timeout,
         )
         summary = f"网页录屏完成: {url} (时长 {duration}s)"
-        return ToolResult(summary, UniMessage.video(raw=video_bytes))
+        return ToolResult(summary, media_artifact("video", video_bytes))
     except PageLoadTimeoutError as e:
         logger.warning(f"网页加载超时 [{url}]: {e}")
-        return ToolResult(f"网站加载超时，以下是当前状态截图: {url}", UniMessage.image(raw=e.screenshot_bytes))
+        return ToolResult(f"网站加载超时，以下是当前状态截图: {url}", media_artifact("image", e.screenshot_bytes))
     except Exception as e:
         logger.error(f"网页录屏失败 [{url}]: {e}")
         return ToolResult(ToolFailure("网页录屏失败，请稍后再试。"), None)

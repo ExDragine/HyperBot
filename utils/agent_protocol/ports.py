@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Protocol, runtime_checkable
 
 from .models import (
     AgentRequest,
@@ -14,10 +14,10 @@ from .models import (
     GateDecision,
     HistoryQuery,
     InboundMessage,
+    ProgressEvent,
 )
 
-if TYPE_CHECKING:
-    from utils.agents.progress import ProgressReporter
+ProgressReporter = Callable[[ProgressEvent], Awaitable[None]]
 
 
 @runtime_checkable
@@ -84,5 +84,6 @@ __all__ = [
     "DeliveryPort",
     "HistoryStore",
     "PlatformToolProvider",
+    "ProgressReporter",
     "ReplyPolicy",
 ]

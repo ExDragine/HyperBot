@@ -64,8 +64,9 @@ async def test_send_image_url(load_tool_module):
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_image("https://example.com/a.png")
     assert text == "构建了一个图片消息，将在本轮结束后自动发送"
-    assert artifact[0].type == "image"
-    assert artifact[0].url == "https://example.com/a.png"
+    assert artifact.kind == "image"
+    assert artifact.name == "image.png"
+    assert artifact.url == "https://example.com/a.png"
 
 
 @pytest.mark.asyncio
@@ -74,9 +75,10 @@ async def test_send_image_local(load_tool_module, tmp_path):
     media = tmp_path / "media.png"
     media.write_bytes(b"content")
     _, artifact = await adapter.send_image("/media.png", context=AgentContext(workspace_dir=str(tmp_path)))
-    assert artifact[0].type == "image"
-    assert artifact[0].path == media
-    assert artifact[0].url is None
+    assert artifact.kind == "image"
+    assert artifact.path == str(media)
+    assert artifact.name == media.name
+    assert artifact.url is None
 
 
 @pytest.mark.asyncio
@@ -84,8 +86,9 @@ async def test_send_audio_url(load_tool_module):
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_audio("https://example.com/a.mp3")
     assert text == "构建了一个音频消息，将在本轮结束后自动发送"
-    assert artifact[0].type == "audio"
-    assert artifact[0].url == "https://example.com/a.mp3"
+    assert artifact.kind == "audio"
+    assert artifact.name == "audio.mp3"
+    assert artifact.url == "https://example.com/a.mp3"
 
 
 @pytest.mark.asyncio
@@ -94,9 +97,10 @@ async def test_send_audio_local(load_tool_module, tmp_path):
     media = tmp_path / "media.mp3"
     media.write_bytes(b"content")
     _, artifact = await adapter.send_audio("/media.mp3", context=AgentContext(workspace_dir=str(tmp_path)))
-    assert artifact[0].type == "audio"
-    assert artifact[0].path == media
-    assert artifact[0].url is None
+    assert artifact.kind == "audio"
+    assert artifact.path == str(media)
+    assert artifact.name == media.name
+    assert artifact.url is None
 
 
 @pytest.mark.asyncio
@@ -104,8 +108,9 @@ async def test_send_voice_url(load_tool_module):
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_voice("https://example.com/a.wav")
     assert text == "构建了一个语音消息，将在本轮结束后自动发送"
-    assert artifact[0].type == "voice"
-    assert artifact[0].url == "https://example.com/a.wav"
+    assert artifact.kind == "audio"
+    assert artifact.name == "voice.wav"
+    assert artifact.url == "https://example.com/a.wav"
 
 
 @pytest.mark.asyncio
@@ -114,9 +119,10 @@ async def test_send_voice_local(load_tool_module, tmp_path):
     media = tmp_path / "media.wav"
     media.write_bytes(b"content")
     _, artifact = await adapter.send_voice("/media.wav", context=AgentContext(workspace_dir=str(tmp_path)))
-    assert artifact[0].type == "voice"
-    assert artifact[0].path == media
-    assert artifact[0].url is None
+    assert artifact.kind == "audio"
+    assert artifact.path == str(media)
+    assert artifact.name == media.name
+    assert artifact.url is None
 
 
 @pytest.mark.asyncio
@@ -124,8 +130,9 @@ async def test_send_video_url(load_tool_module):
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_video("https://example.com/a.mp4")
     assert text == "构建了一个视频消息，将在本轮结束后自动发送"
-    assert artifact[0].type == "video"
-    assert artifact[0].url == "https://example.com/a.mp4"
+    assert artifact.kind == "video"
+    assert artifact.name == "video.mp4"
+    assert artifact.url == "https://example.com/a.mp4"
 
 
 @pytest.mark.asyncio
@@ -134,9 +141,10 @@ async def test_send_video_local(load_tool_module, tmp_path):
     media = tmp_path / "media.mp4"
     media.write_bytes(b"content")
     _, artifact = await adapter.send_video("/media.mp4", context=AgentContext(workspace_dir=str(tmp_path)))
-    assert artifact[0].type == "video"
-    assert artifact[0].path == media
-    assert artifact[0].url is None
+    assert artifact.kind == "video"
+    assert artifact.path == str(media)
+    assert artifact.name == media.name
+    assert artifact.url is None
 
 
 @pytest.mark.asyncio
@@ -197,7 +205,7 @@ async def test_send_file_local(load_tool_module, tmp_path):
 
     result = await adapter.send_file(
         "/hello.txt",
-        context=AgentContext(user_id=456, workspace_dir=str(tmp_path)),
+        context=AgentContext(user_id="456", workspace_dir=str(tmp_path)),
     )
 
     assert result == "已发送私聊文件 hello.txt，file_id=private-file-id"
@@ -301,6 +309,32 @@ async def test_send_at_all(load_tool_module):
 
 
 @pytest.mark.asyncio
+async def test_injected_mention_sender_still_requires_live_admin_rights(load_tool_module):
+    from unittest.mock import AsyncMock, create_autospec
+
+    from utils.agent_protocol import ConversationRef
+    from utils.qq_services import QqServices
+
+    adapter = load_tool_module("adapter")
+    member = AsyncMock(side_effect=[{"role": "member"}, {"role": "admin"}])
+    bot = types.SimpleNamespace(self_id="99", get_group_member_info=member)
+    host = create_autospec(QqServices, instance=True, spec_set=True)
+    host.get_bot.return_value = bot
+    sender = host.send_mention
+    sender.return_value = {"message_seq": 11}
+    ctx = AgentContext("456", 123, "admin", conversation=ConversationRef("qq", "99", "group", "123"), qq_services=host)
+
+    assert "管理员" in await adapter.send_at_all(group_id=124, context=ctx)
+    member.assert_not_awaited()
+    assert "管理员" in await adapter.send_at_all(context=ctx)
+    member.assert_awaited_once_with(group_id=123, user_id=456, no_cache=True)
+    sender.assert_not_awaited()
+    assert await adapter.send_at_all(context=ctx) == "已在群 123 @全体成员，message_seq=11"
+    assert member.await_count == 2
+    sender.assert_awaited_once_with(bot, 123, user_id=None)
+
+
+@pytest.mark.asyncio
 async def test_send_text_with_at(load_tool_module):
     adapter = load_tool_module("adapter")
     calls = []
@@ -334,8 +368,8 @@ async def test_send_image_resolves_workspace_path(load_tool_module, tmp_path):
 
     _, artifact = await adapter.send_image("/photo.png", context=_ws_config(str(tmp_path)))
 
-    assert artifact[0].type == "image"
-    assert artifact[0].path == img
+    assert artifact.kind == "image"
+    assert artifact.path == str(img)
 
 
 @pytest.mark.asyncio
@@ -407,7 +441,7 @@ async def test_send_file_reports_platform_upload_failure(load_tool_module, tmp_p
     adapter.require_qq_bot = lambda context: DummyBot()
     result = await adapter.send_file(
         "/report.pdf",
-        context=AgentContext(user_id=456, workspace_dir=str(tmp_path)),
+        context=AgentContext(user_id="456", workspace_dir=str(tmp_path)),
     )
 
     assert result.startswith("文件发送失败：平台上传未成功")
@@ -439,8 +473,8 @@ async def test_media_tools_resolve_current_virtual_mounts(load_tool_module, tmp_
     text, artifact = await getattr(adapter, tool_name)(source, context=config)
 
     expected_root = memory if source.startswith("/memory/") else workspace
-    assert artifact[0].path == expected_root / "photo.png"
-    assert artifact[0].url is None
+    assert artifact.path == str(expected_root / "photo.png")
+    assert artifact.url is None
     assert "将在本轮结束后自动发送" in text
 
 
@@ -491,10 +525,10 @@ async def test_missing_mounts_do_not_fall_back_to_host_paths(load_tool_module, t
 async def test_media_artifact_construction_errors_are_not_swallowed(load_tool_module, monkeypatch):
     adapter = load_tool_module("adapter")
 
-    def fail(**_kwargs):
+    def fail(*_args, **_kwargs):
         raise ValueError("unexpected artifact construction failure")
 
-    monkeypatch.setattr(adapter.UniMessage, "image", fail)
+    monkeypatch.setattr(adapter, "media_artifact", fail)
 
     with pytest.raises(ValueError, match="unexpected artifact construction failure"):
         await adapter.send_image("https://example.com/photo.png")

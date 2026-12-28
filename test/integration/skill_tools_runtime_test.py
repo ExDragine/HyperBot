@@ -17,13 +17,12 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 
 sys.path.insert(0, sys.argv[1])
 
 import yaml
 from test.integration.scripted_model import answer, exercise, scripted_model
-from utils import platform_authorization
 from utils.tool_registry import LocalQuery
 from utils.agents.group_turn import GroupRun
 from utils.agents.private_turn import PrivateChatRun
@@ -31,6 +30,7 @@ from utils.agents.pydantic_runtime import run_pydantic
 from utils.agents.qq_turn import bind_turn
 from utils.agent_context import AgentContext
 from utils.agent_protocol import ConversationRef
+from utils.qq_services import QqServices
 from tools import ModuleTools, _QQ_SKILLS
 from utils.agents.workspace import prepare_workspace
 from utils.providers.deepseek.tools import balance, ocr
@@ -141,7 +141,8 @@ async def group_query_calls():
     assert receipts["current-room"].status == "success" and "current-room" in receipts["current-room"].content
 
 async def service_calls():
-    platform_authorization.get_driver = lambda: SimpleNamespace(config=SimpleNamespace(superusers={"42"}))
+    host = create_autospec(QqServices, instance=True, spec_set=True)
+    host.is_bot_owner.side_effect = lambda user_id: user_id == "42"
     balance.get_provider_profile = lambda _name: {"api_key": ""}
     seen = []
     def observe(names, parts):
@@ -154,7 +155,7 @@ async def service_calls():
     ], observe=observe)
     with bind_turn(PrivateChatRun("42")):
         result = await exercise(private, services, context=AgentContext(
-            "42", workspace_dir=workspace, conversation=owner_chat,
+            "42", workspace_dir=workspace, conversation=owner_chat, qq_services=host,
         ), memory=memory)
     outputs = {m.tool_call_id: m for m in result["messages"] if m.role == "tool"}
     assert outputs["balance"].status == outputs["ocr"].status == "error"

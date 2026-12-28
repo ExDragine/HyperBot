@@ -1,10 +1,7 @@
 """Platform-neutral application orchestration for one Agent turn.
 
-This module is deliberately small and boring: adapters normalize a native
-event before calling :class:`ConversationOrchestrator`, while Agent Core and
-the three application ports remain unaware of NoneBot, Milky, or any other
-platform SDK.  The existing QQ handlers can adopt this boundary incrementally
-without changing their current request path.
+Adapters may admit messages before downloading attachments. In that case
+the decision is passed through unchanged and the gate is never called twice.
 """
 
 from __future__ import annotations
@@ -13,7 +10,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -31,12 +27,10 @@ from .agent_protocol import (
     HistoryStore,
     InboundMessage,
     PlatformToolProvider,
+    ProgressReporter,
     ReplyPolicy,
     normalize_workspace_key,
 )
-
-if TYPE_CHECKING:
-    from utils.agents.progress import ProgressReporter
 
 
 class TurnStatus(StrEnum):
@@ -148,7 +142,7 @@ class ConversationOrchestrator:
         self,
         message: InboundMessage,
         *,
-        policy: ReplyPolicy,
+        policy: ReplyPolicy | GateDecision,
         history: HistoryStore,
         delivery: DeliveryPort,
         tools: PlatformToolProvider | None = None,
@@ -179,7 +173,7 @@ class ConversationOrchestrator:
             )
 
         try:
-            gate = await policy.decide(message, loaded_history)
+            gate = policy if isinstance(policy, GateDecision) else await policy.decide(message, loaded_history)
         except Exception as error:
             return TurnOutcome(
                 request_id=request_id,

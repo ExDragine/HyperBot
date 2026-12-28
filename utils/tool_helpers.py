@@ -1,15 +1,16 @@
 """Shared helpers for media-capable tools."""
 
+import logging
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from nonebot import logger
-
 from utils.media import inline_media_bytes, media_block_kind
 from utils.video_service import MediaReference
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)

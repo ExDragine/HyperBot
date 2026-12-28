@@ -7,6 +7,7 @@ from typing import Any
 
 from utils.agent_context import EMPTY_CONTEXT, AgentContext
 from utils.milky_tools import input_error_text, require_qq_bot
+from utils.qq_services import services_for
 from utils.tool_registry import ToolFailure, ToolResult, tool
 
 
@@ -63,8 +64,6 @@ async def create_scheduled_task_record(
     created_from: str,
     validate_target: bool = True,
 ) -> str:
-    from plugins.clockwork import task_manager
-
     owner_user_id = _owner_user_id(context)
     if not owner_user_id:
         return ToolFailure("缺少用户上下文，无法创建自动任务")
@@ -89,6 +88,7 @@ async def create_scheduled_task_record(
         if error:
             return ToolFailure(error)
 
+    task_manager = services_for(context).task_manager()
     for _ in range(3):
         job_id = f"scheduled_{owner_user_id}_{uuid.uuid4().hex}_{int(time.time() * 1000)}"
         try:
@@ -151,11 +151,10 @@ async def list_my_scheduled_tasks(
     include_archived: bool = False, context: AgentContext = EMPTY_CONTEXT
 ) -> ToolResult:
     """列出当前用户创建的自动任务。QQ 中仅展示列表时，最终回复只写 [[我的自动任务]]，系统会填入本次查询结果。"""
-    from plugins.clockwork import task_manager
-
     owner_user_id = _owner_user_id(context)
     if not owner_user_id:
         return ToolResult(ToolFailure("缺少用户上下文，无法查询自动任务"), None)
+    task_manager = services_for(context).task_manager()
     tasks = await task_manager.list_tasks(owner_user_id=owner_user_id, include_archived=include_archived)
     if not tasks:
         return ToolResult("你还没有自动任务。", {"tasks": []})
@@ -172,11 +171,10 @@ async def list_my_scheduled_tasks(
 
 
 async def _manage_my_task(job_id: str, context: AgentContext, operation: str) -> str:
-    from plugins.clockwork import task_manager
-
     owner_user_id = _owner_user_id(context)
     if not owner_user_id:
         return ToolFailure("缺少用户上下文，无法管理自动任务")
+    task_manager = services_for(context).task_manager()
     if not await task_manager.user_can_manage_task(job_id, owner_user_id):
         return ToolFailure(f"没有权限管理任务 {job_id}")
     if operation == "cancel":

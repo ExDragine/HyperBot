@@ -3,12 +3,44 @@
 import os
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
-from typing import cast
+from typing import Literal, cast
 
 from utils.agent_protocol import AgentArtifact
 from utils.media import MediaKind, detect_mime_type, inline_media_bytes, media_block_kind
 
 _ARTIFACT_KINDS = frozenset({"image", "audio", "video", "file"})
+_DEFAULT_NAMES = {
+    "image": "image.png", "audio": "audio.mp3", "voice": "voice.wav", "video": "video.mp4", "file": "file.bin",
+}
+
+
+def media_artifact(
+    kind: MediaKind | Literal["voice"],
+    data: bytes | None = None,
+    *,
+    url: str | None = None,
+    path: str | os.PathLike[str] | None = None,
+    name: str | None = None,
+    mime_type: str | None = None,
+    caption: str | None = None,
+) -> AgentArtifact | None:
+    """Build a trusted tool receipt without importing a chat SDK or fetching media."""
+    raw = bytes(data) if isinstance(data, (bytes, bytearray)) else b""
+    if not raw and not url and not path:
+        return None
+    # Keep the filenames formerly assigned by the platform segment constructors.
+    file_path = os.fsdecode(path) if path else None
+    name = name or (os.path.basename(file_path) if file_path else _DEFAULT_NAMES[kind])
+    media_kind: MediaKind = "audio" if kind == "voice" else kind
+    return AgentArtifact(
+        kind=media_kind,
+        data=raw,
+        mime_type=detect_mime_type(raw, kind=media_kind, declared_mime=mime_type, file_name=name),
+        name=name,
+        url=url,
+        path=file_path,
+        caption=caption,
+    )
 
 
 def _normalized_artifact_kind(value: object) -> MediaKind | None:

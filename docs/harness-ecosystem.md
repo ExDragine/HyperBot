@@ -12,19 +12,19 @@
 
 | 能力 | 选择 | 接入位置和判断 |
 | --- | --- | --- |
-| [Agent](https://pydantic.dev/docs/ai/core-concepts/agent/)、[依赖注入](https://pydantic.dev/docs/ai/core-concepts/dependencies/)、[Hooks](https://pydantic.dev/docs/ai/core-concepts/hooks/) | 复用 | [主入口](../utils/agents/pydantic_runtime.py#L651)与[辅助入口](../utils/agents/pydantic_auxiliary.py#L100)共用原生生命周期。`RunContext.deps` 适合传递冻结的 [AgentContext](../utils/agent_context.py#L13)。轮次状态只记录媒体、消息和控制标记。 |
-| [消息历史](https://pydantic.dev/docs/ai/core-concepts/message-history/)、[来源和权限](https://pydantic.dev/docs/ai/core-concepts/authority/) | 试点 | 锁定版 `pydantic_ai/messages.py:632–700` 的 `StructuredContent` 同时保留值与渲染文字。先试短小决策输入，对照真实协议。保留 [QQ 信封](../utils/agents/message_envelope.py#L45)的引用、发言者和附件语义。脱敏时重建安全值或退回纯 `TextContent`，只改 `content` 可能仍发送原 `value`。`metadata` 不作授权依据。 |
-| [Citations](https://pydantic.dev/docs/ai/core-concepts/citations/) | 可迁 | [投影](../utils/agents/pydantic_messages.py#L232)优先读 `TextPart.citations`，再用原始注解补缺。请求引用的能力、模型返回来源、QQ 脚注和日报可核验证据分别处理。 |
-| [NativeOutput、ToolOutput、PromptedOutput、TextOutput](https://pydantic.dev/docs/ai/core-concepts/output/) | 可迁 | [辅助入口](../utils/agents/pydantic_auxiliary.py#L111)已经按协议选输出。把选择函数复用于日报修订。`ToolOutput` 与普通业务工具共享模型的工具机制，要检查工具关闭、收尾及解析投影。 |
+| [Agent](https://pydantic.dev/docs/ai/core-concepts/agent/)、[依赖注入](https://pydantic.dev/docs/ai/core-concepts/dependencies/)、[Hooks](https://pydantic.dev/docs/ai/core-concepts/hooks/) | 复用 | [主入口](../utils/agents/pydantic_runtime.py#L514)与[辅助入口](../utils/agents/pydantic_auxiliary.py#L50)共用原生生命周期。`RunContext.deps` 适合传递冻结的 [AgentContext](../utils/agent_context.py#L14)。轮次状态只记录媒体、消息和控制标记。 |
+| [消息历史](https://pydantic.dev/docs/ai/core-concepts/message-history/)、[来源和权限](https://pydantic.dev/docs/ai/core-concepts/authority/) | 试点 | 锁定版 `pydantic_ai/messages.py:632–700` 的 `StructuredContent` 同时保留值与渲染文字。先试短小决策输入，对照真实协议。保留 [QQ 信封](../utils/agents/message_envelope.py#L59)的引用、发言者和附件语义。脱敏时重建安全值或退回纯 `TextContent`，只改 `content` 可能仍发送原 `value`。`metadata` 不作授权依据。 |
+| [Citations](https://pydantic.dev/docs/ai/core-concepts/citations/) | 可迁 | [投影](../utils/agents/pydantic_messages.py#L147)优先读 `TextPart.citations`，再用原始注解补缺。请求引用的能力、模型返回来源、QQ 脚注和日报可核验证据分别处理。 |
+| [NativeOutput、ToolOutput、PromptedOutput、TextOutput](https://pydantic.dev/docs/ai/core-concepts/output/) | 可迁 | [辅助入口](../utils/agents/pydantic_auxiliary.py#L60)已经按协议选输出。把选择函数复用于日报修订。`ToolOutput` 与普通业务工具共享模型的工具机制，要检查工具关闭、收尾及解析投影。 |
 | [DecisionModel](https://pydantic.dev/docs/ai/models/decision/) | 试点 | 优先比较[官方单题判断](../utils/providers/openai/decisions.py#L62)。保留分题拒答、概率阈值、有效值校验和非官方端点的 [text_json 分支](../utils/decision/llm.py#L72)。不让辅助判断得到主对话工具。 |
 | `ModelProfile`、`ModelSettings`、[ResolveModelId](https://pydantic.dev/docs/ai/capabilities/resolve-model-id/) | 可迁 | 通用输入能力、模型设置和规范名称可更多用 SDK 类型。[本地目录](../models/catalog.py)继续提供显示名、窗口和产品能力。[路由](../utils/llm_factory.py#L253)还受显式协议、端点和开关限制，缺失能力时保守处理。 |
 | [SelectModel](https://pydantic.dev/docs/ai/capabilities/select-model/)、[ModelRouter](https://pydantic.dev/docs/ai/harness/model-router/)、`ModelFromCredentials` | 暂缓 | 当前已分主模型、辅助模型、决策、生成和语音路由。逐步选择会影响历史兼容性，路由模型还要外发内容和消耗额度。不要按环境变量存在与否改变显式配置。 |
 | [ModelFallback](https://pydantic.dev/docs/ai/capabilities/model-fallback/)、`FallbackModel` | 暂缓 | [托管联网降级](../utils/providers/web_search.py)要求保留本轮状态和端点限制。切模型无法替代删除被拒绝的扩展。跨供应商切换还改变数据去向、计价和签名兼容性。 |
 | [Thinking](https://pydantic.dev/docs/ai/capabilities/thinking/)、[AdaptiveReasoning](https://pydantic.dev/docs/ai/harness/adaptive-reasoning/) | 试点 | 先比较统一思考设置与现有供应商请求体。保留主辅模型独立配置、留空语义和网关兼容。动态强度会影响成本和结果，先保持显式值。 |
 | [ModelInstructions](https://pydantic.dev/docs/ai/capabilities/model-instructions/)、[SystemReminders](https://pydantic.dev/docs/ai/harness/system-reminders/)、[ReinjectSystemPrompt](https://pydantic.dev/docs/ai/capabilities/reinject-system-prompt/) | 试点 | 仅将稳定的模型专属差异移到 `ModelInstructions`。[平台提示](../prompts/qq.md)、当轮授权和技能增量保留。续答时不恢复上轮已过时的时钟、说明或工具。 |
-| [Caching](https://pydantic.dev/docs/ai/capabilities/caching/)、[WarnOnCacheBusts](https://pydantic.dev/docs/ai/harness/warn-on-cache-busts/) | 复用监测 | [现有监测](../utils/agents/harness_controls.py#L88)已收集缓存失效事件且不发聊天提醒。可在固定前缀上比较统一缓存设置，保留 [workspace 缓存键](../utils/agents/cognitive.py#L131)、端点差异和账号隔离。 |
+| [Caching](https://pydantic.dev/docs/ai/capabilities/caching/)、[WarnOnCacheBusts](https://pydantic.dev/docs/ai/harness/warn-on-cache-busts/) | 复用监测 | [现有监测](../utils/agents/harness_controls.py#L88)已收集缓存失效事件且不发聊天提醒。可在固定前缀上比较统一缓存设置，保留 [workspace 缓存键](../utils/agents/cognitive.py#L132)、端点差异和账号隔离。 |
 | [RaiseContentFilterError](https://pydantic.dev/docs/ai/capabilities/raise-content-filter-error/) | 暂缓 | 已有拒答、静默和错误映射。改变异常类型前先区分正常拒答与部分输出，不自动切路线重试。 |
-| [ProcessEventStream](https://pydantic.dev/docs/ai/capabilities/process-event-stream/)、`on_event` | 可迁 | 可把[观测通知](../utils/agents/progress.py)逐项改为监听器。保留失败隔离。QQ 不下发思考、工具进度或子代理发言。当前[流式适配](../utils/agents/pydantic_runtime.py#L445)存在缓冲回放，不能据此承诺首字实时可用。 |
+| [ProcessEventStream](https://pydantic.dev/docs/ai/capabilities/process-event-stream/)、`on_event` | 可迁 | 可把[观测通知](../utils/agents/progress.py)逐项改为监听器。保留失败隔离。QQ 不下发思考、工具进度或子代理发言。当前[流式适配](../utils/agents/pydantic_runtime.py#L418)存在缓冲回放，不能据此承诺首字实时可用。 |
 
 ### 哪些自定义生命周期值得继续缩小
 
@@ -38,30 +38,30 @@
 | 能力 | 选择 | 接入位置和判断 |
 | --- | --- | --- |
 | [Tool、RunContext](https://pydantic.dev/docs/ai/tools-toolsets/tools/)、[参数校验](https://pydantic.dev/docs/ai/tools-toolsets/tools-advanced/) | 可迁 | 先替换无副作用工具的签名注入，逐个迁移 `Tool.args_validator`，避免工具参数泄露身份字段。现有 [ToolSpec 包装](../utils/agents/pydantic_tools.py#L161)还负责重试、可信工件和错误分类。 |
-| [FunctionToolset、过滤与包装](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/)、[PrepareTools](https://pydantic.dev/docs/ai/capabilities/prepare-tools/)、`PrepareOutputTools` | 可迁 | 将同一授权快照用于声明和执行。`prepare_tools` 当前会把工具标记为串行并隐藏无数据的读取工具。保留[执行瞬间的可见性和当前群校验](../utils/agents/pydantic_runtime.py#L395)。输出工具须单独核对。 |
+| [FunctionToolset、过滤与包装](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/)、[PrepareTools](https://pydantic.dev/docs/ai/capabilities/prepare-tools/)、`PrepareOutputTools` | 可迁 | 将同一授权快照用于声明和执行。`prepare_tools` 当前会把工具标记为串行并隐藏无数据的读取工具。保留[执行瞬间的可见性和当前群校验](../utils/agents/pydantic_runtime.py#L373)。输出工具须单独核对。 |
 | [SetToolMetadata](https://pydantic.dev/docs/ai/capabilities/set-tool-metadata/)、`PrefixTools`、[IncludeToolReturnSchemas](https://pydantic.dev/docs/ai/capabilities/include-tool-return-schemas/) | 试点 | 宿主可以为已验证对象标注分组。改名会影响技能清单、预算、循环检测和旧回执。仅向模型暴露稳定且精简的返回结构，禁止把内部工件、路径授权或原始平台响应并入返回 schema。 |
 | `ToolReturn`、`ToolFailed`、`ModelRetry`、[ReportToolErrors](https://pydantic.dev/docs/ai/harness/report-tool-errors/) | 复用 | [现有适配](../utils/agents/pydantic_tools.py#L150)只将指定只读失败转为安全提示。参数可纠正才让模型重选。结果未知的写操作必须终止，不能用捕获所有异常的统一包装。 |
 | [UseThreadExecutor](https://pydantic.dev/docs/ai/capabilities/thread-executor/) | 暂缓 | 当前[异步包装内](../utils/agents/pydantic_tools.py#L174)显式调 `anyio.to_thread.run_sync`，SDK 看见的是异步函数。只有真正迁成同步 `Tool` 后自定义执行器才接管该部分。数据库事务仍用自己的线程调度。 |
-| [ToolSearch](https://pydantic.dev/docs/ai/capabilities/tool-search/)、[按需能力](https://pydantic.dev/docs/ai/capabilities/on-demand/) | 复用 | [主模型](../utils/agents/pydantic_runtime.py#L713)只在路由允许时显式选择延迟工具。`skip_reply` 单独保留。独立工具可试 `keywords` 和中文别名。属于按需能力的工具仍用 `load_capability`，要先授权再索引。 |
+| [ToolSearch](https://pydantic.dev/docs/ai/capabilities/tool-search/)、[按需能力](https://pydantic.dev/docs/ai/capabilities/on-demand/) | 复用 | [主模型](../utils/agents/pydantic_runtime.py#L573)只在路由允许时显式选择延迟工具。`skip_reply` 单独保留。独立工具可试 `keywords` 和中文别名。属于按需能力的工具仍用 `load_capability`，要先授权再索引。 |
 | [Skills](https://pydantic.dev/docs/ai/harness/skills/) 和 `Capability` | 复用 | [技能适配](../utils/agents/harness_skills.py#L97)复用原生发现和加载，用宿主 `include_tools` 绑定已注册对象。`read_files=True` 将新增读取能力，定时任务默认继续关闭。先处理 [旧任务状态提示](../skills/qq-tasks/SKILL.md#L3)。 |
 | [MCPToolset](https://pydantic.dev/docs/ai/mcp/overview/)、[MCP](https://pydantic.dev/docs/ai/capabilities/mcp/) | 复用 | [BridgeClient](../utils/mcp.py#L53)已复用 FastMCP 客户端和 SDK 结果映射。保留配置过滤、冲突检查、拒绝远端追问、禁用服务指令及任务支持判定。纠正普通入口只按名字判断重试资格的问题。 |
-| [Guardrails](https://pydantic.dev/docs/ai/harness/guardrails/) | 试点 | `ToolGuardrail` 可集中校验纯参数和结果形状。`InputGuardrail` 发生在进入 Agent 后，无法承担[媒体下载前的门控](../plugins/agent/gateway.py#L148)。`OutputGuardrail` 和 `StreamGuardrail` 不能确认 QQ 送达。保留现有内容策略。 |
+| [Guardrails](https://pydantic.dev/docs/ai/harness/guardrails/) | 试点 | `ToolGuardrail` 可集中校验纯参数和结果形状。`InputGuardrail` 发生在进入 Agent 后，无法承担[媒体下载前的门控](../plugins/agent/gateway.py#L146)。`OutputGuardrail` 和 `StreamGuardrail` 不能确认 QQ 送达。保留现有内容策略。 |
 | [Permissions](https://pydantic.dev/docs/ai/harness/permissions/)、[ToolCallJudge](https://pydantic.dev/docs/ai/harness/tool-call-judge/) | 复用 | [私聊](../utils/agents/harness_controls.py#L222)禁用 Shell，对指定调用额外审查，`conversation_window=1800`、`timeout=12`、不确定时阻止。不可用时受审工具继续拒绝。群聊沿用独立工具范围和 Milky 实时权限复核。 |
 | [ApprovalReviewer](https://pydantic.dev/docs/ai/harness/approval-reviewer/)、[DenyUnanswered](https://pydantic.dev/docs/ai/harness/deny-unanswered/) | 暂缓 | 模型同意不能代替真实所有者或管理员授权。无人任务只装配允许的能力，遇未决操作关闭该路径。前台 `AskUser` 必须能跨消息等待本人回答。 |
-| [PromptInjectionDefender](https://pydantic.dev/docs/ai/harness/prompt-injection-defender/)、[ArtifactScanner](https://pydantic.dev/docs/ai/harness/artifact-scanning/) | 复用 | [工具结果控制](../utils/agents/harness_controls.py#L213)已阻止高风险结果，[技能和记忆](../utils/agents/pydantic_runtime.py#L565)按场景配置扫描。群笔记另有凭据规则。扫描通过不改变数据来源和权限。 |
+| [PromptInjectionDefender](https://pydantic.dev/docs/ai/harness/prompt-injection-defender/)、[ArtifactScanner](https://pydantic.dev/docs/ai/harness/artifact-scanning/) | 复用 | [工具结果控制](../utils/agents/harness_controls.py#L213)已阻止高风险结果，[技能和记忆](../utils/agents/entry_policy.py#L169)按场景配置扫描。群笔记另有凭据规则。扫描通过不改变数据来源和权限。 |
 | [RepairToolArguments](https://pydantic.dev/docs/ai/harness/repair-tool-arguments/)、[RequireVerification](https://pydantic.dev/docs/ai/harness/require-verification/) | 暂缓 | 不自动猜测修复群号、收件人和写入参数。后者针对代码编辑后的验证命令，不能替代本地文件版本检查、平台回执和撤回核对。 |
 
 ## 限额、规划、持久化和上下文
 
 | 能力 | 选择 | 接入位置和判断 |
 | --- | --- | --- |
-| `UsageLimits`、[RetryOnModelErrors](https://pydantic.dev/docs/ai/capabilities/retry-on-model-errors/)、[超时](https://pydantic.dev/docs/ai/core-concepts/timeouts/) | 复用 | [主入口](../utils/agents/pydantic_runtime.py#L684)模型瞬时错误最多尝试三次，仍服从总体实际尝试上限。保留 [ModelAttempts](../utils/agents/usage.py#L34)、单次私聊模型期限、[队列和执行剩余时间](../utils/agents/runtime.py#L22)。不重试整轮或平台投递。 |
+| `UsageLimits`、[RetryOnModelErrors](https://pydantic.dev/docs/ai/capabilities/retry-on-model-errors/)、[超时](https://pydantic.dev/docs/ai/core-concepts/timeouts/) | 复用 | [主入口](../utils/agents/pydantic_runtime.py#L476)模型瞬时错误最多尝试三次，仍服从总体实际尝试上限。保留 [ModelAttempts](../utils/agents/usage.py#L34)、单次私聊模型期限、[队列和执行剩余时间](../utils/agents/runtime.py#L22)。不重试整轮或平台投递。 |
 | [ToolBudgets](https://pydantic.dev/docs/ai/harness/tool-budgets/)、[DetectLoops](https://pydantic.dev/docs/ai/harness/detect-loops/) | 复用 | [公共工厂](../utils/harness_profiles.py#L7)通过回调区分重复查询、重复结果与同批重复。维持每个工具和总量的双重限制，工具拒绝也要按约定计数，不把未知远端名当安全读取。 |
 | [SpendLimits](https://pydantic.dev/docs/ai/harness/spend/)、`Budget`、`BatchSpendStore` | 复用 | [本地账本](../utils/database/spend.py#L66)承担同库事务、请求去重及低额提醒锁。自然周由 [scope](../utils/agents/harness_controls.py#L129) 分区。原生窗口没有周，默认内存存储无法跨进程重启保留累计值。 |
 | [ReportRemainingBudget](https://pydantic.dev/docs/ai/harness/report-remaining-budget/)、[WrapUpAtLimits](https://pydantic.dev/docs/ai/harness/wrap-up-at-limits/)、`WarnNearLimits` | 复用前两项 | 模型端余量提示和收尾与 QQ 用户端十格进度条、低额提示分离。先修复最后一次请求的计量时机。避免为同一阈值再加第二份模型提醒。 |
-| [Planning](https://pydantic.dev/docs/ai/harness/planning/)、`SqlitePlanStore` | 试点 | 核对[定时任务的装配条件](../utils/agents/pydantic_runtime.py#L596)。前台普通轮沿用内存计划。仅明确续答可考虑按任务持久化，不能按整个群或发言者共享计划。 |
+| [Planning](https://pydantic.dev/docs/ai/harness/planning/)、`SqlitePlanStore` | 试点 | 核对[定时任务的装配条件](../utils/agents/entry_policy.py#L204)。前台普通轮沿用内存计划。仅明确续答可考虑按任务持久化，不能按整个群或发言者共享计划。 |
 | [PlanMode](https://pydantic.dev/docs/ai/harness/plan-mode/)、`PlanModeGuard` | 暂缓 | 适合先规划、审批后退出的流程。只过滤内建写入工具无法表达全部平台业务写操作。群聊只读工作区不应因确认计划而变成可写。 |
-| [SubAgents](https://pydantic.dev/docs/ai/harness/subagents/)、`SubAgent` | 复用 | [只读文档子代理](../utils/agents/pydantic_runtime.py#L498)不继承业务工具、不追问、不独立恢复，按次隔离状态，使用本轮工作区，结果随主任务保存。保留原生委派向周额度传递用量的机制。 |
+| [SubAgents](https://pydantic.dev/docs/ai/harness/subagents/)、`SubAgent` | 复用 | [只读文档子代理](../utils/agents/pydantic_runtime.py#L489)不继承业务工具、不追问、不独立恢复，按次隔离状态，使用本轮工作区，结果随主任务保存。保留原生委派向周额度传递用量的机制。 |
 | [Peers](https://pydantic.dev/docs/ai/harness/peers/)、[Advisor](https://pydantic.dev/docs/ai/harness/advisor/)、[DynamicWorkflow](https://pydantic.dev/docs/ai/harness/dynamic-workflow/) | 暂缓 | 当前文档角色固定。额外代理增加上下文转发、预算分配、并发和可恢复状态，群聊身份隔离与工作区限制也需要重新实现。 |
 | [AskUser](https://pydantic.dev/docs/ai/harness/ask-user/)、[HandleDeferredToolCalls](https://pydantic.dev/docs/ai/capabilities/handle-deferred-tool-calls/) | 复用延迟结果 | [QQ 续答](../utils/agents/qq_tasks.py#L280)使用 `AskUser(answerer=None)` 把问题交还宿主。只有下一条核验通过的消息可以提交答案。暂不挂会在当前运行内自动处理延迟调用的处理器。 |
 | [StepPersistence](https://pydantic.dev/docs/ai/harness/step-persistence/)、[ConversationStore](https://pydantic.dev/docs/ai/harness/conversation-store/)、[MediaStore](https://pydantic.dev/docs/ai/harness/media/) | 复用 | 当前已分开记录步骤、问题与大媒体。`inspect_recovery` 适合离线诊断，线上保留先判断未知副作用的最小读取路径。跨轮恢复只总结。 |
@@ -83,7 +83,7 @@
 
 | 能力 | 选择 | 接入位置和判断 |
 | --- | --- | --- |
-| [原生工具](https://pydantic.dev/docs/ai/tools-toolsets/native-tools/)、`NativeOrLocalTool`、[WebSearch](https://pydantic.dev/docs/ai/capabilities/web-search/)、[WebFetch](https://pydantic.dev/docs/ai/capabilities/web-fetch/) | 可迁声明 | 直接生成 SDK 工具对象，保留[按协议选择与提示](../utils/agents/cognitive.py#L243)。模型资料支持某项能力与当前网关接受这一扩展是两件事。后者仍需本轮失败降级、预算和错误映射。 |
+| [原生工具](https://pydantic.dev/docs/ai/tools-toolsets/native-tools/)、`NativeOrLocalTool`、[WebSearch](https://pydantic.dev/docs/ai/capabilities/web-search/)、[WebFetch](https://pydantic.dev/docs/ai/capabilities/web-fetch/) | 可迁声明 | 直接生成 SDK 工具对象，保留[按协议选择与提示](../utils/agents/cognitive.py#L244)。模型资料支持某项能力与当前网关接受这一扩展是两件事。后者仍需本轮失败降级、预算和错误映射。 |
 | [DeepSeek](https://pydantic.dev/docs/ai/models/deepseek/) | 复用 | [三协议路由](../utils/providers/deepseek/chat.py#L59)保留官方端点与模型条件。Chat 和 Responses 已使用对应模型，Messages 的带签名搜索块和配对保留单独适配。独立查询、余额和 OCR 不随模型选型移除。 |
 | [ExaSearch](https://pydantic.dev/docs/ai/harness/exa-search/)、`FirecrawlSearch`、`YouSearch`、`KeenableSearch`、`XSearch` | 暂缓 | 仅在允许另一个数据源时考虑。日报需要日期、来源 ID、原始摘要和精确引文，不能把供应商搜索文本直接当作已验证证据。新增服务还需要凭据和费用策略。 |
 | [Researcher](https://pydantic.dev/docs/ai/harness/researcher/) | 暂缓 | 组合联网、委派、文件溢出等能力，超出当前日报研究的授权面。保留 [NewsEditor](../plugins/news/editor.py#L135) 的窄入口与确定性来源校验。 |

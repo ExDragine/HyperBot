@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 
 from utils.agent_context import AgentContext
+from utils.tool_registry import QQ_SERVICE_TOOLS
 
 from .group_turn import GroupRun, group_run
 from .private_turn import SCHEDULED_SCOPES, PrivateChatRun, PrivateRun, private_run
@@ -25,7 +26,7 @@ def turn_for_chat(group_id):
 
 def service_tool_allowed(name: str, context: AgentContext, scope: PrivateRun | GroupRun | None) -> bool:
     """Check both disclosure and invocation of tools that reveal an account or upload a file."""
-    if name not in {"get_deepseek_api_balance", "deepseek_ocr"}:
+    if name not in QQ_SERVICE_TOOLS:
         return True
     chat = context.conversation
     if not (

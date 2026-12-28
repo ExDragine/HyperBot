@@ -1,12 +1,13 @@
 """周易数据加载、起卦与解读。"""
 
 import json
+import logging
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nonebot import logger
+logger = logging.getLogger(__name__)
 
 ICHING_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "iching"
 ICHING_INDEX_PATH = ICHING_DATA_DIR / "index.json"
@@ -30,7 +31,7 @@ def load_iching_index() -> dict:
         logger.error(f"周易索引JSON解析失败: {e}")
         return {}
     except Exception as e:
-        logger.error(f"加载周易索引失败: {e}", exc_info=e)
+        logger.error(f"加载周易索引失败: {e}")
         return {}
 
 
@@ -45,7 +46,7 @@ def load_trigrams_data() -> dict:
             data = json.load(f)
             return data.get("trigrams", {})
     except Exception as e:
-        logger.error(f"加载八卦数据失败: {e}", exc_info=e)
+        logger.error(f"加载八卦数据失败: {e}")
         return {}
 
 
@@ -69,7 +70,7 @@ def load_hexagram_detail(filename: str) -> dict:
         logger.error(f"卦象JSON解析失败: {e}")
         return {}
     except Exception as e:
-        logger.error(f"加载卦象详情失败: {e}", exc_info=e)
+        logger.error(f"加载卦象详情失败: {e}")
         return {}
 
 
