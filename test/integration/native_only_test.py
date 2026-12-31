@@ -61,6 +61,7 @@ async def exercise():
     registered = [t for group in agent_tools.subagent_tools.values() for t in group]
     assert all(isinstance(t, (ToolSpec, LocalQuery)) for t in registered)
     assert {t.name for t in registered if isinstance(t, LocalQuery)} == {
+        "monty_calculate",
         "get_available_china_radar_areas", "get_weekly_quota", "comet_information", "comet_list",
         "list_iching_hexagrams", "get_hexagram_detail", "list_tarot_spreads", "get_launches",
         "mars_weather", "solar_flare", "realtime_solarwind", "soho_realtime_solarwind",

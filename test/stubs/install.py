@@ -36,4 +36,6 @@ def install_all_third_party_stubs():
         },
     )
 
+    sys.modules["tools"].standalone_tools = lambda: sys.modules["tools.agent_tools"]
+
     install_stub("nonebot_plugin_apscheduler", scheduler=DummyScheduler())

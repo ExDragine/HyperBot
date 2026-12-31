@@ -210,6 +210,7 @@ class ModuleTools:
             return tool.name in _SKILL_QUERIES.get((str(metadata["skill"]), module), ())
         return (
             metadata.get("read_only") is True
+            or (module == "monty" and tool.name == "monty_calculate")
             or (module == "deepseek_search" and tool.name in DEEPSEEK_SEARCH_TOOLS)
             or tool.name in PLATFORM_QUERIES.get(module, ())
         )

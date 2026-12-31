@@ -718,3 +718,81 @@ async def test_earth_now_cannot_report_success_for_empty_image(task_manager, mon
     task_manager.set_job_func(TaskExecutor(task_manager).execute)
     result = await task_manager.run_task_now("earth_now")
     assert result.status == "failed" and result.messages_sent == 0
+
+
+@pytest.mark.asyncio
+async def test_new_year_midnight_policy_and_one_shot(task_manager, monkeypatch):
+    ny = task_manager_module.new_year
+    EnvConfig = ny.EnvConfig
+
+    clock = ny.PREPARE_AT - ny.timedelta(seconds=2)
+    monkeypatch.setattr(ny, "now", lambda: clock)
+    monkeypatch.setattr(EnvConfig, "AGENT_WHITELIST_MODE", True)
+    monkeypatch.setattr(EnvConfig, "AGENT_WHITELIST_GROUP_LIST", [11, 12, 13, 14])
+    monkeypatch.setattr(EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", ["12"])
+    monkeypatch.setattr(ny, "Bot", types.SimpleNamespace)
+
+    def bot(uid, groups):
+        return types.SimpleNamespace(
+            self_id=uid, get_group_list=AsyncMock(return_value=[types.SimpleNamespace(group_id=i) for i in groups])
+        )
+
+    bots = {"a": bot("1", [11, 12, 13]), "b": bot("2", [11, 14, 15])}
+    monkeypatch.setattr(ny, "get_bots", lambda: bots)
+    calls = []
+
+    async def send(self, *, target, bot):
+        calls.append((str(self), target.id, bot.self_id))
+        if target.id == "13":
+            raise TimeoutError
+
+    monkeypatch.setattr(ny.UniMessage, "send", send)
+    await ny.register(task_manager)
+    await ny.register(task_manager)
+    job = task_manager.scheduler.jobs[ny.JOB_ID]
+    assert job["trigger"] == "date"
+    assert job["trigger_args"]["run_date"] == "2027-01-01T00:00:00+08:00"
+    executor = TaskExecutor(task_manager)
+    assert (await executor.execute(ny.JOB_ID)).status == "skipped"
+    assert not calls
+    clock = ny.PREPARE_AT
+    await ny.prepare(task_manager)
+    assert not calls
+    bots["a"].get_group_list.assert_awaited_once()
+    clock = ny.MIDNIGHT
+    result = await executor.execute(ny.JOB_ID)
+    assert result.status == "partial"
+    bots["a"].get_group_list.assert_awaited_once()
+    assert result.groups_sent == [11, 14]
+    assert (await executor.execute(ny.JOB_ID)).status == "skipped"
+    assert not await task_manager.enable_task(ny.JOB_ID)
+    assert sorted(calls) == [("新年快乐", "11", "1"), ("新年快乐", "13", "1"), ("新年快乐", "14", "2")]
+    clock += ny.timedelta(seconds=31)
+    assert (await ny.broadcast(job_id=ny.JOB_ID)).status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_new_year_live_lookup_and_disabled_job(task_manager, monkeypatch):
+    ny = task_manager_module.new_year
+    clock = ny.PREPARE_AT
+    monkeypatch.setattr(ny, "now", lambda: clock)
+    monkeypatch.setattr(ny, "Bot", types.SimpleNamespace)
+    monkeypatch.setattr(ny.EnvConfig, "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(ny.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [52])
+    bot = types.SimpleNamespace(
+        self_id="1", get_group_list=AsyncMock(return_value=[types.SimpleNamespace(group_id=i) for i in [51, 52, 51]])
+    )
+    monkeypatch.setattr(ny, "get_bots", lambda: {"1": bot})
+    send = AsyncMock()
+    monkeypatch.setattr(ny.UniMessage, "send", send)
+    await ny.register(task_manager)
+    assert await task_manager.disable_task(ny.JOB_ID)
+    await ny.register(task_manager)
+    await ny.prepare(task_manager)
+    bot.get_group_list.assert_not_awaited()
+    assert await task_manager.enable_task(ny.JOB_ID)
+    clock = ny.MIDNIGHT
+    result = await TaskExecutor(task_manager).execute(ny.JOB_ID)
+    assert result.groups_sent == [51] and result.status == "success"
+    send.assert_awaited_once()
+    assert not (await task_manager.get_task(ny.JOB_ID)).enabled

@@ -64,6 +64,8 @@ direct, deferred = registry.split_qq_tools(registry.direct_tools_for(frozenset({
 for name in set(_QQ_SKILLS.values()):
     assert manifests.pop(name) == {t.name for t in deferred if _QQ_SKILLS[registry.tool_metadata[t.name]["module"]] == name}
 assert {"get_message", "search_messages", "send_plain_text"} <= {t.name for t in direct}
+monty = next(t for t in direct if t.name == "monty_calculate")
+assert isinstance(monty, LocalQuery) and registry.is_read_only_tool(monty)
 quota = next(t for t in direct if t.name == "get_weekly_quota")
 assert registry.is_read_only_tool(quota)
 services = [t for t in direct if t.name in DIRECT_TOOLS]

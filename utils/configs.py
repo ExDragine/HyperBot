@@ -808,6 +808,14 @@ class EnvConfig:
                 file=sys.stderr,
             )
 
+    @classmethod
+    def agent_group_allowed(cls, group_id: int) -> bool:
+        """Apply QQ group access rules independently of individual users."""
+        denied = cls.AGENT_BLACKLIST_GROUP_LIST
+        if group_id in denied or str(group_id) in denied:
+            return False
+        return not group_id or not cls.AGENT_WHITELIST_MODE or group_id in cls.AGENT_WHITELIST_GROUP_LIST
+
 
 def get_provider_profile(name: str) -> dict[str, Any]:
     profile = EnvConfig.LLM_PROVIDERS.get(name)

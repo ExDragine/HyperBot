@@ -253,7 +253,7 @@ async def test_remote_media_sources_do_not_probe_local_filesystem(load_tool_modu
     def fail(*_args, **_kwargs):
         raise AssertionError("Remote sources must not be probed as local files")
 
-    monkeypatch.setattr(adapter, "resolve_virtual_path", fail)
+    monkeypatch.setattr(adapter, "resolve_context_file", fail)
 
     _, artifact = await adapter.send_image(source)
 

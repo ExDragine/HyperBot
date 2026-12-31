@@ -128,9 +128,7 @@ def _message_gateway_user_id(event: MessageEvent) -> int | str:
 
 
 def _message_gateway_blocked_by_access_policy(group_id: int, user_id: int | str) -> bool:
-    if group_id != 0 and EnvConfig.AGENT_WHITELIST_MODE and group_id not in EnvConfig.AGENT_WHITELIST_GROUP_LIST:
-        return True
-    if group_id in EnvConfig.AGENT_BLACKLIST_GROUP_LIST:
+    if not EnvConfig.agent_group_allowed(group_id):
         return True
     if EnvConfig.AGENT_WHITELIST_MODE and user_id not in EnvConfig.AGENT_WHITELIST_PERSON_LIST:
         return True

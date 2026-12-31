@@ -19,7 +19,7 @@ task_manager_instance = TaskManager(scheduler, engine)
 task_executor = TaskExecutor(task_manager_instance)
 task_manager_instance.set_job_func(task_executor.execute)
 
-from . import agent_task_handler, task_commands, task_handlers  # noqa: E402, F401, I001
+from . import agent_task_handler, new_year, task_commands, task_handlers  # noqa: E402, F401, I001
 
 task_manager: TaskManager = task_manager_instance
 
@@ -50,6 +50,11 @@ async def init_task_system():
             logger.error(f"注册任务 {task.job_id} 到调度器失败: {e}")
 
     await task_manager.initialize()
+
+    try:
+        await new_year.register(task_manager)
+    except Exception:
+        logger.exception("注册元旦祝福任务失败")
 
     try:
         await task_manager.register_task(

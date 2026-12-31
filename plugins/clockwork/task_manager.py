@@ -16,6 +16,7 @@ from utils.database import ensure_database_performance_indexes, validate_databas
 from utils.database.engine import _run_database
 from utils.milky_tools import resolve_qq_bot
 
+from . import new_year
 from .task_execution import TaskExecutor as TaskExecutor
 from .task_models import (
     ScheduledTaskAccount,
@@ -286,6 +287,8 @@ class TaskManager:
 
     async def update_task_trigger(self, job_id: str, trigger_type: str, trigger_args: dict) -> bool:
         """修改任务触发器"""
+        if job_id == new_year.JOB_ID:
+            return False
         with self._write_transaction() as session:
             if self._active_claim(session, job_id):
                 return False
@@ -352,6 +355,8 @@ class TaskManager:
 
     async def update_task_groups(self, job_id: str, group_ids: list[int]) -> bool:
         """User tasks have one canonical target. Built-in tasks may fan out."""
+        if job_id == new_year.JOB_ID:
+            return False  # Its audience follows the live group policy.
         groups = sorted(set(group_ids))
         if any(group_id <= 0 for group_id in groups):
             return False
@@ -386,6 +391,8 @@ class TaskManager:
 
     async def enable_task(self, job_id: str) -> bool:
         """启用任务"""
+        if job_id == new_year.JOB_ID and new_year.now() >= new_year.MIDNIGHT:
+            return False
         with Session(self.engine) as session:
             statement = select(TaskConfig).where(TaskConfig.job_id == job_id)
 
@@ -533,6 +540,12 @@ class TaskManager:
             account = self._bound_account(session, job_id)
             if self.is_agent_task(task) and not self._matches_target(metadata, groups):
                 return TaskRunResult(status="failed", reason="自动任务目标不一致，请核对目标后重新设置")
+            if job_id == new_year.JOB_ID:
+                if not new_year.due():
+                    return TaskRunResult(status="skipped", reason="元旦任务未到时间或已执行")
+                # Consume the one-shot in the same transaction, before any network I/O.
+                task.enabled = False
+                session.add(task)
             token = uuid.uuid4().hex
             session.merge(TaskExecutionClaim(job_id=job_id, token=token, expires_at=time.time() + timeout + 60))
             return task, metadata, token, account
