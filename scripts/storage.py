@@ -89,6 +89,18 @@ def inventory(root: Path, role: str, legacy: bool):
             yield budget, True
 
 
+def _legacy_project(root: Path) -> bool:
+    # Some checkouts retain an unrelated top-level sandbox. The old Bot used cache/sandbox.
+    if (root / "cache/sandbox").is_dir():
+        return True
+    # A Bot that never received attachments may only have its settings and database.
+    return (
+        (root / "env.toml").is_file()
+        and any((root / name).is_file() for name in DATABASES["bot"])
+        and not any((root / "sandbox" / name).exists() for name in ("memory", "workspaces"))
+    )
+
+
 def validate_layout(root: Path, role: str, legacy: bool) -> None:
     # Both services use sandbox/. A role typo must not produce a plausible partial snapshot.
     other = "bot" if role == "harness" else "harness"
@@ -96,8 +108,11 @@ def validate_layout(root: Path, role: str, legacy: bool) -> None:
         raise ValueError("Unexpected database for this role. Check the service and state directory")
     if not legacy and any((root / "cache" / name).exists() for name in FOLDERS[role]):
         raise ValueError("Legacy layout detected. Use --legacy from the project directory")
-    if legacy and (root / "sandbox").is_dir():
-        raise ValueError("State directory supplied with --legacy. Check the source directory")
+    if legacy and (root / "sandbox").is_dir() and not _legacy_project(root):
+        raise ValueError(
+            f"Cannot identify the legacy project root at {root}. Select the old project directory "
+            "containing cache/sandbox, not cache/ or a state directory. Do not delete sandbox/."
+        )
     databases = [root / name for name in DATABASES[role]]
     if legacy and role == "harness":
         databases.append(root / "cache/budget.db")

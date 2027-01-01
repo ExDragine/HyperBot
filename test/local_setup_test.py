@@ -174,3 +174,43 @@ def test_hyperbot_database_and_absolute_attachment(install, tmp_path):
     local_setup.setup(install, source, True)
     with closing(sqlite3.connect(install / "state/bot/hyperbot.db")) as conn:
         assert conn.execute("SELECT physical_path FROM messageattachment").fetchone() == (str(Path("state/bot") / rel),)
+
+
+def test_retry_legacy_migration_ignores_unrelated_root_sandbox(install):
+    old_project(install)
+    extra = install / "sandbox/memory/dm-7/SOUL.md"
+    put(extra, "unrelated")
+    env = (install / ".env").read_bytes()
+    # The failed setup already created this backup before validating the layout.
+    (install / ".env.pre-migration").write_bytes(env)
+    local_setup.setup(install, install)
+    assert (install / ".env.pre-migration").read_bytes() == env
+    assert extra.read_text() == "unrelated"
+    assert (install / "state/harness/sandbox/memory/dm-7/SOUL.md").read_text() == "note"
+    assert (install / "state/bot/sandbox/memory/dm-7/images/a.png").read_text() == "a"
+
+
+@pytest.mark.parametrize("is_state", [True, False])
+def test_wrong_source_directory_is_rejected(install, tmp_path, is_state):
+    source = tmp_path / "old"
+    old_project(source)
+    if is_state:
+        source = source / "state/bot"
+        put(source / "sandbox/memory/dm-7/images/a.png", "a")
+        put(source / "hyperbot.db", "not a legacy database")
+    else:
+        source = source / "cache"
+    with pytest.raises(ValueError, match="project root"):
+        local_setup.setup(install, source)
+    assert not (install / "state").exists()
+
+
+def test_legacy_project_before_first_attachment(install):
+    put(install / "env.toml", "config_version=2")
+    (install / "sandbox").mkdir()
+    with closing(sqlite3.connect(install / "hyperbot.db")) as db, db:
+        for sql in SCHEMA:
+            db.execute(sql)
+    local_setup.setup(install, install)
+    assert (install / "state/bot/hyperbot.db").is_file()
+    assert (install / "sandbox").is_dir()

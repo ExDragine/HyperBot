@@ -55,6 +55,8 @@ pwsh -File ./setup.ps1 -MigrateFrom 'D:\old-hyperbot' -ImportConfig
 - `-ImportConfig` 读取旧 `.env`、版本 2 的 `env.toml` 和可用的 `news.toml`。旧 Dashboard 字段会被忽略。本地模式默认启用，无需证书。原地升级保留 `mcp.json`，跨目录导入时请另行检查并复制需要的 MCP 配置。
 - 仅支持标准目录。自定义数据库、外置挂载、旧容器卷请先按[存储说明](storage.md)单独备份和核验。切换前验证历史、附件、周额度、任务和笔记。回退时停机并恢复旧程序、原配置和备份。
 
+如果旧项目同时有 `sandbox/` 和 `cache/sandbox/`，脚本只迁移后者，保留根目录的 `sandbox/`。遇到旧版脚本误报 `State directory supplied with --legacy` 时，请更新代码，在旧项目根目录重试 `pwsh -File ./setup.ps1 -MigrateFrom .`。无需删除 `sandbox/` 或 `.env.pre-migration`。若只有根目录的 `sandbox/` 存有记忆或工作区，请先核对实际数据布局。
+
 ## 远程 WSS
 
 两台机器使用同一版本的项目和依赖锁，各自保管配置和状态。服务端配置模型、密钥和机器人名称，客户端配置 QQ、平台权限以及本机使用的服务。可在可信机器上生成一对证书，将主机名换成 Bot 实际连接的 DNS 名或 IP。
