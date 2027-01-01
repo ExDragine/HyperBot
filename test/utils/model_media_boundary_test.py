@@ -6,9 +6,9 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from utils.agents import inputs
-from utils.agents.transcript import TurnMessage
-from utils.media import inline_media_bytes, normalize_image_for_model
+from core.contracts.transcript import TurnMessage
+from core.media import inline_media_bytes, normalize_image_for_model
+from core.runtime import inputs
 
 
 def encoded(format_name):

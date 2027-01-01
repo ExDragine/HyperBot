@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from utils.agents import cognitive as cognitive_mod
+from core.runtime import cognitive as cognitive_mod
 
 
 @pytest.mark.asyncio
@@ -25,7 +25,7 @@ async def test_chat_agent_does_not_import_or_append_memory_v3_context(monkeypatc
         captured.update(kwargs)
         return {"messages": [types.SimpleNamespace(role="assistant", content="ok", text="ok", artifact=None)]}
 
-    monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", run)
+    monkeypatch.setattr("core.runtime.pydantic_runtime.run_pydantic", run)
     monkeypatch.setattr(cognitive_mod, "create_agent_model", lambda **_kwargs: object())
     monkeypatch.setattr(
         cognitive_mod, "filter_messages_for_model_capabilities", lambda messages, *_args, **_kwargs: messages

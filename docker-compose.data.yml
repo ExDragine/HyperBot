@@ -1,15 +1,11 @@
-# Explicit opt-in: mount a dedicated local SQLite directory instead of the
-# legacy single file. Keep the existing cache volume and read-only secrets.
+# Optional host directory for the QQ SQLite database and WAL files.
 services:
   hyperbot-qq:
     environment:
       HYPERBOT_DB_DIR: /app/data
-    volumes: !override
-      - ./env.toml:/app/env.toml:ro
-      - ./mcp.json:/app/mcp.json:ro
+    volumes:
       - type: bind
         source: ${HYPERBOT_DATA_DIR:-./hyperbot-data}
         target: /app/data
         bind:
           create_host_path: false
-      - hyperbot_cache:/app/cache

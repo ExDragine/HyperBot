@@ -7,7 +7,7 @@ import pytest
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 
-from utils.markdown_rich import render_rich_markdown_blocks
+from core.infrastructure.rendering.markdown_rich import render_rich_markdown_blocks
 
 
 def _render(markdown: str) -> str:

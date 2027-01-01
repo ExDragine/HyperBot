@@ -5,8 +5,8 @@ import wave
 
 import pytest
 
-from utils.providers.deepseek import media as deepseek_media
-from utils.speech_codec import DECODE_WORKER
+from core.infrastructure.media.speech_codec import DECODE_WORKER
+from core.providers.deepseek import media as deepseek_media
 
 
 class _Response:

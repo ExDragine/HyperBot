@@ -6,7 +6,7 @@ import random
 import secrets
 from pathlib import Path
 
-from utils.tool_registry import LocalQuery, ToolFailure, tool
+from core.capabilities.tool_registry import LocalQuery, ToolFailure, tool
 
 logger = logging.getLogger(__name__)
 

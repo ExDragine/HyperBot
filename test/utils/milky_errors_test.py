@@ -6,7 +6,7 @@ import sys
 import pytest
 from nonebot.adapters.milky.exception import ActionFailed
 
-from utils.milky_errors import is_milky_transport_error, milky_error_details
+from core.infrastructure.milky_errors import is_milky_transport_error, milky_error_details
 
 
 def test_milky_diagnostics_only_extract_known_fields():

@@ -30,7 +30,7 @@ def test_native_only():
 
 class NoGraphImports:
     def find_spec(self, fullname, path, target=None):
-        if fullname.partition(".")[0] == "hyperbot" or fullname.startswith(("deepagents", "langchain", "langgraph", "langsmith")):
+        if fullname.startswith(("deepagents", "langchain", "langgraph", "langsmith")):
             raise ModuleNotFoundError(fullname)
         return
 
@@ -38,10 +38,14 @@ class NoGraphImports:
 async def exercise():
     import nonebot
 
+    import core
+
+    assert Path(core.__file__).resolve().parent == Path(__file__).resolve().parents[2] / "core"
+
     nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
     assert nonebot.load_plugin("plugins.agent") is not None
     assert nonebot.load_plugin("plugins.news") is not None
-    from plugins.agent.qq_conversation import QqConversation
+    from core.application.qq.qq_conversation import QqConversation
 
     assert callable(QqConversation)
 
@@ -49,13 +53,13 @@ async def exercise():
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
     from pydantic_ai.models.function import FunctionModel
 
+    from core.capabilities.tool_registry import LocalQuery, ToolSpec, tool
+    from core.contracts.agent_context import AgentContext
+    from core.contracts.transcript import TurnMessage
+    from core.decision.decision_llm import DecisionLLM
+    from core.runtime import cognitive
+    from core.runtime.assistant import assistant_agent
     from tools import agent_tools
-    from utils.agent_context import AgentContext
-    from utils.agents import cognitive
-    from utils.agents.assistant import assistant_agent
-    from utils.agents.transcript import TurnMessage
-    from utils.signal_llm import DecisionLLM
-    from utils.tool_registry import LocalQuery, ToolSpec, tool
 
     assert {"get_paint", "get_login_info", "get_china_earthquake"} <= agent_tools.tool_metadata.keys()
     registered = [t for group in agent_tools.subagent_tools.values() for t in group]
@@ -124,7 +128,7 @@ async def exercise():
     async def classify(messages, info):
         return ModelResponse(parts=[TextPart('{"accepted":true}')])
 
-    with patch("utils.agents.pydantic_auxiliary.create_agent_model", return_value=FunctionModel(classify)):
+    with patch("core.runtime.pydantic_auxiliary.create_agent_model", return_value=FunctionModel(classify)):
         assert (await DecisionLLM().structured("classify", "hi", Decision, method="text_json")).accepted
         assert await assistant_agent("translate", "hi") == '{"accepted":true}'
     assert not any(name.startswith(("langchain", "langgraph", "langsmith", "deepagents")) for name in sys.modules)
@@ -144,6 +148,6 @@ if __name__ == "__main__":
             asyncio.run(exercise())
         finally:
             # Windows cannot remove the fixture database while a pooled handle is open.
-            from utils.database import get_engine
+            from core.infrastructure.database import get_engine
 
             get_engine().dispose()

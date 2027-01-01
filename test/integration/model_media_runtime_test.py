@@ -18,14 +18,14 @@ from io import BytesIO
 sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
-from utils.agents.media_inputs import MediaInputs
-from utils.agents.pydantic_messages import _feedback
-from utils.agents.pydantic_tools import LocalResult
-from utils.agents.transcript import TurnMessage
-from utils.agent_context import AgentContext
-from utils.tool_registry import tool
-from utils.agents import inputs
-from utils.media import inline_media_bytes
+from core.runtime.media_inputs import MediaInputs
+from core.runtime.pydantic_messages import _feedback
+from core.runtime.pydantic_tools import LocalResult
+from core.contracts.transcript import TurnMessage
+from core.contracts.agent_context import AgentContext
+from core.capabilities.tool_registry import tool
+from core.runtime import inputs
+from core.media import inline_media_bytes
 
 inputs.model_supports = lambda *args, **kwargs: True
 raw = BytesIO()
@@ -51,7 +51,7 @@ async def main():
     ])
 
     group = sys.argv[2] == "True"
-    from utils.agents.workspace import prepare_workspace
+    from core.runtime.workspace import prepare_workspace
     root, memory = prepare_workspace("sandbox", "group-123" if group else "dm-123")
     result = await exercise(model, [read_test_image], prompt="read the image",
         context=AgentContext("123", 123 if group else None, None, root), memory=memory,
@@ -86,9 +86,9 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
-from utils.agents.media_inputs import MediaInputs
-from utils.agent_context import AgentContext
-from utils.agents import inputs
+from core.runtime.media_inputs import MediaInputs
+from core.contracts.agent_context import AgentContext
+from core.runtime import inputs
 
 case = sys.argv[2]
 inputs.model_supports = lambda *args, **kwargs: case != "no_vision"
@@ -151,14 +151,14 @@ import nonebot
 nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 from PIL import Image
 from test.integration.scripted_model import answer, scripted_model, exercise, images, pai
-from utils.agents.media_inputs import MediaInputs
-from utils.agent_context import AgentContext
-from utils.agents.pydantic_tools import native_tool
-from utils.agent_protocol import ConversationRef
-from utils.agents import inputs
-from utils.database import MessageDatabase
-from plugins.agent import reply_context
-from plugins.agent.message_normalizer import NORMALIZED_VERSION
+from core.runtime.media_inputs import MediaInputs
+from core.contracts.agent_context import AgentContext
+from core.runtime.pydantic_tools import native_tool
+from core.contracts import ConversationRef
+from core.runtime import inputs
+from core.infrastructure.database import MessageDatabase
+from core.adapters.milky import reply_context
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION
 
 # Import the real decorated tool without initializing unrelated tool discovery.
 spec = importlib.util.spec_from_file_location("message_tools_contract", repo / "tools/milky_message.py")
@@ -195,7 +195,8 @@ def observe(names, parts):
 replies = []
 
 async def main():
-    from plugins.agent import storage
+    from core.adapters.milky import storage
+    from core.adapters.milky.bindings.milky_services import MilkyServices
     db = storage.messages_db = MessageDatabase()
     await db.insert(
         time=1000, msg_id=77, user_id=111, sender_user_id=111, bot_user_id=999,
@@ -213,7 +214,7 @@ async def main():
         }]), answer(content="placeholder"), answer(content="done"),
     ])
     model = scripted_model(replies, observe=observe)
-    context = AgentContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"), virtual_roots={"/memory/group-123/": str(memory)})
+    context = AgentContext("456", 123, None, str(root), ConversationRef("qq", "999", "group", "123"), qq_services=MilkyServices(), virtual_roots={"/memory/group-123/": str(memory)})
     result = await exercise(model, [mod.get_message], prompt="Explain Alice's image in message 77", memory=memory,
         policies=[MediaInputs("test", max_images=4, max_bytes=1024 * 1024)],
         context=context,

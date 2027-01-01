@@ -10,20 +10,20 @@ from typing import Any, cast
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.ens_gate import _ens_prefix
-from utils.http_client import ConnectError
-from utils.providers.deepseek import balance
-from utils.providers.deepseek.tools import balance as balance_tool
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.contracts.ens_gate import _ens_prefix
+from core.infrastructure.http_client import ConnectError
+from core.providers.deepseek import balance
+from core.providers.deepseek.tools import balance as balance_tool
 
 
 @pytest.fixture
 def balance_owner(monkeypatch):
     from nonebot import get_driver
 
-    from utils.agents.private_turn import PrivateChatRun
-    from utils.agents.qq_turn import bind_turn
+    from core.application.qq.private_turn import PrivateChatRun
+    from core.application.qq.qq_turn import bind_turn
 
     monkeypatch.setattr(get_driver().config, "superusers", {"42"})
     with bind_turn(PrivateChatRun("42")):
@@ -133,7 +133,7 @@ async def discover(mod):
 
 
 @pytest.mark.asyncio
-async def test_mcp_discovery_skips_failed_server(load_tool_module, monkeypatch, caplog):
+async def test_mcp_discovery_skips_failed_server(mcp_client, monkeypatch, caplog):
     Path("mcp.json").write_text(
         json.dumps(
             {
@@ -156,10 +156,10 @@ async def test_mcp_discovery_skips_failed_server(load_tool_module, monkeypatch, 
                 raise RuntimeError("connection closed")
             return [types.SimpleNamespace(name=name) for name in ("a", "b")]
 
-    adapter_module = types.ModuleType("utils.mcp")
+    adapter_module = types.ModuleType("core.capabilities.mcp")
     adapter_module.__dict__["build_mcp_toolset"] = DummyClient
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
-    mod = load_tool_module("mcp_client")
+    monkeypatch.setitem(sys.modules, "core.capabilities.mcp", adapter_module)
+    mod = mcp_client
     tools = await discover(mod)
 
     assert tools == ["a", "b"]
@@ -201,7 +201,7 @@ def tools_package(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch, tools_package):
-    from utils.tool_registry import ToolResult, ToolSpec
+    from core.capabilities.tool_registry import ToolResult, ToolSpec
 
     def make_tool(name):
         def run():
@@ -347,7 +347,7 @@ async def test_module_tools_keeps_domain_tools_in_skills(monkeypatch, tools_pack
 
 
 def test_native_query_requires_a_text_return_schema():
-    from utils.tool_registry import LocalQuery, ToolResult
+    from core.capabilities.tool_registry import LocalQuery, ToolResult
 
     async def image() -> ToolResult:
         return ToolResult("image ready", object())
@@ -357,7 +357,7 @@ def test_native_query_requires_a_text_return_schema():
 
 
 def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch, tools_package):
-    from utils.tool_registry import LocalQuery
+    from core.capabilities.tool_registry import LocalQuery
 
     async def query() -> str:
         return "text"
@@ -383,7 +383,7 @@ def test_text_schema_does_not_grant_read_access_to_artifact_tools(monkeypatch, t
 
 
 @pytest.mark.asyncio
-async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_module, monkeypatch):
+async def test_mcp_discovery_retries_failed_servers_after_backoff(mcp_client, monkeypatch):
     calls = []
     recovered = False
 
@@ -397,10 +397,10 @@ async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_modu
                 raise ConnectionError("temporary")
             return [types.SimpleNamespace(name=self.name)]
 
-    adapter_module = types.ModuleType("utils.mcp")
+    adapter_module = types.ModuleType("core.capabilities.mcp")
     adapter_module.__dict__["build_mcp_toolset"] = Adapter
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
-    mod = load_tool_module("mcp_client")
+    monkeypatch.setitem(sys.modules, "core.capabilities.mcp", adapter_module)
+    mod = mcp_client
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {
         name: {"transport": "http", "url": name} for name in ("healthy", "broken")
     })
@@ -424,8 +424,8 @@ async def test_mcp_discovery_retries_failed_servers_after_backoff(load_tool_modu
     assert calls == ["healthy", "broken", "broken", "broken"]
 
 
-def test_mcp_config_accepts_string_auth_headers(load_tool_module, monkeypatch):
-    mod = load_tool_module("mcp_client")
+def test_mcp_config_accepts_string_auth_headers(mcp_client, monkeypatch):
+    mod = mcp_client
     mod._validate_mcp_config({"exa": {
         "transport": "http", "url": "https://example.com/mcp",
         "headers": {"Authorization": "Bearer test-only"},
@@ -448,8 +448,8 @@ def test_mcp_config_accepts_string_auth_headers(load_tool_module, monkeypatch):
     ({"url": "https://example.com/mcp", "headers": {"Authorization": 123}}, False),
     ({"url": "https://example.com/mcp", "startup_timeout_seconds": 301}, False),
 ])
-def test_mcp_http_config_validation(load_tool_module, monkeypatch, entry, valid):
-    mod = load_tool_module("mcp_client")
+def test_mcp_http_config_validation(mcp_client, monkeypatch, entry, valid):
+    mod = mcp_client
     if valid:
         mod._validate_mcp_config({"server": entry})
     else:
@@ -457,8 +457,8 @@ def test_mcp_http_config_validation(load_tool_module, monkeypatch, entry, valid)
             mod._validate_mcp_config({"server": entry})
 
 
-def test_mcp_config_errors_do_not_echo_credentials(load_tool_module, monkeypatch):
-    mod = load_tool_module("mcp_client")
+def test_mcp_config_errors_do_not_echo_credentials(mcp_client, monkeypatch):
+    mod = mcp_client
     Path("mcp.json").write_text(json.dumps({"server": {
         "url": "https://example.com/mcp?key=secret-query",
         "headers": {"Authorization": "secret-header"}, "command": "uvx",
@@ -470,7 +470,7 @@ def test_mcp_config_errors_do_not_echo_credentials(load_tool_module, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_mcp_concurrent_discovery_caches_empty_servers(load_tool_module, monkeypatch):
+async def test_mcp_concurrent_discovery_caches_empty_servers(mcp_client, monkeypatch):
     import asyncio
 
     calls = []
@@ -481,10 +481,10 @@ async def test_mcp_concurrent_discovery_caches_empty_servers(load_tool_module, m
             await asyncio.sleep(0)
             return []
 
-    adapter_module = types.ModuleType("utils.mcp")
+    adapter_module = types.ModuleType("core.capabilities.mcp")
     adapter_module.__dict__["build_mcp_toolset"] = lambda entry: Adapter()
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
-    mod = load_tool_module("mcp_client")
+    monkeypatch.setitem(sys.modules, "core.capabilities.mcp", adapter_module)
+    mod = mcp_client
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"empty": {"url": "https://example.com/mcp"}})
     results = await asyncio.gather(*(discover(mod) for _ in range(3)))
     assert results == [[], [], []]
@@ -492,7 +492,7 @@ async def test_mcp_concurrent_discovery_caches_empty_servers(load_tool_module, m
 
 
 @pytest.mark.asyncio
-async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_module, monkeypatch):
+async def test_mcp_cancelled_discovery_can_be_retried_immediately(mcp_client, monkeypatch):
     import asyncio
 
     started = asyncio.Event()
@@ -506,10 +506,10 @@ async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_modu
                 await asyncio.Event().wait()
             return [types.SimpleNamespace(name="recovered")]
 
-    adapter_module = types.ModuleType("utils.mcp")
+    adapter_module = types.ModuleType("core.capabilities.mcp")
     adapter_module.__dict__["build_mcp_toolset"] = lambda entry: Adapter()
-    monkeypatch.setitem(sys.modules, "utils.mcp", adapter_module)
-    mod = load_tool_module("mcp_client")
+    monkeypatch.setitem(sys.modules, "core.capabilities.mcp", adapter_module)
+    mod = mcp_client
     monkeypatch.setattr(mod, "_load_and_validate", lambda: {"server": {"url": "https://example.com/mcp"}})
     task = asyncio.create_task(discover(mod))
     await asyncio.wait_for(started.wait(), timeout=1)
@@ -520,8 +520,8 @@ async def test_mcp_cancelled_discovery_can_be_retried_immediately(load_tool_modu
     assert calls == [1, 1]
 
 
-def test_mcp_remote_errors_do_not_echo_credentials(load_tool_module, monkeypatch):
-    mod = load_tool_module("mcp_client")
+def test_mcp_remote_errors_do_not_echo_credentials(mcp_client, monkeypatch):
+    mod = mcp_client
     error = RuntimeError("https://example.com/mcp?key=private-key")
     monkeypatch.setattr(error, "response", types.SimpleNamespace(status_code=401), raising=False)
     assert mod._error_summary(ExceptionGroup("secret", [error])) == "RuntimeError (HTTP 401)"

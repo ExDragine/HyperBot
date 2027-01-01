@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins.agent import document_parsing
-from utils.configs import DocumentParsingConfig
+from core.adapters.milky import document_parsing
+from core.infrastructure.configs import DocumentParsingConfig
 
 
 @pytest.mark.asyncio
@@ -72,7 +72,7 @@ async def test_budget_stops_before_reading_the_next_file(monkeypatch, tmp_path):
 async def test_ocr_keeps_other_files_and_handles_bad_page_metadata(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
 
-    from utils.http_client import ConnectError
+    from core.infrastructure.http_client import ConnectError
 
     items = []
     for i in range(3):

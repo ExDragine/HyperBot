@@ -13,8 +13,8 @@ import dataclasses
 
 import pytest
 
-from utils.agent_protocol import ConversationRef, Participant
-from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeRequest
+from core.contracts import ConversationRef, Participant
+from core.contracts.runtime import AgentRuntimeMedia, AgentRuntimeRequest
 
 
 def test_runtime_request_is_a_frozen_slots_value_object() -> None:

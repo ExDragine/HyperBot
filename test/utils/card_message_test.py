@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.card_message import MAX_CARD_PAYLOAD, card_message_text
+from core.card_message import MAX_CARD_PAYLOAD, card_message_text
 
 
 def miniapp():
@@ -87,9 +87,9 @@ def test_json_desc_only_and_namespaced_xml():
 
 @pytest.mark.asyncio
 async def test_extraction_normalization_and_platform_history_share_parser(monkeypatch):
-    from plugins.agent.message_normalizer import normalize_segments
-    from utils import message
-    from utils.milky_tools import format_forwarded_messages, format_message
+    from core.adapters.milky import message
+    from core.adapters.milky.message_normalizer import normalize_segments
+    from core.application.qq.milky_tools import format_forwarded_messages, format_message
 
     async def no_network(*args, **kwargs):
         pytest.fail("card normalization must not download content or previews")
@@ -109,8 +109,8 @@ async def test_extraction_normalization_and_platform_history_share_parser(monkey
 
 @pytest.mark.asyncio
 async def test_quote_and_forward_card_content_reaches_agent_context():
-    from plugins.agent.message_normalizer import normalize_segments
-    from plugins.agent.reply_context import _extract_segments_content
+    from core.adapters.milky.message_normalizer import normalize_segments
+    from core.adapters.milky.reply_context import _extract_segments_content
 
     segment = miniapp()
 

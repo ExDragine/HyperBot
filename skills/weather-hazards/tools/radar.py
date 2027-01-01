@@ -5,8 +5,8 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
-from utils.agents.artifacts import media_artifact
-from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
+from core.capabilities.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 

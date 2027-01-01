@@ -3,7 +3,7 @@ import types
 
 import pytest
 
-from utils.agent_context import AgentContext
+from core.contracts.agent_context import AgentContext
 
 _GROUP_ANNOUNCEMENTS = [
     types.SimpleNamespace(

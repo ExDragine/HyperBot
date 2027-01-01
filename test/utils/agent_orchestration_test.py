@@ -8,8 +8,8 @@ from typing import Any, cast
 
 import pytest
 
-from utils.agent_orchestration import ConversationOrchestrator, TurnStatus
-from utils.agent_protocol import (
+from core.application.orchestration import ConversationOrchestrator, TurnStatus
+from core.contracts import (
     AgentArtifact,
     AgentResponse,
     ChatMessage,

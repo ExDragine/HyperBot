@@ -1,77 +1,39 @@
 # 配置参考
 
-HyperBot QQ 的应用配置在 `env.toml`。从 [完整配置示例](../env.toml.example) 复制后，填写主模型、辅助模型和所用供应商的密钥，并设置 Dashboard 密码。其余字段按需修改，省略的段和字段使用默认值。真实配置文件含密钥，不进入版本库。
+[Bot 配置示例](../projects/bot/env.toml.example)和 [Harness 配置示例](../projects/harness/env.toml.example)分别列出各端常用字段。各自工作目录中的 `.env`、`env.toml` 和 `acp.env` 独立生效。只为使用相应能力的项目提供凭据。本文汇总所有配置项。
 
-本页描述当前实现；字段校验以 `utils/configs.py` 为准，能力与路由以 `utils/llm_factory.py` 和各服务代码为准。
+本页描述当前实现；字段校验以 `core/infrastructure/configs.py` 为准，能力与路由以 `core/providers/llm_factory.py` 和各服务代码为准。
+
+## 配置生命周期
+
+Bot 和 Harness 分别在启动时校验本地配置，修改后重启对应进程。配置模块导入时不会打开 `env.toml` 或把 `.env` 写入进程环境。配置路径按显式参数、进程变量 `HYPERBOT_CONFIG`、本地 `.env` 同名项、工作目录 `env.toml` 的顺序选择。ACP 连接配置仍由各端的 `acp.env` 和环境变量提供。
+
+自定义入口可调用 `RuntimeConfig.load(path)` 或 `RuntimeConfig.from_mapping(data)` 创建快照，并用 `with config_scope(snapshot):` 限定使用范围。`snapshot.updated(data)` 校验完整输入并返回新对象。测试和插件不得覆盖生产配置类的属性。详见[配置生命周期](architecture.md#配置生命周期)。
 
 ## 升级已有部署
 
-- **聊天入口**　升级后私聊和群聊直接使用原生 Harness。旧版 Atlas 开关、独立核验与群话题并发配置会被忽略。旧任务数据保留在原位置，机器人不再调度、恢复或投递这些任务。QQ 历史、附件和原生笔记沿用原目录。Clockwork 定时任务仍由 `/task` 管理。
-- **环境变量**　把 `FRONTIER_` 前缀改为 `HYPERBOT_`。需要检查的变量有 `HYPERBOT_CONFIG`、`HYPERBOT_NEWS_CONFIG`、`HYPERBOT_NEWS_DB`、`HYPERBOT_TOKENIZER_JSON` 和 `HYPERBOT_DOCKER_TARGET`。未设置时使用各项默认值。
-- **登录和模型请求**　旧名称的 Cookie 和浏览器令牌不再用于登录，请重新登录 Dashboard。模型供应商侧的匿名用户标识和提示缓存键使用新前缀，首次请求可能无法命中旧缓存。
-- **本地数据库**　直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
+- **管理方式**　Dashboard、静态页面、管理 API 和 JWT 登录已移除。旧 `[dashboard]` 配置会被忽略，可以删除。直接修改 `env.toml` 后重启进程。通过 QQ 的 `/task`、`/model`、`/quota` 和 `/events` 查看或管理各自支持的功能。
+- **自定义插件**　旧 `utils.*` 和插件内部模块的导入路径已变更。按[模块分工](architecture.md)更新导入。业务入口通过 `PromptRuntime.prompt` 调用 Agent，本地工具用 `ToolResult` 返回 `AgentArtifact`。`uni_messages` 和普通字典不再触发投递。
+- **聊天入口**　升级后私聊和群聊直接使用原生 Harness。旧版 Atlas 开关、独立核验与群话题并发配置会被忽略。旧任务数据保留在原位置，机器人不再调度、恢复或投递这些任务。QQ 历史、附件和原生笔记按部署说明分别迁移。Clockwork 定时任务仍由 `/task` 管理。
+- **环境变量**　把 `FRONTIER_` 前缀改为 `HYPERBOT_`。需要检查的变量有 `HYPERBOT_CONFIG`、`HYPERBOT_NEWS_CONFIG`、`HYPERBOT_NEWS_DB`、`HYPERBOT_TOKENIZER_JSON`。未设置时使用各项默认值。
+- **模型请求**　模型供应商侧的匿名用户标识和提示缓存键使用新前缀，首次请求可能无法命中旧缓存。
+- **本地数据库**　新版独立项目模板使用各自的 `HYPERBOT_STATE_DIR=state`，详见[本地存储](storage.md)。下文的 `cache/` 持久路径按旧布局描述。未设置时直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
 
-### Windows 从 master 原地切换
+### 从合并版升级
 
-适用于用 Git、Python 3.14 和 uv 运行的近期 `master` 部署。保持原工作目录，已有的 `frontier.db`、`news.db` 和 `cache` 可以原地使用。不要提前创建 `hyperbot.db`。
-
-1. 在原项目目录运行 `git status --short --branch`，确认当前分支为 `master`。先保存本地代码改动，记录 `git rev-parse HEAD` 输出。不要强制覆盖本地文件。
-2. 停止旧版 `run.ps1` 及其自动重启任务，等应用进程退出。备份配置、数据库（包括现有的 SQLite 日志文件）和完整 `cache`。不要同时启动新旧实例。
-3. 确认 `env.toml` 为 `config_version = 2`。`master` 默认没有 `[agent].runtime`，可继续省略。若曾手动设置该字段，改为 `"pydantic_ai"` 或移除。使用自定义路径时，按上文更新环境变量，保留原值。
-4. 在原目录的 PowerShell 中逐条执行以下命令，前一步成功后再继续。
-
-```powershell
-git fetch origin
-git switch pydantic
-git pull --ff-only origin pydantic
-uv sync --locked --no-dev
-uv run --locked --no-dev nb run
-```
-
-确认 Milky 已连接，检查私聊问答、群聊 @ 问答、旧消息检索和 `/task`。验证后按 Ctrl+C 停止单次启动，再用 `.\run.ps1` 常驻运行。需要回退时停止新版，执行 `git switch master`，恢复旧配置与环境变量，运行 `uv sync --locked` 后启动旧版。先保存切换后产生的数据，以免恢复备份时覆盖新消息和任务记录。
-
-### Compose 升级
-
-1. 停止原服务并保留数据库和卷。记录原容器 `/app/cache` 对应的实际卷名，升级时不要使用 `docker compose down -v`。
-2. 确认消息库位置。基础 Compose 继续用 `HYPERBOT_DB_FILE` 指定宿主机文件，默认是 `./hyperbot.db`。容器内挂载点从 `/app/hyperbot.db` 移到 `/app/cache/hyperbot.db`，让 SQLite 可以在可写父目录中创建日志。使用绝对路径的运维脚本需同步调整。新部署建议按下文改用独立目录。
-3. 新缓存卷名为 `hyperbot_cache`。要继续使用已有卷，在 `docker-compose.override.yml` 中按下面的写法引用旧卷。将示例名称换成第一步记录的实际卷名。
-4. 确认服务名为 `hyperbot-qq`，使用下文与部署方式一致的配置文件组合。显式传入 `-f` 时也要列出自己使用的其他覆盖文件。
-
-```yaml
-volumes:
-  hyperbot_cache:
-    external: true
-    name: myproject_frontier_cache
-```
-
-**单文件兼容模式下，宿主机文件和缓存卷必须配套保留。** 主库仍在原文件，`-wal` 和 `-shm` 在容器的[持久卷](https://docs.docker.com/engine/storage/volumes/#a-volumes-lifecycle)中。不要同时从宿主机直接打开这个数据库。切换镜像、替换主库或更换卷前，先停写并从能同时看到主库和日志的位置取得一致备份。不要让旧日志与另一个主库混用。
-
-### 使用独立的 SQLite 目录
-
-[目录挂载配置](../docker-compose.data.yml)使用 Compose 的 [`!override`](https://docs.docker.com/reference/compose-file/merge/#replace-value) 替换整份挂载清单。自定义的额外挂载需要一并核对。根文件系统和两个配置文件保持只读。消息库与 [SQLite 的 WAL 和共享内存文件](https://www.sqlite.org/wal.html#the_wal_file)放在同一可写的本地目录。
-
-1. 在宿主机准备专用目录 `./hyperbot-data`，也可以用 `HYPERBOT_DATA_DIR` 指定其他本地目录。请让镜像中的 `hyperbot` 用户可以读写该目录和数据库。避免挂载整个项目目录。目录不存在时 Compose 会拒绝启动。
-2. 新安装可以使用空目录。升级时先停机、备份并核对原库，把一致的 SQLite 备份放入目录，保留文件名 `hyperbot.db` 或 `frontier.db`。若已有 `-wal`，不能只复制主文件。切换前确认库内有预期的会话记录。程序不会自动移动数据，也不会从目录外查找旧库。
-3. 下列命令适用于使用默认缓存卷的安装。若上一节已配置旧卷，在两个命令的最后一个 `-f` 参数之后追加 `-f docker-compose.override.yml`，并检查最终挂载。
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.data.yml config --quiet
-docker compose -f docker-compose.yml -f docker-compose.data.yml up -d
-```
-
-容器内 `HYPERBOT_DB_DIR=/app/data`。目录内优先选择 `hyperbot.db`，只有旧库时沿用 `frontier.db`。普通本地运行未设置 `HYPERBOT_DB_DIR` 时保留工作目录规则。回滚前先停机，备份切换后的完整库并核对新增记录，避免旧新进程同时写入。
-
-Compose 将日报库默认放在持久卷的 `/app/cache/news.db`，可用 `HYPERBOT_NEWS_DB` 指向已经挂载的可写位置。已有归档时先确认原路径。Compose 还会设置 `HYPERBOT_CONFIG_READ_ONLY=1`，Dashboard 可以查看脱敏配置，保存接口返回 403。修改宿主机配置后重建容器，使文件挂载和进程配置一同更新。
+请先按[部署和迁移说明](deployment.md)备份旧数据，将 QQ 消息、模型额度和工作区分开，再启动两端。原有单容器和私有 stdio 的部署方式已退役。
 
 ## 配置文件
+
+连接参数和双向 TLS 见[部署说明](deployment.md)。
 
 | 文件 | 职责 | 生效方式 |
 | --- | --- | --- |
 | `.env` | NoneBot 启动参数、[Logfire 请求监控](#logfire-请求监控) | 进程启动时读取，修改后重启 |
-| `env.toml` | HyperBot QQ 应用配置：人设、模型、供应商、密钥、功能开关、策略、限额、存储和 Dashboard | 启动时校验；Dashboard 保存后原子重载，后续请求/任务读取新值；手工编辑需重启 |
+| `env.toml` | HyperBot QQ 应用配置：人设、模型、供应商、密钥、功能开关、策略、限额、存储 | 启动时校验，编辑后重启 |
 | `mcp.json` | MCP 外部工具服务器定义 | 修改后重启 |
 
-`env.toml` 的路径可由环境变量 `HYPERBOT_CONFIG` 覆盖，默认是工作目录下的 `env.toml`。机器人名称只来自 `.env` 的 `NICKNAME`：数组第一项是非空项中的默认显示名，全部非空项都作为全局唤醒词；某个群在数据库中配置了自定义唤醒词后，以该群配置为准。
+`env.toml` 的路径可由环境变量 `HYPERBOT_CONFIG` 覆盖，默认是工作目录下的 `env.toml`。Bot 的名称及唤醒词来自 `.env` 的 `NICKNAME`：数组第一项是非空项中的默认显示名，全部非空项都作为全局唤醒词；某个群在数据库中配置了自定义唤醒词后，以该群配置为准。Harness 的默认名称由本端 `[bot].name` 设置。
 
 `mcp.json` 每项必须提供 HTTP(S) `url`，`transport` 默认 `http`，也接受 `streamable_http`；支持 5–300 秒的 `startup_timeout_seconds` 和字符串 `headers`。旧的 stdio/SSE 接入以及 `command`、`args`、`env` 字段不再接受。
 
@@ -86,15 +48,15 @@ Compose 将日报库默认放在持久卷的 `/app/cache/news.db`，可用 `HYPE
 
 ## Logfire 请求监控
 
-HyperBot QQ 启动时默认启用 Logfire，旧部署无需补配置。它追踪 Pydantic AI 的 Agent 运行、模型请求和工具调用，包括经 Pydantic AI 调用的辅助模型和决策模型。直连供应商的独立接口（如 OpenAI Decisions、绘图和视频）以及底层 HTTP 重试不单独追踪。
+[Harness 服务](agent-boundaries.md#acp-进程边界)使用自己的环境变量。随包的 `.env.example` 显式关闭 Logfire。它追踪 Pydantic AI 的 Agent 运行、模型请求和工具调用，包括经 Pydantic AI 调用的辅助模型和决策模型。直连供应商的独立接口（如 OpenAI Decisions、绘图和视频）以及底层 HTTP 重试不单独追踪。
 
-每次模型请求结束后，NoneBot 以 `INFO` 级别输出一条摘要，包含供应商、模型、状态、毫秒耗时和输入输出 Token 数。缺失值显示为 `-`。主对话轮次内的调用可用 `hyperbot.run_id` 对照 [Dashboard 用量记录](agent-execution-controls.md#用量统计)中的 `run_id`。
+每次模型请求结束后，Harness 以 `INFO` 级别向标准错误输出一条摘要，包含供应商、模型、状态、毫秒耗时和输入输出 Token 数。缺失值显示为 `-`。主对话轮次内的调用可用 `hyperbot.run_id` 对照 [用量记录](agent-execution-controls.md#用量统计)中的 `run_id`。
 
 在 `.env` 或进程环境中设置以下变量，重启后生效。
 
 | 变量 | 默认行为 |
 | --- | --- |
-| `HYPERBOT_LOGFIRE_ENABLED` | 默认 `true`。设为 `false` 可关闭 Logfire 追踪和请求摘要，原有 Dashboard 统计保持运行。 |
+| `HYPERBOT_LOGFIRE_ENABLED` | 默认 `true`。设为 `false` 可关闭 Logfire 追踪和请求摘要，进程统计保持运行。 |
 | `LOGFIRE_TOKEN` | 可选的 Logfire 项目写入令牌。未配置时 SDK 也能使用本机 `.logfire/` 项目凭据或有写入权限的 `LOGFIRE_API_KEY`。没有凭据时不会向 Logfire 上报。 |
 | `LOGFIRE_SERVICE_NAME` | 默认为 `hyperbot-qq`，用于在 Logfire 中筛选服务。 |
 | `LOGFIRE_SEND_TO_LOGFIRE` | 默认为 `if-token-present`。设为 `false` 可保留本地摘要并关闭 Logfire 云端上报。独立配置的 OpenTelemetry 导出端点仍由其环境变量控制。 |
@@ -108,7 +70,7 @@ HyperBot QQ 启动时默认启用 Logfire，旧部署无需补配置。它追踪
 - 已移除的字段：`[models]` 下的 `*_model_endpoint`、`*_model_use_responses_api`、`paint_base_url`、`video_base_url`；`[key]` 下的模型 API key；`[providers.*]` 下的 `capabilities`、`provider` 和 `use_responses_api`；`[document_parsing]`、`[speech_recognition]`、`[speech_synthesis]` 下的 `provider`（改名为 `credentials_profile`，只用于选择提供密钥的供应商 profile）。模型 endpoint、协议和密钥应配置在对应供应商 profile。`[platforms.feishu]` 与 `[content_check]` 对应的功能已移除，旧配置里残留的这两个配置段会被忽略。
 - 旧配置中的 `signal_model` / `signal_model_provider` / `signal_model_capabilities` 会映射为 `decision_*`，但新配置应直接使用 `decision_*`；同名新旧字段不能同时出现。
 - 模型角色和其余配置段拒绝未知字段；供应商 profile 允许保留额外键。
-- 启动时 `utils/configs.py` 校验成功后才替换运行时快照；校验失败不会用半成品配置继续运行。Dashboard 保存失败时会回滚旧文件并重新加载旧配置。
+- 启动时 `core/infrastructure/configs.py` 校验成功后才替换运行时快照；校验失败不会用半成品配置继续运行。
 
 ## 配置段总览
 
@@ -130,7 +92,6 @@ HyperBot QQ 启动时默认启用 Logfire，旧部署无需补配置。它追踪
 | `[notifications]` | 内置任务与通知的初始目标群 | 本页 |
 | `[storage]` | 历史查询窗口、图片与媒体 TTL | 本页 |
 | `[debug]` | Agent 调试开关 | 本页 |
-| `[dashboard]` | 管理面板密码与 JWT | 本页 |
 
 ## 模型与供应商
 
@@ -149,11 +110,11 @@ HyperBot QQ 启动时默认启用 Logfire，旧部署无需补配置。它追踪
 
 `*_model_capabilities` 描述该模型实际支持的多模态输入，可选值与别名：`text`、`vision`（别名 `image`）、`audio`、`video`、`file`（别名 `pdf`、`attachment`）。能力只配置在模型角色上，不能写在供应商 profile 里；供应商只描述接口。
 
-`advanced_reasoning_effort` 设置主模型的思考强度，`basic_reasoning_effort` 用于辅助 Agent、文档子代理和逆地理编码。两项均可在 Dashboard 的「模型」页编辑。留空时使用供应商默认值，Responses 主模型则沿用 `[agent].reasoning_effort`（默认 `medium`）。
+`advanced_reasoning_effort` 设置主模型的思考强度，`basic_reasoning_effort` 用于辅助 Agent、文档子代理和逆地理编码。留空时使用供应商默认值，Responses 主模型则沿用 `[agent].reasoning_effort`（默认 `medium`）。
 
 思考强度支持 `api_mode = "responses"` 和 `api_mode = "chat_completions"`。常用值为 `low`、`medium`、`high`、`xhigh`，仅为支持思考强度的模型和接口设置。对官方 DeepSeek 路由，HyperBot 将 `medium` 和 `xhigh` 分别映射为 `high` 和 `max`。
 
-旧字段 `advanced_model_reasoning_effort` 和 `basic_model_reasoning_effort` 仍可读取。同一角色同时设置两个字段时，新名称优先。通过 Dashboard 保存「模型」后，配置文件会使用新名称。
+旧字段 `advanced_model_reasoning_effort` 和 `basic_model_reasoning_effort` 仍可读取。同一角色同时设置两个字段时，新名称优先。
 
 `paint_size` 仍会被解析（默认 `"auto"`），但当前绘图请求固定使用 `size="auto"`，由图片模型结合提示词和参考图选择尺寸；`paint_quality` 会传给绘图接口。`video_size` 和 `video_seconds` 会传给视频接口。
 
@@ -238,7 +199,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 - [查询授权](harness-tool-audit.md)只面向已登记的具体函数。DeepSeek 服务余额仅在超级用户 QQ 私聊开放，[手动 OCR](deepseek-media.md#手动-ocr) 仅在前台私聊和点名群聊开放。两者都要求绑定机器人账号，无须新增配置项。
 - MCP 沿用 `mcp.json` 的 HTTP 地址、请求头和发现超时。原生 `MCPToolset` 每轮建立独立会话，仅缓存工具清单。发现失败的服务在 60 秒后可重试。远端工具与本地工具或已注册的远端工具重名时跳过。
 - Pydantic AI 的请求和工具钩子负责技能授权、历史裁剪、媒体预算、联网回退和用量统计。临时模型错误通过 `RetryOnModelErrors` 重试当前请求，不重新执行已完成的工具。
-- Decision、兼容的 Signal 接口、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。
+- Decision、新闻提取、翻译和逆地理编码都走 Pydantic AI。显式启用 `native_decisions` 的 OpenAI Decisions 路由继续使用专用客户端。
 - 模型历史保留 Pydantic AI 的原始响应，QQ 消息和工具回执由 `TurnMessage` 承载。用量按本轮实际发出的请求和工具调用记录。
 
 `message_image_text_threshold` 控制普通文字转长图的字符阈值（默认 500）；`message_media_fake_ip_fallback` 控制 Clash TUN Fake-IP DNS 回退，详见 [消息媒体网络](message-media-network.md)。
@@ -260,7 +221,7 @@ QQ 对话、定时任务、日报和辅助模型统一使用 Pydantic AI。可�
 
 - `[agent_policy]` 决定是否响应 QQ 消息。`whitelist_mode = true` 时，非零群必须在 `whitelist_group_list` 中，且用户必须在 `whitelist_person_list` 中。个人和群黑名单优先，且在白名单模式关闭时仍然生效。
 - `[auto_reply_policy]`：控制群聊中未被 @/唤醒时是否走主动回复判断；`whitelist_mode = true` 时仅 `whitelist_group_list` 中的群参与，`blacklist_group_list` 优先。
-- `[paint_policy]`：绘画和视频共用，覆盖 `/paint`、`/video` 命令和聊天 Agent 的媒体生成工具。黑名单优先；`whitelist_mode = true` 时用户号在 `whitelist_person_list` 中或群号在 `whitelist_group_list` 中即可使用，两份名单均为空时全部拒绝。可在 Dashboard 的“绘画与视频权限”中修改，保存后对后续调用生效。
+- `[paint_policy]`：绘画和视频共用，覆盖 `/paint`、`/video` 命令和聊天 Agent 的媒体生成工具。黑名单优先；`whitelist_mode = true` 时用户号在 `whitelist_person_list` 中或群号在 `whitelist_group_list` 中即可使用，两份名单均为空时全部拒绝。
 
 ### `[limits]`
 
@@ -299,20 +260,7 @@ NASA 每日一图、每日地球、日报与 NRC 商人提醒的初始群分别�
 
 `agent_debug_mode` 打开 Agent 调试输出；生产环境保持关闭。
 
-### `[dashboard]`
-
-首次部署时设置 `password`。省略 `jwt_secret` 时会生成随机密钥并保存在 `cache/.runtime_jwt_secret`。`jwt_expire_hours` 默认 24。
-
-## Dashboard 保存与重载
-
-Dashboard 设置页通过 `/api/dashboard/settings/*` 读写 `env.toml`：
-
-- 保存串行处理并发更新，使用独立临时文件和原子替换；备份只保留最近 10 份。
-- 敏感值在读取时脱敏；提交仍是脱敏值时保留原密钥。无实际变更时不创建备份。
-- 保存后调用 `EnvConfig.reload()`，成功才递增 `EnvConfig.REVISION` 并切换运行时快照；失败时原子恢复旧文件并重新加载旧配置。
-- 响应包含 `changed_fields`、`config_revision`、`activation` 和 `restart_required`。`env.toml` 管理的配置在后续请求/任务读取时生效，无需重启；模型相关子代理在下一轮按配置版本重建，已经开始的模型调用不会重新执行。
-- `.env` 中的 NoneBot 启动参数和 `mcp.json` 的服务器列表仍需重启。
-- 源文件省略的配置段仍可在 Dashboard 查看默认值。保存时只写入发生变化的设置，并按需创建配置段。
+修改配置后重启应用。旧面板配置段不再读取，也不会生成或使用登录凭据。
 
 ## 会话、工作区与 SOUL
 
@@ -324,10 +272,10 @@ Dashboard 设置页通过 `/api/dashboard/settings/*` 读写 `env.toml`：
 
 ## 诊断
 
-配置错误会在启动或 Dashboard 保存时明确报错。常用检查：
+配置错误会在启动时明确报错。常用检查：
 
 ```bash
-uv run --locked python -c "from utils.configs import EnvConfig; print(EnvConfig.REVISION, EnvConfig.ADVAN_MODEL)"
+uv run --locked python -c "from core.infrastructure.configs import RuntimeConfig; config = RuntimeConfig.load(); print(config.BOT_NAME, config.ADVAN_MODEL)"
 uv run --locked pytest test/utils/configs_test.py -q
 ```
 

@@ -10,11 +10,12 @@ from pydantic_ai.models.deepseek import DeepSeekChatModel
 from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai.usage import RequestUsage
 
-from utils.agents.harness_controls import WeeklyQuota
-from utils.agents.pricing import normalize_cache, prepare_usage, response_price
-from utils.agents.usage import MeteredModel, ModelAttempts, collect_run_usage
-from utils.configs import EnvConfig, ModelRates, parse_config
-from utils.database import spend
+from core.infrastructure import spend
+from core.infrastructure.configs import ModelRates, parse_config
+from core.infrastructure.weekly_budget import WeeklyBudget
+from core.providers.pricing import normalize_cache, prepare_usage, response_price
+from core.runtime.usage import MeteredModel, ModelAttempts, collect_run_usage
+from test.configuration import overrides
 
 PEAK = datetime(2026, 12, 25, 1, tzinfo=UTC)
 
@@ -36,7 +37,7 @@ def test_weekly_migration():
 async def test_native_deepseek_usage_through_sdk(compatible, monkeypatch, tmp_path):
     engine = spend.get_engine(f"sqlite:///{tmp_path / 'quota.db'}")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    quota = WeeklyQuota("42", 1)
+    quota = WeeklyBudget("42", 1)
     raw = {
         "prompt_tokens": 100000, "completion_tokens": 1000, "total_tokens": 101000,
         "prompt_cache_hit_tokens": 90000, "prompt_cache_miss_tokens": 10000,
@@ -82,7 +83,7 @@ def test_peak_pricing(day, hour, peak):
 
 
 def test_cache_writes_and_reported_cost_take_precedence(monkeypatch):
-    monkeypatch.setattr(EnvConfig, "MODEL_RATES", {
+    monkeypatch.setattr(overrides(), "MODEL_RATES", {
         "example.com/model": ModelRates(input=1, output=2, cache_read=0.1, cache_write=3, cache_write_1h=5),
     })
     u = RequestUsage(input_tokens=100, output_tokens=20, cache_read_tokens=60, cache_write_tokens=15,
@@ -108,11 +109,11 @@ async def test_unpriced_request_is_recorded_and_stops_the_turn(tmp_path, monkeyp
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai_harness.spend_limits import UnpricedModelError
 
-    from utils.agents.execution import failure_code
+    from core.runtime.execution import failure_code
 
     engine = spend.get_engine(f"sqlite:///{tmp_path / 'unknown.db'}")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    quota = WeeklyQuota("42", 1)
+    quota = WeeklyBudget("42", 1)
 
     async def unknown(messages, info):
         return ModelResponse(parts=[], usage=RequestUsage(input_tokens=11))

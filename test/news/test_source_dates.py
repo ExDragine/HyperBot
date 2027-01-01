@@ -5,14 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins.news.config import NewsConfig
-from plugins.news.editor import _article_records, _articles_from_messages
-from plugins.news.schemas import Edition
-from plugins.news.sources import (
-    ExaMcpSource,
-    _mcp_articles,
-    publication_time,
-)
+from core.adapters.news.deepseek import _article_records, _articles_from_messages
+from core.adapters.news.exa import ExaMcpSource, _mcp_articles
+from core.application.news.config import NewsConfig
+from core.application.news.schemas import Edition
+from core.application.news.sources import publication_time
 
 
 @pytest.mark.parametrize("value", ["2026-09-19T00:00:00Z", "Sat, 19 Sep 2026 00:00:00 GMT", "Sat, 19 Sep 2026 08:00:00 +0800"])
@@ -66,13 +63,13 @@ async def test_exa_mcp_is_used_when_rest_key_is_missing(monkeypatch, dictionary_
     import sys
     import types
 
-    mcp_client = types.ModuleType("tools.mcp_client")
+    mcp_client = types.ModuleType("core.capabilities.mcp_client")
 
     async def fake_discovery(*names):
         return FakeTool()
 
     mcp_client.native_mcp_function = fake_discovery
-    monkeypatch.setitem(sys.modules, "tools.mcp_client", mcp_client)
+    monkeypatch.setitem(sys.modules, "core.capabilities.mcp_client", mcp_client)
     edition = Edition("general", dt.datetime(2026, 9, 19, 1, tzinfo=dt.UTC))
     cfg = NewsConfig(min_stories=1, target_stories=1, queries=("news",))
     source = ExaMcpSource(cfg)

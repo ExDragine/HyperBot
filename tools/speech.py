@@ -3,14 +3,14 @@
 import logging
 import time
 
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.configs import EnvConfig
-from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
-from utils.paint_service import PaintRateLimiter
-from utils.speech_synthesis import SpeechSynthesisError, synthesize_speech
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
+from core.infrastructure.configs import current_config
+from core.infrastructure.media.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
+from core.infrastructure.media.paint_service import PaintRateLimiter
+from core.infrastructure.media.speech_synthesis import SpeechSynthesisError, synthesize_speech
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +31,11 @@ async def get_speech(
         语音工件由系统在本轮最终回复时自动发送，无需再调用 send_voice 或 send_audio。
         返回工件不代表已经送达，不要编造文件路径。
     """
-    settings = EnvConfig.SPEECH_SYNTHESIS
+    snapshot = current_config()
+    settings = snapshot.SPEECH_SYNTHESIS
     if not settings.enabled:
         return ToolResult(ToolFailure("语音合成未启用"), None)
-    if not has_media_tool_permission(context, policy=EnvConfig):
+    if not has_media_tool_permission(context, policy=snapshot):
         return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
     user_id = context.user_id
     limit = speech_rate_limiter.check(

@@ -5,9 +5,9 @@
 
 import logging
 
-from utils.agents.artifacts import media_artifact
-from utils.browser_capture import PageLoadTimeoutError, record_video
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.infrastructure.browser_capture import PageLoadTimeoutError, record_video
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 

@@ -10,9 +10,10 @@ import pytest
 from nonebot.adapters.milky.event import FriendMessageEvent
 from nonebot.adapters.milky.model.message import IncomingMessage
 
-from utils.agent_protocol import AgentArtifact, AgentResponse
-from utils.agents.private_turn import private_run
-from utils.delivery import DeliveryResult
+from core.application.qq.private_turn import private_run
+from core.contracts import AgentArtifact, AgentResponse
+from core.contracts.delivery import DeliveryResult
+from test.configuration import overrides
 
 pytestmark = pytest.mark.asyncio
 
@@ -69,13 +70,15 @@ def qq_base(monkeypatch):
 
 
 @pytest.fixture
-def chat_runtime(qq_base, monkeypatch, offline_agent_eval):
+def chat_runtime(qq_base, monkeypatch, offline_agent_eval, scripted_acp):
+    from core.application.neutral_core import HyperBotCore
+    from core.capabilities.tool_registry import tool
+    from core.runtime import cognitive
     from plugins.agent import handlers
+    from plugins.clockwork import agent_task_handler
     from test.integration.scripted_model import scripted_model
-    from utils.agents import cognitive
-    from utils.agents.neutral_core import HyperBotCore
-    from utils.tool_registry import tool
 
+    monkeypatch.setattr(agent_task_handler, "AcpRuntime", lambda: scripted_acp)
     reads = []
 
     @tool
@@ -87,10 +90,10 @@ def chat_runtime(qq_base, monkeypatch, offline_agent_eval):
     def install(replies, observe):
         model = scripted_model(replies, observe=observe)
         monkeypatch.setattr(cognitive, "create_agent_model", lambda **_: model)
-        monkeypatch.setattr(handlers, "chat_engine", cognitive.ChatEngine())
+        monkeypatch.setattr(handlers, "prompt_runtime", scripted_acp)
         return reads
 
-    monkeypatch.setattr(cognitive, "catalog_model_profile", lambda *_: {"max_input_tokens": 128000})
+    monkeypatch.setattr("core.runtime.entry_policy.catalog_model_profile", lambda *_: {"max_input_tokens": 128000})
     monkeypatch.setattr(cognitive, "agent_tools", SimpleNamespace(
         direct_tools=[deepseek_web_search], skill_tools=[], restricted_tools=[],
         is_read_only_tool=lambda item: item is deepseek_web_search,
@@ -115,7 +118,7 @@ def _continuation(question):
 
 
 async def test_private_task_controls_work_without_model_or_tools(qq_base, chat_runtime, monkeypatch):
-    from utils.agents import cognitive
+    from core.runtime import cognitive
 
     chat_runtime([_ask_format()], lambda *_: None)
     assert await qq_base.run("生成报告")
@@ -156,7 +159,7 @@ async def test_failed_question_delivery_can_be_retrieved_without_answering(qq_ba
 
 
 async def test_private_answer_consumed_only_when_dispatch_starts(qq_base, chat_runtime, monkeypatch):
-    from utils.agents import cognitive
+    from core.runtime import cognitive
 
     def interrupt(*_):
         raise RuntimeError("model interrupted")
@@ -180,8 +183,8 @@ async def test_private_answer_consumed_only_when_dispatch_starts(qq_base, chat_r
 
 
 async def test_recovery_is_tool_free_until_text_delivery_is_confirmed(qq_base, chat_runtime, monkeypatch):
+    from core.runtime import cognitive
     from test.integration.scripted_model import answer
-    from utils.agents import cognitive
 
     def interrupt(*_):
         raise RuntimeError("simulated interruption")
@@ -217,7 +220,7 @@ async def test_recovery_is_tool_free_until_text_delivery_is_confirmed(qq_base, c
 
 
 async def test_private_question_requires_an_answer_from_the_sender(qq_base, chat_runtime):
-    from plugins.agent.message_normalizer import normalize_segments
+    from core.adapters.milky.message_normalizer import normalize_segments
     from test.integration.scripted_model import answer, pai
 
     calls = []
@@ -248,9 +251,9 @@ async def test_private_question_requires_an_answer_from_the_sender(qq_base, chat
 
 @pytest.mark.parametrize("first_load", ["load_capability", "read_file"])
 async def test_answering_a_private_question_requires_fresh_skill_load(qq_base, chat_runtime, first_load):
+    from core.capabilities.tool_registry import tool
+    from core.runtime import cognitive
     from test.integration.scripted_model import answer
-    from utils.agents import cognitive
-    from utils.tool_registry import tool
 
     executed = []
 
@@ -279,8 +282,8 @@ async def test_answering_a_private_question_requires_fresh_skill_load(qq_base, c
 
 
 async def test_private_search_runs_once_without_review(qq_base, chat_runtime, monkeypatch, tmp_path):
+    from core.decision.decision_llm import DecisionLLM
     from test.integration.scripted_model import answer
-    from utils.decision_llm import DecisionLLM
 
     qq = qq_base
     review = AsyncMock(side_effect=TimeoutError)
@@ -302,10 +305,9 @@ async def test_private_search_runs_once_without_review(qq_base, chat_runtime, mo
 
 @pytest.mark.parametrize("judge_failure", ["timeout", "unconfigured"])
 async def test_judge_failure_blocks_writes_but_allows_chat(qq_base, chat_runtime, monkeypatch, judge_failure):
-    from plugins.agent import qq_conversation
+    from core.capabilities.tool_registry import tool
+    from core.runtime import cognitive, harness_controls
     from test.integration.scripted_model import answer, scripted_model
-    from utils.agents import cognitive
-    from utils.tool_registry import tool
 
     writes, judgments = [], []
 
@@ -321,9 +323,9 @@ async def test_judge_failure_blocks_writes_but_allows_chat(qq_base, chat_runtime
 
     cognitive.agent_tools.direct_tools.append(set_nickname)
     if judge_failure == "timeout":
-        monkeypatch.setattr(qq_conversation, "decision_model", lambda: scripted_model([timeout]))
+        monkeypatch.setattr(harness_controls, "decision_model", lambda: scripted_model([timeout]))
     else:
-        monkeypatch.setattr(qq_conversation, "decision_model", Mock(side_effect=ValueError("unconfigured")))
+        monkeypatch.setattr(harness_controls, "decision_model", Mock(side_effect=ValueError("unconfigured")))
 
     chat_runtime([answer("你好")], None)
     assert await qq_base.run("你好")
@@ -355,7 +357,7 @@ async def test_only_delivered_replies_enter_history(qq_base):
 
 
 async def test_changed_artifact_is_rejected(qq_base, monkeypatch):
-    from plugins.agent.qq_conversation import QqConversation
+    from core.application.qq.qq_conversation import QqConversation
 
     qq_base.response = AgentResponse(text="42", artifacts=(AgentArtifact("image", b"first", "image/png"),))
     send = QqConversation.send
@@ -370,7 +372,7 @@ async def test_changed_artifact_is_rejected(qq_base, monkeypatch):
 
 
 async def test_closed_turn_cannot_send_after_waiting_for_delivery(qq_base, monkeypatch):
-    from plugins.agent.qq_conversation import QqConversation
+    from core.application.qq.qq_conversation import QqConversation
 
     deliver = QqConversation._deliver
 
@@ -384,20 +386,28 @@ async def test_closed_turn_cannot_send_after_waiting_for_delivery(qq_base, monke
 
 
 async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
-    from plugins.agent import private_account
+    from dataclasses import replace
+
+    from core.adapters.milky import private_account
+    from core.capabilities.tool_registry import tool
+    from core.runtime import cognitive
     from plugins.clockwork import agent_task_handler as handler
     from test.integration.scripted_model import answer
-    from utils.agents import cognitive
-    from utils.tool_registry import tool
 
     bots = {"42": SimpleNamespace(self_id="42")}
     monkeypatch.setattr(handler, "resolve_qq_bot", bots.__getitem__)
+    from core.bridge.operations import run_operation
+
+    async def operation(method, **params):
+        return await run_operation(method, params)
+
+    monkeypatch.setattr(handler.worker, "operation", operation)
     monkeypatch.setattr(private_account, "get_bots", lambda: bots)
-    monkeypatch.setattr(private_account.EnvConfig, "AGENT_MODULE_ENABLED", True)
-    metadata = handler.ScheduledTaskMetadata(
-        job_id="job", target_type="user", target_id="7", owner_user_id="7", delivery_mode="final", prompt="今日天气",
+    monkeypatch.setattr(overrides(), "AGENT_MODULE_ENABLED", True)
+    metadata = handler.ScheduledJob(
+        archived=False, target_type="user", target_id="7", owner_user_id="7", delivery_mode="final", prompt="今日天气",
     )
-    manager = SimpleNamespace(begin_agent_delivery=Mock())
+    manager = SimpleNamespace(begin_agent_delivery=AsyncMock())
     send = AsyncMock()
     monkeypatch.setattr(handler, "_send_final_text", send)
 
@@ -422,11 +432,11 @@ async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
     result = await handler.run_agent_task("job", manager=manager, metadata=metadata, bot_user_id="42", claim_token=claim)
     assert private_run.get() is None
     assert result.messages_sent == 1 and result.output_summary == "晴"
-    manager.begin_agent_delivery.assert_called_once_with("job", "ok", "user", "7")
+    manager.begin_agent_delivery.assert_awaited_once_with("job", "ok", "user", "7")
     send.assert_awaited_once()
     with pytest.raises(PermissionError):
         await handler.run_agent_task("job", manager=manager, metadata=metadata, bot_user_id="42")
-    metadata.prompt = "token=synthetic-secret"
+    metadata = replace(metadata, prompt="token=synthetic-secret")
     with pytest.raises(PermissionError):
         await handler.run_agent_task("job", manager=manager, metadata=metadata, bot_user_id="42", claim_token=claim)
     send.assert_awaited_once()
@@ -439,13 +449,13 @@ async def test_private_clockwork_runs_directly(monkeypatch, chat_runtime):
 async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
     monkeypatch, chat_runtime, target_type, target_id, delivery_mode,
 ):
+    from core.application.qq.group_turn import group_run
+    from core.application.qq.private_turn import PrivateChatRun
+    from core.application.qq.qq_turn import bind_turn, current_turn
+    from core.capabilities.tool_registry import tool
+    from core.runtime import cognitive
     from plugins.clockwork import agent_task_handler as handler
     from test.integration.scripted_model import answer
-    from utils.agents import cognitive
-    from utils.agents.group_turn import group_run
-    from utils.agents.private_turn import PrivateChatRun
-    from utils.agents.qq_turn import bind_turn, current_turn
-    from utils.tool_registry import tool
 
     @tool
     async def send_group_message(text: str) -> str:
@@ -470,9 +480,9 @@ async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
     monkeypatch.setattr(handler, "resolve_qq_bot", lambda _: SimpleNamespace(self_id="42"))
     send = AsyncMock()
     monkeypatch.setattr(handler, "_send_final_text", send)
-    manager = SimpleNamespace(begin_agent_delivery=Mock())
-    metadata = handler.ScheduledTaskMetadata(
-        job_id="job", target_type=target_type, target_id=target_id, owner_user_id="7",
+    manager = SimpleNamespace(begin_agent_delivery=AsyncMock())
+    metadata = handler.ScheduledJob(
+        archived=False, target_type=target_type, target_id=target_id, owner_user_id="7",
         delivery_mode=delivery_mode, prompt="今日天气",
     )
     seen = []
@@ -499,14 +509,14 @@ async def test_clockwork_targets_use_restricted_tools_even_inside_a_live_turn(
         assert private_run.get() is outer and group_run.get() is None
     assert len(seen) == 1 and seen[0] is not outer
     assert result.output_summary == "晴"
-    assert send.await_count == manager.begin_agent_delivery.call_count == int(delivery_mode == "final")
+    assert send.await_count == manager.begin_agent_delivery.await_count == int(delivery_mode == "final")
     mcp.assert_not_awaited()
     document.assert_not_called()
 
 
 async def test_scheduled_profile_rejects_missing_or_foreground_grant():
-    from utils.agents.private_turn import PrivateChatRun
-    from utils.agents.qq_turn import bind_turn, scope_for_profile
+    from core.application.qq.private_turn import PrivateChatRun
+    from core.application.qq.qq_turn import bind_turn, scope_for_profile
 
     for turn in (None, PrivateChatRun("7")):
         with bind_turn(turn), pytest.raises(PermissionError):

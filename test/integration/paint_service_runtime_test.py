@@ -21,9 +21,9 @@ sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, ByteStream, MockTransport, Response
 from openai import AsyncOpenAI
 from PIL import Image
-from utils.paint_service import paint
-from utils.providers.openai import images as service
-from utils.configs import EnvConfig
+from core.infrastructure.media.paint_service import paint
+from core.providers.openai import images as service
+from test.configuration import overrides
 
 buffer = io.BytesIO()
 Image.new("RGB", (4, 4), "blue").save(buffer, format="PNG")
@@ -42,7 +42,7 @@ async def main():
         mode = "responses" if official or case.startswith("responses") else "chat_completions"
         paint_model = "gpt-image-2.6-flare" if official else "contract-image"
         edit = case in {"edit", "official_edit"}
-        EnvConfig.reload({"config_version": 2, "models": {
+        overrides().reload({"config_version": 2, "models": {
             "paint_model": paint_model, "paint_model_provider": "media",
             "paint_size": "1536x1024", "paint_quality": "high",
         }, "providers": {"media": {

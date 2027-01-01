@@ -3,8 +3,9 @@
 
 import pytest
 
-import utils.llm_factory as factory
-from utils.providers import vendor_for
+import core.providers.llm_factory as factory
+from core.providers import vendor_for
+from test.configuration import overrides
 
 
 def _first_party(model, provider):
@@ -68,7 +69,7 @@ def test_new_model_profiles_preserve_modalities_limits_and_status(model_id, max_
     ("deepseek/deepseek-v4-flash", None, "DeepSeekChatModel"),
 ])
 def test_routes_use_native_models_without_rewriting_id(monkeypatch, name, provider, model_type):
-    monkeypatch.setitem(factory.EnvConfig.LLM_PROVIDERS, "openai", {"type":"openai", "api_mode":"chat_completions"})
+    monkeypatch.setitem(overrides().LLM_PROVIDERS, "openai", {"type":"openai", "api_mode":"chat_completions"})
     model = factory.create_agent_model(name, provider, timeout=30, max_retries=2)
     assert type(model).__name__ == model_type
     assert model.model_name == name
@@ -90,7 +91,7 @@ def test_deepseek_responses_routes_through_its_native_provider():
 
 def test_deepseek_reasoning_effort_uses_v4_values(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "deepseek_responses": {
@@ -115,7 +116,7 @@ def test_deepseek_reasoning_effort_uses_v4_values(monkeypatch):
 )
 def test_official_openai_route_detection_accepts_only_first_party_endpoints(monkeypatch, base_url):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "first_party": {
@@ -133,7 +134,7 @@ def test_official_openai_route_detection_accepts_only_first_party_endpoints(monk
 
 def test_openai_native_web_search_requires_responses_api(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "openai_chat_completions": {
@@ -152,7 +153,7 @@ def test_openai_native_web_search_requires_responses_api(monkeypatch):
 
 def test_openai_web_search_respects_switch_and_model_capabilities(monkeypatch):
     profile = {"type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com", "native_web_search": False}
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"openai": profile})
     assert factory.model_supports_native_web_search("gpt-5.4", "openai") is False
     profile["native_web_search"] = True
     assert factory.model_supports_native_web_search("gpt-image-2", "openai") is False
@@ -175,7 +176,7 @@ def test_openai_web_search_respects_switch_and_model_capabilities(monkeypatch):
     ],
 )
 def test_tool_search_uses_effective_provider_route(monkeypatch, model, mode, base_url, setting, expected):
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": {
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"openai": {
         "type": "openai", "api_mode": mode, "base_url": base_url, "native_tool_search": setting,
     }})
     assert factory.provider_supports_tool_search(model, "openai") is expected
@@ -194,8 +195,8 @@ def test_tool_search_uses_effective_provider_route(monkeypatch, model, mode, bas
 def test_hosted_tools_follow_official_model_and_workspace(monkeypatch, model, mode, base, expected):
     profile = {"type": "openai", "api_mode": mode, "file_search_vector_stores": {"group-1": ["vs_group"]}}
     monkeypatch.setenv("OPENAI_API_BASE", base)
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"custom": profile})
-    monkeypatch.setattr(factory.EnvConfig, "PAINT_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"custom": profile})
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True)
 
     def specs(workspace):
         middleware = factory.provider_hosted_tools_middleware(model, "custom", workspace_key=workspace)
@@ -207,13 +208,13 @@ def test_hosted_tools_follow_official_model_and_workspace(monkeypatch, model, mo
         assert actual["file_search"]["vector_store_ids"] == ["vs_group"]
     assert specs("dm-1").keys() == expected - {"file_search"}
     profile["native_code_interpreter"] = False
-    monkeypatch.setattr(factory.EnvConfig, "PAINT_MODULE_ENABLED", False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", False)
     assert specs("group-1").keys() == expected & {"file_search"}
 
 
 def test_openai_environment_endpoint_and_retention_are_used_by_the_same_route(monkeypatch):
     profile = {"type": "openai", "api_mode": "responses", "api_key": "fixture-key"}
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"openai": profile})
     monkeypatch.setenv("OPENAI_API_BASE", "https://gateway.example.com/v1")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://other.example.com/v1")
     client = factory.create_agent_model("gpt-5.4", "openai")
@@ -235,7 +236,7 @@ def test_openai_environment_endpoint_and_retention_are_used_by_the_same_route(mo
 
 def test_responses_proxy_can_explicitly_enable_native_web_search(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "responses_proxy": {
@@ -272,7 +273,7 @@ def test_official_openai_route_detection_rejects_compatible_and_non_openai_route
     base_url,
 ):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "candidate": {
@@ -307,7 +308,7 @@ def test_official_deepseek_route_detection_rejects_proxies_and_wrong_models(
     model,
 ):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "candidate": {
@@ -324,7 +325,7 @@ def test_official_deepseek_route_detection_rejects_proxies_and_wrong_models(
 
 def test_deepseek_responses_does_not_advertise_native_web_search(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "official_deepseek": {
@@ -351,7 +352,7 @@ def test_deepseek_responses_does_not_advertise_native_web_search(monkeypatch):
 
 def test_responses_proxy_can_explicitly_opt_in_to_native_web_search(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "responses_proxy": {
@@ -377,7 +378,7 @@ def test_responses_proxy_can_explicitly_opt_in_to_native_web_search(monkeypatch)
 ])
 def test_deepseek_hosted_search_is_enabled_for_official_flash(monkeypatch, adapter, mode, protocol):
     endpoint = "https://api.deepseek.com/anthropic" if mode == "messages" else "https://api.deepseek.com"
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"deepseek_route": {
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"deepseek_route": {
         "type": adapter, "api_mode": mode, "base_url": endpoint,
     }})
     supported, reason = factory.native_web_search_support("deepseek-flash", "deepseek_route")
@@ -389,7 +390,7 @@ def test_deepseek_hosted_search_is_enabled_for_official_flash(monkeypatch, adapt
 
 def test_deepseek_hosted_web_rejects_compatible_messages_gateways(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "deepseek_route": {
@@ -425,7 +426,7 @@ def test_deepseek_hosted_web_respects_endpoint_from_sdk_environment(monkeypatch)
 )
 def test_native_web_search_rejects_non_official_deepseek_routes(monkeypatch, model, base_url):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "responses_proxy": {
@@ -442,7 +443,7 @@ def test_native_web_search_rejects_non_official_deepseek_routes(monkeypatch, mod
 
 def test_deepseek_anthropic_routes_through_chat_anthropic(monkeypatch):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "deepseek_anthropic": {
@@ -471,7 +472,7 @@ def test_deepseek_anthropic_routes_through_chat_anthropic(monkeypatch):
 )
 def test_official_anthropic_route_detection_accepts_first_party_endpoints(monkeypatch, base_url):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "first_party": {
@@ -497,7 +498,7 @@ def test_official_anthropic_route_detection_accepts_first_party_endpoints(monkey
 )
 def test_official_anthropic_route_detection_rejects_other_endpoints(monkeypatch, base_url):
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "candidate": {
@@ -521,9 +522,9 @@ def test_official_anthropic_route_detection_rejects_other_endpoints(monkeypatch,
 ])
 def test_configured_provider_filters_protocol_specific_options(monkeypatch, adapter, mode, expected):
     url = "https://proxy.example/v1"
-    monkeypatch.setitem(factory.EnvConfig.LLM_PROVIDERS, "custom", {
+    monkeypatch.setitem(overrides().LLM_PROVIDERS, "custom", {
         "type": adapter, "api_mode": mode, "base_url": url, "api_key": "fixture",
-        "signal_extra_body": {"private_decision_setting": True},
+        "decision_extra_body": {"private_decision_setting": True},
     })
     model = factory.create_agent_model(
         "custom-model", "custom", timeout=45, extra_body={"top_k": 3}, reasoning_effort="medium",
@@ -561,16 +562,16 @@ def test_model_capabilities_default_to_text(monkeypatch):
 
 
 def test_model_capabilities_use_model_specific_config(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL", "basic-model")
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL_CAPABILITIES", ["text", "vision"])
+    monkeypatch.setattr(overrides(), "BASIC_MODEL", "basic-model")
+    monkeypatch.setattr(overrides(), "BASIC_MODEL_CAPABILITIES", ["text", "vision"])
 
     assert factory.get_model_capabilities("basic-model") == {"text", "vision"}
     assert factory.model_supports("basic-model", "vision") is True
 
 
 def test_model_capabilities_treat_image_as_vision(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL", "basic-model")
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL_CAPABILITIES", ["text", "image"])
+    monkeypatch.setattr(overrides(), "BASIC_MODEL", "basic-model")
+    monkeypatch.setattr(overrides(), "BASIC_MODEL_CAPABILITIES", ["text", "image"])
 
     assert factory.get_model_capabilities("basic-model", role="basic") == {"text", "vision"}
     assert factory.model_supports("basic-model", "vision", role="basic") is True
@@ -578,8 +579,8 @@ def test_model_capabilities_treat_image_as_vision(monkeypatch):
 
 
 def test_model_capabilities_fall_back_to_catalog_for_unconfigured_role(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "ADVAN_MODEL", "catalog-model")
-    monkeypatch.setattr(factory.EnvConfig, "ADVAN_MODEL_CAPABILITIES", [])
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL", "catalog-model")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL_CAPABILITIES", [])
     monkeypatch.setattr(
         factory,
         "catalog_model_profile",
@@ -602,19 +603,19 @@ def test_model_capabilities_fall_back_to_catalog_for_unconfigured_role(monkeypat
 
 
 def test_model_capabilities_are_resolved_by_role_for_shared_model(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL", "shared-model")
-    monkeypatch.setattr(factory.EnvConfig, "ADVAN_MODEL", "shared-model")
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL_CAPABILITIES", ["text"])
-    monkeypatch.setattr(factory.EnvConfig, "ADVAN_MODEL_CAPABILITIES", ["text", "vision"])
+    monkeypatch.setattr(overrides(), "BASIC_MODEL", "shared-model")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL", "shared-model")
+    monkeypatch.setattr(overrides(), "BASIC_MODEL_CAPABILITIES", ["text"])
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL_CAPABILITIES", ["text", "vision"])
 
     assert factory.model_supports("shared-model", "vision", role="basic") is False
     assert factory.model_supports("shared-model", "vision", role="advanced") is True
     assert factory.model_supports("shared-model", "vision") is True
 
 
-def test_model_capabilities_use_signal_model_config(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "SIGNAL_MODEL", "signal-model")
-    monkeypatch.setattr(factory.EnvConfig, "SIGNAL_MODEL_CAPABILITIES", ["text"])
+def test_model_capabilities_use_decision_model_config(monkeypatch):
+    monkeypatch.setattr(overrides(), "DECISION_MODEL", "signal-model")
+    monkeypatch.setattr(overrides(), "DECISION_MODEL_CAPABILITIES", ["text"])
 
     assert factory.get_model_capabilities("signal-model") == {"text"}
     assert factory.model_supports("signal-model", "text") is True
@@ -622,10 +623,10 @@ def test_model_capabilities_use_signal_model_config(monkeypatch):
 
 
 def test_provider_capabilities_do_not_override_model_capabilities(monkeypatch):
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL", "basic-model")
-    monkeypatch.setattr(factory.EnvConfig, "BASIC_MODEL_CAPABILITIES", [])
+    monkeypatch.setattr(overrides(), "BASIC_MODEL", "basic-model")
+    monkeypatch.setattr(overrides(), "BASIC_MODEL_CAPABILITIES", [])
     monkeypatch.setattr(
-        factory.EnvConfig,
+        overrides(),
         "LLM_PROVIDERS",
         {
             "text_gateway": {
@@ -642,7 +643,7 @@ def test_provider_capabilities_do_not_override_model_capabilities(monkeypatch):
 
 def test_openai_62_omits_temperature_and_maps_unsupported_effort(monkeypatch):
     profile = {"type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com"}
-    monkeypatch.setattr(factory.EnvConfig, "LLM_PROVIDERS", {"openai": profile})
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"openai": profile})
     client = factory.create_agent_model("gpt-6.2-sol", "openai", temperature=0, reasoning_effort="none")
     assert "temperature" not in client.settings
     assert client.settings["openai_reasoning_effort"] == "low"

@@ -6,11 +6,12 @@ from arclet.alconna import Alconna, Args, Arparma, MultiVar, Subcommand
 from nonebot import on_command
 from nonebot.adapters.milky.event import MessageEvent
 
+from core.adapters.milky.alconna import AlconnaQuery, Query, UniMessage, on_alconna
+from core.adapters.milky.command_cards import CardRow, send_command_card
+from core.bootstrap.services import bot_config
+from core.infrastructure.configs import get_provider_profile
+from core.infrastructure.database import GroupSettingsManager, get_engine
 from models import get_model_display_name
-from utils.alconna import AlconnaQuery, Query, UniMessage, on_alconna
-from utils.command_cards import CardRow, send_command_card
-from utils.configs import EnvConfig, get_provider_profile
-from utils.database import GroupSettingsManager, get_engine
 
 model_cmd = on_command("model", priority=2, block=True, aliases={"模型", "模型设置"})
 quota_cmd = on_command("quota", priority=2, block=True, aliases={"额度", "周额度"})
@@ -102,23 +103,28 @@ def _set_menu_rows(event: MessageEvent) -> list[CardRow]:
     ]
 
 
-def _current_model_rows() -> list[CardRow]:
+async def _current_model_rows() -> list[CardRow]:
+    from core.bridge.client import worker
+
+    info = await worker.operation("model/info")
+
     def row(label: str, model: str, provider: str) -> CardRow:
         return CardRow(label, _model_display_name(model, provider))
 
     rows = [
-        row("对话模型", EnvConfig.ADVAN_MODEL, EnvConfig.ADVAN_MODEL_PROVIDER),
-        row("辅助模型", EnvConfig.BASIC_MODEL, EnvConfig.BASIC_MODEL_PROVIDER),
+        CardRow("对话模型", info["advanced"]),
+        CardRow("辅助模型", info["basic"]),
     ]
-    if EnvConfig.PAINT_MODULE_ENABLED:
-        rows.append(row("绘图模型", EnvConfig.PAINT_MODEL, EnvConfig.PAINT_MODEL_PROVIDER))
-    if EnvConfig.VIDEO_MODULE_ENABLED:
-        rows.append(row("视频模型", EnvConfig.VIDEO_MODEL, EnvConfig.VIDEO_MODEL_PROVIDER))
+    snapshot = bot_config()
+    if snapshot.PAINT_MODULE_ENABLED:
+        rows.append(row("绘图模型", snapshot.PAINT_MODEL, snapshot.PAINT_MODEL_PROVIDER))
+    if snapshot.VIDEO_MODULE_ENABLED:
+        rows.append(row("视频模型", snapshot.VIDEO_MODEL, snapshot.VIDEO_MODEL_PROVIDER))
     return rows
 
 
 async def _send_current_model_summary() -> None:
-    await send_command_card("当前模型配置", _current_model_rows())
+    await send_command_card("当前模型配置", await _current_model_rows())
 
 
 async def _is_plain_wake(_event, _bot, _state, result: Arparma) -> bool:
@@ -175,14 +181,15 @@ def _set_wake_remove(group_id: int, word: str) -> str:
     words = _group_settings().get(group_id, SET_WAKE_KEY)
     if words:
         return f"✅ 唤醒词「{word}」已移除。当前唤醒词：{', '.join(words)}"
-    return f"✅ 唤醒词「{word}」已移除。将使用默认唤醒词「{EnvConfig.BOT_NAME}」。"
+    return f"✅ 唤醒词「{word}」已移除。将使用默认唤醒词「{bot_config().BOT_NAME}」。"
 
 
 def _set_wake_clear(group_id: int) -> str:
     count = _group_settings().clear(group_id, SET_WAKE_KEY)
+    snapshot = bot_config()
     if count == 0:
-        return f"当前群未设置唤醒词，无需清空。使用默认唤醒词「{EnvConfig.BOT_NAME}」。"
-    return f"✅ 已清空 {count} 个唤醒词，将使用默认唤醒词「{EnvConfig.BOT_NAME}」。"
+        return f"当前群未设置唤醒词，无需清空。使用默认唤醒词「{snapshot.BOT_NAME}」。"
+    return f"✅ 已清空 {count} 个唤醒词，将使用默认唤醒词「{snapshot.BOT_NAME}」。"
 
 
 @settings.assign("$main")
@@ -204,7 +211,7 @@ async def handle_set_wake_show(event: MessageEvent):
     if words:
         await send_command_card("当前群唤醒词", [CardRow(word) for word in words])
     else:
-        await UniMessage.text(f"当前群未设置唤醒词，使用默认唤醒词「{EnvConfig.BOT_NAME}」。").send()
+        await UniMessage.text(f"当前群未设置唤醒词，使用默认唤醒词「{bot_config().BOT_NAME}」。").send()
 
 
 @settings.assign("wake.add")
@@ -255,7 +262,7 @@ async def handle_quota(event: MessageEvent):
     """Stay available even when the next model request would be refused."""
     from sqlalchemy.exc import SQLAlchemyError
 
-    from utils.agents.harness_controls import weekly_quota_text
+    from core.adapters.milky.quota import weekly_quota_text
 
     try:
         report = await weekly_quota_text(event.get_user_id())

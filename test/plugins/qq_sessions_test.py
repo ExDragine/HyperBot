@@ -10,19 +10,22 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import event
-from sqlmodel import Session, select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
-from utils.agent_protocol import DeliveryReceipt, DeliveryStatus
-from utils.agents.transcript import TurnMessage
-from utils.database import Message, MessageDatabase, get_engine
-from utils.database.qq_sessions import QqSessionKey, QqSessionTurn
-from utils.delivery import DeliveryResult
+from core.contracts import DeliveryReceipt, DeliveryStatus
+from core.contracts.delivery import DeliveryResult
+from core.contracts.sessions import QqSessionKey
+from core.contracts.transcript import TurnMessage
+from core.infrastructure.database import Message, MessageDatabase, get_engine
+from core.infrastructure.database.qq_sessions import QqSessionTurn
+from core.runtime.runtime_gateway import HyperBotRuntime
+from test.configuration import overrides
 
 
 @pytest.fixture
 def database(tmp_path, monkeypatch):
-    from utils.database import store
+    from core.infrastructure.database import store
 
     url = f"sqlite:///{tmp_path / 'sessions.db'}"
     monkeypatch.setattr(store, "get_engine", lambda: get_engine(url))
@@ -34,7 +37,6 @@ def agent(database, monkeypatch):
     from plugins.agent import handlers
 
     monkeypatch.setattr(handlers.storage, "messages_db", database)
-    monkeypatch.setattr(handlers, "QqToolProvider", lambda: SimpleNamespace(tools=lambda _capabilities: ()))
     return handlers
 
 
@@ -72,7 +74,7 @@ async def test_session_binding_is_checked_before_read_and_confirmed_write(databa
 
 
 async def _run(agent, key, trigger_id, sequence, text, *, when=1000, quote=None):
-    from plugins.agent.session_admission import reserve
+    from core.application.qq.session_admission import reserve
 
     admission = reserve(key)
     assert await agent.storage.get_database().qq_sessions.enqueue(key, trigger_id)
@@ -101,7 +103,7 @@ async def test_personal_turns_bundle_the_interval_and_mark_replies_delivered_aft
     async def send(*_args):
         return DeliveryResult(attempted=1, sent=1, message_ids=(5_000 + len(seen),))
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     monkeypatch.setattr(agent, "send_messages", send)
     alice = QqSessionKey(99, 20, 10)
     bob = QqSessionKey(99, 20, 11)
@@ -149,7 +151,7 @@ async def test_group_history_reaches_qq_agent_by_default_and_keeps_the_requestin
         return {"response": {"messages": [TurnMessage(role="assistant", content="确认安排")]}}
 
     alice, bob = QqSessionKey(99, 20, 10), QqSessionKey(99, 20, 11)
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "send_messages", AsyncMock(return_value=DeliveryResult(1, 1, message_ids=(42, 43))))
     first = await _user(database, 41, "周日排练")
     assert await _run(agent, alice, first, 41, "周日排练")
@@ -184,7 +186,7 @@ async def test_recall_of_shared_source_while_generating_stops_delivery(agent, da
         return {"response": {"messages": [TurnMessage(role="assistant", content="继续")]}}
 
     send = AsyncMock()
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "send_messages", send)
     async with asyncio.timeout(8), asyncio.TaskGroup() as tasks:
         run = tasks.create_task(_run(agent, bob, followup, 73, "几点？", when=3000))
@@ -243,7 +245,7 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
         async def chat_agent(self, *_args, **_kwargs):
             return {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
 
     async def send(_delivery, _target, _response):
         assert _turn_row(database, trigger_id).status == "sending"
@@ -256,7 +258,7 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
     assert turn.delivery_status == status.value
     assert turn.status == ("settled" if status == DeliveryStatus.PARTIAL else status.value)
     with Session(database.engine) as session:
-        row = session.exec(select(Message).where(Message.role == "assistant")).first()
+        row = session.scalars(select(Message).where(Message.role == "assistant")).first()
         if status == DeliveryStatus.PARTIAL:
             assert row.id == turn.reply_message_id
             assert row.content == "部分送达的文字"
@@ -267,7 +269,7 @@ async def test_only_confirmed_delivery_is_linked_to_trigger(agent, database, mon
 
 @pytest.mark.asyncio
 async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_reply(agent, database, monkeypatch):
-    from plugins.agent.session_admission import reserve
+    from core.application.qq.session_admission import reserve
 
     key = QqSessionKey(99, None, 10)
     trigger_id = await _user(database, 700, "trigger", group=None)
@@ -284,9 +286,9 @@ async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_r
 
     mock_send = AsyncMock(side_effect=send)
     response = {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=AsyncMock(return_value=response)))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=AsyncMock(return_value=response))))
     monkeypatch.setattr(agent, "send_messages", mock_send)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 1)
     try:
         await agent._process_queued_agent_request(context, [], bot=object())
     finally:
@@ -300,7 +302,7 @@ async def test_timeout_during_delivery_stays_unknown_and_does_not_send_another_r
 @pytest.mark.asyncio
 @pytest.mark.parametrize("slow_stage", ["media", "normalization"])
 async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(agent, database, monkeypatch, slow_stage):
-    from plugins.agent.message_normalizer import NormalizedMessage
+    from core.adapters.milky.message_normalizer import NormalizedMessage
 
     first_preparing = asyncio.Event()
     second_prepared = asyncio.Event()
@@ -334,7 +336,7 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
             called.append(kwargs["user_text"])
             return {"response": {"messages": [TurnMessage(role="assistant", content="回复")]}}
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     bot = SimpleNamespace(self_id="99", send_group_message_reaction=AsyncMock())
     monkeypatch.setattr(agent, "message_extract", extract)
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
@@ -363,7 +365,7 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
 
     assert called == ["another user", "first", "second"]
     with Session(database.engine) as session:
-        triggers = session.exec(select(Message.id).where(Message.role == "user").order_by(Message.id)).all()
+        triggers = session.scalars(select(Message.id).where(Message.role == "user").order_by(Message.id)).all()
     assert _turn_row(database, triggers[1]).previous_trigger_id == triggers[0]
 
 
@@ -371,7 +373,7 @@ async def test_ingress_orders_same_user_even_when_later_media_is_ready_first(age
 async def test_recall_hides_cached_quote_and_snapshot_even_when_notice_precedes_insert(agent, database):
     from nonebot.adapters.milky.event import MessageRecallEvent
 
-    from plugins.agent.reply_context import MessageSource, load_message_context
+    from core.adapters.milky.reply_context import MessageSource, load_message_context
 
     async def recall(sequence):
         await agent.handle_session_notice(MessageRecallEvent(time=1, self_id=99, data={
@@ -448,7 +450,7 @@ async def test_raw_ingress_is_recoverable_only_until_turn_enqueued(database):
 async def test_cancel_only_stops_request_owned_by_command_sender(agent, database, monkeypatch):
     from nonebot.exception import FinishedException
 
-    from plugins.agent.session_admission import QQ_REQUEST_CANCELLED, reserve
+    from core.application.qq.session_admission import QQ_REQUEST_CANCELLED, reserve
 
     key = QqSessionKey(99, 20, 10)
     ready = asyncio.Event()
@@ -515,7 +517,7 @@ async def test_membership_notice_suppresses_running_group_reply(agent, database,
         return {"response": {"messages": [TurnMessage(role="assistant", content="reply")]}}
 
     send = AsyncMock()
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "send_messages", send)
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
         turn = tasks.create_task(_run(agent, key, trigger, 250, "trigger"))
@@ -529,7 +531,7 @@ async def test_membership_notice_suppresses_running_group_reply(agent, database,
 
 
 def test_admission_caps_person_and_group():
-    from plugins.agent.session_admission import MAX_PENDING_PER_GROUP, MAX_PENDING_PER_USER, reserve
+    from core.application.qq.session_admission import MAX_PENDING_PER_GROUP, MAX_PENDING_PER_USER, reserve
 
     entries = []
     try:
@@ -569,14 +571,14 @@ async def test_mismatched_bot_does_not_start_qq_ingress(agent, monkeypatch):
 async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, database, monkeypatch, withdraw):
     import nonebot
 
-    from plugins.agent.session_admission import QqAdmission, reserve
+    from core.application.qq.session_admission import QqAdmission, reserve
 
     bots = {key: SimpleNamespace(self_id=key, send_group_message_reaction=AsyncMock()) for key in ("88", "99")}
     monkeypatch.setattr(nonebot, "get_bots", lambda: bots)
     hydrate = AsyncMock(return_value=([b"photo"], [], 101))
     chat = AsyncMock(return_value={"response": {"messages": [TurnMessage(role="assistant", content="ok")]}})
     monkeypatch.setattr(agent, "hydrate_recent_media_context", hydrate)
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "message_gateway", AsyncMock(return_value=True))
     monkeypatch.setattr(agent, "send_messages", AsyncMock(return_value=DeliveryResult(attempted=1, sent=1)))
     await _user(database, 101, "[图片]")
@@ -608,7 +610,7 @@ async def test_queued_recent_media_uses_event_bot_and_rechecks_source(agent, dat
 
 @pytest.mark.parametrize("committed", [False, True])
 async def test_cancel_during_file_index_only_cleans_unindexed_files(agent, database, monkeypatch, tmp_path, committed):
-    from plugins.agent.attachments import stage_message_bytes
+    from core.adapters.milky.attachments import stage_message_bytes
 
     files = []
     blocked = asyncio.Event()
@@ -644,7 +646,7 @@ async def test_cancel_during_file_index_only_cleans_unindexed_files(agent, datab
 
 
 async def test_cancel_waits_for_inflight_sqlite_commit_before_removing_file(database, tmp_path):
-    from plugins.agent.attachments import PendingAttachments, stage_message_bytes
+    from core.adapters.milky.attachments import PendingAttachments, stage_message_bytes
 
     message_id = await _user(database, 101, "file")
     item = await stage_message_bytes(
@@ -682,12 +684,12 @@ async def test_cancel_waits_for_inflight_sqlite_commit_before_removing_file(data
 
 
 @pytest.mark.asyncio
-async def test_private_chat_receives_only_approved_native_history(agent, database, monkeypatch, tmp_path):
+async def test_private_chat_receives_only_approved_native_history(agent, database, monkeypatch, tmp_path, scripted_acp):
     from pydantic_ai import Agent, Conversation
 
+    from core.application.neutral_core import HyperBotCore
+    from core.runtime import cognitive
     from test.integration.scripted_model import answer, scripted_model
-    from utils.agents import cognitive
-    from utils.agents.neutral_core import HyperBotCore
     seen, sessions = [], []
     model = scripted_model(
         observe=lambda _, parts: seen.append(str(parts)),
@@ -702,7 +704,7 @@ async def test_private_chat_receives_only_approved_native_history(agent, databas
 
     monkeypatch.setattr(Agent, "run", track)
     monkeypatch.setattr(agent, "HyperBotCore", HyperBotCore)
-    monkeypatch.setattr(agent, "chat_engine", cognitive.ChatEngine())
+    monkeypatch.setattr(agent, "prompt_runtime", scripted_acp)
     monkeypatch.setattr(cognitive, "create_agent_model", lambda **_: model)
     monkeypatch.setattr(cognitive, "native_web_search_support", lambda *_: (False, "offline"))
     sent = []
@@ -793,7 +795,7 @@ async def test_private_recovery_delivers_new_turn_once_without_retrying_failed_i
         return {"response": {"messages": [TurnMessage(role="assistant", content="ok")]}}
 
     send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1, message_ids=(88,)))
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "send_messages", send)
     previous = await _user(database, 41, "bad-input", group=None)
     await database.qq_sessions.enqueue(key, previous)

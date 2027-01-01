@@ -26,16 +26,20 @@ async def test_toolbox_loads_and_caches_its_menu_from_another_directory(monkeypa
     assert all(term in surface.text() for term in ("6 生物", "13 WPD", "1 火点", "8 温克尔Ⅲ", "animoff"))
 
 
-
-def test_clockwork_daily_news_is_a_compatibility_wrapper():
+def test_news_handler_and_templates_are_independent_of_working_directory(tmp_path, monkeypatch):
+    from core.adapters.news import rendering, scheduler
     from plugins.clockwork import task_handlers
 
-    assert callable(task_handlers.daily_news)
+    monkeypatch.chdir(tmp_path)
+    assert callable(scheduler.daily_news)
+    assert not hasattr(task_handlers, "daily_news")
+    html = rendering.render_html({"scheduled_at": 0, "payload": {"top_stories": []}, "evidence": []})
+    assert "1970-01-01" in html
 
 
 @pytest.mark.asyncio
 async def test_agent_reads_its_reply_prompt_from_another_directory(monkeypatch, tmp_path):
-    from plugins.agent import gateway
+    from core.adapters.milky import gateway
 
     class History:
         async def count_group_messages_since(self, **kwargs):
@@ -45,7 +49,7 @@ async def test_agent_reads_its_reply_prompt_from_another_directory(monkeypatch, 
             return None
 
     async def decide(self, messages, questions):
-        from utils.decision import DecisionResult
+        from core.decision import DecisionResult
 
         question = questions["should_reply"]
         assert question["type"] == "predicate"
@@ -57,7 +61,7 @@ async def test_agent_reads_its_reply_prompt_from_another_directory(monkeypatch, 
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(gateway.storage, "messages_db", History())
-    monkeypatch.setattr(gateway.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(gateway.AcpDecisionProvider, "decide", decide)
     monkeypatch.setattr(gateway, "_reply_check_next_at", {})
     history = AsyncMock(return_value=[{"content": "帮我解释这条报错"}])
     assert await gateway._reply_check_should_reply(123, "帮我解释这条报错", history)

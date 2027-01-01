@@ -9,14 +9,14 @@ from nonebot.adapters.milky.message import Message
 from nonebot.params import CommandArg
 from nonebot.permission import SUPERUSER
 
-from utils.command_cards import CardRow, send_command_card
-from utils.timeutil import SHANGHAI
+from core.adapters.milky.command_cards import CardRow, send_command_card
+from core.timeutil import SHANGHAI
 
 
 def get_task_manager():
-    from . import task_manager
+    from core.bootstrap.services import task_manager
 
-    return task_manager
+    return task_manager()
 
 
 task_cmd = on_command("task", priority=6, block=True, aliases={"任务", "定时任务"})

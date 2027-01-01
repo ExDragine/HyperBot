@@ -5,12 +5,11 @@
 
 import logging
 
-from utils.agents.artifacts import media_artifact
-from utils.browser_capture import screenshot
-from utils.configs import EnvConfig
-from utils.llm_factory import model_supports
-from utils.media import resolve_media, standard_media_block
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.infrastructure.browser_capture import screenshot
+from core.infrastructure.configs import current_config
+from core.media import media_artifact, resolve_media, standard_media_block
+from core.providers.llm_factory import model_supports
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +63,7 @@ async def webpage_screenshot(
         if selector:
             summary += f" (元素: {selector})"
         content: str | list[dict] = summary
-        if model_supports(EnvConfig.ADVAN_MODEL, "vision", role="advanced"):
+        if model_supports(current_config().ADVAN_MODEL, "vision", role="advanced"):
             content = [
                 {"type": "text", "text": summary},
                 standard_media_block(resolve_media(image_bytes, "image")),

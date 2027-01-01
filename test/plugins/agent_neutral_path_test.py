@@ -7,8 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_protocol import AgentArtifact, AgentResponse
-from utils.delivery import DeliveryResult
+from core.contracts import AgentArtifact, AgentResponse
+from core.contracts.delivery import DeliveryResult
+from core.runtime.runtime_gateway import HyperBotRuntime
+from test.configuration import overrides
 
 
 def _context(agent, **overrides):
@@ -184,7 +186,7 @@ async def test_weekly_exhaustion_obeys_qq_addressing(agent, monkeypatch, context
     })
     send = AsyncMock(return_value=DeliveryResult(attempted=1, sent=1))
     db = SimpleNamespace(qq_sessions=SimpleNamespace(silent=AsyncMock()), insert=AsyncMock())
-    monkeypatch.setattr(agent, "chat_engine", SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(SimpleNamespace(chat_agent=chat)))
     monkeypatch.setattr(agent, "send_messages", send)
     monkeypatch.setattr(agent.storage, "messages_db", db)
     context = _context(agent, message_id=18, **context_options)
@@ -209,14 +211,16 @@ async def test_weekly_warning_follows_confirmed_answers_only(agent, monkeypatch)
     from pydantic_ai_harness.spend_limits import SpendEntry
     from sqlalchemy import create_engine
 
-    from utils.agents.harness_controls import WeeklyQuota
-    from utils.agents.qq_turn import current_turn
-    from utils.database import spend
+    from core.application.qq.qq_turn import current_turn
+    from core.infrastructure import spend
+    from core.infrastructure.weekly_budget import WeeklyBudget
+
+    monkeypatch.setattr("core.adapters.milky.quota.QuotaAccount", WeeklyBudget)
 
     engine = create_engine("sqlite://")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    monkeypatch.setattr(agent.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 100)
-    quota = WeeklyQuota("7", 100)
+    monkeypatch.setattr("core.adapters.milky.quota.weekly_limit", AsyncMock(return_value=100))
+    quota = WeeklyBudget("7", 100)
     (status,) = await quota.limits.status(scope=quota._scope())
     await quota.store.add_many([SpendEntry(key=status.key, usd=Decimal(90))])
     sent = []
@@ -492,7 +496,7 @@ async def test_artifact_response_is_handled_without_legacy_retry(agent, monkeypa
 
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args, **_kwargs: Core())
     monkeypatch.setattr(agent, "send_messages", send_messages)
-    monkeypatch.setattr("utils.message.send_artifacts", send_artifacts)
+    monkeypatch.setattr("core.adapters.milky.message.send_artifacts", send_artifacts)
 
     class Database:
         async def insert(self, **kwargs):
@@ -524,7 +528,7 @@ async def test_qq_orchestrator_honors_configured_history_limit(agent, monkeypatc
     async def send(*args, **kwargs):
         return DeliveryResult(attempted=1, sent=1)
 
-    monkeypatch.setattr(agent.EnvConfig, "QUERY_MESSAGE_NUMBERS", 100)
+    monkeypatch.setattr(overrides(), "QUERY_MESSAGE_NUMBERS", 100)
     monkeypatch.setattr(agent, "HyperBotCore", lambda *_args: Core())
     monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", send)
@@ -538,8 +542,8 @@ async def test_parallel_qq_policies_isolate_inherited_context(agent, monkeypatch
     import asyncio
     from unittest.mock import AsyncMock
 
-    from utils.agents.group_turn import group_run
-    from utils.agents.private_turn import PrivateRun, private_run
+    from core.application.qq.group_turn import group_run
+    from core.application.qq.private_turn import PrivateRun, private_run
     ready = asyncio.Barrier(2)
     seen = set()
 
@@ -579,9 +583,9 @@ async def test_parallel_qq_policies_isolate_inherited_context(agent, monkeypatch
 async def test_shared_qq_boundary_rejects_mismatches_before_routing(agent, group_id, mismatch):
     from unittest.mock import AsyncMock
 
-    from plugins.agent.qq_conversation import conversation_for
-    from utils.agent_protocol import ConversationRef
-    from utils.agents.runtime import conversation_workspace_key
+    from core.application.qq.qq_conversation import conversation_for
+    from core.concurrency import conversation_workspace_key
+    from core.contracts import ConversationRef
 
     context = _context(agent, group_id=group_id)
     target = ConversationRef("qq", "86" if mismatch == "bot" else "42",

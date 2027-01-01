@@ -4,8 +4,9 @@ import base64
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import AgentArtifact
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import AgentContext
+from test.configuration import overrides
 
 
 def _data_url(mime_type: str, raw: bytes) -> str:
@@ -24,7 +25,7 @@ async def test_get_video_uses_shared_video_service(load_tool_module, monkeypatch
         return mod.VideoGenerationResult(raw=b"generated-video")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video("a happy horse", context=AgentContext("10001"))
 
@@ -46,7 +47,7 @@ async def test_get_video_can_return_url_artifact(load_tool_module, monkeypatch):
         return mod.VideoGenerationResult(url="https://example.com/video.mp4")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video("a happy horse", context=AgentContext("10001"))
 
@@ -84,7 +85,7 @@ async def test_get_video_image_input_uses_latest_user_image(load_tool_module, mo
         return mod.VideoGenerationResult(raw=b"generated-video")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video("make this move", input_type="image", context=AgentContext("10001"), state=state)
 
@@ -118,7 +119,7 @@ async def test_get_video_image_input_prefers_injected_image_inputs(load_tool_mod
         return mod.VideoGenerationResult(raw=b"generated-video")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     await mod.get_video("make this move", input_type="image", context=AgentContext("10001"), state=state)
 
@@ -149,7 +150,7 @@ async def test_get_video_video_input_uses_latest_user_video(load_tool_module, mo
         return mod.VideoGenerationResult(raw=b"generated-video")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video("extend it", input_type="video", context=AgentContext("10001"), state=state)
 
@@ -183,7 +184,7 @@ async def test_get_video_video_input_prefers_injected_video_inputs(load_tool_mod
         return mod.VideoGenerationResult(raw=b"generated-video")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     await mod.get_video("extend it", input_type="video", context=AgentContext("10001"), state=state)
 
@@ -199,7 +200,7 @@ async def test_get_video_image_input_without_image_fails_before_service_call(loa
         raise AssertionError("generate_video should not be called without image input")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video(
         "make this move", input_type="image", context=AgentContext("10001"), state={"messages": []}
@@ -217,7 +218,7 @@ async def test_get_video_video_input_without_video_fails_before_service_call(loa
         raise AssertionError("generate_video should not be called without video input")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_video("extend it", input_type="video", context=AgentContext("10001"), state={"messages": []})
 
@@ -233,7 +234,7 @@ async def test_get_video_respects_disabled_module(load_tool_module, monkeypatch)
         raise AssertionError("generate_video should not be called while disabled")
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", False, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", False, raising=False)
 
     text, artifact = await mod.get_video("a happy horse", context=AgentContext("10001"))
 
@@ -257,9 +258,9 @@ async def test_get_video_rate_limits_by_injected_user_id(load_tool_module, monke
 
     monkeypatch.setattr(mod, "generate_video", fake_generate_video)
     monkeypatch.setattr(mod, "video_rate_limiter", DenyLimiter())
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_MODULE_ENABLED", True, raising=False)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_RATE_LIMIT_MAX_REQUESTS", 1, raising=False)
-    monkeypatch.setattr(mod.EnvConfig, "VIDEO_RATE_LIMIT_WINDOW_SECONDS", 900, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_RATE_LIMIT_MAX_REQUESTS", 1, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_RATE_LIMIT_WINDOW_SECONDS", 900, raising=False)
 
     text, artifact = await mod.get_video("a happy horse", context=AgentContext("10001"))
 
@@ -270,7 +271,7 @@ async def test_get_video_rate_limits_by_injected_user_id(load_tool_module, monke
 
 def test_get_video_tool_schema_hides_injected_state(load_tool_module):
     mod = load_tool_module("video")
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
     args = native_tool(mod.get_video, None).tool_def.parameters_json_schema["properties"]
 
     assert "prompt" in args

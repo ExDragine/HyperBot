@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup
 
-from utils.markdown_components import has_markdown_components, markdown_components_plugin
-from utils.markdown_math import message_markdown
-from utils.markdown_rich import render_rich_markdown_blocks
+from core.infrastructure.rendering.markdown_components import has_markdown_components, markdown_components_plugin
+from core.infrastructure.rendering.markdown_math import message_markdown
+from core.infrastructure.rendering.markdown_rich import render_rich_markdown_blocks
 
 
 def _render(source: str) -> BeautifulSoup:

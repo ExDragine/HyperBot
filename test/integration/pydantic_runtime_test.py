@@ -23,15 +23,16 @@ from types import SimpleNamespace
 sys.path.insert(0, sys.argv[1])
 
 from pydantic_ai.workspaces import WorkspaceReadOnlyError
-from utils.agent_context import AgentContext
-from utils.tool_registry import tool
+from core.contracts.agent_context import AgentContext
+from core.capabilities.tool_registry import tool
 from test.integration.scripted_model import answer, scripted_model, pai
-from utils.agents import cognitive
-from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
-from utils.agents.subagents import document
-from utils.agents.harness_workspace import HarnessWorkspace
-from utils.agents.private_turn import PrivateRun, private_run
-from utils.providers.web_search import WebSearch
+from core.runtime import cognitive
+from core.contracts.runtime import AgentRuntimeRequest
+from core.runtime.runtime_gateway import HyperBotRuntime
+from core.runtime.subagents import document
+from core.runtime.harness_workspace import HarnessWorkspace
+from core.application.qq.private_turn import PrivateRun, private_run
+from core.providers.web_search import WebSearch
 
 calls, events, writes = [], [], []
 
@@ -102,7 +103,7 @@ async def main():
         events.clear()
         model = scripted_model(observe=observe, responses=list(answers))
         cognitive.create_agent_model = lambda **kw: model
-        result = await runtime.run(AgentRuntimeRequest(
+        result = await runtime._execute(AgentRuntimeRequest(
             prompt=prompt, user_id=user_id, group_member_role="member", **options,
         ), progress_reporter=report)
         assert result["status"] in ("success", "silent"), result
@@ -178,7 +179,8 @@ async def main():
     assert writes == [*old, ("123", "member", "fixed")], writes
     writes[:] = old
 
-    from utils.agents.group_turn import GroupRun, group_run, _room_key, clear_group_memory
+    from core.application.qq.group_turn import GroupRun, group_run
+    from core.runtime.entry_policy import clear_group_memory
 
     async def group_answer(bot, gid, actor, *answers):
         with group_run.set(GroupRun(actor, gid, bot_id=bot)):
@@ -219,7 +221,9 @@ async def main():
     await group_answer("42", 456, "126",
         answer("", tool_calls=[call("write_memory", "unsafe", content="password: example-test-value")]),
         answer("declined"))
-    notebook = Path("cache/hyperbot/groups/notebooks") / _room_key("42", 456) / "SOUL.md"
+    # Existing on-disk address for bot 42 and group 456, independent of the current implementation.
+    scope = "56d0518a003a7bf27fa342b4ca93fa25e079d9077be4d9036de77c985d294426"
+    notebook = Path("cache/hyperbot/groups/notebooks") / scope / "SOUL.md"
     assert "group-brief-style" in notebook.read_text() and "example-test-value" not in notebook.read_text()
     await clear_group_memory("42", 456)
     assert not notebook.exists() and group_run.get() is None
@@ -264,14 +268,14 @@ async def main():
         call("uncertain_write", "first"), call("guarded_write", "never"),
     ])])
     writes.clear()
-    failed = await runtime.run(AgentRuntimeRequest(
+    failed = await runtime._execute(AgentRuntimeRequest(
         prompt="write", user_id="123", tool_overrides=(uncertain_write,),
     ))
     assert failed["error_code"] == "tool_execution_uncertain" and writes == ["uncertain"], failed
     assert "private receipt" not in str(failed)
 
     cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, responses=[answer("", tool_calls=[call("pending", "wait")])])
-    running = asyncio.create_task(runtime.run(AgentRuntimeRequest(
+    running = asyncio.create_task(runtime._execute(AgentRuntimeRequest(
         prompt="wait", user_id="123", tool_overrides=(pending,),
     )))
     await asyncio.wait_for(started.wait(), timeout=5)

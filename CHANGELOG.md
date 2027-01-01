@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Bot and Harness now bind independent configuration snapshots at startup.
+  Clockwork separates task storage, state transitions and APScheduler triggers.
+  Existing schedules and delivery records use the same database schema.
+
+- Bind task receipts to the exact pending question or recovery attempt. Check migrated tables and unique indexes at startup, guard snapshots against layout mistakes, and preserve shared attachments across relative and absolute path references.
+
+- Replace SQLModel with SQLAlchemy and aiosqlite. Add Bot Alembic revisions, opt-in state directories, offline snapshots, deferred attachment cleanup and session-bound ACP confirmation retries.
+
+- Use ACP content blocks and notice updates. Authenticate optional bearer tokens during WebSocket upgrade. Standard ACP v2 clients can use restricted chat. QQ hosts negotiate `hyperbot.qq/v3` in capabilities.
+
+- Require WSS at `/acp` with mutual TLS, including loopback deployments. Install client and server certificates before switching both endpoints. A shared token is optional additional authentication.
+
+- Require ACP v2 Preview on both ends. Prompt acceptance and completion are separate. Install matching Bot and Harness builds before resuming traffic.
+
+- Split QQ and Harness into independently deployable projects with separate locks, credentials and storage. See [deployment](docs/deployment.md) to export the budget ledger and configure ACP v2 Preview with the `hyperbot.qq/v3` extension. Interrupted turns are never replayed.
+- Isolated application workflows from SQLModel, Pydantic AI Harness and provider implementations. Scheduled agent handlers now receive immutable task snapshots. The scheduler rechecks authorization before sending.
+
+- Removed the Dashboard plugin, web UI, admin API, JWT settings and dedicated dependencies. Use `env.toml` for configuration and restart after editing.
+- Moved application code from `utils` and plugin internals into `core`. Custom integrations using the interim `hyperbot` package should update imports to `core` and use `core.contracts`. Database names, stored messages and notebook paths are unchanged.
+- Local media delivery now requires typed `AgentArtifact` receipts.
+- Clockwork migrates existing daily news handlers before restoring scheduled jobs, preserving their schedules, targets and enabled state.
 - QQ loads up to four previous messages only when evaluating an unsolicited group reply. Queued turns still read their own session history.
 - Clockwork user jobs now use the same restricted tool set for all targets and delivery modes. The dispatcher handles delivery.
 - Simplified per-key execution locks, consolidated QQ media budgeting and cached static skill tool declarations without sharing permissions across turns.

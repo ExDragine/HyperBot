@@ -104,7 +104,7 @@ async def _receive(event: MessageEvent):
     ({"PAINT_WHITELIST_PERSON_LIST": ["456"], "PAINT_BLACKLIST_PERSON_LIST": [456]}, False),
 ])
 def test_private_media_permission_uses_user_whitelist(monkeypatch, policy, allowed):
-    monkeypatch.setattr(playground, "EnvConfig", _env(PAINT_WHITELIST_MODE=True, **policy))
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(PAINT_WHITELIST_MODE=True, **policy))
     event = types.SimpleNamespace(get_user_id=lambda: "456", data=types.SimpleNamespace(group=None))
 
     assert playground._has_media_permission(event) is allowed
@@ -124,7 +124,7 @@ async def test_paint_command_generates_image(monkeypatch, command):
         captured["reference_images"] = reference_images
         return b"image-bytes"
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(), raising=False)
     monkeypatch.setattr(playground, "message_extract", fake_message_extract, raising=False)
     monkeypatch.setattr(playground, "paint", fake_paint, raising=False)
     monkeypatch.setattr(playground, "paint_rate_limiter", AllowLimiter(), raising=False)
@@ -148,7 +148,7 @@ async def test_paint_command_uses_attached_images(monkeypatch):
         captured["reference_images"] = reference_images
         return b"edited-image"
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(), raising=False)
     monkeypatch.setattr(playground, "message_extract", fake_message_extract, raising=False)
     monkeypatch.setattr(playground, "paint", fake_paint, raising=False)
     monkeypatch.setattr(playground, "paint_rate_limiter", AllowLimiter(), raising=False)
@@ -173,7 +173,7 @@ async def test_video_command_generates_from_text(monkeypatch):
         captured["video"] = video
         return types.SimpleNamespace(raw=b"video-bytes", url=None)
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(), raising=False)
     monkeypatch.setattr(playground, "message_extract", fake_message_extract, raising=False)
     monkeypatch.setattr(playground, "generate_video", fake_generate_video, raising=False)
     monkeypatch.setattr(playground, "video_rate_limiter", AllowLimiter(), raising=False)
@@ -198,7 +198,7 @@ async def test_video_command_prefers_video_input_over_image(monkeypatch):
         captured["video"] = video
         return types.SimpleNamespace(raw=None, url="https://example.com/video.mp4")
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(), raising=False)
     monkeypatch.setattr(playground, "message_extract", fake_message_extract, raising=False)
     monkeypatch.setattr(playground, "generate_video", fake_generate_video, raising=False)
     monkeypatch.setattr(playground, "video_rate_limiter", AllowLimiter(), raising=False)
@@ -225,7 +225,7 @@ async def test_media_command_denies_before_extracting_or_downloading(monkeypatch
     async def unexpected_extract(_segments):
         pytest.fail("denied command extracted or downloaded media")
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(**policy))
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(**policy))
     monkeypatch.setattr(playground, "message_extract", unexpected_extract)
 
     await _receive(_event(f"/{command} denied"))
@@ -251,7 +251,7 @@ async def test_media_command_whitelisted_user_or_group_can_generate(monkeypatch,
     async def fake_video(_prompt):
         return types.SimpleNamespace(raw=b"video")
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(PAINT_WHITELIST_MODE=True, **policy))
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(PAINT_WHITELIST_MODE=True, **policy))
     monkeypatch.setattr(playground, "message_extract", fake_message_extract)
     monkeypatch.setattr(playground, "paint", fake_paint)
     monkeypatch.setattr(playground, "generate_video", fake_video)
@@ -272,7 +272,7 @@ async def test_paint_command_disabled_module_skips_service(monkeypatch):
     async def fake_paint(_prompt, _reference_images):
         raise AssertionError("paint should not be called while disabled")
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(PAINT_MODULE_ENABLED=False), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(PAINT_MODULE_ENABLED=False), raising=False)
     monkeypatch.setattr(playground, "paint", fake_paint, raising=False)
 
     await _receive(_event("/paint a cat"))
@@ -290,7 +290,7 @@ async def test_video_command_rate_limit_skips_service(monkeypatch):
     async def fake_generate_video(_prompt, *, image=None, video=None):
         raise AssertionError("generate_video should not be called while rate limited")
 
-    monkeypatch.setattr(playground, "EnvConfig", _env(), raising=False)
+    monkeypatch.setattr(playground, "bot_config", lambda: _env(), raising=False)
     monkeypatch.setattr(playground, "message_extract", fake_message_extract, raising=False)
     monkeypatch.setattr(playground, "generate_video", fake_generate_video, raising=False)
     monkeypatch.setattr(playground, "video_rate_limiter", DenyLimiter(42), raising=False)

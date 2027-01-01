@@ -8,10 +8,10 @@ from nonebot.adapters.milky.exception import ActionFailed
 from pydantic_ai import BinaryContent
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from utils.agents.execution import managed_agent_turn
-from utils.agents.pydantic_tools import local_result, native_tool
-from utils.agents.tool_errors import AgentBudgetExceeded, ReadFailure, ToolExecutionUncertainError
-from utils.tool_registry import tool
+from core.capabilities.tool_registry import tool
+from core.runtime.execution import managed_agent_turn
+from core.runtime.pydantic_tools import local_result, native_tool
+from core.runtime.tool_errors import AgentBudgetExceeded, ReadFailure, ToolExecutionUncertainError
 
 
 def test_media_receipt_separates_native_model_content_and_delivery():
@@ -105,14 +105,14 @@ async def test_milky_write_logs_redacted_response_without_retry_or_model_exposur
                            data={"secret": "private-data"})
 
     with (
-        caplog.at_level("WARNING", logger="utils.agents.tool_errors"),
+        caplog.at_level("WARNING", logger="core.runtime.tool_errors"),
         pytest.raises(ToolExecutionUncertainError) as raised,
     ):
         await invoke(req, fail)
 
     assert calls == [1]
     assert str(raised.value) == "send_plain_text"
-    records = [r for r in caplog.records if r.name == "utils.agents.tool_errors"]
+    records = [r for r in caplog.records if r.name == "core.runtime.tool_errors"]
     assert len(records) == 1
     log = records[0].getMessage()
     assert "milky_retcode=1200" in log and "消息过长" in log
@@ -126,8 +126,8 @@ async def test_milky_write_logs_redacted_response_without_retry_or_model_exposur
     (401, "1", None), (403, None, None), (404, None, None), (400, None, None),
 ])
 def test_retry_classification(status, header, expected):
-    from utils.agents.tool_errors import retry_delay
-    from utils.tool_registry import ToolHTTPError
+    from core.capabilities.tool_registry import ToolHTTPError
+    from core.runtime.tool_errors import retry_delay
 
     headers = {"Retry-After": header} if header is not None else {}
     exc = ToolHTTPError(SimpleNamespace(status_code=status, headers=headers))
@@ -138,7 +138,7 @@ def test_retry_classification(status, header, expected):
 def test_platform_credential_and_protocol_errors_are_not_network_retries():
     from nonebot.adapters.milky.exception import InvalidAccessToken, NetworkError, UnsupportedApi
 
-    from utils.agents.tool_errors import retry_delay
+    from core.runtime.tool_errors import retry_delay
 
     assert retry_delay(NetworkError(), 0) == 0.5
     assert retry_delay(InvalidAccessToken(), 0) is None
@@ -147,8 +147,8 @@ def test_platform_credential_and_protocol_errors_are_not_network_retries():
 
 @pytest.mark.asyncio
 async def test_mcp_transport_does_not_infer_read_grants_from_names(monkeypatch):
-    from utils.agents import tool_errors
-    from utils.mcp import BridgeClient
+    from core.capabilities.mcp import BridgeClient
+    from core.runtime import tool_errors
 
     client = BridgeClient({"url": "https://example.test/mcp"}, tools=[])
     waits, calls = [], []
@@ -169,7 +169,7 @@ async def test_mcp_transport_does_not_infer_read_grants_from_names(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cancelling_backoff_stops_before_second_attempt(monkeypatch):
-    from utils.agents import tool_errors
+    from core.runtime import tool_errors
 
     calls = []
     async def fail(_):
@@ -188,7 +188,7 @@ async def test_cancelling_backoff_stops_before_second_attempt(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("limit", "waits", "attempts"), [(2, 0, 1), (3, 1, 1), (4, 1, 2)])
 async def test_read_retry_reserves_itself_and_rechecks_usage_after_backoff(monkeypatch, limit, waits, attempts):
-    from utils.agents import tool_errors
+    from core.runtime import tool_errors
 
     # Outside an SDK batch there is no reservation, but the current call is still in flight.
     usage = RunUsage(tool_calls=1)

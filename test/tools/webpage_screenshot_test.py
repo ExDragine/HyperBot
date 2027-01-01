@@ -2,7 +2,7 @@
 
 import pytest
 
-from utils.agent_protocol import AgentArtifact
+from core.contracts import AgentArtifact
 
 
 @pytest.mark.asyncio

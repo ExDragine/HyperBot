@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from utils.agent_protocol import (
+from core.application.neutral_core import HyperBotCore
+from core.contracts import (
     AgentArtifact,
     AgentRequest,
     AudioPart,
@@ -22,8 +23,8 @@ from utils.agent_protocol import (
     TextPart,
     VideoPart,
 )
-from utils.agents.neutral_core import HyperBotCore
-from utils.agents.runtime_gateway import AgentRuntimeMedia, AgentRuntimeResult, HyperBotRuntime
+from core.contracts.runtime import AgentRuntimeMedia, AgentRuntimeResult
+from core.runtime.runtime_gateway import HyperBotRuntime
 
 
 @pytest.fixture
@@ -173,15 +174,10 @@ async def test_bridge_preserves_session_message_boundaries(agent_request):
 
 
 class MappingRuntime(HyperBotRuntime):
-    async def run(self, request, *, progress_reporter=None):
-        class Media:
-            type = "image"
-            raw = b"legacy-image"
-            mimetype = "image/png"
-
+    async def _execute(self, request, *, progress_reporter=None):
         return {
             "response": {"messages": [{"content": "mapping reply"}]},
-            "uni_messages": [Media()],
+            "artifacts": [AgentArtifact("image", b"image-data", "image/png")],
             "status": "success",
             "run_id": "run-mapping",
         }
@@ -194,13 +190,13 @@ async def test_gateway_normalizes_media_result(agent_request):
     assert response.text == "mapping reply"
     assert response.run_id == "run-mapping"
     assert response.artifacts[0].kind == "image"
-    assert response.artifacts[0].data == b"legacy-image"
+    assert response.artifacts[0].data == b"image-data"
 
 
 @pytest.mark.asyncio
 async def test_bridge_drops_responses_reasoning_blocks(agent_request):
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, request, *, progress_reporter=None):
+        async def _execute(self, request, *, progress_reporter=None):
             return {
                 "response": {
                     "messages": [
@@ -233,7 +229,7 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
     speech = AgentArtifact("audio", b"voice", "audio/silk", caption="AI 合成语音")
 
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, request, *, progress_reporter=None):
+        async def _execute(self, request, *, progress_reporter=None):
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
                 "artifacts": [attachment, {"type": "file", "path": "untrusted.txt"}, speech],
@@ -250,17 +246,13 @@ async def test_bridge_keeps_neutral_artifact_sources_without_sdk_objects(agent_r
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["video", "file"])
-async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
+async def test_bridge_preserves_non_image_receipts(agent_request, kind):
     class MappingRuntime(HyperBotRuntime):
-        async def run(self, request, *, progress_reporter=None):
-            class Media:
-                type = kind
-                raw = b"legacy-artifact"
-                mimetype = "video/mp4" if kind == "video" else "text/plain"
-
+        async def _execute(self, request, *, progress_reporter=None):
+            mime = "video/mp4" if kind == "video" else "text/plain"
             return {
                 "response": {"messages": [{"content": "mapping reply"}]},
-                "uni_messages": [Media()],
+                "artifacts": [AgentArtifact(kind, b"artifact", mime)],
                 "status": "success",
             }
 
@@ -268,7 +260,7 @@ async def test_bridge_preserves_non_image_legacy_artifacts(agent_request, kind):
 
     assert len(response.artifacts) == 1
     assert response.artifacts[0].kind == kind
-    assert response.artifacts[0].data == b"legacy-artifact"
+    assert response.artifacts[0].data == b"artifact"
 
 
 class SilentRuntime:

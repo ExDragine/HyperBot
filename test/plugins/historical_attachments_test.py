@@ -8,20 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from sqlmodel import create_engine
+from sqlalchemy import create_engine
 
-from plugins.agent import attachments, historical_attachments, reply_context
-from plugins.agent.message_normalizer import NORMALIZED_VERSION
-from plugins.agent.reply_context import MessageSource
-from utils.database import Message, MessageDatabase
+from core.adapters.milky import attachments, historical_attachments, reply_context
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION
+from core.adapters.milky.reply_context import MessageSource
+from core.infrastructure.database import MessageDatabase
 
 
 @pytest.fixture
 def database():
-    db = MessageDatabase()
-    db.engine = create_engine("sqlite://")
-    Message.metadata.create_all(db.engine)
-    return db
+    return MessageDatabase(engine=create_engine("sqlite://"))
 
 
 async def _store(db, segments, *, group_id=123, user_id=111, sender_user_id=111, bot_user_id=999):

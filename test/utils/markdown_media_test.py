@@ -11,8 +11,8 @@ import pytest
 from PIL import Image, UnidentifiedImageError
 from playwright.async_api import TimeoutError as BrowserTimeoutError
 
-from utils import markdown_media as media
-from utils.markdown_rich import UIBlock
+from core.infrastructure.rendering import markdown_media as media
+from core.infrastructure.rendering.markdown_rich import UIBlock
 
 
 def png():

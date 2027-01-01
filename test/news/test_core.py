@@ -4,8 +4,9 @@ import datetime as dt
 
 import pytest
 
-from plugins.news.config import NewsConfig, load_news_config
-from plugins.news.schemas import (
+from core.adapters.news.config import load_news_config
+from core.application.news.config import NewsConfig
+from core.application.news.schemas import (
     Article,
     Edition,
     NewsPayload,

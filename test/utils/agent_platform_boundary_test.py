@@ -10,15 +10,16 @@ imported by a test.
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 _FORBIDDEN_MODULE_ROOTS = (
     "nonebot",
     "nonebot_plugin_alconna",
     "plugins",
-    "utils.alconna",
-    "utils.command_cards",
-    "utils.message",
+    "core.adapters.milky.alconna",
+    "core.adapters.milky.command_cards",
+    "core.adapters.milky.message",
 )
 _FORBIDDEN_SYMBOLS = frozenset({"UniMessage", "get_bot", "MessageDatabase"})
 
@@ -54,9 +55,11 @@ def _scan_imports(
             continue
 
         module = ("." * node.level) + (node.module or "")
+        if node.level:
+            module = resolve_name(module, ".".join(relative_path.parent.parts))
         for alias in node.names:
             imported_symbol = alias.asname or alias.name
-            qualified = f"{module}.{alias.name}" if node.module else f"{module}{alias.name}"
+            qualified = f"{module}.{alias.name}"
             if _is_forbidden_module(qualified, forbidden) or alias.name in symbols or imported_symbol in symbols:
                 violations.append(f"{relative_path}:{node.lineno}: from {module} import {alias.name}")
 
@@ -78,10 +81,10 @@ def test_agent_protocol_import_boundary_is_clean():
     """The application contract must stay independent of both SDKs and the runtime."""
 
     root = Path(__file__).resolve().parents[2]
-    protocol_root = root / "utils" / "agent_protocol"
+    protocol_root = root / "core/contracts"
     paths = sorted(protocol_root.rglob("*.py"))
-    paths.append(root / "utils" / "agent_orchestration.py")
-    forbidden = (*_FORBIDDEN_MODULE_ROOTS, "pydantic_ai", "pydantic_ai_harness", "utils.agents", "utils.database", "tools")
+    paths.append(root / "core/application/orchestration.py")
+    forbidden = (*_FORBIDDEN_MODULE_ROOTS, "pydantic_ai", "pydantic_ai_harness", "core.runtime", "core.infrastructure.database", "tools")
     violations = [item for path in paths for item in _scan_imports(path, root=root, forbidden=forbidden)]
     assert not violations, _format_violations(violations)
 
@@ -91,12 +94,12 @@ def test_qq_orchestration_uses_ports_instead_of_transport_or_model_implementatio
 
     root = Path(__file__).resolve().parents[2]
     forbidden = (
-        *_FORBIDDEN_MODULE_ROOTS, "pydantic_ai", "pydantic_ai_harness", "utils.agents.cognitive",
-        "utils.agents.runtime_gateway", "utils.agents.pydantic_runtime", ".handlers", ".adapters.milky_services",
+        *_FORBIDDEN_MODULE_ROOTS, "pydantic_ai", "pydantic_ai_harness", "core.runtime.cognitive",
+        "core.runtime.runtime_gateway", "core.runtime.pydantic_runtime", "core.adapters",
     )
     for name in ("qq_request.py", "qq_orchestration.py", "session_admission.py"):
         violations = _scan_imports(
-            root / "plugins" / "agent" / name, root=root, forbidden=forbidden,
+            root / "core/application/qq" / name, root=root, forbidden=forbidden,
             symbols=frozenset({"UniMessage", "get_bot", "ChatEngine", "HyperBotRuntime", "HyperBotCore", "MessageEvent"}),
         )
         assert not violations, _format_violations(violations)
@@ -106,11 +109,58 @@ def test_harness_and_registered_tools_do_not_import_the_transport():
     """QQ service access is injected. Only the delivery adapter constructs native segments."""
 
     root = Path(__file__).resolve().parents[2]
-    paths = [
-        root / "utils" / name
-        for name in ("agent_context.py", "agent_files.py", "http_client.py", "tool_helpers.py", "tool_registry.py")
-    ]
-    for folder in ("utils/agents", "utils/providers", "skills", "tools"):
+    paths = [root / "core/infrastructure/http_client.py"]
+    for folder in ("core/runtime", "core/providers", "core/capabilities", "skills", "tools"):
         paths.extend(sorted((root / folder).rglob("*.py")))
     violations = _scan_paths(paths, root=root)
+    assert not violations, _format_violations(violations)
+
+
+def test_dependencies_respect_application_and_storage_boundaries():
+    root = Path(__file__).resolve().parents[2]
+    host = ("nonebot", "nonebot_plugin_alconna", "nonebot_plugin_apscheduler", "plugins",
+            "core.adapters", "core.bootstrap")
+    worker_only = ("core.runtime", "core.bridge.worker", "core.bridge.operations", "pydantic_ai_harness")
+    boundaries = {
+        "core/contracts": (*host, "core.bridge", "acp", "core.application", "core.infrastructure", "core.providers",
+                                "core.decision", "core.capabilities", "core.runtime", "tools",
+                                "sqlmodel", "sqlalchemy", "sqlite3", "apscheduler"),
+        "core/application": (
+            *host, "core.bridge", "acp", "core.runtime", "core.providers", "core.infrastructure", "core.capabilities",
+            "core.decision", "tools", "sqlmodel", "sqlalchemy", "sqlite3", "pydantic_ai", "pydantic_ai_harness",
+            "apscheduler", "importlib",
+        ),
+        "core/runtime": (*host, "core.infrastructure.database"),
+        "core/adapters": worker_only,
+        "core/bootstrap": worker_only,
+        "plugins": worker_only,
+        "core/adapters/milky": ("core.runtime", "pydantic_ai", "pydantic_ai_harness"),
+        "core/providers": (*host, "core.infrastructure.database"),
+        "tools": (*host, "core.infrastructure.database", "core.runtime"),
+        "skills": (*host, "core.infrastructure.database", "core.runtime"),
+        "core/infrastructure/database": (*host, "core.runtime", "apscheduler"),
+    }
+    violations = []
+    for folder, forbidden in boundaries.items():
+        paths = sorted((root / folder).rglob("*.py"))
+        assert paths, folder
+        for path in paths:
+            violations.extend(_scan_imports(path, root=root, forbidden=forbidden, symbols=frozenset()))
+    clockwork = {
+        "core/infrastructure/database/task_repository.py": ("core.application.tasks", "core.infrastructure.configs"),
+        "core/adapters/scheduler/apscheduler.py": (
+            "core.application.tasks", "core.infrastructure", "sqlalchemy", "sqlite3", "nonebot", "plugins",
+        ),
+        "core/adapters/scheduler/dispatch.py": ("core.infrastructure.database", "apscheduler", "sqlalchemy"),
+    }
+    for name, forbidden in clockwork.items():
+        violations.extend(_scan_imports(root / name, root=root, forbidden=forbidden, symbols=frozenset()))
+    for path in (root / "core/bridge").glob("*.py"):
+        forbidden = host if path.stem in {"worker", "operations"} else worker_only
+        violations.extend(_scan_imports(path, root=root, forbidden=forbidden, symbols=frozenset()))
+    for path in (root / "plugins").rglob("*.py"):
+        owner = path.relative_to(root).parts[1]
+        siblings = tuple(f"plugins.{p.name}" for p in (root / "plugins").iterdir()
+                         if p.name != owner and (p / "__init__.py").is_file())
+        violations.extend(_scan_imports(path, root=root, forbidden=siblings, symbols=frozenset()))
     assert not violations, _format_violations(violations)

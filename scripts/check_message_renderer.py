@@ -11,7 +11,6 @@ import asyncio
 import io
 import json
 import os
-import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -21,9 +20,10 @@ from PIL import Image
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from utils import browser_runtime, markdown_media, markdown_render  # noqa: E402
-from utils.command_cards import CardRow, card_page  # noqa: E402
-from utils.task_list_reply import task_list_source  # noqa: E402
+from core.adapters.milky.command_cards import CardRow, card_page  # noqa: E402
+from core.infrastructure import browser_runtime  # noqa: E402
+from core.infrastructure.rendering import markdown_media, markdown_render  # noqa: E402
+from core.infrastructure.rendering.task_list_reply import task_list_source  # noqa: E402
 
 ui = {
     "title": "HyperBot QQ · 方案比较与任务说明",
@@ -624,9 +624,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="hyperbot-render-config-") as directory:
         config = Path(directory) / "env.toml"
         config.write_text(
-            'config_version = 2\n[dashboard]\npassword = "renderer-qa"\njwt_secret = '
-            + json.dumps(secrets.token_hex(32))
-            + "\n",
+            "config_version = 2\n",
             encoding="utf-8",
         )
         os.environ["HYPERBOT_CONFIG"] = str(config)

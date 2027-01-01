@@ -119,7 +119,7 @@ async def test_solar_image(load_tool_module):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["094", "94", "131", "171", "195", "284", "304", "map"])
 async def test_goes_suvi_uses_noaa_channel_directory(load_tool_module, channel):
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
 
     mod = load_tool_module("space_weather", skill="space-weather")
     tool = native_tool(mod.goes_suvi, None)
@@ -135,7 +135,7 @@ async def test_goes_suvi_uses_noaa_channel_directory(load_tool_module, channel):
 async def test_goes_suvi_default_and_unknown_channel(load_tool_module):
     from pydantic import ValidationError
 
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
 
     mod = load_tool_module("space_weather", skill="space-weather")
     validator = native_tool(mod.goes_suvi, None).function_schema.validator

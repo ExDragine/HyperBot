@@ -13,7 +13,7 @@ import pytest
 from mcp import InputRequiredRoundsExceededError, MCPError
 from pydantic_ai.usage import RunUsage
 
-from utils.mcp import BridgeClient
+from core.capabilities.mcp import BridgeClient
 
 
 def spec(name, annotations=None, mode=None):
@@ -52,10 +52,9 @@ def test_mcp_reads_require_both_grants_and_no_remote_tasks():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["none", "definition", "duplicate", "grant", "service", "during_check", "session"])
-async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch, change, load_tool_module):
-    from utils.agents import tool_errors
+async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch, change, mcp_client):
+    from core.runtime import tool_errors
 
-    mcp_client = load_tool_module("mcp_client")
     tool = spec("web_search_exa", {"readOnlyHint": True})
     trusted = {"url": "https://trusted.example/mcp", "retry_reads": [tool.name]}
     other = {"url": "https://other.example/mcp", "sandbox_reads": [tool.name]}
@@ -117,8 +116,7 @@ async def test_mcp_retry_checks_service_and_definition_after_backoff(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch, load_tool_module):
-    mcp_client = load_tool_module("mcp_client")
+async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch, mcp_client):
 
     tool = spec("web_search_exa")
     entry = {"url": "https://trusted.example/mcp"}
@@ -133,7 +131,7 @@ async def test_direct_mcp_call_rechecks_service_after_discovery(monkeypatch, loa
     session.__aenter__.return_value = session
     session.list_tools.side_effect = discover
     monkeypatch.setattr(mcp_client, "_load_and_validate", lambda: entries)
-    monkeypatch.setattr("utils.mcp.build_mcp_toolset", lambda _entry: session)
+    monkeypatch.setattr("core.capabilities.mcp.build_mcp_toolset", lambda _entry: session)
     with pytest.raises(PermissionError, match="MCP server changed"):
         await direct.call({})
     session.direct_call_tool.assert_not_awaited()
@@ -171,8 +169,8 @@ assert Path.cwd() != Path(sys.argv[1]), "MCP contract must use an isolated worki
 import uvicorn
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers
-from utils.mcp import build_mcp_toolset, decline_elicitation
-from tools import mcp_client
+from core.capabilities.mcp import build_mcp_toolset, decline_elicitation
+from core.capabilities import mcp_client
 
 mcp = FastMCP("http-contract-test")
 @mcp.tool(annotations={"readOnlyHint":True})

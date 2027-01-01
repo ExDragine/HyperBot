@@ -1,6 +1,6 @@
 # HyperBot QQ
 
-HyperBot QQ 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认由 [Pydantic AI Harness](docs/configuration.md#agent) 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和 Web 管理面板。
+HyperBot QQ 是一个基于 [NoneBot2](https://nonebot.dev/) 与 Milky 适配器的 AI QQ 聊天机器人。QQ 消息经归一化、存储和回复门控后，默认由 [Pydantic AI Harness](docs/configuration.md#agent) 执行，支持多模型路由、工具调用、文件系统工作区、图片/视频生成、聊天记录检索、定时任务和新闻归档。
 
 QQ 私聊和群聊使用 Pydantic AI Harness，历史对话从 QQ 消息库读取。
 
@@ -21,17 +21,16 @@ QQ 私聊和群聊使用 Pydantic AI Harness，历史对话从 QQ 消息库读�
 - **多模型路由**：OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek 统一由供应商 profile 管理，模型目录提供上下文窗口与能力元数据。
 - **工具与集成**覆盖平台操作、媒体生成、搜索、天文与地球科学、占卜、提醒与自动任务。[130 个常规工具](docs/harness-tool-audit.md)中，23 个查询直接声明为 Pydantic AI 工具。MCP 工具通过 `mcp.json` 接入。
 - **DeepSeek 服务工具**中，服务账号余额仅限超级用户私聊查询。手动 OCR 只在私聊和点名群聊中开放，会将选定文件上传给 DeepSeek。自动解析附件仍由 [`document_parsing`](docs/deepseek-media.md) 单独控制。
-- **运维能力**：FastAPI Dashboard、APScheduler 定时任务、独立新闻管线、Milky 申请事件处理、Wolfx 地震预警、QQ 持久会话与执行用量统计。
+- **运维能力**：APScheduler 定时任务、独立新闻管线、Milky 申请事件处理、Wolfx 地震预警、QQ 持久会话与执行用量统计。
 
 ## 内置插件
 
-`plugins/` 下由 NoneBot 加载 8 个插件包。管理命令中 `/update`、`/restart` 和 `/news` 仅超级用户可用。所有用户可通过 `/model` 查看当前模型配置，发送 `/额度`、`/周额度` 或 `/quota` 查看本周聊天额度的剩余百分比和进度条。查询命令不消耗聊天额度。`/task` 按超级用户或任务属主判断权限。
+`plugins/` 下由 NoneBot 加载 7 个插件包。管理命令中 `/update`、`/restart` 和 `/news` 仅超级用户可用。所有用户可通过 `/model` 查看当前模型配置，发送 `/额度`、`/周额度` 或 `/quota` 查看本周聊天额度的剩余百分比和进度条。查询命令不消耗聊天额度。`/task` 按超级用户或任务属主判断权限。
 
 | 插件 | 功能 |
 | --- | --- |
 | `plugins/agent` | 核心对话入口：消息提取、引用上下文、DB 写入、回复门控、Agent 调度与回复发送 |
-| `plugins/clockwork` | APScheduler 定时任务：内置任务、用户自动任务、任务命令和执行历史；`daily_news` 只注册任务，处理器位于 `plugins/news` |
-| `plugins/dashboard` | FastAPI Dashboard：JWT 鉴权、状态/消息/设置/任务管理 API 与 `/dashboard` 静态前端 |
+| `plugins/clockwork` | APScheduler 定时任务：内置任务、用户自动任务、任务命令和执行历史；`daily_news` 只注册任务，处理器位于 `core.adapters.news.scheduler` |
 | `plugins/events` | Milky 申请事件：独立持久化收件箱、规则/受限决策、执行校验与恢复；默认只记录，`/events` 仅超级用户私聊管理 |
 | `plugins/news` | 调用主 Agent 的 `daily-news` 技能，负责证据校验、归档、渲染与逐目标投递 |
 | `plugins/playground` | `/paint`、`/video` 命令和戳一戳响应，复用共享图片/视频服务 |
@@ -53,14 +52,16 @@ message_gateway 门控（黑白名单 / @ / 唤醒词 / Decision LLM）
   ↓
 ConversationOrchestrator → QqConversation（核对身份，绑定本轮权限）
   ↓
-HyperBotCore → HyperBotRuntime.prompt → ChatEngine.chat_agent() → EntryPolicy
+HyperBotCore → AcpRuntime → ACP v2 Preview / WSS → Harness 服务
+  ↓
+HyperBotRuntime.prompt → ChatEngine.chat_agent() → EntryPolicy
   ↓
 Pydantic AI Agent.run → Harness 技能、工作区、记忆、规划与子代理 → 工具执行与结果提取
   ↓
 QqDelivery → UniMessage 文本、图片、视频或文件回复 → 回执结算
 ```
 
-通讯、会话编排和 Harness 通过进程内接口协作。详见[各层职责与独立调用示例](docs/agent-boundaries.md)。
+NoneBot2 和 Pydantic AI Harness 独立运行。两端只通过 ACP 通信。Bot 保存 QQ 身份、工具授权、消息和送达记录，Harness 管理模型、工作区、记忆和周额度。断线后下一次请求按需重连，结果未知的轮次不重放。见[独立部署与升级](docs/deployment.md)和[协议与权限边界](docs/agent-boundaries.md)。
 
 - 先存储、后门控、再下载媒体，未触发回复的图片和视频不会被下载。
 - 群聊主动回复判断按需读取最多 4 条历史，私聊和直接点名跳过这次查询。
@@ -72,7 +73,7 @@ QqDelivery → UniMessage 文本、图片、视频或文件回复 → 回执结�
 
 ## Agent 工具能力
 
-平台、技能和供应商工具通过 `utils.tool_registry.tool` 声明。Harness 的 `Skills` 扫描内置技能，带工具的技能由同名 Pydantic AI `Capability` 管理。模型加载技能或成功读取对应的 `SKILL.md` 后，下一次请求才能使用本轮获准的工具。远端工具通过原生 `MCPToolset` 接入。详见[技能加载与上下文](docs/agent-execution-controls.md#上下文与文件处理)。
+QQ 平台工具使用 `core.capabilities.declarations` 声明。Harness 通过 `core.capabilities.tool_registry` 适配原生工具。Harness 的 `Skills` 扫描内置技能，带工具的技能由同名 Pydantic AI `Capability` 管理。模型加载技能或成功读取对应的 `SKILL.md` 后，下一次请求才能使用本轮获准的工具。远端工具通过原生 `MCPToolset` 接入。详见[技能加载与上下文](docs/agent-execution-controls.md#上下文与文件处理)。
 
 | 类别 | 代表能力 |
 | --- | --- |
@@ -99,90 +100,52 @@ QqDelivery → UniMessage 文本、图片、视频或文件回复 → 回执结�
 | Bot 框架 | NoneBot2、FastAPI driver、nonebot-adapter-milky、nonebot_plugin_alconna |
 | Agent | pydantic-ai-slim、pydantic-ai-harness |
 | 模型 | OpenAI-compatible、Google Gemini、Anthropic Claude、DeepSeek |
-| 存储 | SQLite、SQLModel、FTS5、WAL |
+| 存储 | SQLite、SQLAlchemy、aiosqlite、Alembic、FTS5、WAL，见[本地存储](docs/storage.md) |
 | 渲染/浏览器 | Playwright、markdown-it-py、Mermaid、Apache ECharts、KaTeX、Prism |
 | 定时任务 | APScheduler / nonebot-plugin-apscheduler |
 | 部署 | Docker、docker compose、uv |
 
 ## 快速开始
 
-### 环境要求
+开发仓库集中维护源码和集成测试。两个发布项目各有自己的 Python 3.14 环境、依赖锁、配置模板、启动脚本和 Dockerfile。先在仓库根目录导出到两个空目录。
 
-- Python 3.14+ 与 [uv](https://docs.astral.sh/uv/)
-- Playwright 浏览器依赖
-- 可用的 Milky 服务和对应 NoneBot 配置
-- 至少一个可用 LLM API key
-
-### 安装
-
-```bash
-uv sync --locked
-uv run --locked playwright install
+```sh
+python scripts/export_project.py bot dist/bot
+python scripts/export_project.py harness dist/harness
 ```
 
-本分支仅支持 Pydantic AI。升级时请删除 `[agent]` 中的 `runtime` 字段，或将其设为 `"pydantic_ai"`。其他值会在加载配置时被拒绝。详见[运行时配置](docs/configuration.md#agent)。
+分别在两个目录执行 `uv sync --locked --no-dev` 和 `uv run --locked playwright install chromium --only-shell`。复制各自的 `.env.example`、`env.toml.example`、`acp.env.example`，去掉 `.example` 后缀。Bot 端配置 Milky，Harness 端配置模型和密钥。两端通过 `wss://<host>:8765/acp` 通信，同机也需要双向 TLS 证书。标准 ACP v2 客户端可使用受限基础对话，QQ 操作需要双方协商 `hyperbot.qq/v3`。详见[独立部署、Docker 和数据迁移](docs/deployment.md)。
 
-语音识别和语音合成的 Python 依赖已包含在默认 `uv sync` 安装中，无需安装 extras。
-启用 `[speech_recognition]` / `[speech_synthesis]` 后，网关会按需调用 DeepSeek 的 ASR/TTS API；
-QQ SILK 只在本地做格式转换，不再下载或加载语音模型。
-配置与平台限制见 [DeepSeek 媒体能力](docs/deepseek-media.md)。
+| 项目 | 工作目录 | 启动命令 |
+| --- | --- | --- |
+| [Harness](projects/harness/README.md) | `dist/harness` | `uv run --locked --no-dev python -m core.bridge.worker` |
+| [NoneBot2](projects/bot/README.md) | `dist/bot` | `uv run --locked --no-dev nb run` |
 
-项目使用腾讯云 PyPI 镜像作为 uv 默认源。使用官方 DeepSeek profile 时，服务端审核参数见[供应商配置](docs/configuration.md)。
-
-### 配置
-
-```bash
-cp .env.example .env
-cp env.toml.example env.toml
-```
-
-在 `.env` 中设置 `NICKNAME`、`SUPERUSERS`、`HOST`/`PORT` 等 NoneBot 参数。在 `env.toml` 中填写主模型、辅助模型和所用供应商的 API key，并设置 Dashboard 密码。Decision 默认使用 DeepSeek。其余选项按需覆盖，保留 `config_version = 2`。使用 MCP 工具时复制对应配置。
-
-```bash
-cp mcp.json.example mcp.json
-```
-
-真实配置文件包含密钥，请保留在本地。[配置参考](docs/configuration.md)
-
-### 启动
-
-```bash
-bash run.sh
-```
-
-Windows 使用 `.\run.ps1`。两个脚本都会循环执行 `uv run --locked --no-dev nb run`，进程退出 5 秒后自动重启。
-
-### Docker
-
-先准备 `.env`、`env.toml` 和 `mcp.json`。首次部署请创建容器用户可写的 `hyperbot-data/` 目录，让 SQLite 的日志和主库保存在一起。如果已有数据，请先按[升级说明](docs/configuration.md#升级已有部署)核对旧库和缓存卷，避免在空目录中另建数据库。
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.data.yml up -d
-```
-
-Compose 服务名为 `hyperbot-qq`，默认把容器 `8080` 映射到宿主 `3000`。管理面板位于 `http://localhost:3000/dashboard`。配置、数据库和缓存由运行时提供，镜像不包含这些数据。
+两个目录均可单独复制到其他主机。根目录的 `pyproject.toml` 和 `uv.lock` 供开发与集成测试使用。
 
 ## 配置概览
 
 | 文件 | 用途 |
 | --- | --- |
-| `.env` | NoneBot 启动参数、全局名称和别名（`NICKNAME`）、[Logfire 请求监控](docs/configuration.md#logfire-请求监控) |
-| `env.toml` | HyperBot QQ 应用配置：system prompt、模型与供应商、功能开关、策略、限额和 Dashboard |
-| `mcp.json` | MCP 外部工具服务器定义 |
-
-Logfire 默认开启。每次 Pydantic AI 模型请求结束后，本地日志会显示耗时、状态和 Token 用量。要在 Logfire 项目中查看调用链，在 `.env` 中设置 `LOGFIRE_TOKEN` 并重启。设置 `HYPERBOT_LOGFIRE_ENABLED=false` 可关闭监控。
+| `.env` | Bot 的 NoneBot 运行参数，或 Harness 的额度库与[请求监控](docs/configuration.md#logfire-请求监控) |
+| `env.toml` | 两个项目分别配置本地启用的功能、模型、供应商和限额 |
+| `acp.env` | 本端连接地址、端口和认证材料路径 |
+| `mcp.json` | Harness 的外部工具定义 |
+| `news.toml` | Bot 的日报配置 |
 
 `env.toml` 的要点：
 
-- `[bot]`、`[models]`、`[providers.*]`、`[document_parsing]`、`[key]`、`[features]`、`[agent]`、`[limits]`、`[storage]`、`[dashboard]` 等配置段覆盖人设、模型角色、供应商协议、文件解析、开关与限额。
+- `[bot]`、`[models]`、`[providers.*]`、`[document_parsing]`、`[key]`、`[features]`、`[agent]`、`[limits]`、`[storage]` 等配置段覆盖人设、模型角色、供应商协议、文件解析、开关与限额。
 - `*_model_provider` 填写 `[providers.<name>]` 的名称而不是 URL；`type` 选择供应商类型，`api_mode` 选择接口协议，密钥和 base URL 保存在 profile。
 - 绘画和视频 provider 的 `type` 必须为 `openai`；绘画协议跟随 `api_mode`，视频使用 Videos API。
 - `[agent_policy]` / `[auto_reply_policy]` / `[paint_policy]` 控制响应名单、主动回复和媒体生成权限。
-- Dashboard 保存会原子重载配置，同时返回 `changed_fields`、`config_revision`、`activation` 和 `restart_required`；`.env` 和 `mcp.json` 修改仍需重启。
+- 配置文件修改后重启服务。已有配置中的旧面板段不再读取，可直接删除。
 
 逐字段说明、模型路由规则、provider 协议矩阵、访问策略语义和重载细节见 [配置参考](docs/configuration.md)。
 
 ## 自动任务与投递
+
+Clockwork 的[任务存储、状态规则和定时触发](docs/architecture.md#clockwork-调度)分别实现。Bot 启动时按数据库恢复任务，配置文件中的目标群只用于创建缺失的内置任务。使用 `/task groups` 修改已有任务的群组。
 
 Clockwork 启动时会自动建表，记录任务绑定的机器人账号和正在执行的任务。升级前已存在的任务会保留。新建 QQ 自动任务使用创建时的机器人账号。没有绑定机器人账号的旧用户自动任务无法执行。请暂停旧任务，再通过目标账号重新创建。
 
@@ -191,42 +154,42 @@ Clockwork 启动时会自动建表，记录任务绑定的机器人账号和正�
 - 手动运行和定时触发共用执行记录。同一任务执行中不能重复触发或改群。一次性任务成功后归档。部分送达或发送期间中断会暂停该任务，核对 QQ 记录后再决定是否恢复。若进程在发送时退出且未能记录结果，系统会阻止再次发送。确认未送达后可取消旧任务并重新创建。
 - 日报按每期、每个群分别记录投递结果。失败重试和结果不明时的处理见[日报运维说明](docs/news-plugin.md)。
 
-## Dashboard
-
-启动后 Dashboard 挂载到：
-
-```text
-http://localhost:8080/dashboard
-```
-
-API 前缀为 `/api/dashboard`，现有分组包括 auth、status、tasks、messages 和 settings。首次部署时设置密码，省略 `jwt_secret` 时系统会生成随机密钥。配置保存与重载语义见 [配置参考](docs/configuration.md)。
-
 ## 项目结构
 
 ```text
 hyperbot-qq/
 ├── plugins/
 │   ├── agent/          # QQ 事件、引用、归一化、门控、附件和上下文
-│   ├── clockwork/      # 定时任务系统（daily_news 处理器位于 plugins/news）
-│   ├── dashboard/      # FastAPI Dashboard 和静态前端
+│   ├── clockwork/      # 定时任务系统
 │   ├── events/         # Milky 申请事件的收件箱、规则/决策与执行恢复
-│   ├── news/           # 主 Agent 日报的校验、归档和投递
+│   ├── news/           # 日报命令注册和预览
 │   ├── playground/     # /paint 和 /video
 │   ├── toolbox/        # 管理命令
 │   └── wolfx/          # CENC 地震预警 WebSocket 监听与推送
 ├── tools/              # Agent 工具与 MCP 接入
-├── utils/              # agents/ 包、agent_protocol/、消息、DB、LLM、渲染、HTTP、Milky helper
+├── core/
+│   ├── contracts/      # 消息、执行与投递契约
+│   ├── application/    # 会话编排、QQ 授权、任务、日报
+│   ├── bridge/         # ACP 客户端、独立服务入口和 QQ 工具回调
+│   ├── runtime/        # Pydantic AI 和 Harness
+│   ├── capabilities/   # 本地工具、技能与 MCP
+│   ├── providers/      # 模型供应商和路由
+│   ├── adapters/       # Milky、调度器、日报投递
+│   ├── infrastructure/ # 配置、存储、媒体和渲染
+│   └── bootstrap/      # 宿主服务装配
 ├── models/             # 供应商模型目录与 OpenRouter / LobeHub 名称表
 ├── skills/             # 只读内置 Skill，运行时挂载到 /skills
 ├── prompts/            # 共享 Agent 提示词；插件专属提示词随插件保存
 ├── renderer/           # Markdown 本地图表/公式/代码高亮前端源码
 ├── templates/          # 共享渲染模板；插件专属模板随插件保存
 ├── data/               # 易经、塔罗等静态数据
-├── scripts/            # 维护脚本
+├── projects/bot/       # Bot 依赖锁、发布清单、配置模板和镜像
+├── projects/harness/   # Harness 依赖锁、发布清单、配置模板和镜像
+├── scripts/            # 独立打包、部署验收与维护脚本
 ├── test/               # pytest / nonebug 测试
 ├── docs/               # 设计文档、配置参考、文档索引与历史归档
 ├── cache/              # 运行时缓存和 sandbox
-├── hyperbot.db         # 新安装的默认 SQLite 数据库
+├── hyperbot.db         # 未设置 HYPERBOT_STATE_DIR 时的 SQLite 数据库
 ├── env.toml.example
 ├── mcp.json.example
 └── pyproject.toml
@@ -255,7 +218,7 @@ uv run python scripts/database_maintenance.py diagnose
 
 - 新工具按[工具声明与权限](docs/harness-tool-audit.md)选择 `LocalQuery` 或 `@tool`。领域工具放在对应技能的 `tools/` 下，在 `SKILL.md` 的 `metadata.include_tools` 中声明。
 - 新插件：放入 `plugins/`，NoneBot 会按 `pyproject.toml` 的 `plugin_dirs` 加载。
-- 不要在 `utils/agents/cognitive.py` 顶层 import 具体工具模块，容易触发循环依赖；`UniMessage` 等 alconna import 尽量延迟到 NoneBot 环境就绪后。
+- 不要在 `core/runtime/cognitive.py` 顶层 import 具体工具模块，容易触发循环依赖；`UniMessage` 等 alconna import 尽量延迟到 NoneBot 环境就绪后。
 - 涉及消息主流程、DB schema、工具权限、Agent backend、LLM 路由的改动需要补测试，更多约定见 [AGENTS.md](AGENTS.md)。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

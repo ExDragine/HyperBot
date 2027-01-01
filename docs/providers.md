@@ -1,8 +1,8 @@
 # Provider 协议
 
-`utils/providers/` 按供应商组织实现。`utils/llm_factory.py` 解析路由并通过注册表分发，主 Agent 使用对应路由提供的能力。
+`core/providers/` 按供应商组织实现。`core/providers/llm_factory.py` 解析路由并通过注册表分发，主 Agent 使用对应路由提供的能力。
 
-主模型、文档代理与辅助模型通过 `create_agent_model` 创建。`utils/providers/pydantic_models.py` 将 `Route` 和请求设置映射到 Pydantic AI 模型。模型能力从本地目录读取。
+主模型、文档代理与辅助模型通过 `create_agent_model` 创建。`core/providers/pydantic_models.py` 将 `Route` 和请求设置映射到 Pydantic AI 模型。模型能力从本地目录读取。
 
 ## 两个角色
 
@@ -45,23 +45,23 @@
 
 ## 回复中的网页引文
 
-[回复投影](../utils/agents/pydantic_messages.py)优先读取 Pydantic AI 的 [`TextPart.citations`](https://pydantic.dev/docs/ai/core-concepts/citations/)。同一段可以有多个网页来源。`ContentCitationAnchor` 保留所覆盖的正文，`MarkerCitationAnchor` 定位已有脚注，无位置或位置越界时把编号放在段末。文档来源不参与网页编号，网页来源只展示标题与链接。
+[回复投影](../core/runtime/pydantic_messages.py)优先读取 Pydantic AI 的 [`TextPart.citations`](https://pydantic.dev/docs/ai/core-concepts/citations/)。同一段可以有多个网页来源。`ContentCitationAnchor` 保留所覆盖的正文，`MarkerCitationAnchor` 定位已有脚注，无位置或位置越界时把编号放在段末。文档来源不参与网页编号，网页来源只展示标题与链接。
 
-[引文处理](../utils/agents/citations.py)用旧注解补充同段缺少的网页，按正文顺序为相同 URL 复用编号，最多列出 8 个来源。仅在用户要求引证时显示编号，QQ 正文确认送达后再发来源。此处只读取响应，不开启额外的联网能力。
+[引文处理](../core/runtime/citations.py)用旧注解补充同段缺少的网页，按正文顺序为相同 URL 复用编号，最多列出 8 个来源。仅在用户要求引证时显示编号，QQ 正文确认送达后再发来源。此处只读取响应，不开启额外的联网能力。
 
 OpenAI 保留 `openai_include_raw_annotations`，代码解释器继续从原始注解提取容器文件。DeepSeek Messages 保留原始搜索和读链结果，日报仍按工具调用核验搜索证据。
 
 ## 新增供应商
 
-1. 在 `utils/providers/` 新建供应商包，实现 `BaseChatAdapter` 并声明其协议、内置 profile 和 SDK 参数。
-2. 在 `utils/providers/__init__.py` 的 `_ADAPTERS` 登记。`_ADAPTERS` 的顺序就是按模型名推断的顺序。
+1. 在 `core/providers/` 新建供应商包，实现 `BaseChatAdapter` 并声明其协议、内置 profile 和 SDK 参数。
+2. 在 `core/providers/__init__.py` 的 `_ADAPTERS` 登记。`_ADAPTERS` 的顺序就是按模型名推断的顺序。
 3. 厂商提供官方端点扩展时实现 `Vendor`，并登记到 `_VENDORS`。`serves()` 根据协议和实际主机名识别官方端点。
-4. 在 `utils/providers/pydantic_models.py` 接入原生模型。使用离线 HTTP 响应测试实际请求和返回值，或用 `FunctionModel` 测试工具执行。
+4. 在 `core/providers/pydantic_models.py` 接入原生模型。使用离线 HTTP 响应测试实际请求和返回值，或用 `FunctionModel` 测试工具执行。
 
 ## 约束
 
-- `utils/providers/__init__.py` 与 `base.py` 在导入时不加载任何厂商 SDK；适配器在首次使用时加载（配置加载读取内置 profile 时会触发）。
-- DeepSeek 的余额和手动 OCR 工具由 `deepseek/tools/` 注册，在公开和执行前分别核对 QQ 身份。余额只允许超级用户在前台私聊中查询。手动 OCR 只允许前台私聊和点名群聊使用，详见[文件读取与外发限制](deepseek-media.md#手动-ocr)。[Provider 注册表](../utils/providers/__init__.py)标明工具包所属平台，独立聊天入口在导入前跳过 QQ 专用包。通用搜索和模型路由保持独立。
+- `core/providers/__init__.py` 与 `base.py` 在导入时不加载任何厂商 SDK；适配器在首次使用时加载（配置加载读取内置 profile 时会触发）。
+- DeepSeek 的余额和手动 OCR 工具由 `deepseek/tools/` 注册，在公开和执行前分别核对 QQ 身份。余额只允许超级用户在前台私聊中查询。手动 OCR 只允许前台私聊和点名群聊使用，详见[文件读取与外发限制](deepseek-media.md#手动-ocr)。[Provider 注册表](../core/providers/__init__.py)标明工具包所属平台，独立聊天入口在导入前跳过 QQ 专用包。通用搜索和模型路由保持独立。
 - DeepSeek 的余额、OCR、语音及独立联网接口由各服务模块实现。`openai/images.py` 接入官方 Images API 和兼容网关绘图。`openai/videos.py` 只接入兼容视频网关。共享绘图和视频服务仍是应用入口。
 - `openai/audio.py` 提供文件转写与 Realtime 合成，`openai/platform.py` 提供显式调用的会话、后台任务、批处理、嵌入和内容审核。见 [OpenAI 媒体和平台接口](openai-platform.md)。
 - DeepSeek 托管媒体接口的 `credentials_profile` 只用于选择密钥；只有 `type = "deepseek"` 的 profile 在 `base_url` 为空时默认使用官方地址，其他 profile 必须显式填写 `base_url`，避免把别家的密钥发到 DeepSeek。

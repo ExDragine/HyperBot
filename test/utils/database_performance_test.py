@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import inspect, text
-from sqlmodel import Session, SQLModel, select
+from sqlalchemy import inspect, select, text
+from sqlalchemy.orm import Session
 
-from utils import database as db_module
-from utils.database import Message, MessageAttachment, MessageDatabase
+from core.infrastructure import database as db_module
+from core.infrastructure.database import Message, MessageAttachment, MessageDatabase
+from core.infrastructure.database.base import Base
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +75,7 @@ def test_recent_group_query_avoids_temp_sort(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
     database = MessageDatabase()
 
-    SQLModel.metadata.create_all(database.engine)
+    Base.metadata.create_all(database.engine)
     with Session(database.engine) as session:
         session.add_all(
             [
@@ -148,7 +149,7 @@ async def test_insert_images_keeps_one_attachment_per_image_path(tmp_path: Path,
     await database.insert_images(1, 1, None, [b"new"])
 
     with Session(database.engine) as session:
-        attachments = session.exec(select(MessageAttachment)).all()
+        attachments = session.scalars(select(MessageAttachment)).all()
     assert len(attachments) == 1
     assert attachments[0].file_size == len(b"new")
 
@@ -234,7 +235,7 @@ async def test_fts_metadata_is_recorded_without_rebuilding_an_existing_index(tmp
     with database.engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE message_fts_metadata RENAME TO archived_fts_metadata")
 
-    with caplog.at_level("INFO", logger="utils.database.fts"):
+    with caplog.at_level("INFO", logger="core.infrastructure.database.fts"):
         restarted = MessageDatabase()
     assert "index rebuild started" not in caplog.text
     assert db_module.check_message_fts(restarted.engine)["schema_version_matches"]
@@ -314,7 +315,7 @@ async def test_message_timeline_keeps_conversation_scope_and_window(tmp_path: Pa
 
 def test_message_fts_initialization_logs_rebuild(tmp_path: Path, monkeypatch, caplog):
     monkeypatch.setattr(db_module, "DATABASE_FILE", f"sqlite:///{tmp_path / 'hyperbot-test.db'}")
-    caplog.set_level("INFO", logger="utils.database")
+    caplog.set_level("INFO", logger="core.infrastructure.database")
 
     MessageDatabase()
 

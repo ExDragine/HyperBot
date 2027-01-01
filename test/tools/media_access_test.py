@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.media_access import MEDIA_ACCESS_DENIED
+from core.contracts.agent_context import AgentContext
+from core.infrastructure.media.media_access import MEDIA_ACCESS_DENIED
+from test.configuration import overrides
 
 
 @pytest.fixture(params=["paint", "video"])
@@ -20,7 +21,7 @@ def media_tool(request, load_tool_module, monkeypatch):
         "PAINT_BLACKLIST_PERSON_LIST": [],
         "PAINT_BLACKLIST_GROUP_LIST": [],
     }.items():
-        monkeypatch.setattr(module.EnvConfig, name, value)
+        monkeypatch.setattr(overrides(), name, value)
     return module, getattr(module, f"get_{request.param}")
 
 
@@ -40,7 +41,7 @@ def media_tool(request, load_tool_module, monkeypatch):
 async def test_denied_media_tools_stop_before_media_processing(media_tool, monkeypatch, policy, identity):
     module, invoke = media_tool
     for name, value in policy.items():
-        monkeypatch.setattr(module.EnvConfig, name, value)
+        monkeypatch.setattr(overrides(), name, value)
 
     def unexpected_state(_state):
         pytest.fail("denied media tool inspected media or consumed rate limit")
@@ -63,7 +64,7 @@ async def test_denied_media_tools_stop_before_media_processing(media_tool, monke
 async def test_allowed_media_tools_generate(media_tool, monkeypatch, policy, identity):
     module, invoke = media_tool
     for name, value in policy.items():
-        monkeypatch.setattr(module.EnvConfig, name, value)
+        monkeypatch.setattr(overrides(), name, value)
     calls = []
 
     async def fake_paint(prompt, images):
@@ -86,8 +87,8 @@ async def test_allowed_media_tools_generate(media_tool, monkeypatch, policy, ide
 @pytest.mark.asyncio
 async def test_media_tool_ignores_whitelisted_mutable_state(media_tool, monkeypatch):
     module, invoke = media_tool
-    monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [456])
-    monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_GROUP_LIST", [123])
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_PERSON_LIST", [456])
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_GROUP_LIST", [123])
 
     text, artifact = await invoke("a cat", state={"user_id": "456", "group_id": 123})
 
@@ -98,8 +99,8 @@ async def test_media_tool_ignores_whitelisted_mutable_state(media_tool, monkeypa
 @pytest.mark.asyncio
 async def test_media_tool_uses_frozen_identity(media_tool, monkeypatch):
     module, invoke = media_tool
-    monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [456])
-    monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_GROUP_LIST", [123])
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_PERSON_LIST", [456])
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_GROUP_LIST", [123])
     context = AgentContext("789", 999, None, ".")
 
     text, artifact = await invoke(
@@ -113,6 +114,6 @@ async def test_media_tool_uses_frozen_identity(media_tool, monkeypatch):
 
 def test_media_tool_schema_hides_identity_and_context(media_tool):
     _module, invoke = media_tool
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
     properties = native_tool(invoke, None).tool_def.parameters_json_schema["properties"]
     assert not {"state", "context", "user_id", "group_id"} & properties.keys()

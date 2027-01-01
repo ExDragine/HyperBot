@@ -25,22 +25,22 @@ import json
 import httpx2
 from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
-from utils.agents.pydantic_messages import input_messages
-from utils.agents.transcript import TurnMessage
-from utils.llm_factory import create_agent_model
-from plugins.agent import reply_context
+from core.runtime.pydantic_messages import input_messages
+from core.contracts.transcript import TurnMessage
+from core.providers.llm_factory import create_agent_model
+from core.adapters.milky import reply_context
 from datetime import UTC, datetime
-from plugins.agent.adapters.qq import QqMessageAdapter
-from utils.agent_protocol import AgentRequest
-from utils.agents.media_inputs import MediaInputs
-from utils.agents.neutral_core import _current_message
-from utils.configs import EnvConfig
-from utils.database import MessageDatabase
-from plugins.agent.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
+from core.adapters.milky.bindings.qq import QqMessageAdapter
+from core.contracts import AgentRequest
+from core.runtime.media_inputs import MediaInputs
+from core.application.neutral_core import _current_message
+from test.configuration import overrides
+from core.infrastructure.database import MessageDatabase
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
 
 model_name = "deepseek-v4-flash-vision-exp"
-EnvConfig.ADVAN_MODEL = model_name
-EnvConfig.ADVAN_MODEL_CAPABILITIES = ["vision"]
+overrides().ADVAN_MODEL = model_name
+overrides().ADVAN_MODEL_CAPABILITIES = ["vision"]
 models = [create_agent_model(model_name, provider) for provider in ("deepseek", "deepseek_responses")]
 requests = []
 
@@ -148,18 +148,18 @@ nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
 
 from test.integration.scripted_model import answer, scripted_model, pai
-from utils.tool_registry import ToolResult, tool
-from nonebot_plugin_alconna import UniMessage
-from utils.agents import cognitive
-from utils.agents.runtime import conversation_workspace_key
-from utils.configs import EnvConfig
+from core.capabilities.tool_registry import ToolResult, tool
+from core.media import media_artifact
+from core.runtime import cognitive
+from core.concurrency import conversation_workspace_key
+from test.configuration import overrides
 
 seen = []
 
 @tool
-def illustration() -> tuple[str, UniMessage]:
+def illustration() -> ToolResult:
     """Return a locally generated image for the dependency contract."""
-    return ToolResult("image ready", UniMessage.image(raw=b"contract-image"))
+    return ToolResult("image ready", media_artifact("image", b"contract-image"))
 
 model = scripted_model(observe=lambda names, parts: seen.append(parts), responses=[
     answer(content="", tool_calls=[{"name": "illustration", "args": {}, "id": "image-1"}]),
@@ -167,8 +167,8 @@ model = scripted_model(observe=lambda names, parts: seen.append(parts), response
 ])
 cognitive.create_agent_model = lambda **kwargs: model
 cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
-EnvConfig.ADVAN_MODEL = "contract-model"
-EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 30
+overrides().ADVAN_MODEL = "contract-model"
+overrides().AGENT_JOB_TIMEOUT_SECONDS = 30
 agent = object.__new__(cognitive.ChatEngine)
 agent.tools = [illustration]
 agent.document_subagent = None
@@ -222,20 +222,20 @@ from unittest.mock import patch
 from test.integration.scripted_model import scripted_model, pai
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.native_tools import WebSearchTool, WebFetchTool
-from plugins.news import editor
-from plugins.news.repository import NewsRepository
-from plugins.news.schemas import Article, Edition, NewsPayload
-from plugins.news.service import NewsService
-from utils.agents import cognitive, pydantic_runtime
-from utils.agents.runtime_gateway import HyperBotRuntime
-from utils.configs import EnvConfig
+from core.application.news import editor
+from core.adapters.news.deepseek import DeepSeekEvidence
+from core.adapters.news.repository import NewsRepository
+from core.application.news.schemas import Article, Edition, NewsPayload
+from core.application.news.service import NewsService
+from core.runtime import cognitive, pydantic_runtime
+from core.runtime.runtime_gateway import HyperBotRuntime
+from test.configuration import overrides
 
-EnvConfig.ADVAN_MODEL = "deepseek-flash"
-EnvConfig.ADVAN_MODEL_PROVIDER = "deepseek_responses"
-EnvConfig.SYSTEM_PROMPT = "QQ-only persona for {name}"
+overrides().ADVAN_MODEL = "deepseek-flash"
+overrides().ADVAN_MODEL_PROVIDER = "deepseek_responses"
+overrides().SYSTEM_PROMPT = "QQ-only persona for {name}"
 agent = object.__new__(cognitive.ChatEngine)
 agent.working_dir = str(Path.cwd() / "sandbox")
-editor.HyperBotRuntime = lambda: HyperBotRuntime(agent)
 
 def news_model(research, text):
     def observe(names, messages):
@@ -270,7 +270,7 @@ edition = Edition("test", now, namespace="test")
 cfg = SimpleNamespace(
     target_stories=1, min_stories=1, queries=["test"], generation_timeout=30, max_generation_attempts=1,
 )
-news = editor.NewsEditor(cfg, research_agent=True)
+news = editor.NewsEditor(cfg, runtime=HyperBotRuntime(agent), evidence=DeepSeekEvidence())
 url = "https://example.com/evidence"
 quote = "The city opened its new public library."
 search = {
@@ -376,7 +376,7 @@ event = MessageEvent.model_validate({
 assert event.data.segments[0]["data"]["content"] == "# hello"
 assert event.message[0].type == "markdown"
 assert EVENT_CLASSES["group_disband"] is GroupDisbandEvent
-from utils.agents.pydantic_tools import native_tool
+from core.runtime.pydantic_tools import native_tool
 def parameters(tool):
     return native_tool(tool, None).tool_def.parameters_json_schema
 
@@ -408,7 +408,7 @@ async def run():
         ({"group_id": 789}, {"text": article, "file_title": "文章全文"}),
         ({"user_id": 456}, {"text": article}),
     ):
-        from utils.agent_context import AgentContext
+        from core.contracts.agent_context import AgentContext
         result = await milky_message.send_plain_text(**args, context=AgentContext(**context))
         assert "file_id=txt-id" in result
     assert calls == [

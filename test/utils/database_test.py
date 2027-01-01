@@ -5,17 +5,17 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect
-from sqlmodel import Session, create_engine, select
+from sqlalchemy import create_engine, inspect, select
+from sqlalchemy.orm import Session
 
-from plugins.agent.message_normalizer import NORMALIZED_VERSION, DerivedMessage
-from utils import database as db_module
-from utils.agents.message_envelope import (
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION, DerivedMessage
+from core.contracts.message_envelope import (
     build_agent_attachment_payload,
     build_agent_message_payload,
     serialize_agent_payload,
 )
-from utils.database import (
+from core.infrastructure import database as db_module
+from core.infrastructure.database import (
     MESSAGE_SOURCE_TYPE_FORWARD_NODE,
     MESSAGE_SOURCE_TYPE_NORMAL,
     GroupSettings,
@@ -25,13 +25,13 @@ from utils.database import (
     MessageDatabase,
     TimeStamp,
 )
-from utils.database import attachments as db_attachments
-from utils.database import rows as db_rows
-from utils.media import resolve_media
+from core.infrastructure.database import attachments as db_attachments
+from core.infrastructure.database import rows as db_rows
+from core.media import resolve_media
 
 
 def test_default_database_preserves_existing_installations(tmp_path, monkeypatch):
-    from utils.database.engine import _local_database_url
+    from core.infrastructure.database.engine import _local_database_url
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("HYPERBOT_DB_DIR", raising=False)
@@ -303,7 +303,7 @@ async def test_concurrent_image_cache_writes_share_one_attachment_row(monkeypatc
 
     assert results[0] == results[1]
     with Session(engine) as session:
-        rows = session.exec(select(MessageAttachment)).all()
+        rows = session.scalars(select(MessageAttachment)).all()
     assert len(rows) == 1
     assert Path(rows[0].physical_path).parts == (
         "cache",
@@ -371,7 +371,7 @@ async def test_insert_media_removes_new_files_when_database_indexing_fails(
 
     assert not (tmp_path / "cache/sandbox/memory/dm-1/audio/1000_0.wav").exists()
     with Session(memory_engine) as session:
-        assert session.exec(select(MessageAttachment)).all() == []
+        assert session.scalars(select(MessageAttachment)).all() == []
 
 
 @pytest.mark.asyncio

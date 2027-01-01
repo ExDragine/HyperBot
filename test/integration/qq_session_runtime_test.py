@@ -27,10 +27,10 @@ os.environ.setdefault('NICKNAME', '["Test"]')
 
 from test.integration.scripted_model import answer, scripted_model, pai
 from pydantic_ai import Agent, Conversation
-from utils.agent_protocol import ConversationRef
-from utils.agents import cognitive
-from utils.agents.session_context import QQ_TRIGGER_ID_PREFIX
-from utils.database import MessageDatabase
+from core.contracts import ConversationRef
+from core.runtime import cognitive
+from core.runtime.session_context import QQ_TRIGGER_ID_PREFIX
+from core.infrastructure.database import MessageDatabase
 
 observed = []
 conversations = []
@@ -49,7 +49,8 @@ cognitive.create_agent_model = lambda **kw: scripted_model(observe=observe, resp
 
 async def main():
     MessageDatabase()
-    agent = cognitive.ChatEngine()
+    from core.adapters.milky.bindings.milky_services import MilkyServices
+    agent = cognitive.ChatEngine(qq_services=MilkyServices())
 
     async def turn(number, history):
         current = {'role': 'user', 'content': f'current {number}', 'id': f'{QQ_TRIGGER_ID_PREFIX}{number}'}

@@ -2,9 +2,9 @@
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.milky_tools import ToolInputError
-from utils.platform_authorization import require_bot_owner
+from core.application.qq.milky_tools import ToolInputError
+from core.application.qq.platform_authorization import require_bot_owner
+from core.contracts.agent_context import AgentContext
 
 
 @pytest.mark.parametrize("owner", ["123", "milky:123"])
@@ -21,8 +21,8 @@ def test_only_owner_identity_is_authorized(monkeypatch, owner):
 def test_owner_check_uses_current_host_and_rejects_other_platforms(monkeypatch):
     from unittest.mock import create_autospec
 
-    from utils import qq_services
-    from utils.agent_protocol import ConversationRef
+    from core.application.qq import qq_services
+    from core.contracts import ConversationRef
 
     monkeypatch.setattr(qq_services, "default_qq_services", lambda: pytest.fail("unexpected fallback"))
     services = create_autospec(qq_services.QqServices, instance=True, spec_set=True)

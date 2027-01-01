@@ -2,8 +2,8 @@
 
 from nonebot import on_command
 
-from utils.command_cards import CardRow, card_page, send_card_page
-from utils.markdown_render import surface_to_image
+from core.adapters.milky.command_cards import CardRow, card_page, send_card_page
+from core.infrastructure.rendering.markdown_render import surface_to_image
 
 vehelp_cmd = on_command("vehelp", priority=2, block=True, aliases={"专业模式", "vep菜单"})
 

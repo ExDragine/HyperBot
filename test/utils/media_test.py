@@ -5,7 +5,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from utils.media import (
+from core.media import (
     detect_mime_type,
     inline_media_bytes,
     media_block_kind,

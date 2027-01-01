@@ -5,10 +5,10 @@ import time
 import uuid
 from typing import Any
 
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.milky_tools import input_error_text, require_qq_bot
-from utils.qq_services import services_for
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.application.qq.milky_tools import input_error_text, require_qq_bot
+from core.application.qq.qq_services import services_for
+from core.capabilities.declarations import ToolFailure, ToolResult, tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 
 
 def _owner_user_id(context: AgentContext) -> str:

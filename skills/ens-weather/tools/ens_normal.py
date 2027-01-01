@@ -15,20 +15,20 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.browser_capture import fetch_data_only, record_video, screenshot
-from utils.ens_common import (
+from core.capabilities.ens_common import (
     CITY_COORDS,
     build_earth_url,
     build_return_text,
     earth_capture_options,
     match_coords,
 )
-from utils.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
-from utils.ens_common import format_time_text as _format_time_text
-from utils.tool_helpers import tool_timer
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.ens_common import EARTH_LOADING_WAIT as _EARTH_LOADING_WAIT
+from core.capabilities.ens_common import format_time_text as _format_time_text
+from core.capabilities.tool_helpers import tool_timer
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.contracts import AgentArtifact
+from core.infrastructure.browser_capture import fetch_data_only, record_video, screenshot
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 

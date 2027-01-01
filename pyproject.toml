@@ -1,7 +1,7 @@
 [project]
-name = "hyperbot-qq"
+name = "hyperbot-development"
 version = "0.1.3"
-description = "HyperBot QQ, an AI QQ chatbot built on NoneBot2 and Milky."
+description = "Development and integration tests for HyperBot QQ and Harness."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -16,15 +16,14 @@ dependencies = [
   "httpx2[http2]",
   "imageio-ffmpeg",
   "gitpython",
-  "sqlmodel",
+  "sqlalchemy[asyncio]>=2.0.38,<3",
+  "aiosqlite>=0.21,<1",
+  "alembic>=1.16,<2",
   "markdown-it-py",
   "pillow",
-  "bcrypt",
-  "tomlkit",
   "websockets",
   "python-dotenv",
   "silk-python==0.2.8",
-  "psutil>=7.2.2",
   "filelock>=4.0.12",
   "a2ui-agent-sdk>=0.13,<0.14",
   "tiktoken>=0.14.0",
@@ -33,6 +32,7 @@ dependencies = [
   "logfire>=6.2,<7",
   "opentelemetry-sdk>=1.40,<2",
   "pydantic-ai-slim[anthropic,google,mcp,mcp-tasks,openai]>=2.83,<3",
+  "agent-client-protocol==1.2.0",
   "pydantic-ai-harness[skills,prompt-injection-defender]>=0.83,<0.84",
   "pyyaml>=6.0.3",
   "chinesecalendar>=1.11,<2",
@@ -66,6 +66,7 @@ nonebot-adapter-milky = [
 
 [tool.uv.workspace]
 members = []
+exclude = ["projects/*", "dist/*"]
 
 [tool.ruff]
 exclude = [
@@ -102,6 +103,7 @@ indent-width = 4
 
 [dependency-groups]
 dev = [
+    "cryptography",
     "fastmcp-slim[server]",
     "nonebug>=0.4.3",
     "pytest",

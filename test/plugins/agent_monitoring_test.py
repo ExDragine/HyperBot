@@ -13,10 +13,10 @@ from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.usage import RequestUsage
 
-from plugins.agent import monitoring
+from core.capabilities.tool_registry import tool
+from core.runtime import monitoring
+from core.runtime.execution import managed_agent_turn
 from test.integration.scripted_model import answer, exercise, scripted_model
-from utils.agents.execution import managed_agent_turn
-from utils.tool_registry import tool
 
 
 @pytest.fixture

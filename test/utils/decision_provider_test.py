@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.decision import DecisionEnvelope, LLMDecisionProvider, build_reply_gate_state, score_reply_gate
+from core.decision import DecisionEnvelope, LLMDecisionProvider, build_reply_gate_state, score_reply_gate
 
 
 def test_build_reply_gate_state_is_bounded_and_normalizes_content():
@@ -20,7 +20,7 @@ def test_build_reply_gate_state_is_bounded_and_normalizes_content():
 
 @pytest.mark.asyncio
 async def test_llm_decision_provider_adapts_structured_answers(monkeypatch):
-    from utils.decision import llm as decision_llm
+    from core.decision import llm as decision_llm
 
     captured = {}
 
@@ -50,7 +50,7 @@ async def test_llm_decision_provider_adapts_structured_answers(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_llm_decision_provider_rejects_out_of_range_probability(monkeypatch):
-    from utils.decision import llm as decision_llm
+    from core.decision import llm as decision_llm
 
     class FakeDecisionLLM:
         def __init__(self, **_kwargs):

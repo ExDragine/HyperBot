@@ -1,7 +1,7 @@
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.milky_tools import format_records, input_error_text, require_qq_bot, require_user_id
-from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import tool
+from core.application.qq.milky_tools import format_records, input_error_text, require_qq_bot, require_user_id
+from core.application.qq.platform_authorization import require_bot_owner
+from core.capabilities.declarations import tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 
 
 @tool

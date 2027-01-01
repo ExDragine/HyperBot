@@ -62,7 +62,7 @@ def pytest_sessionstart(session):
     session.config.stash[_collection_env] = monkeypatch, temporary_dir
     for key in (
         "HYPERBOT_CONFIG", "HYPERBOT_NEWS_CONFIG", "HYPERBOT_NEWS_DB", "HYPERBOT_TOKENIZER_JSON",
-        "HYPERBOT_DB_DIR", "HYPERBOT_CONFIG_READ_ONLY",
+        "HYPERBOT_DB_DIR",
     ):
         monkeypatch.delenv(key, raising=False)
     _ensure_env_file(monkeypatch, Path(temporary_dir.name))
@@ -124,15 +124,18 @@ reasoning_effort = "none"
 [storage]
 query_message_numbers = 5
 
-[dashboard]
-password = "admin"
-jwt_secret = "hyperbot-test-jwt-secret-at-least-32-bytes"
-jwt_expire_hours = 1
-
 """,
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def mcp_client(monkeypatch):
+    from core.capabilities import mcp_client
+
+    monkeypatch.setattr(mcp_client, "_native_servers", None)
+    return mcp_client
 
 
 @pytest.fixture
@@ -146,11 +149,11 @@ def load_tool_module(monkeypatch: pytest.MonkeyPatch):
 
     def _load(module_name: str, *, skill: str | None = None):
         if skill is None and module_name in {"paint", "video"}:
-            from utils.configs import EnvConfig
+            from test.configuration import overrides
 
-            monkeypatch.setattr(EnvConfig, f"{module_name.upper()}_MODEL", "offline")
+            monkeypatch.setattr(overrides(), f"{module_name.upper()}_MODEL", "offline")
         if skill is None and module_name == "paint":
-            from utils import paint_service
+            from core.infrastructure.media import paint_service
 
             monkeypatch.setattr(paint_service, "agent_paint_rate_limiter", paint_service.PaintRateLimiter())
         if skill is None:
@@ -189,10 +192,14 @@ def reset_env_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             return None
         return plugin_load.load_plugin(name)
 
+    from core.bootstrap.services import BotServices, configure_milky
+
+    monkeypatch.setattr(nonebot.get_driver(), "_hyperbot_services", BotServices(), raising=False)
+    configure_milky()
     monkeypatch.setattr(plugin_load, "require", safe_require)
     monkeypatch.setattr(nonebot, "require", safe_require)
-    if "utils.configs" in sys.modules:
-        importlib.reload(sys.modules["utils.configs"])
-    yield
-    if "utils.configs" in sys.modules:
-        importlib.reload(sys.modules["utils.configs"])
+    from core.infrastructure.configs import RuntimeConfig, config_scope
+    from test.configuration import Overrides
+
+    with config_scope(Overrides(RuntimeConfig.load())):
+        yield

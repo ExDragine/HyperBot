@@ -6,19 +6,19 @@ import asyncio
 import pytest
 from pydantic_ai.exceptions import ModelTimeoutError
 
-from utils.agents import execution
-from utils.agents.execution import managed_agent_turn
-from utils.agents.runtime import _agent_locks, run_serialized
-from utils.configs import EnvConfig
+from core.concurrency import _agent_locks, run_serialized
+from core.runtime import execution
+from core.runtime.execution import managed_agent_turn
+from test.configuration import overrides
 
 
 def success():
-    return {"response": {"messages": []}, "uni_messages": [], "should_reply": True}
+    return {"response": {"messages": []}, "artifacts": [], "should_reply": True}
 
 
 @pytest.mark.asyncio
 async def test_deadline_covers_queued_turn_and_releases_lock(monkeypatch):
-    monkeypatch.setattr(EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 0.03)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 0.03)
     entered = asyncio.Event()
     release = asyncio.Event()
     calls = []
@@ -105,7 +105,7 @@ async def test_missing_agent_result_is_a_single_failed_turn():
 
 @pytest.mark.asyncio
 async def test_initialization_failure_is_reported_without_provider_secrets(monkeypatch):
-    from utils.agents import cognitive
+    from core.runtime import cognitive
 
     def fail(**kwargs):
         raise ValueError("secret provider configuration")
@@ -116,17 +116,18 @@ async def test_initialization_failure_is_reported_without_provider_secrets(monke
     assert result["status"] == "failed"
     assert result["error"] == "ValueError"
     assert "secret" not in str(result)
-    assert result["uni_messages"] == []
+    assert result["artifacts"] == []
+    assert "uni_messages" not in result
 
 
 @pytest.mark.asyncio
 async def test_configuration_revision_rebuilds_model_dependent_components(monkeypatch):
-    from utils.agents import cognitive
+    from core.runtime import cognitive
 
     builds = []
 
     def document():
-        builds.append(cognitive.EnvConfig.REVISION)
+        builds.append(overrides().REVISION)
         return {"name": "document-agent"}
 
     monkeypatch.setattr(cognitive, "build_document_spec", document)
@@ -134,7 +135,7 @@ async def test_configuration_revision_rebuilds_model_dependent_components(monkey
     await agent._prepare_components()
     await agent._prepare_components()
     assert len(builds) == 1
-    monkeypatch.setattr(cognitive.EnvConfig, "REVISION", cognitive.EnvConfig.REVISION + 1)
+    monkeypatch.setattr(overrides(), "REVISION", overrides().REVISION + 1)
     await agent._prepare_components()
     assert len(builds) == 2
 
@@ -217,7 +218,7 @@ async def test_serial_queue_preserves_fifo_after_waiter_cancellation_and_timeout
 async def test_group_notebook_rejects_stale_writes_across_independent_mounts(tmp_path):
     from pydantic_ai_harness.memory import MemoryConflictError
 
-    from utils.agents.harness_workspace import HarnessWorkspace
+    from core.runtime.harness_workspace import HarnessWorkspace
 
     scope = "a" * 64
     stores = [HarnessWorkspace.group_memory_store(tmp_path, scope) for _ in range(2)]
@@ -241,7 +242,7 @@ async def test_group_notebook_rejects_stale_writes_across_independent_mounts(tmp
 async def test_group_notebook_cleanup_waits_for_cancelled_write(tmp_path, monkeypatch):
     import threading
 
-    from utils.agents import harness_workspace as fs
+    from core.runtime import harness_workspace as fs
 
     scope = "b" * 64
     store = fs.HarnessWorkspace.group_memory_store(tmp_path, scope)

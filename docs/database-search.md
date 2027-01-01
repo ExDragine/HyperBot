@@ -7,7 +7,7 @@ external-content 模式建立全文索引。FTS 表不重复保存正文，增�
 
 - `MessageDatabase.search_messages()` 保持兼容，返回 `Message` 列表。
 - `MessageDatabase.search_message_details()` 返回消息、BM25 分数和 `snippet()` 摘要，
-  适合 Dashboard 或记忆检索层展示相关度。
+  适合 记忆检索层展示相关度。
 - `MessageDatabase.select_message_timeline()` 以命中消息为锚点，按同一群聊或私聊范围
   读取时间窗口内的上下文。
 

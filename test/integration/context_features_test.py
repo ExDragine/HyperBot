@@ -47,10 +47,10 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from pydantic_ai import RunContext, Tool
 from test.integration.scripted_model import answer, exercise, scripted_model, pai
-from utils.agent_context import AgentContext
-from utils.agents.pydantic_runtime import run_pydantic
-from utils.agents.session_context import SessionWindow
-from utils.agents.workspace import prepare_workspace
+from core.contracts.agent_context import AgentContext
+from core.runtime.pydantic_runtime import run_pydantic
+from core.runtime.session_context import SessionWindow
+from core.runtime.workspace import prepare_workspace
 
 async def fetch(ctx: RunContext, number: int) -> str:
     if number == 8:
@@ -115,12 +115,12 @@ from pydantic_ai.messages import BinaryContent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from utils.agent_context import AgentContext
-from utils.agents import inputs
-from utils.agents.media_inputs import MediaInputs
-from utils.agents.pydantic_runtime import run_pydantic
-from utils.agents.session_context import SessionWindow
-from utils.agents.workspace import prepare_workspace
+from core.contracts.agent_context import AgentContext
+from core.runtime import inputs
+from core.runtime.media_inputs import MediaInputs
+from core.runtime.pydantic_runtime import run_pydantic
+from core.runtime.session_context import SessionWindow
+from core.runtime.workspace import prepare_workspace
 
 inputs.model_supports = lambda *args, **kwargs: True
 requests, executions = [], []

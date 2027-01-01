@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.decision import DecisionResult, score_reply_gate
-from utils.decision.validation import validate_answers
+from core.decision import DecisionResult, score_reply_gate
+from core.decision.validation import validate_answers
 
 QUESTIONS = {"should_reply": {"type": "predicate"}}
 

@@ -12,7 +12,7 @@ import pytest
 async def test_media_failure_log_includes_exception_and_literal_braces():
     from nonebot import logger
 
-    from utils.message import download_media
+    from core.adapters.milky.message import download_media
 
     messages = []
     sink = logger.add(lambda message: messages.append(message.record["message"]), level="WARNING")

@@ -13,20 +13,21 @@ import pytest
 from PIL import Image
 from pydantic_ai import exceptions as model_errors
 
-from utils import progress_messages as progress_mod
-from utils.agent_protocol import AgentArtifact
-from utils.agents import assistant as assistant_mod
-from utils.agents import cognitive as cognitive_mod
-from utils.agents import inputs as inputs_mod
-from utils.agents import prompts as prompts_mod
-from utils.agents import pydantic_runtime
-from utils.agents import runtime as runtime_mod
-from utils.agents import workspace as workspace_mod
-from utils.agents.transcript import TurnMessage
-from utils.providers.deepseek import agent_web as deepseek_web
-from utils.providers.deepseek.agent_web import DeepSeekWebSearch
-from utils.providers.deepseek.web import SEARCH_PROMPT_HINT
-from utils.providers.web_search import WEB_SEARCH_PROMPT_HINT, WebSearch
+from core import concurrency as runtime_mod
+from core.contracts import AgentArtifact
+from core.contracts.transcript import TurnMessage
+from core.providers.deepseek import agent_web as deepseek_web
+from core.providers.deepseek.agent_web import DeepSeekWebSearch
+from core.providers.deepseek.web import SEARCH_PROMPT_HINT
+from core.providers.web_search import WEB_SEARCH_PROMPT_HINT, WebSearch
+from core.runtime import assistant as assistant_mod
+from core.runtime import cognitive as cognitive_mod
+from core.runtime import inputs as inputs_mod
+from core.runtime import progress_messages as progress_mod
+from core.runtime import prompts as prompts_mod
+from core.runtime import pydantic_runtime
+from core.runtime import workspace as workspace_mod
+from test.configuration import overrides as config_fixture
 
 
 def _standard_test_image_block() -> dict[str, str]:
@@ -56,7 +57,7 @@ def _capture_auxiliary(monkeypatch):
         captured.update(params, content=content)
         return "ok"
 
-    monkeypatch.setattr("utils.agents.pydantic_auxiliary.run_auxiliary", run)
+    monkeypatch.setattr("core.runtime.pydantic_auxiliary.run_auxiliary", run)
     return captured
 
 
@@ -72,7 +73,7 @@ async def test_assistant_agent_model_selection(monkeypatch):
 
 def test_chat_engine_load_system_prompt_missing(monkeypatch):
     """测试 env.toml 未配置 system_prompt 时返回错误提示"""
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "")
     prompt = prompts_mod.load_system_prompt()
     assert "配置错误" in prompt
 
@@ -86,15 +87,15 @@ def test_chat_engine_load_system_prompt_missing(monkeypatch):
     ],
 )
 def test_qq_persona_preserves_literal_and_escaped_braces(monkeypatch, template, expected):
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", template)
-    monkeypatch.setattr(prompts_mod.EnvConfig, "BOT_NAME", "HyperBot")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", template)
+    monkeypatch.setattr(config_fixture(), "BOT_NAME", "HyperBot")
 
     assert prompts_mod.load_base_system_prompt(None) == expected
 
 
 def test_qq_system_prompt_composes_shared_and_chat_rules_once(monkeypatch):
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "You are {name}.")
-    monkeypatch.setattr(prompts_mod.EnvConfig, "BOT_NAME", "HyperBot")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "You are {name}.")
+    monkeypatch.setattr(config_fixture(), "BOT_NAME", "HyperBot")
 
     prompt = prompts_mod.load_system_prompt()
 
@@ -153,8 +154,8 @@ def test_qq_operation_safety_skill_owns_moderation_details():
 
 
 def test_group_system_prompt_prefers_short_natural_replies(monkeypatch):
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "You are {name}.")
-    monkeypatch.setattr(prompts_mod.EnvConfig, "BOT_NAME", "HyperBot")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "You are {name}.")
+    monkeypatch.setattr(config_fixture(), "BOT_NAME", "HyperBot")
 
     prompt = prompts_mod.load_system_prompt(group_id=123)
 
@@ -172,7 +173,7 @@ def test_agent_rules_are_compact_and_do_not_request_visible_reasoning():
 
 
 def test_group_system_prompt_uses_durable_group_name(monkeypatch):
-    import utils.database as database_mod
+    import core.infrastructure.database as database_mod
 
     class DummySettings:
         def __init__(self, _engine):
@@ -182,8 +183,8 @@ def test_group_system_prompt_uses_durable_group_name(monkeypatch):
             assert (group_id, key) == (123, "wake_word")
             return ["群内固定名称"]
 
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "You are {name}.")
-    monkeypatch.setattr(prompts_mod.EnvConfig, "BOT_NAME", "HyperBot")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "You are {name}.")
+    monkeypatch.setattr(config_fixture(), "BOT_NAME", "HyperBot")
     monkeypatch.setattr(database_mod, "GroupSettingsManager", DummySettings)
     monkeypatch.setattr(database_mod, "get_engine", lambda: object())
 
@@ -192,9 +193,9 @@ def test_group_system_prompt_uses_durable_group_name(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_extract_artifacts():
-    from utils.alconna import UniMessage
+    from core.media import media_artifact
 
-    media = UniMessage.image(url="https://example.com/image.png")
+    media = media_artifact("image", url="https://example.com/image.png")
     response = {
         "messages": [
             types.SimpleNamespace(role="tool", name="tool", artifact="payload"),
@@ -218,10 +219,12 @@ async def test_extract_artifacts():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["image", "audio", "voice", "video", "file"])
 async def test_extract_artifacts_preserves_path_objects_in_media_segments(tmp_path, kind):
+    from core.media import media_artifact
+
     path = tmp_path / "media.bin"
     path.write_bytes(b"media")
     response = {"messages": [types.SimpleNamespace(
-        role="tool", name="send_media", artifact=[types.SimpleNamespace(type=kind, path=path)],
+        role="tool", name="send_media", artifact=[media_artifact(kind, path=path)],
     )]}
 
     result = await cognitive_mod.ChatEngine.extract_artifacts(response)
@@ -232,7 +235,7 @@ async def test_extract_artifacts_preserves_path_objects_in_media_segments(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_extract_artifacts_accepts_neutral_tool_mapping_without_sdk_types():
+async def test_extract_artifacts_rejects_untyped_media_even_if_it_looks_like_a_receipt():
     response = {
         "messages": [
             types.SimpleNamespace(
@@ -245,7 +248,7 @@ async def test_extract_artifacts_accepts_neutral_tool_mapping_without_sdk_types(
 
     result = await cognitive_mod.ChatEngine.extract_artifacts(response)
 
-    assert result == [AgentArtifact(kind="image", data=b"image", mime_type="image/png")]
+    assert result == []
 
 
 @pytest.mark.asyncio
@@ -302,10 +305,9 @@ async def test_extract_artifacts_includes_native_media_from_final_ai_message(mon
 
 
 def test_env_config_provider_responses_api_defaults():
-    from utils.configs import EnvConfig
 
-    assert EnvConfig.LLM_PROVIDERS["openai"]["api_mode"] == "responses"
-    assert EnvConfig.LLM_PROVIDERS["deepseek"]["api_mode"] == "chat_completions"
+    assert config_fixture().LLM_PROVIDERS["openai"]["api_mode"] == "responses"
+    assert config_fixture().LLM_PROVIDERS["deepseek"]["api_mode"] == "chat_completions"
 
 
 def test_build_user_content_omits_images_when_model_lacks_vision():
@@ -414,10 +416,10 @@ def test_filter_messages_omits_invalid_inline_image(monkeypatch):
 
 
 def test_filter_messages_uses_advanced_role_for_shared_model(monkeypatch):
-    monkeypatch.setattr(assistant_mod.EnvConfig, "BASIC_MODEL", "shared-model")
-    monkeypatch.setattr(assistant_mod.EnvConfig, "ADVAN_MODEL", "shared-model")
-    monkeypatch.setattr(assistant_mod.EnvConfig, "BASIC_MODEL_CAPABILITIES", ["text"])
-    monkeypatch.setattr(assistant_mod.EnvConfig, "ADVAN_MODEL_CAPABILITIES", ["text", "vision"])
+    monkeypatch.setattr(config_fixture(), "BASIC_MODEL", "shared-model")
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL", "shared-model")
+    monkeypatch.setattr(config_fixture(), "BASIC_MODEL_CAPABILITIES", ["text"])
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL_CAPABILITIES", ["text", "vision"])
     messages = [
         {
             "role": "user",
@@ -474,7 +476,7 @@ def test_bounded_subagents_use_dedicated_progress_messages():
 async def test_assistant_agent_uses_basic_model_config(monkeypatch):
     captured = _capture_auxiliary(monkeypatch)
 
-    monkeypatch.setattr(assistant_mod.EnvConfig, "BASIC_MODEL_PROVIDER", "anthropic_proxy")
+    monkeypatch.setattr(config_fixture(), "BASIC_MODEL_PROVIDER", "anthropic_proxy")
     monkeypatch.setattr(assistant_mod, "model_supports", lambda *_args, **_kwargs: False)
 
     await assistant_mod.assistant_agent(user_prompt="hello", images=[b"image-bytes"])
@@ -501,7 +503,7 @@ async def test_assistant_agent_uses_basic_model_config(monkeypatch):
 )
 async def test_assistant_agent_passes_reasoning_effort_for_the_selected_role(monkeypatch, kwargs, expected):
     captured = _capture_auxiliary(monkeypatch)
-    env = assistant_mod.EnvConfig
+    env = config_fixture()
     monkeypatch.setattr(env, "BASIC_MODEL", "deepseek-flash")
     monkeypatch.setattr(env, "ADVAN_MODEL", "deepseek-flash")
     monkeypatch.setattr(env, "BASIC_MODEL_PROVIDER", "deepseek_responses")
@@ -520,8 +522,8 @@ async def test_assistant_agent_passes_reasoning_effort_for_the_selected_role(mon
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_provider", ["openai", "deepseek"])
 async def test_direct_basic_model_callers_use_the_same_reasoning_effort(monkeypatch, model_provider):
-    from utils import reverse_geocode
-    from utils.agents.subagents import document
+    from core import reverse_geocode
+    from core.runtime.subagents import document
 
     captured = []
 
@@ -530,11 +532,10 @@ async def test_direct_basic_model_callers_use_the_same_reasoning_effort(monkeypa
         return "菲律宾海"
 
     monkeypatch.setattr(document, "create_agent_model", lambda **params: captured.append(params))
-    monkeypatch.setattr("utils.agents.pydantic_auxiliary.run_auxiliary", locate)
-    for module in (document, reverse_geocode):
-        monkeypatch.setattr(module.EnvConfig, "BASIC_MODEL", "deepseek-flash" if model_provider == "deepseek" else "gpt-4")
-        monkeypatch.setattr(module.EnvConfig, "BASIC_MODEL_PROVIDER", model_provider)
-        monkeypatch.setattr(module.EnvConfig, "BASIC_REASONING_EFFORT", "low")
+    monkeypatch.setattr("core.runtime.pydantic_auxiliary.run_auxiliary", locate)
+    monkeypatch.setattr(config_fixture(), "BASIC_MODEL", "deepseek-flash" if model_provider == "deepseek" else "gpt-4")
+    monkeypatch.setattr(config_fixture(), "BASIC_MODEL_PROVIDER", model_provider)
+    monkeypatch.setattr(config_fixture(), "BASIC_REASONING_EFFORT", "low")
 
     document.build_document_spec()
     assert await reverse_geocode.reverse_geocode(15, 130) == "菲律宾海"
@@ -543,10 +544,10 @@ async def test_direct_basic_model_callers_use_the_same_reasoning_effort(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_assistant_agent_uses_signal_model_config(monkeypatch):
+async def test_assistant_agent_uses_decision_model_config(monkeypatch):
     captured = _capture_auxiliary(monkeypatch)
-    monkeypatch.setattr(assistant_mod.EnvConfig, "SIGNAL_MODEL", "signal-model")
-    monkeypatch.setattr(assistant_mod.EnvConfig, "SIGNAL_MODEL_PROVIDER", "deepseek_signal")
+    monkeypatch.setattr(config_fixture(), "DECISION_MODEL", "signal-model")
+    monkeypatch.setattr(config_fixture(), "DECISION_MODEL_PROVIDER", "deepseek_signal")
 
     await assistant_mod.assistant_agent(user_prompt="hello", use_model="signal-model")
 
@@ -558,8 +559,8 @@ async def test_assistant_agent_uses_signal_model_config(monkeypatch):
 @pytest.mark.asyncio
 async def test_assistant_agent_uses_daily_news_model_role(monkeypatch):
     captured = _capture_auxiliary(monkeypatch)
-    monkeypatch.setattr(assistant_mod.EnvConfig, "DAILY_NEWS_MODEL", "deepseek-v4-flash")
-    monkeypatch.setattr(assistant_mod.EnvConfig, "DAILY_NEWS_MODEL_PROVIDER", "deepseek_responses")
+    monkeypatch.setattr(config_fixture(), "DAILY_NEWS_MODEL", "deepseek-v4-flash")
+    monkeypatch.setattr(config_fixture(), "DAILY_NEWS_MODEL_PROVIDER", "deepseek_responses")
 
     await assistant_mod.assistant_agent(
         user_prompt="生成早报",
@@ -574,7 +575,7 @@ async def test_assistant_agent_uses_daily_news_model_role(monkeypatch):
 def test_structured_text_output_validates_one_complete_draft():
     from pydantic import BaseModel
 
-    from utils.structured_llm import structured_output
+    from core.decision.structured_llm import structured_output
 
     class StructuredPayload(BaseModel):
         title: str
@@ -592,7 +593,6 @@ def test_structured_text_output_validates_one_complete_draft():
 @pytest.mark.parametrize(("configured", "override", "expected"), [("", None, None), ("high", None, "high"), ("high", "low", "low")])
 async def test_chat_agent_sends_only_explicit_effort_when_chat_completions(monkeypatch, configured, override, expected):
 
-    from utils import llm_factory
 
     captured = _capture_turn(monkeypatch)
 
@@ -605,10 +605,10 @@ async def test_chat_agent_sends_only_explicit_effort_when_chat_completions(monke
         return DummyModel()
 
     monkeypatch.setattr(cognitive_mod, "create_agent_model", capturing_create_agent_model)
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "openrouter")
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVANCED_REASONING_EFFORT", configured)
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "AGENT_CAPABILITY", "medium")
-    monkeypatch.setitem(llm_factory.EnvConfig.LLM_PROVIDERS, "openrouter", {
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL_PROVIDER", "openrouter")
+    monkeypatch.setattr(config_fixture(), "ADVANCED_REASONING_EFFORT", configured)
+    monkeypatch.setattr(config_fixture(), "AGENT_CAPABILITY", "medium")
+    monkeypatch.setitem(config_fixture().LLM_PROVIDERS, "openrouter", {
         "type": "openai", "api_mode": "chat_completions", "base_url": "https://proxy.example.test/v1",
     })
     monkeypatch.setattr(cognitive_mod, "provider_request_overrides", lambda *_args, **_kwargs: {})
@@ -722,7 +722,7 @@ async def test_chat_agent_without_local_tools_skips_platform_tools_and_delegatio
         lambda messages, *_args, **_kwargs: messages,
     )
     monkeypatch.setattr(cognitive_mod, "native_web_search_support", lambda *_args: (False, "test route"))
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "QQ-only persona for {name}.")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "QQ-only persona for {name}.")
 
     async def unexpected_capture_check(_text):
         raise AssertionError("A job without local tools must not run the browser-capture gate")
@@ -861,7 +861,7 @@ async def test_qq_common_tools_are_directly_available(
     monkeypatch.setattr(cognitive_mod.ChatEngine, "load_system_prompt", staticmethod(lambda *_args, **_kwargs: "prompt"))
 
     chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
-    chat_engine._component_revision = cognitive_mod.EnvConfig.REVISION
+    chat_engine._component_revision = config_fixture().REVISION
     chat_engine.working_dir = str(tmp_path / "sandbox")
     chat_engine.document_subagent = None
 
@@ -936,7 +936,7 @@ async def test_chat_agent_includes_reasoning_params_when_responses_api(monkeypat
 
     monkeypatch.setattr(cognitive_mod, "create_agent_model", capturing_create_agent_model)
     monkeypatch.setattr(cognitive_mod, "provider_uses_responses_api", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "AGENT_CAPABILITY", "high")
+    monkeypatch.setattr(config_fixture(), "AGENT_CAPABILITY", "high")
     monkeypatch.setattr(
         cognitive_mod,
         "provider_request_overrides",
@@ -958,7 +958,7 @@ async def test_chat_agent_includes_reasoning_params_when_responses_api(monkeypat
     assert captured.get("verbosity") == "low"
     cache_key = captured["model_kwargs"]["prompt_cache_key"]
     assert cache_key == cognitive_mod._prompt_cache_key(
-        model=cognitive_mod.EnvConfig.ADVAN_MODEL,
+        model=config_fixture().ADVAN_MODEL,
         workspace_key=runtime_mod.conversation_workspace_key("u1", None),
     )
     assert "u1" not in cache_key
@@ -999,7 +999,7 @@ def test_provider_request_overrides_isolates_official_deepseek_routes(
     api_mode,
 ):
     monkeypatch.setattr(
-        cognitive_mod.EnvConfig,
+        config_fixture(),
         "LLM_PROVIDERS",
         {"deepseek_route": _OFFICIAL_DEEPSEEK_PROFILES[api_mode]},
     )
@@ -1040,7 +1040,7 @@ def test_provider_user_id_is_stable_and_scoped_to_the_workspace():
 
 def test_provider_request_overrides_keeps_anthropic_cache_control_off_proxies(monkeypatch):
     monkeypatch.setattr(
-        cognitive_mod.EnvConfig,
+        config_fixture(),
         "LLM_PROVIDERS",
         {
             "proxy": {"type": "anthropic", "api_mode": "messages", "base_url": "https://proxy.example.com"},
@@ -1071,7 +1071,7 @@ def test_provider_request_overrides_adds_deepseek_chatbot_features(
     expected_key,
 ):
     monkeypatch.setattr(
-        cognitive_mod.EnvConfig,
+        config_fixture(),
         "LLM_PROVIDERS",
         {
             "deepseek_route": {
@@ -1132,7 +1132,7 @@ async def test_chat_agent_stabilizes_tool_order_and_keeps_gated_tools_at_tail(mo
         "detect_browser_capture_intent",
         capture_intent,
     )
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", "custom-model")
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL", "custom-model")
 
     chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
     chat_engine.tools = [tool("zeta"), tool("alpha"), tool("query-z"), tool("query-a")]
@@ -1173,7 +1173,7 @@ async def test_chat_agent_uses_consistent_model_config_and_timeout(monkeypatch, 
     async def capture_intent(_text):
         await asyncio.sleep(0)
         if reload_during_gate:
-            monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", "updated-model")
+            monkeypatch.setattr(config_fixture(), "ADVAN_MODEL", "updated-model")
         return set()
 
     def filter_messages(messages, model, **_kwargs):
@@ -1187,8 +1187,8 @@ async def test_chat_agent_uses_consistent_model_config_and_timeout(monkeypatch, 
     monkeypatch.setattr(cognitive_mod, "create_agent_model", capturing_create_agent_model)
     monkeypatch.setattr(cognitive_mod, "filter_messages_for_model_capabilities", filter_messages)
     monkeypatch.setattr(cognitive_mod, "detect_browser_capture_intent", capture_intent)
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", "initial-model")
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "AGENT_LLM_TIMEOUT_SECONDS", 1234, raising=False)
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL", "initial-model")
+    monkeypatch.setattr(config_fixture(), "AGENT_LLM_TIMEOUT_SECONDS", 1234, raising=False)
 
     chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
     chat_engine.tools = []
@@ -1223,7 +1223,7 @@ async def _run_chat_agent_with_web_search(
     monkeypatch.setattr(cognitive_mod, "provider_uses_responses_api", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(cognitive_mod, "native_web_search_support", lambda *_args: (supported, "test route"))
     if model is not None:
-        monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL", model)
+        monkeypatch.setattr(config_fixture(), "ADVAN_MODEL", model)
 
     chat_engine = cognitive_mod.ChatEngine.__new__(cognitive_mod.ChatEngine)
     chat_engine.tools = tools or []
@@ -1243,7 +1243,7 @@ async def _run_chat_agent_with_web_search(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("research", [False, True])
 async def test_daily_news_agent_uses_json_prompt_without_qq_persona_or_memory(monkeypatch, tmp_path, research):
-    monkeypatch.setattr(prompts_mod.EnvConfig, "SYSTEM_PROMPT", "QQ-only persona for {name}.")
+    monkeypatch.setattr(config_fixture(), "SYSTEM_PROMPT", "QQ-only persona for {name}.")
     captured = await _run_chat_agent_with_web_search(
         monkeypatch, tmp_path, supported=True, job_prompt="daily-news", pinned_skills=("daily-news",),
         allow_local_tools=False, allow_native_web_search=research,
@@ -1263,8 +1263,8 @@ async def test_daily_news_agent_uses_json_prompt_without_qq_persona_or_memory(mo
 
 @pytest.mark.asyncio
 async def test_scheduled_task_leaves_final_delivery_to_dispatcher(monkeypatch, tmp_path):
-    from utils.agents.group_turn import GroupRun
-    from utils.agents.qq_turn import bind_turn
+    from core.application.qq.group_turn import GroupRun
+    from core.application.qq.qq_turn import bind_turn
 
     with bind_turn(GroupRun("u1", 123, bot_id=42, scheduled=True)):
         captured = await _run_chat_agent_with_web_search(
@@ -1293,10 +1293,10 @@ async def test_chat_agent_injects_native_web_search_when_supported(monkeypatch, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("allow_tools", [True, False])
 async def test_chat_agent_mounts_hosted_tools_independently_of_web_search(monkeypatch, tmp_path, allow_tools):
-    from utils.providers.openai.hosted_tools import OpenAIHostedTools
+    from core.providers.openai.hosted_tools import OpenAIHostedTools
 
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "official")
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "LLM_PROVIDERS", {"official": {
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL_PROVIDER", "official")
+    monkeypatch.setattr(config_fixture(), "LLM_PROVIDERS", {"official": {
         "type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com", "native_web_search": False,
     }})
     captured = await _run_chat_agent_with_web_search(
@@ -1327,7 +1327,7 @@ async def test_chat_agent_exposes_standalone_search_without_native_web_search(mo
 @pytest.mark.asyncio
 async def test_chat_agent_advertises_deepseek_hosted_tools(monkeypatch, tmp_path):
     hosted = ("deepseek_web_search", "deepseek_read_url")
-    monkeypatch.setattr(cognitive_mod.EnvConfig, "ADVAN_MODEL_PROVIDER", "deepseek_responses")
+    monkeypatch.setattr(config_fixture(), "ADVAN_MODEL_PROVIDER", "deepseek_responses")
     captured = await _run_chat_agent_with_web_search(monkeypatch, tmp_path, supported=True, model="deepseek-flash")
     assert SEARCH_PROMPT_HINT not in captured["system_prompt"]
     middleware = next(item for item in captured["middleware"] if isinstance(item, DeepSeekWebSearch))
@@ -1378,8 +1378,8 @@ async def test_chat_agent_never_installs_answer_rubric(monkeypatch, tmp_path):
         assert "rubric" not in captured["state"]
 
     assert not hasattr(cognitive_mod, "ANSWER_RUBRIC")
-    assert not hasattr(cognitive_mod.EnvConfig, "ANSWER_RUBRIC_ENABLED")
-    assert not hasattr(cognitive_mod.EnvConfig, "ANSWER_RUBRIC_MAX_ITERATIONS")
+    assert not hasattr(config_fixture(), "ANSWER_RUBRIC_ENABLED")
+    assert not hasattr(config_fixture(), "ANSWER_RUBRIC_MAX_ITERATIONS")
 
 
 def test_native_web_search_middleware_injects_provider_tool_at_model_boundary():
@@ -1459,7 +1459,7 @@ def test_deepseek_search_followup_preserves_history_and_user_text(schema):
 
 
 def test_skip_reply_updates_state_and_closes_model_loop():
-    from utils.agents.pydantic_tools import EndTurn
+    from core.runtime.pydantic_tools import EndTurn
 
     state = {}
     with pytest.raises(EndTurn):
@@ -1472,7 +1472,7 @@ class TestProgressEvent:
     """ProgressEvent 类型单元测试。"""
 
     def test_construct_minimal(self):
-        from utils.agents.progress import ProgressEvent
+        from core.runtime.progress import ProgressEvent
 
         event = ProgressEvent(type="thinking", message="test")
         assert event.type == "thinking"
@@ -1480,7 +1480,7 @@ class TestProgressEvent:
         assert event.detail is None
 
     def test_construct_with_detail(self):
-        from utils.agents.progress import ProgressEvent
+        from core.runtime.progress import ProgressEvent
 
         event = ProgressEvent(
             type="tool_call",
@@ -1490,7 +1490,7 @@ class TestProgressEvent:
         assert event.detail == {"tool_name": "search"}
 
     def test_all_type_literals_valid(self):
-        from utils.agents.progress import ProgressEvent
+        from core.runtime.progress import ProgressEvent
 
         valid_types: list[
             Literal[
@@ -1523,14 +1523,14 @@ class TestEmitProgress:
 
     @pytest.mark.asyncio
     async def test_does_nothing_when_reporter_is_none(self):
-        from utils.agents.progress import ProgressEvent, emit_progress
+        from core.runtime.progress import ProgressEvent, emit_progress
 
         event = ProgressEvent(type="thinking", message="test")
         await emit_progress(None, event)
 
     @pytest.mark.asyncio
     async def test_calls_reporter_with_event(self):
-        from utils.agents.progress import ProgressEvent, emit_progress
+        from core.runtime.progress import ProgressEvent, emit_progress
 
         received: list[ProgressEvent] = []
 
@@ -1544,7 +1544,7 @@ class TestEmitProgress:
 
     @pytest.mark.asyncio
     async def test_reporter_exception_does_not_propagate(self):
-        from utils.agents.progress import ProgressEvent, emit_progress
+        from core.runtime.progress import ProgressEvent, emit_progress
 
         async def failing_reporter(_e: ProgressEvent) -> None:
             raise RuntimeError("boom")
@@ -1564,7 +1564,7 @@ class TestEmitProgress:
     (model_errors.ModelContextWindowExceededError, "拆分任务"),
 ])
 async def test_provider_errors_do_not_expose_private_details(monkeypatch, exception_type, expected):
-    from utils.agents.execution import managed_agent_turn
+    from core.runtime.execution import managed_agent_turn
 
     @managed_agent_turn
     async def turn(messages, user_id, user_name, group_id=None):
@@ -1626,7 +1626,7 @@ async def test_skill_metadata_cache_uses_scanned_bytes_and_current_grant(monkeyp
     from pydantic_ai import Tool
     from pydantic_ai.capabilities import Capability
 
-    from utils.agents import harness_skills, harness_workspace
+    from core.runtime import harness_skills, harness_workspace
 
     monkeypatch.setattr(harness_workspace, "PROJECT_ROOT", tmp_path)
     manifest = tmp_path / "skills" / "demo" / "SKILL.md"

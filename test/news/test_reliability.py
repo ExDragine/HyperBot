@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 
-from plugins.news.config import NewsConfig
-from plugins.news.repository import NewsRepository
-from plugins.news.schemas import Edition, NewsPayload, Story, Support
-from plugins.news.service import InsufficientEvidence, NewsService
-from plugins.news.sources import SourcePool
+from core.adapters.news.repository import NewsRepository
+from core.application.news.config import NewsConfig
+from core.application.news.schemas import Edition, NewsPayload, Story, Support
+from core.application.news.service import InsufficientEvidence, NewsService
+from core.application.news.sources import SourcePool
 from test.news.test_core import article
 
 
@@ -179,7 +179,7 @@ async def test_edit_timeout_fails_and_next_run_recollects(repo, edition):
 @pytest.mark.asyncio
 async def test_complete_requires_live_generation_lease(repo, edition):
     token = await repo.claim(edition)
-    await repo._run(lambda db: db.execute("UPDATE news_reports SET lease_until=0"))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_reports SET lease_until=0"))
     with pytest.raises(RuntimeError, match="lease"):
         await repo.complete(edition.report_id, token, "ready", [], payload(2))
 
@@ -188,16 +188,16 @@ async def test_complete_requires_live_generation_lease(repo, edition):
 async def test_retention_protects_active_generation_and_pending_delivery(repo, edition):
     cutoff = time.time() - 40 * 86400
     token = await repo.claim(edition)
-    await repo._run(lambda db: db.execute("UPDATE news_reports SET updated_at=?", (cutoff,)))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_reports SET updated_at=?", (cutoff,)))
     assert await repo.prune(30) == 0
     await repo.fail(edition.report_id, token, "failed")
     await repo.stage_deliveries(edition.report_id, ["1"])
-    await repo._run(lambda db: db.execute("UPDATE news_reports SET updated_at=?", (cutoff,)))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_reports SET updated_at=?", (cutoff,)))
     assert await repo.prune(30) == 0
     lease = await repo.claim_delivery(edition.report_id, "1", ttl=30)
     await repo.mark_delivery(edition.report_id, "1", "sent", token=lease)
-    await repo._run(lambda db: db.execute("UPDATE news_reports SET updated_at=?", (cutoff,)))
-    await repo._run(lambda db: db.execute("UPDATE news_deliveries SET updated_at=?", (cutoff,)))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_reports SET updated_at=?", (cutoff,)))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_deliveries SET updated_at=?", (cutoff,)))
     assert await repo.prune(30) == 1
     assert await repo.get(edition.report_id) is None
     assert await repo.deliveries(edition.report_id) == []
@@ -219,7 +219,7 @@ async def test_insufficient_unique_evidence_uses_fallback(edition):
 
 @pytest.fixture
 def sender(monkeypatch):
-    from plugins.news import delivery
+    from core.adapters.news import delivery
 
     send = AsyncMock()
     message = SimpleNamespace(send=send)
@@ -233,7 +233,7 @@ def report():
 
 @pytest.mark.asyncio
 async def test_deliver_marks_sent_and_never_resends(repo, sender):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     assert await deliver(repo, report(), [1, 2], NewsConfig()) == [1, 2]
     rows = {row["target"]: (row["state"], row["attempts"]) for row in await repo.deliveries("r")}
@@ -246,7 +246,7 @@ async def test_deliver_marks_sent_and_never_resends(repo, sender):
 async def test_rejected_delivery_requires_explicit_retry(repo, sender):
     from nonebot.adapters.milky.exception import ActionFailed
 
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     async def reject(**kwargs):
         try:
@@ -268,7 +268,7 @@ async def test_rejected_delivery_requires_explicit_retry(repo, sender):
 
 @pytest.mark.asyncio
 async def test_failed_message_preparation_can_be_requeued_without_a_send(repo, sender, monkeypatch):
-    from plugins.news import delivery
+    from core.adapters.news import delivery
 
     def fail_render(_report):
         raise TimeoutError()
@@ -282,7 +282,7 @@ async def test_failed_message_preparation_can_be_requeued_without_a_send(repo, s
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [TimeoutError, ConnectionResetError, RuntimeError])
 async def test_unconfirmed_send_blocks_retry_but_other_targets_continue(repo, sender, failure):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     sender.side_effect = [failure("unconfirmed"), None]
     assert await deliver(repo, report(), [1, 2], NewsConfig()) == [2]
@@ -295,7 +295,7 @@ async def test_unconfirmed_send_blocks_retry_but_other_targets_continue(repo, se
 
 @pytest.mark.asyncio
 async def test_delivery_deadline_does_not_make_inflight_send_retryable(repo, sender):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     async def wait_for_receipt(**kwargs):
         await asyncio.Event().wait()
@@ -311,7 +311,7 @@ async def test_delivery_deadline_does_not_make_inflight_send_retryable(repo, sen
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_receipt_write_failure_cannot_replay_or_mask_cancellation(repo, sender, monkeypatch, cancelled):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     if cancelled:
         sender.side_effect = asyncio.CancelledError()
@@ -322,7 +322,7 @@ async def test_receipt_write_failure_cannot_replay_or_mask_cancellation(repo, se
     mark.assert_awaited_once()
     assert mark.await_args.args[2] == ("unknown" if cancelled else "sent")
     assert (await repo.deliveries("r"))[0]["state"] == "sending"
-    await repo._run(lambda db: db.execute("UPDATE news_deliveries SET lease_until=0"))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_deliveries SET lease_until=0"))
     assert (await repo.deliveries("r"))[0]["state"] == "unknown"
     assert await repo.retry_failed("r", ["1"]) == []
     assert await deliver(repo, report(), [1], NewsConfig()) == []
@@ -331,7 +331,7 @@ async def test_receipt_write_failure_cannot_replay_or_mask_cancellation(repo, se
 
 @pytest.mark.asyncio
 async def test_cancelled_inflight_send_is_not_replayed(repo, sender):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     sender.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
@@ -344,7 +344,7 @@ async def test_cancelled_inflight_send_is_not_replayed(repo, sender):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["absent", "sent", "pending", "failed", "unknown"])
 async def test_retry_only_existing_failed_target(repo, sender, state):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     if state != "absent":
         await repo.stage_deliveries("r", ["1"])
@@ -361,7 +361,7 @@ async def test_retry_only_existing_failed_target(repo, sender, state):
 
 @pytest.mark.asyncio
 async def test_rendering_uses_archived_edition_time():
-    from plugins.news.rendering import render_html, render_text
+    from core.adapters.news.rendering import render_html, render_text
 
     data = report() | {
         "scheduled_at": dt.datetime(2026, 9, 19, 1, tzinfo=dt.UTC).timestamp(),
@@ -386,9 +386,9 @@ async def test_insufficient_collection_reports_safe_diagnostics_without_editing(
 
 @pytest.mark.asyncio
 async def test_editor_receives_configured_story_target(monkeypatch, edition):
-    from plugins.news.editor import NewsEditor
+    from core.application.news.editor import NewsEditor
 
-    editor = NewsEditor(NewsConfig(target_stories=14))
+    editor = NewsEditor(NewsConfig(target_stories=14), runtime=AsyncMock())
     run = AsyncMock(return_value=([], payload(2)))
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(edition, [article(str(i)) for i in range(2)])
@@ -399,9 +399,9 @@ async def test_editor_receives_configured_story_target(monkeypatch, edition):
 
 @pytest.mark.asyncio
 async def test_editor_receives_validation_feedback(monkeypatch, edition):
-    from plugins.news.editor import NewsEditor
+    from core.application.news.editor import NewsEditor
 
-    editor = NewsEditor(NewsConfig(min_stories=2, target_stories=2))
+    editor = NewsEditor(NewsConfig(min_stories=2, target_stories=2), runtime=AsyncMock())
     run = AsyncMock(return_value=([], payload(2)))
     monkeypatch.setattr(editor, "_run_skill", run)
     await editor.edit(
@@ -413,7 +413,7 @@ async def test_editor_receives_validation_feedback(monkeypatch, edition):
 
 
 async def test_concurrent_deliveries_claim_each_target_once(repo, sender):
-    from plugins.news.delivery import deliver
+    from core.adapters.news.delivery import deliver
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -438,7 +438,7 @@ async def test_expired_delivery_cannot_be_claimed_or_overwritten(repo):
     token = await repo.claim_delivery("r", "1", ttl=30)
     with pytest.raises(RuntimeError, match="lease"):
         await repo.mark_delivery("r", "1", "sent", token=token + "-foreign")
-    await repo._run(lambda db: db.execute("UPDATE news_deliveries SET lease_until=0"))
+    await repo._run(lambda db: db.exec_driver_sql("UPDATE news_deliveries SET lease_until=0"))
     assert (await repo.deliveries("r"))[0]["state"] == "unknown"
     assert not await repo.claim_delivery("r", "1", ttl=30)
     with pytest.raises(RuntimeError, match="lease"):
@@ -463,7 +463,7 @@ async def test_mobile_edition_caps_legacy_draft_before_archiving(repo, edition):
 
 @pytest.mark.parametrize("count", [3, 5, 14])
 def test_mobile_rendering_and_text_share_ranked_selection(count):
-    from plugins.news.rendering import render_html, render_text
+    from core.adapters.news.rendering import render_html, render_text
 
     assert NewsConfig().target_stories == 5
     stories = [payload(1).top_stories[0].model_dump() | {"title": f"item-{i}!"} for i in range(count)]

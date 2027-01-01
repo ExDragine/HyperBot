@@ -3,9 +3,9 @@
 import datetime
 import zoneinfo
 
+from core.capabilities.declarations import ToolFailure, tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 from tools.scheduled_task import create_scheduled_task_record
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.tool_registry import ToolFailure, tool
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")

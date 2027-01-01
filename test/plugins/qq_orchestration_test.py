@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from plugins.agent.qq_orchestration import QqTurnService
-from plugins.agent.qq_request import QqRequest, QqSource, inbound_message
-from utils.agent_protocol import AgentRequest, AgentResponse, DeliveryReceipt, DeliveryStatus, GateDecision, TextPart
+from core.application.qq.qq_orchestration import QqTurnService
+from core.application.qq.qq_request import QqRequest, QqSource, inbound_message
+from core.contracts import AgentRequest, AgentResponse, DeliveryReceipt, DeliveryStatus, GateDecision, TextPart
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,8 +26,8 @@ def _request(group_id, *, permitted=True):
 
 @pytest.mark.parametrize("group_id", [None, 100])
 async def test_prepared_turn_binds_author_and_commits_only_confirmed_text(group_id):
-    from plugins.agent.qq_conversation import conversation_for
-    from utils.agents.qq_turn import current_turn
+    from core.application.qq.qq_conversation import conversation_for
+    from core.application.qq.qq_turn import current_turn
 
     context = _request(group_id)
     events = []
@@ -38,7 +38,8 @@ async def test_prepared_turn_binds_author_and_commits_only_confirmed_text(group_
             events.append(("run", scope.input_text, request.execution_profile, request.allow_silent_reply))
             assert request.current.parts[0] == TextPart(context.text)
             assert request.current.conversation.account_id == "42"
-            assert tools == ("qq-tool",) and progress_reporter is None
+            assert tools == () and progress_reporter is None
+            assert request.capabilities == frozenset({"platform:qq", "qq:tools"})
             return AgentResponse(text="原始文本")
 
     class Delivery:
@@ -55,18 +56,15 @@ async def test_prepared_turn_binds_author_and_commits_only_confirmed_text(group_
             events.append(("append", message.content))
             return message
 
-    tools = Mock()
-    tools.tools.return_value = ("qq-tool",)
     notice, claim = AsyncMock(), AsyncMock()
     service = QqTurnService(database=Mock(), send_text=notice, open_session=conversation_for, claim_warning=claim)
-    assert await service.run(context, None, core=Core(), history=History(), delivery=Delivery(), tools=tools, history_limit=5)
+    assert await service.run(context, None, core=Core(), history=History(), delivery=Delivery(), history_limit=5)
     assert events == [
         ("load", 5),
         ("run", "本人原文", "qq", group_id is not None),
         ("send", None, "原始文本"),
         ("append", "确认送达的文本"),
     ]
-    tools.tools.assert_called_once_with(frozenset({"platform:qq", "qq:tools"}))
     claim.assert_not_awaited()
     notice.assert_not_awaited()
     assert current_turn("7", group_id) is None
@@ -74,8 +72,8 @@ async def test_prepared_turn_binds_author_and_commits_only_confirmed_text(group_
 
 @pytest.mark.parametrize("reason", ["gate", "actor", "group", "bot", "sequence", "cancelled"])
 async def test_rejected_or_mismatched_turn_cannot_queue_or_restart(reason):
-    from plugins.agent.session_admission import QqAdmission
-    from utils.database.qq_sessions import QqSessionKey
+    from core.application.qq.session_admission import QqAdmission
+    from core.contracts.sessions import QqSessionKey
 
     context = _request(100, permitted=reason != "gate")
     key = QqSessionKey(43 if reason == "bot" else 42, 101 if reason == "group" else 100, 8 if reason == "actor" else 7)
@@ -88,7 +86,7 @@ async def test_rejected_or_mismatched_turn_cannot_queue_or_restart(reason):
     )
     assert not await service.process(context, [], history_limit=5, run=execute)
     assert not await service.run(
-        context, None, core=AsyncMock(), history=AsyncMock(), delivery=AsyncMock(), tools=Mock(), history_limit=5,
+        context, None, core=AsyncMock(), history=AsyncMock(), delivery=AsyncMock(), history_limit=5,
     )
     serialize.assert_not_awaited()
     react.assert_not_awaited()
@@ -99,7 +97,7 @@ async def test_rejected_or_mismatched_turn_cannot_queue_or_restart(reason):
 
 @pytest.mark.parametrize("changed", ["profile", "addressed", "role", "message_id"])
 async def test_proactive_group_cannot_change_its_authorization(changed):
-    from plugins.agent.qq_conversation import conversation_for
+    from core.application.qq.qq_conversation import conversation_for
 
     context = _request(100)
     message = inbound_message(context, None)

@@ -5,9 +5,10 @@ import asyncio
 import json
 from pathlib import Path
 
-from plugins.news.rendering import render_html
-from plugins.news.scheduler import generate
-from utils.http_client import aclose_all
+from core.adapters.news.rendering import render_html
+from core.adapters.news.scheduler import generate
+from core.bridge.client import worker
+from core.infrastructure.http_client import aclose_all
 
 
 async def run(args):
@@ -23,6 +24,7 @@ async def run(args):
         print(report["id"], report["status"])
         return 0
     finally:
+        await worker.close()
         await aclose_all()
 
 

@@ -1,12 +1,10 @@
 # ruff: noqa: E402
 
 import asyncio
-import os
 import re
 import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, fields
-from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,47 +19,26 @@ from nonebot.adapters.milky.event import (
 )
 from nonebot_plugin_apscheduler import scheduler
 
-from utils.agent_protocol import ConversationRef, GateDecision
-from utils.agents import (
-    ChatEngine,
-    conversation_workspace_key,
-    run_serialized,
+from core.adapters.milky import storage
+from core.adapters.milky.attachments import (
+    PendingAttachments,
+    cleanup_staged_message_files,
+    extract_message_files,
+    stage_message_files,
 )
-from utils.agents.message_envelope import (
-    build_agent_attachment_payload,
-    serialize_agent_payload,
-)
-from utils.agents.message_envelope import content_for_persisted_images as _remove_attached_image_placeholders
-from utils.agents.neutral_core import HyperBotCore
-from utils.agents.runtime_gateway import HyperBotRuntime
-from utils.agents.transcript import reply as agent_reply
-from utils.configs import EnvConfig
-from utils.database import MessageDatabase, get_engine
-from utils.database.engine import _run_database
-from utils.database.qq_sessions import QqSessionKey, QqTurnContext
-from utils.media import resolve_media
-from utils.message import (
+from core.adapters.milky.bindings import QqDelivery, QqHistoryStore
+from core.adapters.milky.bindings.milky_services import milky_services
+from core.adapters.milky.document_parsing import parse_staged_files
+from core.adapters.milky.gateway import is_bare_call, message_gateway
+from core.adapters.milky.message import (
     download_media,
     message_extract,
     outgoing_message_content,  # noqa: F401  # re-exported: tests and callers read it from this module
     send_messages,
 )
-from utils.speech_recognition import transcribe_message_audio
-from utils.timeutil import add_daily_job
-
-from . import storage
-from .adapters import QqDelivery, QqHistoryStore, QqToolProvider
-from .adapters.milky_services import milky_services
-from .attachments import PendingAttachments, cleanup_staged_message_files, extract_message_files, stage_message_files
-from .document_parsing import parse_staged_files
-from .gateway import is_bare_call, message_gateway
-from .message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
-from .monitoring import start_monitoring, stop_monitoring
-from .qq_conversation import claim_weekly_warning, conversation_for
-from .qq_orchestration import QqTurnService
-from .qq_request import QqRequest, QqSource
-from .qq_request import eligible as _qq_neutral_eligible  # noqa: F401  # Exposed for callers checking prepared inputs.
-from .reply_context import (
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION, normalize_segments, segments_to_raw_json
+from core.adapters.milky.quota import claim_weekly_warning
+from core.adapters.milky.reply_context import (
     build_reply_context,
     hydrate_recent_media_context,
     reply_seq_from_segments,
@@ -69,13 +46,41 @@ from .reply_context import (
     segments_directly_mention_user,
     sender_names_from_milky_message,
 )
-from .session_admission import QQ_REQUEST_CANCELLED, CancelRequest, admit_incoming, cancel_group_work, enqueue_turn
+from core.application.neutral_core import HyperBotCore
+from core.application.qq.qq_conversation import conversation_for
+from core.application.qq.qq_orchestration import QqTurnService
+from core.application.qq.qq_request import QqRequest, QqSource
+from core.application.qq.qq_request import eligible as _qq_neutral_eligible  # noqa: F401  # Exposed for callers checking prepared inputs.
+from core.application.qq.session_admission import (
+    QQ_REQUEST_CANCELLED,
+    CancelRequest,
+    admit_incoming,
+    cancel_group_work,
+    enqueue_turn,
+)
+from core.bootstrap.services import host
+from core.bridge.client import AcpRuntime, clear_group_memory, worker
+from core.concurrency import conversation_workspace_key, run_serialized
+from core.contracts import ConversationRef, GateDecision
+from core.contracts.message_envelope import (
+    build_agent_attachment_payload,
+    serialize_agent_payload,
+)
+from core.contracts.message_envelope import content_for_persisted_images as _remove_attached_image_placeholders
+from core.contracts.sessions import QqSessionKey, QqTurnContext
+from core.contracts.transcript import reply as agent_reply
+from core.infrastructure.configs import config_scope, current_config
+from core.infrastructure.database import MessageDatabase, get_engine
+from core.infrastructure.database.engine import _run_database
+from core.infrastructure.media.speech_recognition import transcribe_message_audio
+from core.infrastructure.paths import state_dir
+from core.media import resolve_media
+from core.timeutil import add_daily_job
 
 if TYPE_CHECKING:
-    from utils.message import MediaItem
-
-    from .attachments import MessageFileItem, StagedMessageFile
-    from .message_normalizer import NormalizedMessage
+    from core.adapters.milky.attachments import MessageFileItem, StagedMessageFile
+    from core.adapters.milky.message import MediaItem
+    from core.adapters.milky.message_normalizer import NormalizedMessage
 
 
 async def _is_session_notice(event) -> bool:
@@ -95,8 +100,8 @@ async def handle_session_notice(
         if event.data.message_scene == "group":
             await messages_db.qq_lifecycle.recall(bot_id, event.data.peer_id, event.data.message_seq)
             cancel_group_work(bot_id, event.data.peer_id, sequence=event.data.message_seq)
-            from .group_channel import withdraw
-            await withdraw(bot_id, event.data.peer_id, message_id=str(event.data.message_seq))
+            from core.adapters.milky.group_channel import withdraw
+            withdraw(bot_id, event.data.peer_id, message_id=str(event.data.message_seq))
         return
     group_id = event.data.group_id
     user_id = bot_id if isinstance(event, GroupDisbandEvent) else event.data.user_id
@@ -107,13 +112,15 @@ async def handle_session_notice(
         changed = await messages_db.qq_lifecycle.membership(bot_id, group_id, 0 if whole_group else user_id, event.time, active=active)
         if changed and not active:
             cancel_group_work(bot_id, group_id, user_id=None if whole_group else user_id)
-            from .group_channel import withdraw
-            await withdraw(bot_id, group_id, actor=None if whole_group else str(user_id), disband=whole_group)
+            from core.adapters.milky.group_channel import withdraw
+            withdraw(bot_id, group_id, actor=None if whole_group else str(user_id), disband=whole_group)
+            if whole_group:
+                await clear_group_memory(bot_id, group_id)
 
     await run_serialized(f"qq-membership:{bot_id}:{group_id}", apply_notice)
 
 
-chat_engine = ChatEngine(qq_services=milky_services)
+prompt_runtime = AcpRuntime(milky_services)
 driver = get_driver()
 
 common = on_message(priority=10)
@@ -156,7 +163,7 @@ def _agent_workspace_key(user_id: str, group_id: int | None) -> str:
 
 
 def _agent_memory_dir(user_id: str, group_id: int | None) -> Path:
-    working_dir = Path(getattr(chat_engine, "working_dir", os.path.join(os.getcwd(), "cache", "sandbox")))
+    working_dir = state_dir().absolute() / "sandbox"
     return working_dir / "memory" / _agent_workspace_key(user_id, group_id)
 
 
@@ -224,8 +231,8 @@ async def _send_qq_text(group_id: int | None, reply_id: int | None, text: str):
 _turns = QqTurnService(
     database=storage.get_database,
     send_text=_send_qq_text,
-    open_session=conversation_for,
-    claim_warning=lambda user_id: claim_weekly_warning(user_id, EnvConfig.QQ_WEEKLY_USD_LIMIT),
+    open_session=lambda *args, **kw: conversation_for(*args, **kw, persist_group=True),
+    claim_warning=claim_weekly_warning,
 )
 
 
@@ -241,14 +248,13 @@ async def _run_qq_neutral(
 
     return await _turns.run(
         context, turn,
-        core=HyperBotCore(HyperBotRuntime(cognitive=chat_engine)),
+        core=HyperBotCore(prompt_runtime),
         history=QqHistoryStore(
             database=storage.get_database(), loader=load_history,
             session_trigger_id=context.message_id if turn is not None else None,
         ),
         delivery=QqDelivery(text_sender=send_text),
-        tools=QqToolProvider(),
-        history_limit=EnvConfig.QUERY_MESSAGE_NUMBERS,
+        history_limit=current_config().QUERY_MESSAGE_NUMBERS,
     )
 
 
@@ -256,7 +262,7 @@ async def _process_agent_request(
     context: QqRequest, history_messages: list[dict[str, Any]] | None = None,
 ) -> bool:
     return await _turns.process(
-        context, history_messages, run=_run_qq_neutral, history_limit=EnvConfig.QUERY_MESSAGE_NUMBERS,
+        context, history_messages, run=_run_qq_neutral, history_limit=current_config().QUERY_MESSAGE_NUMBERS,
     )
 
 
@@ -287,12 +293,13 @@ async def _process_queued_agent_request(
         if context.group_id is not None:
             await _set_group_processing_reaction(bot, context.group_id, context.event_id, is_add=add)
 
+    snapshot = current_config()
     await _turns.queue(
         context, lambda: _process_agent_request(context, history_messages),
         reaction=react,
         serialize=run_serialized,
-        job_timeout=EnvConfig.AGENT_JOB_TIMEOUT_SECONDS,
-        private_queue_timeout=EnvConfig.PRIVATE_QUEUE_TIMEOUT_SECONDS,
+        job_timeout=snapshot.AGENT_JOB_TIMEOUT_SECONDS,
+        private_queue_timeout=snapshot.PRIVATE_QUEUE_TIMEOUT_SECONDS,
     )
 
 
@@ -310,22 +317,21 @@ async def _run_agent_turn(
 
 @driver.on_shutdown
 async def on_shutdown():
-    from utils.browser_capture import close_browser
+    from core.infrastructure.browser_capture import close_browser
 
     async with AsyncExitStack() as cleanup:
         cleanup.callback(setattr, storage, "messages_db", None)
         cleanup.push_async_callback(close_browser)
-        cleanup.push_async_callback(stop_monitoring)
-        import_module("skills.ens-weather.tools.ens_professional").clear_ens_cache()
+        cleanup.push_async_callback(worker.close)
 
 
 @driver.on_startup
 async def on_startup():
-    messages_db = await _run_database(get_engine(), MessageDatabase)
+    config = host(driver).configuration()
+    messages_db = await _run_database(get_engine(), lambda: MessageDatabase(media_ttl_days=config.MEDIA_TTL_DAYS))
     await messages_db.qq_sessions.interrupt()
     storage.messages_db = messages_db
-    start_monitoring()
-    if EnvConfig.IMAGE_AUTO_CLEANUP:
+    if host(driver).configuration().IMAGE_AUTO_CLEANUP:
         try:
             cleaned_attachments = await messages_db.cleanup_expired_attachments()
             if cleaned_attachments:
@@ -338,7 +344,7 @@ async def on_startup():
 
 async def run_daily_cache_cleanup() -> None:
     """Run bounded cache maintenance once per day."""
-    if EnvConfig.IMAGE_AUTO_CLEANUP:
+    if host(driver).configuration().IMAGE_AUTO_CLEANUP:
         try:
             cleaned_attachments = await storage.get_database().cleanup_expired_attachments()
             if cleaned_attachments:
@@ -354,6 +360,7 @@ async def handle_common(bot: Bot, event: MessageEvent):
         return
     try:
         async with AsyncExitStack() as scope:
+            scope.enter_context(config_scope(host(driver).configuration()))
             await _handle_common(bot, event, scope)
     except asyncio.CancelledError as exc:
         if exc.args != (QQ_REQUEST_CANCELLED,):
@@ -401,16 +408,17 @@ async def _normalize_incoming(
 
 
 async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqSessionKey, scope: AsyncExitStack):
+    snapshot = current_config()
     async def load_history(limit: int):
         return await db.prepare_message(
-            key.user_id, key.group_id, query_numbers=min(limit, EnvConfig.QUERY_MESSAGE_NUMBERS),
+            key.user_id, key.group_id, query_numbers=min(limit, snapshot.QUERY_MESSAGE_NUMBERS),
             before_time=ctx.msg_time, bot_user_id=key.bot_id,
         )
 
     if key.group_id is None:
         permitted = await message_gateway(ctx.event, load_history)
     else:
-        from .group_channel import GroupChannel, ingress
+        from core.adapters.milky.group_channel import GroupChannel, ingress
 
         ctx.group_channel = GroupChannel(
             ctx.event, key.group_id, ctx.user_id, ctx.event_id, ctx.reply_seq,
@@ -431,7 +439,7 @@ async def _gate_incoming(db: MessageDatabase, ctx: AgentRequestContext, key: QqS
         # The queued turn reads its own session after earlier replies have settled.
         return []
     # Stores without a persistent trigger cannot start a QQ session.
-    return await load_history(EnvConfig.QUERY_MESSAGE_NUMBERS)
+    return await load_history(snapshot.QUERY_MESSAGE_NUMBERS)
 
 
 async def _load_incoming_assets(
@@ -475,7 +483,7 @@ async def _load_incoming_assets(
 
 
 async def _save_media(db: MessageDatabase, ctx: AgentRequestContext):
-    media = [resolve_media(image, "image") for image in ctx.images] if EnvConfig.IMAGE_ENABLED else []
+    media = [resolve_media(image, "image") for image in ctx.images] if current_config().IMAGE_ENABLED else []
     media.extend(resolve_media(item, "audio") for item in ctx.audio)
     media.extend(resolve_media(item, "video") for item in ctx.videos)
     if not media:
@@ -495,7 +503,7 @@ async def _index_files(
 ):
     if not staged or not hasattr(db, "insert_attachment"):
         return
-    expires_at = int(time.time() * 1000) + EnvConfig.MEDIA_TTL_DAYS * 86400 * 1000
+    expires_at = int(time.time() * 1000) + current_config().MEDIA_TTL_DAYS * 86400 * 1000
     for item in staged:
         try:
             await pending.index(
@@ -540,7 +548,7 @@ async def _enrich_incoming(
     ctx.text = _remove_attached_image_placeholders(text, image_count).strip()
 
     await _index_files(db, ctx, staged, pending)
-    ocr_text, documents = await parse_staged_files(staged, EnvConfig.DOCUMENT_PARSING)
+    ocr_text, documents = await parse_staged_files(staged, current_config().DOCUMENT_PARSING)
     if ocr_text:
         ctx.text = f"{ctx.text}\n\n{ocr_text}".strip()
         await _save_enriched_text(db, ctx, normalized, f"{text}\n\n{ocr_text}".strip(), "OCR 结果")
@@ -562,12 +570,13 @@ async def _enrich_incoming(
 def _restore_call(event: MessageEvent) -> tuple[MessageEvent, bool]:
     """Recover a nickname stripped in place by Milky without mutating other matchers' input."""
     original = getattr(event, "original_message", None)
+    snapshot = current_config()
     if not original:
-        return event, is_bare_call(event.data.segments, event.self_id, EnvConfig.BOT_NICKNAMES)
+        return event, is_bare_call(event.data.segments, event.self_id, snapshot.BOT_NICKNAMES)
     if any(part.type not in {"text", "markdown", "mention"} for part in original):
         return event, False
     source = original.to_elements()
-    if not is_bare_call(source, event.self_id, EnvConfig.BOT_NICKNAMES):
+    if not is_bare_call(source, event.self_id, snapshot.BOT_NICKNAMES):
         return event, False
     if source == event.data.segments:
         return event, True
@@ -578,8 +587,9 @@ def _restore_call(event: MessageEvent) -> tuple[MessageEvent, bool]:
 async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     db = storage.get_database()
     msg_time = time.time_ns() // 1_000_000
-    if EnvConfig.AGENT_MODULE_ENABLED is False:
-        await common.finish(f"{EnvConfig.BOT_NAME}飞升了,暂时不可用")
+    snapshot = current_config()
+    if snapshot.AGENT_MODULE_ENABLED is False:
+        await common.finish(f"{snapshot.BOT_NAME}飞升了,暂时不可用")
 
     user_id = event.get_user_id()
     user_name, nickname, card = sender_names_from_milky_message(event.data)
@@ -611,7 +621,7 @@ async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     if admission.stored_time is None:
         await common.finish()
 
-    deadline = await scope.enter_async_context(asyncio.timeout(EnvConfig.AGENT_JOB_TIMEOUT_SECONDS))
+    deadline = await scope.enter_async_context(asyncio.timeout(snapshot.AGENT_JOB_TIMEOUT_SECONDS))
     normalized = await _normalize_incoming(
         bot, db, ctx, admission.stored_time, raw_text=raw_text, needs_forward=needs_forward, audio=audio, videos=videos,
     )

@@ -12,11 +12,11 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.file_system import FileReadEvent
 
+from core.runtime import inputs, pydantic_runtime
+from core.runtime.harness_compaction import ClampPlainReplies, FilePageCompaction
+from core.runtime.harness_controls import VerifyWorkspace
+from core.runtime.media_inputs import MediaInputs
 from test.integration.scripted_model import answer, exercise, scripted_model
-from utils.agents import inputs, pydantic_runtime
-from utils.agents.harness_compaction import ClampPlainReplies, FilePageCompaction
-from utils.agents.harness_controls import VerifyWorkspace
-from utils.agents.media_inputs import MediaInputs
 
 pytestmark = pytest.mark.asyncio
 
@@ -126,8 +126,8 @@ async def test_workspace_reread_uses_one_native_retry_hint(tmp_path):
 
 
 async def test_suspended_request_redacts_structured_secrets_and_keeps_native_parts():
-    from utils.agent_context import AgentContext
-    from utils.agents.transcript import TurnMessage
+    from core.contracts.agent_context import AgentContext
+    from core.contracts.transcript import TurnMessage
 
     context = AgentContext()
     turn = pydantic_runtime._Turn(

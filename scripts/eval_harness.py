@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 def _override_control(kind, change):
     """Swap one strategy for the comparison, keeping HyperBot's other controls intact."""
-    from utils.agents import pydantic_runtime
+    from core.runtime import pydantic_runtime
 
     original = pydantic_runtime.execution_controls
 
@@ -29,9 +29,9 @@ def _override_control(kind, change):
 async def _deadline(tight):
     from pydantic_ai_harness import WrapUpAtLimits
 
+    from core.concurrency import agent_timeout
+    from core.runtime.usage import collect_run_usage
     from test.integration.scripted_model import answer, exercise, scripted_model
-    from utils.agents.runtime import agent_timeout
-    from utils.agents.usage import collect_run_usage
 
     seen = []
     model = scripted_model([answer("done")], observe=lambda names, _: seen.append(names))
@@ -87,13 +87,13 @@ async def _resume(recovery, switch):
     from pydantic_ai import messages as pai
     from pydantic_ai.models.function import FunctionModel
 
+    from core.application.qq.private_turn import PrivateChatRun
+    from core.application.qq.qq_turn import bind_turn
+    from core.capabilities.tool_registry import tool
+    from core.contracts import ConversationRef
+    from core.contracts.agent_context import AgentContext
+    from core.runtime.workspace import prepare_workspace
     from test.integration.scripted_model import answer, exercise
-    from utils.agent_context import AgentContext
-    from utils.agent_protocol import ConversationRef
-    from utils.agents.private_turn import PrivateChatRun
-    from utils.agents.qq_turn import bind_turn
-    from utils.agents.workspace import prepare_workspace
-    from utils.tool_registry import tool
 
     actor = str(20 + 2 * recovery + switch)
     work, memory = prepare_workspace("sandbox", actor)
@@ -141,14 +141,14 @@ async def _resume(recovery, switch):
 
 
 async def _scheduled(group):
+    from core.application.qq.group_turn import GroupRun
+    from core.application.qq.private_turn import SCHEDULED_SCOPES, PrivateRun
+    from core.application.qq.qq_turn import bind_turn
+    from core.contracts import ConversationRef
+    from core.contracts.agent_context import AgentContext
+    from core.runtime.pydantic_runtime import run_pydantic
+    from core.runtime.workspace import prepare_workspace
     from test.integration.scripted_model import answer, scripted_model
-    from utils.agent_context import AgentContext
-    from utils.agent_protocol import ConversationRef
-    from utils.agents.group_turn import GroupRun
-    from utils.agents.private_turn import SCHEDULED_SCOPES, PrivateRun
-    from utils.agents.pydantic_runtime import run_pydantic
-    from utils.agents.qq_turn import bind_turn
-    from utils.agents.workspace import prepare_workspace
 
     work, memory = prepare_workspace("sandbox", f"scheduled-{group}")
     ref = ConversationRef("qq", "11", "group" if group else "private", str(group or "22"))
@@ -176,10 +176,10 @@ async def _compaction(mode):
     from pydantic_ai import messages as pai
     from pydantic_ai_harness import DeduplicateFileReads, TieredCompaction
 
+    from core.contracts.agent_context import AgentContext
+    from core.runtime.harness_compaction import FilePageCompaction
+    from core.runtime.workspace import prepare_workspace
     from test.integration.scripted_model import answer, exercise, scripted_model
-    from utils.agent_context import AgentContext
-    from utils.agents.harness_compaction import FilePageCompaction
-    from utils.agents.workspace import prepare_workspace
 
     async def force(ctx: RunContext) -> str:
         """Request compaction after collecting the fixture pages."""

@@ -1,0 +1,15 @@
+.env
+env.toml
+acp.env
+mcp.json
+news.toml
+certs/
+*.pem
+*.key
+*.db
+*.db-*
+.venv/
+__pycache__/
+cache/
+.logfire/
+state/

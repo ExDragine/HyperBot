@@ -10,14 +10,13 @@ from nonebot.adapters.milky import Bot
 from nonebot_plugin_alconna import Image, Target, Text, UniMessage
 from PIL import Image as PILImage
 
-from utils.agents import assistant_agent
-from utils.configs import EnvConfig
-from utils.database import EventDatabase
-from utils.http_client import HTTPError, get_http_client
-from utils.markdown_render import html_to_image, playwright_render
-from utils.timeutil import SHANGHAI
-
-from .task_models import TaskRunResult
+from core.bridge.client import assistant_agent
+from core.contracts.tasks import TaskRunResult
+from core.infrastructure.configs import current_config
+from core.infrastructure.database import EventDatabase
+from core.infrastructure.http_client import HTTPError, get_http_client
+from core.infrastructure.rendering.markdown_render import html_to_image, playwright_render
+from core.timeutil import SHANGHAI
 
 event_database = EventDatabase()
 
@@ -45,7 +44,8 @@ async def _send_to_groups(messages, group_ids, *, bot: Bot | None = None) -> Tas
 async def apod_everyday(**kwargs):
     """NASA每日一图 - 每天19:00推送"""
     url = "https://api.nasa.gov/planetary/apod"
-    params = {"api_key": EnvConfig.NASA_API_KEY.get_secret_value()}
+    snapshot = current_config()
+    params = {"api_key": snapshot.NASA_API_KEY.get_secret_value()}
     client = get_http_client("task_handlers")
     response = await client.get(url, params=params)
     content = response.json()
@@ -56,7 +56,7 @@ async def apod_everyday(**kwargs):
         UniMessage(Text(slm_reply or intro)),
         UniMessage(Image(raw=image)),
     ]
-    return await _send_to_groups(messages, EnvConfig.APOD_GROUP_ID)
+    return await _send_to_groups(messages, kwargs["group_ids"] if "group_ids" in kwargs else snapshot.APOD_GROUP_ID)
 
 
 async def earth_now(**kwargs):
@@ -87,7 +87,7 @@ async def earth_now(**kwargs):
         ),
         UniMessage(Image(raw=content)),
     ]
-    return await _send_to_groups(messages, EnvConfig.EARTH_NOW_GROUP_ID)
+    return await _send_to_groups(messages, kwargs["group_ids"] if "group_ids" in kwargs else current_config().EARTH_NOW_GROUP_ID)
 
 
 async def eq_usgs(**kwargs):
@@ -148,13 +148,7 @@ async def eq_usgs(**kwargs):
 
     if not img:
         return TaskRunResult(status="failed", reason="地震速报渲染失败")
-    return await _send_to_groups([UniMessage().image(raw=img)], EnvConfig.EARTHQUAKE_GROUP_ID)
-
-
-async def daily_news(**kwargs):
-    """Compatibility wrapper for databases that still reference the legacy handler."""
-    from plugins.news.scheduler import daily_news as run_news
-    return await run_news(**kwargs)
+    return await _send_to_groups([UniMessage().image(raw=img)], kwargs["group_ids"] if "group_ids" in kwargs else current_config().EARTHQUAKE_GROUP_ID)
 
 
 async def happy_new_year(**kwargs):
@@ -168,11 +162,11 @@ async def happy_new_year(**kwargs):
     return await _send_to_groups([message], [group.group_id for group in group_list], bot=milky_bot)
 
 
-async def _send_merchant_alert(image: bytes, hit_names: str) -> TaskRunResult:
+async def _send_merchant_alert(image: bytes, hit_names: str, groups) -> TaskRunResult:
     groups_sent: list[int] = []
     count = 0
     interrupted = False
-    for group in EnvConfig.NRC_MERCHANT_GROUP_ID:
+    for group in groups:
         messages = [UniMessage.image(raw=image)]
         if hit_names:
             messages.insert(0, UniMessage.text(f"⚠️ 远行商人上架提醒：{hit_names} 已上架！"))
@@ -201,6 +195,7 @@ async def nrc_merchant_alert(**kwargs):
     每个时段（4小时）内若两个 API 均返回无效商品数据，每30分钟重试直至时段结束。
     首次判定双 API 均无效时向配置群发送失联提示，后续重试失败静默。
     """
+    groups = kwargs["group_ids"] if "group_ids" in kwargs else current_config().NRC_MERCHANT_GROUP_ID
     merchant = import_module("skills.nrc-game.tools.NRCmerchant_current")
 
     now = datetime.datetime.now(SHANGHAI)
@@ -229,13 +224,13 @@ async def nrc_merchant_alert(**kwargs):
             css = merchant._load_css()
             image = await html_to_image(html, css=css, width=480)
 
-            result = await _send_merchant_alert(image, hit_names)
+            result = await _send_merchant_alert(image, hit_names, groups)
             result.output_summary = f"nrc_merchant_alert [{source}] → {hit_names or '无目标'} ({result.groups_sent})"
             return result
 
         if not first_failure_notified:
             first_failure_notified = True
-            for group in EnvConfig.NRC_MERCHANT_GROUP_ID:
+            for group in groups:
                 try:
                     await UniMessage.text("😭当前已和远行商人失去链接").send(target=Target.group(str(group)))
                 except Exception as e:

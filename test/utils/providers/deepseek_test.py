@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from utils.providers import get_adapter, get_vendor, infer_adapter, vendor_for
-from utils.providers.base import Route
+from core.providers import get_adapter, get_vendor, infer_adapter, vendor_for
+from core.providers.base import Route
 
 
 def _route(model: str, adapter: str, api_mode: str, **profile) -> Route:
@@ -41,7 +41,7 @@ def test_other_model_families_never_reach_the_deepseek_vendor():
 
 
 def test_adapter_filters_unsupported_parameters():
-    from utils.providers.pydantic_models import build_model
+    from core.providers.pydantic_models import build_model
 
     route = _route("deepseek-chat", "deepseek", "chat_completions", api_key="sk-test", base_url="https://gw.example/v1")
     model = build_model(route, deepseek=False, web=False, options={

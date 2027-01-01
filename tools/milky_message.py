@@ -1,9 +1,7 @@
 import json
 import re
 
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.agents.runtime import conversation_workspace_key
-from utils.milky_tools import (
+from core.application.qq.milky_tools import (
     MessageScene,
     ToolInputError,
     format_forwarded_messages,
@@ -14,8 +12,10 @@ from utils.milky_tools import (
     require_qq_bot,
     require_user_id,
 )
-from utils.qq_services import services_for
-from utils.tool_registry import ToolFailure, tool
+from core.application.qq.qq_services import services_for
+from core.capabilities.declarations import ToolFailure, tool
+from core.concurrency import conversation_workspace_key
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 
 _MAX_INLINE_TEXT_CHARS = 1000
 _LONG_TEXT_FILE_NAME = "长文本.txt"
@@ -187,6 +187,14 @@ async def _message_with_attachments(current_scene, message_seq, current_peer, at
         bot, current_scene, current_peer, message_seq,
         workspace_key=workspace_key, memory_dir=memory_dir, attachment_index=attachment_index,
     )
+    from core.application.qq.qq_turn import current_turn
+
+    scope = current_turn(context.user_id, context.group_id)
+    if scope is not None and isinstance(result, dict):
+        scope.attachment_paths.update(
+            item["path"] for item in result.get("attachments", ())
+            if item.get("status") == "ready" and isinstance(item.get("path"), str)
+        )
     text = json.dumps(result, ensure_ascii=False)
     return ToolFailure(text) if "error" in result else text
 

@@ -17,10 +17,10 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, Response
 from pydantic_ai import messages as pai
-from utils.agents.citations import cited_message
-from utils.configs import EnvConfig
-from utils.llm_factory import native_web_search_tools, provider_request_overrides
-from utils.providers.deepseek.agent_web import deepseek_web_calls
+from core.runtime.citations import cited_message
+from test.configuration import overrides
+from core.providers.llm_factory import native_web_search_tools, provider_request_overrides
+from core.providers.deepseek.agent_web import deepseek_web_calls
 
 NAME = "deepseek-flash"
 PROVIDER = "deepseek_anthropic"
@@ -28,7 +28,7 @@ URL = "https://example.com/source"
 DATE = "2026-11-18T10:00:00Z"
 SEARCH_ID = "srvtoolu_ds_test"
 READ_ID = "srvtoolu_rl_test"
-EnvConfig.reload({"config_version": 2, "providers": {PROVIDER: {
+overrides().reload({"config_version": 2, "providers": {PROVIDER: {
     "api_key": "test-key", "title": {"enabled": True},
 }}})
 
@@ -92,8 +92,8 @@ async def run():
     from unittest.mock import patch
     from pydantic_ai.models import Model, ModelRequestParameters
     from pydantic_ai.tools import ToolDefinition
-    from utils.agents.pydantic_messages import _parameters, _project
-    from utils.llm_factory import create_agent_model
+    from core.runtime.pydantic_messages import _parameters, _project
+    from core.providers.llm_factory import create_agent_model
     model = create_agent_model(NAME, PROVIDER, hosted_web=True, max_retries=0, **provider_request_overrides(
         NAME, PROVIDER, user_id="workspace-id", cache_key="test",
     ))

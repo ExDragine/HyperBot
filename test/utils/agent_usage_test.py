@@ -6,9 +6,9 @@ import pytest
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import RequestUsage
 
-from utils.agents import execution
-from utils.agents.execution import managed_agent_turn
-from utils.agents.usage import ModelAttempts, RunUsage, UsageRegistry, _current_usage
+from core.runtime import execution
+from core.runtime.execution import managed_agent_turn
+from core.runtime.usage import ModelAttempts, RunUsage, UsageRegistry, _current_usage
 
 
 def test_retries_consume_attempt_budget_and_keep_zero_usage_distinct():
@@ -64,7 +64,7 @@ async def test_concurrent_turns_keep_usage_separate_and_failures_keep_completed_
         callback.finish_model(user_id, response(int(user_id), 1), failed=False)
         if user_id == "20":
             raise TimeoutError
-        return {"response": {"messages": []}, "uni_messages": [], "should_reply": True}
+        return {"response": {"messages": []}, "artifacts": [], "should_reply": True}
 
     first, second = await asyncio.gather(turn([], "10", "First"), turn([], "20", "Second"))
     assert first["usage"]["input_tokens"] == 10

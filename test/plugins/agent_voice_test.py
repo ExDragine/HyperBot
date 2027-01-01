@@ -11,8 +11,9 @@ from nonebot.adapters.milky.model.common import Friend, FriendCategory
 from nonebot.adapters.milky.model.message import IncomingMessage
 from nonebug import App
 
-from utils import speech_recognition as speech
-from utils.configs import SpeechRecognitionConfig
+from core.infrastructure.configs import SpeechRecognitionConfig
+from core.infrastructure.media import speech_recognition as speech
+from test.configuration import overrides
 
 
 def _event():
@@ -104,8 +105,8 @@ async def test_voice_gate_precedes_download_and_asr_then_checks_and_persists_tex
     monkeypatch.setattr(agent, "_process_queued_agent_request", process)
     monkeypatch.setattr(speech, "transcribe_audio", recognize)
     settings = SpeechRecognitionConfig(enabled=True)
-    monkeypatch.setattr(agent.EnvConfig, "SPEECH_RECOGNITION", settings)
-    monkeypatch.setattr(speech.EnvConfig, "SPEECH_RECOGNITION", settings)
+    monkeypatch.setattr(overrides(), "SPEECH_RECOGNITION", settings)
+    monkeypatch.setattr(overrides(), "SPEECH_RECOGNITION", settings)
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()

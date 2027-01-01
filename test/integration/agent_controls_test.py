@@ -16,9 +16,9 @@ sys.path.insert(0, sys.argv[1])
 
 from pydantic_ai.usage import RequestUsage
 from test.integration.scripted_model import answer, scripted_model
-from utils.tool_registry import tool
-from utils.agents import cognitive
-from utils.configs import EnvConfig
+from core.capabilities.tool_registry import tool
+from core.runtime import cognitive
+from test.configuration import overrides
 
 def message(content='', tools=None, tokens=10):
     reply = answer(content, tool_calls=tools or [])
@@ -66,8 +66,8 @@ async def run(responses, tools):
         restricted_tools=[],
         is_read_only_tool=lambda item: any(item is t for t in (get_recent_conversation, web_search_exa, search_messages)),
     )
-    EnvConfig.ADVAN_MODEL = 'contract-model'
-    EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
+    overrides().ADVAN_MODEL = 'contract-model'
+    overrides().AGENT_JOB_TIMEOUT_SECONDS = 20
     agent = object.__new__(cognitive.ChatEngine)
     agent.tools = tools
     agent.document_subagent = {
@@ -79,7 +79,7 @@ async def run(responses, tools):
     return await agent.chat_agent([{'role': 'user', 'content': 'help'}], user_id='contract', user_name='Contract')
 
 async def main():
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 1
+    overrides().AGENT_MODEL_CALL_LIMIT = 1
     result = await run([message(tools=[tool_call('lookup')]), message('unreachable')], [lookup])
     assert result['error_code'] == 'budget_exceeded', result
     assert result['usage']['model_calls'] == 1, result
@@ -87,14 +87,14 @@ async def main():
     assert calls == [], calls  # The final request cannot dispatch tools.
 
     calls.clear()
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 5
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    overrides().AGENT_MODEL_CALL_LIMIT = 5
+    overrides().AGENT_TOOL_CALL_LIMIT = 1
     result = await run([message(tools=[tool_call('lookup', 'one'), tool_call('lookup', 'two')])], [lookup])
     assert result['error_code'] == 'budget_exceeded', result
     assert len(calls) <= 1, calls
 
     calls.clear()
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
+    overrides().AGENT_TOOL_CALL_LIMIT = 10
     result = await run([message(tools=[tool_call('get_recent_conversation')]), message('query unavailable')], [get_recent_conversation])
     assert result['status'] == 'success', result
     assert result['usage']['model_calls'] == 2, result
@@ -117,27 +117,27 @@ async def main():
     assert 'secret' not in str(result), result
 
     calls.clear()
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    overrides().AGENT_TOOL_CALL_LIMIT = 1
     result = await run([message(tools=[tool_call('web_search_exa', 'one'), tool_call('web_search_exa', 'two')])], [web_search_exa])
     assert result['error_code'] == 'budget_exceeded', result
     assert len(calls) <= 1, calls
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
+    overrides().AGENT_TOOL_CALL_LIMIT = 10
 
     # Leave room for the second call, even if the first call wants to retry.
     for budget in (2, 3, 4):
         calls.clear()
-        EnvConfig.AGENT_TOOL_CALL_LIMIT = budget
+        overrides().AGENT_TOOL_CALL_LIMIT = budget
         result = await run([message(tools=[tool_call('search_messages','slow'), tool_call('lookup','sibling')]),
                             message('partial')], [search_messages, lookup])
         assert result['status'] == 'success', result
         assert calls == ['timeout'] * (budget-1) + ['lookup'], (budget, calls)
         assert result['usage']['tool_calls'] == budget and result['usage']['tool_errors'] == budget-1, result
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    overrides().AGENT_TOOL_CALL_LIMIT = 1
     calls.clear()
     result = await run([message(tools=[tool_call('search_messages','slow')]),
                         message(tools=[tool_call('lookup','too-late')])], [search_messages, lookup])
     assert result['error_code'] == 'budget_exceeded' and calls == ['timeout'], result
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
+    overrides().AGENT_TOOL_CALL_LIMIT = 10
 
     delegate = {"name":"delegate_task","args":{"task":"read note","agent_name":"document-agent"},"id":"child"}
     result = await run([message(tools=[delegate]), message('finished')], [])

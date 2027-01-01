@@ -40,6 +40,8 @@ QQ 从 `qq_sessions`、`qq_session_turns`、消息表和群回执索引构造当
 
 群里请先 @ 机器人或使用群唤醒词，再输入下表中的指令。例如，收到编号为 `a1b2c3d4e5f6` 的格式选择题后，发起人可在原群发 `@机器人 继续任务 a1b2c3d4e5f6 PDF`。群里的问题和答案公开可见，请勿提供私人信息。编号仅用于匹配问题。其他成员、其他群、其他机器人和私聊均不能代答、恢复或清除这项任务。
 
+群聊问题的投递回执按问题编号核对。重复展示同一问题时合并已送达的消息序号。新问题替换旧问题后，迟到的旧回执不再修改当前记录。恢复总结同样按本次恢复标识核对，过期回执不会删除新一轮的执行记录。
+
 群聊每次续答和恢复都会核验原始触发消息、关联消息序号及成员边界。相关消息撤回、触发请求取消、成员或机器人退群重入后，旧记录不能继续使用。普通群聊引用追问仍可跨成员进行。
 
 指令和答案只取自本条消息的文本或 Markdown 段。引用问题时仍需输入完整的续答指令。引用内容、合并转发、附件说明、OCR 和语音转写都不会代答。
@@ -91,7 +93,7 @@ history_window_fraction = 0.10
 
 预算包含完整工具声明的估算。GPT 模型优先使用本机已缓存且校验通过的 tiktoken 词表。其他主模型可以用 `uv sync --locked --extra local-tokenizer` 安装可选依赖，将环境变量 `HYPERBOT_TOKENIZER_JSON` 指向与主模型匹配的本地 tokenizer.json，启动时保留同一 extra。没有可用词表时，按每个非 ASCII 字符一个词元、每三个 ASCII 字符一个词元估算。媒体块使用占位值。若供应商报告的输入高于估计，同一任务内该主模型后续调用会提高预留量，系数最高 1.5，任务结束时清空。
 
-Dashboard 的 **QQ 会话** 显示已开始及续接轮数、平均排队时间、平均读取上下文大小、失败和投递结果不明次数。这些指标按进程累计。轮次记录保存在 SQLite 中。
+进程内 QQ 会话计数器记录已开始及续接轮数、平均排队时间、平均读取上下文大小、失败和投递结果不明次数。这些指标按进程累计。轮次记录保存在 SQLite 中。
 
 ## 群聊共享问答
 
@@ -107,7 +109,7 @@ Dashboard 的 **QQ 会话** 显示已开始及续接轮数、平均排队时间�
 
 ### 观察与验证
 
-Dashboard 的 `/api/dashboard/status/overview` 在 `agent_sessions` 内返回群聊轮数（`group_shared_turns`）、候选总数、引用查询与命中数（`group_candidates`、`group_quote_lookups`、`group_quote_hits`），以及累计查询微秒数（`group_lookup_us`）。`group_history_tokens_estimated` 是模型调用前保留下来的共享问答的估算 token 累计，`group_model_calls` 统计这些调用。开启 `utils.database.qq_sessions` 的 DEBUG 日志可比较个人与共享候选的数据库行号。指标和此日志均省略正文。
+进程内计数器还记录群聊轮数（`group_shared_turns`）、候选总数、引用查询与命中数（`group_candidates`、`group_quote_lookups`、`group_quote_hits`），以及累计查询微秒数（`group_lookup_us`）。`group_history_tokens_estimated` 是模型调用前保留下来的共享问答的估算 token 累计，`group_model_calls` 统计这些调用。开启 `core.infrastructure.database.qq_sessions` 的 DEBUG 日志可比较个人与共享候选的数据库行号。指标和此日志均省略正文。
 
 ```bash
 uv run --locked python -X utf8 -m pytest test/plugins/qq_shared_session_replay_test.py test/plugins/qq_sessions_test.py test/integration/qq_group_replay_runtime_test.py -q

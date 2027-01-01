@@ -5,14 +5,14 @@
 from unittest.mock import create_autospec
 
 import pytest
-from sqlmodel import create_engine
+from sqlalchemy import create_engine
 
-from utils import database as db_module
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.database import MessageDatabase
-from utils.database.fts import ensure_message_fts
-from utils.qq_services import QqServices
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.contracts.qq import QqServices
+from core.infrastructure import database as db_module
+from core.infrastructure.database import MessageDatabase
+from core.infrastructure.database.fts import ensure_message_fts
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ async def _populate(database, group_id):
 async def test_database_search_and_details_filter_bot_before_pagination(database, monkeypatch, group_id, sort, path):
     await _populate(database, group_id)
     if path == "like":
-        monkeypatch.setattr(database, "_can_use_fts", lambda _query: False)
+        monkeypatch.setattr(database, "_can_use_fts", lambda _session, _query: False)
     elif path == "fallback":
         def unavailable(*_args, **_kwargs):
             raise RuntimeError("synthetic FTS failure")

@@ -6,10 +6,10 @@ import json
 import pytest
 from pydantic_ai.usage import RequestUsage
 
-from utils.agents.context_tokens import context_breakdown, message_tokens, native_inputs, text_tokens, tool_tokens
-from utils.agents.session_context import SessionWindow, compact_history, qq_history, split_history
-from utils.agents.transcript import TurnMessage
-from utils.agents.usage import RunUsage, UsageRegistry
+from core.contracts.transcript import TurnMessage
+from core.runtime.context_tokens import context_breakdown, message_tokens, native_inputs, text_tokens, tool_tokens
+from core.runtime.session_context import SessionWindow, compact_history, qq_history, split_history
+from core.runtime.usage import RunUsage, UsageRegistry
 
 
 def test_fallback_counts_chinese_and_full_tool_declarations():
@@ -134,8 +134,8 @@ def test_callback_accounts_per_call_without_retaining_contents_or_counting_cache
 
 def test_optional_local_tokenizer_is_used_without_network(tmp_path, monkeypatch):
     tokenizers = pytest.importorskip("tokenizers")
-    from utils.agents.context_tokens import _encoder
-    from utils.configs import EnvConfig
+    from core.runtime.context_tokens import _encoder
+    from test.configuration import overrides
 
     tokenizer = tokenizers.Tokenizer(tokenizers.models.WordLevel({"测试分词": 0}))
     tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.Whitespace()
@@ -143,7 +143,7 @@ def test_optional_local_tokenizer_is_used_without_network(tmp_path, monkeypatch)
     tokenizer.padding = tokenizers.Padding(length=8)
     path = tmp_path / "tokenizer.json"
     tokenizer.save(str(path))
-    monkeypatch.setattr(EnvConfig, "ADVAN_MODEL", "offline-test")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL", "offline-test")
     monkeypatch.setenv("HYPERBOT_TOKENIZER_JSON", str(path))
     _encoder.cache_clear()
     try:
@@ -155,7 +155,7 @@ def test_optional_local_tokenizer_is_used_without_network(tmp_path, monkeypatch)
 
 
 def test_usage_calibration_only_reserves_more_within_current_main_model_turn():
-    from utils.agents.usage import collect_run_usage, current_input_margin
+    from core.runtime.usage import collect_run_usage, current_input_margin
 
     with collect_run_usage() as cb:
         cb.start_model(1, "main", "demo", [{"role": "user", "content": "问"}], [])

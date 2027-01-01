@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from utils.agent_protocol import (
+from core.contracts import (
     AgentArtifact,
     AgentRequest,
     AgentResponse,

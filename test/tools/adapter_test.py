@@ -1,10 +1,11 @@
 # ruff: noqa: S101
 import types
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 
-from utils.agent_context import AgentContext
+from core.contracts.agent_context import AgentContext
 
 _MEDIA_TOOLS = ["send_image", "send_audio", "send_voice", "send_video"]
 
@@ -14,21 +15,22 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
     from pydantic_ai_harness.spend_limits import SpendEntry
     from sqlalchemy import create_engine
 
-    from utils.agent_protocol import ConversationRef
-    from utils.agents import harness_controls
-    from utils.agents.harness_controls import WeeklyQuota
-    from utils.database import spend
-    from utils.tool_registry import ToolFailure
+    from core.adapters.milky import quota as quota_module
+    from core.capabilities.tool_registry import ToolFailure
+    from core.contracts import ConversationRef
+    from core.infrastructure import spend
+    from core.infrastructure.weekly_budget import WeeklyBudget
 
     query = load_tool_module("adapter").get_weekly_quota
     engine = create_engine("sqlite://")
     monkeypatch.setattr(spend, "get_engine", lambda: engine)
-    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 10000)
+    monkeypatch.setattr(quota_module, "weekly_limit", AsyncMock(return_value=10000))
     private = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     group = AgentContext("42", 123, conversation=ConversationRef("qq", "2", "group", "123"))
     other = AgentContext("43", 123, conversation=group.conversation)
     assert isinstance(await query(), ToolFailure)
-    quota = WeeklyQuota("42", 10000)
+    monkeypatch.setattr(quota_module, "QuotaAccount", WeeklyBudget)
+    quota = WeeklyBudget("42", 10000)
     (status,) = await quota.limits.status(scope=quota._scope())
     store = spend.SqliteSpendStore(engine)
     await store.add_many([SpendEntry(key=status.key, usd=Decimal(2500))])
@@ -48,11 +50,11 @@ async def test_weekly_quota_reads_only_the_qq_sender(load_tool_module, monkeypat
 
 @pytest.mark.asyncio
 async def test_disabled_quota_skips_storage(load_tool_module, monkeypatch):
-    from utils.agent_protocol import ConversationRef
-    from utils.agents import harness_controls
-    from utils.database import spend
+    from core.adapters.milky import quota as quota_module
+    from core.contracts import ConversationRef
+    from core.infrastructure import spend
 
-    monkeypatch.setattr(harness_controls.EnvConfig, "QQ_WEEKLY_USD_LIMIT", 0)
+    monkeypatch.setattr(quota_module, "weekly_limit", AsyncMock(return_value=0))
     monkeypatch.setattr(spend, "get_engine", lambda: pytest.fail("disabled quota accessed the database"))
     context = AgentContext("42", conversation=ConversationRef("qq", "1", "private", "42"))
     report = await load_tool_module("adapter").get_weekly_quota(context=context)
@@ -149,8 +151,8 @@ async def test_send_video_local(load_tool_module, tmp_path):
 
 @pytest.mark.asyncio
 async def test_send_emoji(load_tool_module):
-    from utils.agent_protocol import AgentArtifact
-    from utils.tool_registry import ToolFailure
+    from core.capabilities.tool_registry import ToolFailure
+    from core.contracts import AgentArtifact
 
     adapter = load_tool_module("adapter")
     text, artifact = await adapter.send_emoji("123")
@@ -253,7 +255,7 @@ async def test_remote_media_sources_do_not_probe_local_filesystem(load_tool_modu
     def fail(*_args, **_kwargs):
         raise AssertionError("Remote sources must not be probed as local files")
 
-    monkeypatch.setattr(adapter, "resolve_virtual_path", fail)
+    monkeypatch.setattr(adapter, "resolve_context_file", fail)
 
     _, artifact = await adapter.send_image(source)
 
@@ -312,8 +314,8 @@ async def test_send_at_all(load_tool_module):
 async def test_injected_mention_sender_still_requires_live_admin_rights(load_tool_module):
     from unittest.mock import AsyncMock, create_autospec
 
-    from utils.agent_protocol import ConversationRef
-    from utils.qq_services import QqServices
+    from core.contracts import ConversationRef
+    from core.contracts.qq import QqServices
 
     adapter = load_tool_module("adapter")
     member = AsyncMock(side_effect=[{"role": "member"}, {"role": "admin"}])

@@ -15,22 +15,22 @@
 
 ## 审查口径
 
-- 从[工具发现逻辑](../tools/__init__.py#L59)出发，逐项比对函数签名、返回分支、服务调用、[Provider 注册](../utils/providers/deepseek/tools/__init__.py#L9)与技能的 `metadata.include_tools`。基线中 35 个源文件有 126 个 `@tool` 异步函数。主工具 90 个（含 Provider 2 个），领域技能 34 个，受限浏览器工具 2 个。实际每轮公开的是其中的子集。
-- 已直接声明为 [`LocalQuery`](../utils/tool_registry.py#L94) 的 [`comet_information`、`comet_list`](../skills/astronomy/tools/comet.py#L42)、[`get_available_china_radar_areas`](../skills/weather-hazards/tools/radar.py#L34) 和 [`get_weekly_quota`](../tools/adapter.py#L55) 不计入 126 个。MCP、Harness 内置工具、运行时附加的 `skip_reply` 和供应商托管工具也不计入。
+- 从[工具发现逻辑](../tools/__init__.py#L59)出发，逐项比对函数签名、返回分支、服务调用、[Provider 注册](../core/providers/deepseek/tools/__init__.py#L9)与技能的 `metadata.include_tools`。基线中 35 个源文件有 126 个 `@tool` 异步函数。主工具 90 个（含 Provider 2 个），领域技能 34 个，受限浏览器工具 2 个。实际每轮公开的是其中的子集。
+- 已直接声明为 [`LocalQuery`](../core/capabilities/tool_registry.py#L94) 的 [`comet_information`、`comet_list`](../skills/astronomy/tools/comet.py#L42)、[`get_available_china_radar_areas`](../skills/weather-hazards/tools/radar.py#L34) 和 [`get_weekly_quota`](../tools/adapter.py#L55) 不计入 126 个。MCP、Harness 内置工具、运行时附加的 `skip_reply` 和供应商托管工具也不计入。
 - 这 126 个工具中有 93 个返回文本，33 个返回 `ToolResult`（D 组 28 个和 E 组 5 个）。基线中 40 个符合只读分类。目前手动 OCR 已移出，[只读规则](../tools/__init__.py#L198)覆盖其中 39 个。是否公开、允许执行和重试仍由当轮权限与预算决定。
 - 下表第二列列出当前函数对模型公开的业务参数，省略默认值和类型。每个工具名均链接到对应实现。文中的“群聊禁用”只描述 QQ 前台过滤规则，不代表其他入口自动获权。
 
 ### 两种原生能力
 
-[函数工具](https://pydantic.dev/docs/ai/tools-toolsets/tools/)由应用执行。现有 [`bind_local_tool`](../utils/agents/pydantic_tools.py#L161) 已将 `ToolSpec` 转为 SDK `Tool`，由 [`FunctionToolset`](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) 校验与调用。此处的迁移收益是去掉签名反射、动态参数注入和逐轮包装。业务函数、权限与投递逻辑仍由 HyperBot 持有。
+[函数工具](https://pydantic.dev/docs/ai/tools-toolsets/tools/)由应用执行。现有 [`bind_local_tool`](../core/runtime/pydantic_tools.py#L161) 已将 `ToolSpec` 转为 SDK `Tool`，由 [`FunctionToolset`](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) 校验与调用。此处的迁移收益是去掉签名反射、动态参数注入和逐轮包装。业务函数、权限与投递逻辑仍由 HyperBot 持有。
 
-[供应商原生工具](https://pydantic.dev/docs/ai/tools-toolsets/native-tools/)由模型供应商提供。按当前的[托管映射](../utils/agents/pydantic_messages.py#L96)，以下 3 个本地工具有明显功能重叠，均应保留原有入口。
+[供应商原生工具](https://pydantic.dev/docs/ai/tools-toolsets/native-tools/)由模型供应商提供。按当前的[托管映射](../core/runtime/pydantic_messages.py#L96)，以下 3 个本地工具有明显功能重叠，均应保留原有入口。
 
 | 本地入口 | SDK 能力 | 保留本地实现的原因 |
 | --- | --- | --- |
-| `deepseek_web_search` | `WebSearchTool` | [DeepSeek 路由](../utils/providers/deepseek/agent_web.py#L100)在托管搜索生效时去掉同名本地定义。降级后仍需要独立搜索、来源和停止信号。 |
+| `deepseek_web_search` | `WebSearchTool` | [DeepSeek 路由](../core/providers/deepseek/agent_web.py#L100)在托管搜索生效时去掉同名本地定义。降级后仍需要独立搜索、来源和停止信号。 |
 | `deepseek_web_fetch` | `WebFetchTool` | 托管读取名为 `deepseek_read_url`。本地抓取另有结构化正文、截断、文件路径和无正文错误语义。 |
-| `get_paint` | `ImageGenerationTool` | [托管绘图](../utils/providers/openai/hosted_tools.py#L73)受模型和路由限制。本地入口还处理编辑原图、独立绘图配置与 QQ 工件，两条路径共用权限和限流。 |
+| `get_paint` | `ImageGenerationTool` | [托管绘图](../core/providers/openai/hosted_tools.py#L73)受模型和路由限制。本地入口还处理编辑原图、独立绘图配置与 QQ 工件，两条路径共用权限和限流。 |
 
 QQ 聊天记录使用本地数据库或 Milky，不能交给供应商的向量库文件检索。截图与录屏还要求明确意图和实际媒体，网页正文抓取无法提供这些回执。
 
@@ -58,11 +58,11 @@ QQ 聊天记录使用本地数据库或 Milky，不能交给供应商的向量�
 | [`realtime_solarwind`](../skills/space-weather/tools/space_weather.py#L42) | 无 | 一次调用依次请求磁场、等离子体和行星 K 指数。末次请求失败时，整函数重试会重读前两项。 |
 | [`soho_realtime_solarwind`](../skills/space-weather/tools/space_weather.py#L77) | 无 | 读取文本末行并按年积日解析时间。末尾空行会使字段不足，需覆盖空行和缺列，异常保持脱敏。 |
 
-后 4 个函数已补 `-> str`，失败时保留 [`ToolFailure`](../utils/tool_registry.py#L67) 及其异常原因。3 个太阳活动查询直接解析响应，状态码检查和解析容错可独立评估。
+后 4 个函数已补 `-> str`，失败时保留 [`ToolFailure`](../core/capabilities/tool_registry.py#L67) 及其异常原因。3 个太阳活动查询直接解析响应，状态码检查和解析容错可独立评估。
 
 ## B 接入可信上下文
 
-这 23 个函数都使用 [`input_error_text`](../utils/milky_tools.py#L89) 将确定的输入错误转换为失败回执。B1 已按[周额度查询](../tools/adapter.py#L46)的方式接入 SDK。`LocalQuery.with_context` 复用原函数名称和说明，SDK 直接从入口签名读取业务参数。首参 `RunContext[AgentContext]` 由 SDK 提供，身份从 `ctx.deps` 读取。业务函数仍能独立调用。以[群资料查询](../tools/milky_system.py#L98)为例。
+这 23 个函数都使用 [`input_error_text`](../core/application/qq/milky_tools.py#L89) 将确定的输入错误转换为失败回执。B1 已按[周额度查询](../tools/adapter.py#L46)的方式接入 SDK。`LocalQuery.with_context` 复用原函数名称和说明，SDK 直接从入口签名读取业务参数。首参 `RunContext[AgentContext]` 由 SDK 提供，身份从 `ctx.deps` 读取。业务函数仍能独立调用。以[群资料查询](../tools/milky_system.py#L98)为例。
 
 ```python
 @LocalQuery.with_context(get_group_info)
@@ -70,7 +70,7 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
     return await get_group_info(group_id=group_id, no_cache=no_cache, context=ctx.deps)
 ```
 
-迁移后仍按[平台能力](../tools/__init__.py#L151)和[当轮工具快照](../utils/agents/cognitive.py#L213)筛选。群聊先执行[会话过滤](../utils/agents/group_turn.py#L78)，再对[校验后的参数](../utils/agents/pydantic_runtime.py#L373)检查群号、会话目标和场景。函数内部有明确群号时，`require_group_id` 只做解析，不能单独承担这层检查。
+迁移后仍按[平台能力](../tools/__init__.py#L151)和[当轮工具快照](../core/runtime/cognitive.py#L213)筛选。群聊先执行[会话过滤](../core/application/qq/group_turn.py#L78)，再对[校验后的参数](../core/runtime/pydantic_runtime.py#L373)检查群号、会话目标和场景。函数内部有明确群号时，`require_group_id` 只做解析，不能单独承担这层检查。
 
 ### B1 已迁移的会话与群资料（9）
 
@@ -96,7 +96,7 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
 
 ### B3 群聊禁用的账号与私聊查询（11）
 
-[群聊过滤规则](../utils/agents/group_turn.py#L17)按账号名单以及名称中的 `private`、`friend` 排除这些工具，即使点名也不开放。保留模型工具名，避免改名使过滤失效。现有私聊可见性也不能当作账号所有者授权。
+[群聊过滤规则](../core/application/qq/group_turn.py#L17)按账号名单以及名称中的 `private`、`friend` 排除这些工具，即使点名也不开放。保留模型工具名，避免改名使过滤失效。现有私聊可见性也不能当作账号所有者授权。
 
 | 工具与实现 | 业务参数 | 审查要点 |
 | --- | --- | --- |
@@ -123,25 +123,25 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
 | [`get_message`](../tools/milky_message.py#L123) | `message_scene`、`message_seq`、`peer_id`、`include_attachments`、`attachment_index` | 默认查询文本，`include_attachments=true` 可下载并保存附件。保留会话、撤回、附件索引和挂载检查，按分支处理重试。 |
 | [`deepseek_web_search`](../tools/deepseek_search.py#L20) | `query`、`count`、`need_content`、`ori_question` | 摘要查询可优先拆出。`need_content=true` 可能写入长正文，保留 `Annotated` 约束、原始排名、`stop_search` 及托管调用的重试分工。 |
 | [`deepseek_web_fetch`](../tools/deepseek_search.py#L51) | `url` | 正文超过预览预算时写入 `web-search/`。先明确群聊和定时任务可否暂存，保留 URL 校验、截断及保存失败标记。 |
-| [`get_deepseek_api_balance`](../utils/providers/deepseek/tools/balance.py#L32) | 无 | 查询服务账号余额。已限制为绑定机器人账号的超级用户 QQ 前台私聊。声明中注入 `context`，模型无可填参数。 |
-| [`deepseek_ocr`](../utils/providers/deepseek/tools/ocr.py#L21) | `file_path`、`purpose` | 仅绑定的前台私聊和点名群聊可以上传。运行时注入 `context` 和 `workspace`，先查两处文件权限，保留 `purpose` 校验。 |
+| [`get_deepseek_api_balance`](../core/providers/deepseek/tools/balance.py#L32) | 无 | 查询服务账号余额。已限制为绑定机器人账号的超级用户 QQ 前台私聊。声明中注入 `context`，模型无可填参数。 |
+| [`deepseek_ocr`](../core/providers/deepseek/tools/ocr.py#L21) | `file_path`、`purpose` | 仅绑定的前台私聊和点名群聊可以上传。运行时注入 `context` 和 `workspace`，先查两处文件权限，保留 `purpose` 校验。 |
 
 ### 已修复的服务权限与剩余边界
 
-1. **余额与文件外发。** [两个 Provider 工具](../utils/providers/deepseek/tools/__init__.py#L14)在[当轮筛选](../utils/agents/entry_policy.py#L68)与实际执行前复用[身份检查](../utils/agents/qq_turn.py#L27)。未点名群聊、定时任务和无绑定请求均无法使用。余额另需私聊和超级用户身份。
-2. **文件读取边界。** [手动 OCR](../utils/providers/deepseek/tools/ocr.py#L21)先核实会话挂载，再通过本轮 SDK [Workspace](https://pydantic.dev/docs/ai/api/pydantic-ai/workspaces/) 读取文件。群附件中的旧 `SOUL.md`、技能目录和已屏蔽的撤回路径不可上传。自动附件解析配置不变。
-3. **只读工作区与业务写入。** [网页结果截断](../utils/providers/deepseek/web.py#L187)时直接写入工作区，独立于 Harness 的 `FileSystem(read_only=True)`。[历史附件恢复](../plugins/agent/historical_attachments.py#L88)也可能暂存文件并更新索引。建议把临时缓存的写权限、生命周期与重试单独定义。定时任务有联网权限，但未必有读取 `content_path` 的文件工具。
+1. **余额与文件外发。** [两个 Provider 工具](../core/providers/deepseek/tools/__init__.py#L14)在[当轮筛选](../core/runtime/entry_policy.py#L68)与实际执行前复用[身份检查](../core/application/qq/qq_turn.py#L27)。未点名群聊、定时任务和无绑定请求均无法使用。余额另需私聊和超级用户身份。
+2. **文件读取边界。** [手动 OCR](../core/providers/deepseek/tools/ocr.py#L21)先核实会话挂载，再通过本轮 SDK [Workspace](https://pydantic.dev/docs/ai/api/pydantic-ai/workspaces/) 读取文件。群附件中的旧 `SOUL.md`、技能目录和已屏蔽的撤回路径不可上传。自动附件解析配置不变。
+3. **只读工作区与业务写入。** [网页结果截断](../core/providers/deepseek/web.py#L187)时直接写入工作区，独立于 Harness 的 `FileSystem(read_only=True)`。[历史附件恢复](../core/adapters/milky/historical_attachments.py#L88)也可能暂存文件并更新索引。建议把临时缓存的写权限、生命周期与重试单独定义。定时任务有联网权限，但未必有读取 `content_path` 的文件工具。
 4. **同一请求重做可能得到其他结果。** [周易起卦](../skills/divination/tools/_iching_reader.py#L100)和[塔罗抽牌](../skills/divination/tools/tarot.py#L75)依赖随机性或时钟。当前重试器只对符合条件的瞬时失败重试，未发现必然重抽。若需要恢复，应优先消费已完成的结果。
 
 ## D 保留工件回执
 
-这 28 个工具和 E1 中的 5 个待发送工具均返回 [`ToolResult`](../utils/tool_registry.py#L87)。即使某个分支只返回文字，成功时仍可能附带媒体或任务快照。[`LocalQuery` 的执行分支](../utils/agents/pydantic_tools.py#L101)要求返回字符串，直接套用会报错。改用普通 SDK `Tool` 也会绕过当前本地回执及异常处理。
+这 28 个工具和 E1 中的 5 个待发送工具均返回 [`ToolResult`](../core/capabilities/tool_registry.py#L87)。即使某个分支只返回文字，成功时仍可能附带媒体或任务快照。[`LocalQuery` 的执行分支](../core/runtime/pydantic_tools.py#L101)要求返回字符串，直接套用会报错。改用普通 SDK `Tool` 也会绕过当前本地回执及异常处理。
 
-**表中 † 标出已消除隐式只读授权的 9 个工具。** 原来 `space_weather` 的 7 个工具、`radar` 的 1 个工具和任务快照依赖返回类型检查才能排除。现在[领域查询名单](../tools/__init__.py#L31)逐项限定技能、模块和函数，[任务快照](../utils/tool_registry.py#L32)单独登记。即使改成文本声明，这 9 个也不会自动获得只读调用权限。`LocalQuery` 在注册时还会拒绝返回 schema 不为字符串的函数。
+**表中 † 标出已消除隐式只读授权的 9 个工具。** 原来 `space_weather` 的 7 个工具、`radar` 的 1 个工具和任务快照依赖返回类型检查才能排除。现在[领域查询名单](../tools/__init__.py#L31)逐项限定技能、模块和函数，[任务快照](../core/capabilities/tool_registry.py#L32)单独登记。即使改成文本声明，这 9 个也不会自动获得只读调用权限。`LocalQuery` 在注册时还会拒绝返回 schema 不为字符串的函数。
 
 ### D1 只构造图片链接（8）
 
-媒体工具已通过 [media_artifact](../utils/agents/artifacts.py) 构造中性工件，由 [QQ 投递端](../plugins/agent/adapters/qq.py) 转换成平台消息。若继续迁移原生工具声明，这组适合先行。建议先用单图的 `aurora_live`，再用多图的 `geospace` 检查顺序。URL 工件在交给投递端前并未确认可下载。
+媒体工具已通过 [media_artifact](../core/runtime/artifacts.py) 构造中性工件，由 [QQ 投递端](../core/adapters/milky/bindings/qq.py) 转换成平台消息。若继续迁移原生工具声明，这组适合先行。建议先用单图的 `aurora_live`，再用多图的 `geospace` 检查顺序。URL 工件在交给投递端前并未确认可下载。
 
 | 工具与实现 | 业务参数 | 审查要点 |
 | --- | --- | --- |
@@ -184,17 +184,17 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
 | [`get_video`](../tools/video.py#L36) | `prompt`、`input_type` | 同时依赖身份与当轮图像或视频，保留输入类型、用户限流、权限及二进制或 URL 回执，防止重复提交。 |
 | [`get_speech`](../tools/speech.py#L21) | `text` | 按身份检查权限和限流。保留 SILK 音频、OpenAI 分支的 AI 合成标签，以及合成失败时的文字回退提示。 |
 
-[任务卡片](../utils/task_list_reply.py#L46)只消费本轮成功查询的快照。[浏览器意图判断](../utils/agents/cognitive.py#L359)在创建当轮工具集前完成。绘图和视频还依赖 `turn.state` 中的媒体，不应把可变状态或模型可控字段当作授权身份。
+[任务卡片](../core/infrastructure/rendering/task_list_reply.py#L46)只消费本轮成功查询的快照。[浏览器意图判断](../core/runtime/cognitive.py#L359)在创建当轮工具集前完成。绘图和视频还依赖 `turn.state` 中的媒体，不应把可变状态或模型可控字段当作授权身份。
 
 ### 工件如何继续迁移
 
-1. 继续让 SDK 生成函数 schema。为宿主明确注册的工件工具增加与 `LocalQuery` 平级的原生声明。在 [`LocalFunctionToolset.call_tool`](../utils/agents/pydantic_tools.py#L125) 中让它复用 `_run_local(..., text_only=False)`。同步更新[群聊本地参数判定](../utils/agents/entry_policy.py#L92)，沿用验证后的参数。工件能力不会自动授予只读权限。
-2. 仍由宿主把 `ToolResult` 转成 [`ToolReturn`](https://pydantic.dev/docs/ai/tools-toolsets/tools-advanced/) 的模型内容和 `metadata=LocalResult(...)`，只封装一次。[`_feedback`](../utils/agents/pydantic_messages.py#L125)校验本地回执类型，[步骤持久化](../utils/agents/qq_tasks.py#L41)移除投递元数据。普通字典、MCP 返回值、相似名称或自报标签均不能触发发送。
+1. 继续让 SDK 生成函数 schema。为宿主明确注册的工件工具增加与 `LocalQuery` 平级的原生声明。在 [`LocalFunctionToolset.call_tool`](../core/runtime/pydantic_tools.py#L125) 中让它复用 `_run_local(..., text_only=False)`。同步更新[群聊本地参数判定](../core/runtime/entry_policy.py#L92)，沿用验证后的参数。工件能力不会自动授予只读权限。
+2. 仍由宿主把 `ToolResult` 转成 [`ToolReturn`](https://pydantic.dev/docs/ai/tools-toolsets/tools-advanced/) 的模型内容和 `metadata=LocalResult(...)`，只封装一次。[`_feedback`](../core/runtime/pydantic_messages.py#L125)校验本地回执类型，[步骤持久化](../core/runtime/qq_tasks.py#L41)移除投递元数据。普通字典、MCP 返回值、相似名称或自报标签均不能触发发送。
 3. 可在任务快照上评估 [`ToolKind` 与类型化元数据](https://pydantic.dev/docs/ai/tools-toolsets/tools-advanced/#typed-tool-parts)，用于校验数据结构。类型校验无法证明数据来自本地可信工具，不能据此放宽投递来源检查。
 
 ## E 保留执行审查
 
-[`REVIEWED_TOOLS`](../utils/tool_registry.py#L50)的 58 项都不适用 `LocalQuery`。当前[群聊与受限定时入口](../utils/agents/entry_policy.py#L68)会剔除这些工具。[前台私聊](../utils/agents/entry_policy.py#L185)对当轮实际注册的项目启用 [`ToolCallJudge` 和 `Permissions`](../utils/agents/harness_controls.py#L224)，判定不确定时拦截，判定器无法构建时拒绝对应操作。工具内部仍需验证账号、管理员、所有者或任务归属。
+[`REVIEWED_TOOLS`](../core/capabilities/tool_registry.py#L50)的 58 项都不适用 `LocalQuery`。当前[群聊与受限定时入口](../core/runtime/entry_policy.py#L68)会剔除这些工具。[前台私聊](../core/runtime/entry_policy.py#L185)对当轮实际注册的项目启用 [`ToolCallJudge` 和 `Permissions`](../core/runtime/harness_controls.py#L224)，判定不确定时拦截，判定器无法构建时拒绝对应操作。工具内部仍需验证账号、管理员、所有者或任务归属。
 
 有些群管理函数还要求请求者具有当前群身份。普通私聊缺少这份群上下文。以下清单记录函数的行为与检查条件，不表示当前聊天入口都可执行。将来若改为直接声明 SDK `Tool`，应延续判定、确定失败与执行结果不明的区分，不能因改名、超时或恢复而自动重做操作。
 
@@ -220,7 +220,7 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
 | [`recall_group_message`](../tools/milky_message.py#L234) | `message_seq`、`group_id` | 指定群和消息序号发起撤回。保留目标校验及平台权限错误处理。 |
 | [`mark_message_as_read`](../tools/milky_message.py#L251) | `message_scene`、`message_seq`、`peer_id` | 根据场景、会话和消息序号推进已读位置。会改变平台状态。 |
 
-**表情投递已接通。** [`send_emoji`](../tools/adapter.py#L117) 在本地成功回执中放入专用的表情 ID。[转换器](../utils/agents/artifacts.py#L103)只认可类型化工件，[QQ 发送端](../plugins/agent/adapters/qq.py#L563)创建 `UniMessage.emoji`。普通字典、模型内容块和 MCP 回执不能创建待发表情。见[混合媒体与伪造回执用例](../test/integration/media_tool_chain_runtime_test.py#L145)。
+**表情投递已接通。** [`send_emoji`](../tools/adapter.py#L117) 在本地成功回执中放入专用的表情 ID。[转换器](../core/runtime/artifacts.py#L103)只认可类型化工件，[QQ 发送端](../core/adapters/milky/bindings/qq.py#L563)创建 `UniMessage.emoji`。普通字典、模型内容块和 MCP 回执不能创建待发表情。见[混合媒体与伪造回执用例](../test/integration/media_tool_chain_runtime_test.py#L145)。
 
 ### E2 文件和目录写入（9）
 
@@ -295,8 +295,8 @@ async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = 
 | --- | --- | --- |
 | 注册和参数 | [注册清单](../test/integration/native_only_test.py#L62)、[Provider 契约](../test/integration/pydantic_providers_test.py#L173) | 比较原函数和 SDK 入口的参数、默认值、必填项与文档串。模型 schema 中不出现 `ctx`、`context`、`state`、`workspace`、`tool_call_id`。 |
 | 旧调用路径 | [历史查询](../test/tools/message_summary_test.py#L260)、[独立搜索](../test/tools/deepseek_search_test.py#L301) | 保留普通 Python 入口并独立检查 SDK 的 `Tool.tool_def`。重试和回执验证经工具集执行，直接调用原生函数会跳过宿主包装。 |
-| 会话与技能 | [技能清单用例](../test/integration/skill_tools_runtime_test.py#L48)、[技能组装](../utils/agents/harness_skills.py#L97)、[辅助代理](../utils/agents/pydantic_auxiliary.py#L65) | 私聊、点名群聊、未点名群聊、定时任务、日报分别比对实际工具名单。保留原生工具检索开关、固定加载、按需加载及续答时重新授权。文档子代理不继承业务工具。 |
-| 授权与错误 | [只读判定用例](../test/tools/basic_info_tools_test.py#L359)、[本地参数错误处理](../utils/agents/pydantic_tools.py#L45)、[异常分类](../utils/agents/tool_errors.py#L143) | 同名替换对象不自动获权。保留串行执行、`max_retries=2` 和 `hyperbot_local` 标记。参数纠错与传输重试分别计量。只有授权的只读请求遇到合格瞬时错误且预算足够时才追加至多两次尝试。 |
-| 工件和恢复 | [可信回执投影](../utils/agents/pydantic_messages.py#L125)、[QQ 任务恢复](../utils/agents/qq_tasks.py#L41)、[投递规范](message_flow.md) | 空结果、失败、取消、压缩、续答和结果未知分别核对业务调用次数、最终媒体数与送达记录。普通工具字典不能触发发送，恢复不得重放已送工件或结果不明的操作。 |
+| 会话与技能 | [技能清单用例](../test/integration/skill_tools_runtime_test.py#L48)、[技能组装](../core/runtime/harness_skills.py#L97)、[辅助代理](../core/runtime/pydantic_auxiliary.py#L65) | 私聊、点名群聊、未点名群聊、定时任务、日报分别比对实际工具名单。保留原生工具检索开关、固定加载、按需加载及续答时重新授权。文档子代理不继承业务工具。 |
+| 授权与错误 | [只读判定用例](../test/tools/basic_info_tools_test.py#L359)、[本地参数错误处理](../core/runtime/pydantic_tools.py#L45)、[异常分类](../core/runtime/tool_errors.py#L143) | 同名替换对象不自动获权。保留串行执行、`max_retries=2` 和 `hyperbot_local` 标记。参数纠错与传输重试分别计量。只有授权的只读请求遇到合格瞬时错误且预算足够时才追加至多两次尝试。 |
+| 工件和恢复 | [可信回执投影](../core/runtime/pydantic_messages.py#L125)、[QQ 任务恢复](../core/runtime/qq_tasks.py#L41)、[投递规范](message_flow.md) | 空结果、失败、取消、压缩、续答和结果未知分别核对业务调用次数、最终媒体数与送达记录。普通工具字典不能触发发送，恢复不得重放已送工件或结果不明的操作。 |
 
 [SDK 工具注解](https://pydantic.dev/docs/ai/api/pydantic-ai/tools/)可表达行为意图，是否授权由注册对象和会话共同决定。保留 [Harness Skills](https://pydantic.dev/docs/ai/harness/skills/) 的加载生命周期，以及 [ReportToolErrors](https://pydantic.dev/docs/ai/harness/report-tool-errors/) 只转换指定异常的机制。不要为了批量迁移而使用默认跳过参数校验的 `Tool.from_schema`，也不要让通用异常捕获把平台结果不明转换成模型可重试的错误。

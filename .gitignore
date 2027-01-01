@@ -330,6 +330,10 @@ package-lock.json
 .vscode
 mcp.json
 acp.json
+acp.env
+/acp-certs/
+*.pem
+*.key
 .claude
 cache/
 sandbox/
@@ -341,3 +345,4 @@ temp
 *.db-journal
 news.toml
 /agent-systems-*.zip
+/state/

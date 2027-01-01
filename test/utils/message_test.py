@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from plugins.agent import attachments as attachments_module
-from plugins.agent import gateway as gateway_module
-from utils import message as message_module
+from core.adapters.milky import attachments as attachments_module
+from core.adapters.milky import gateway as gateway_module
+from core.adapters.milky import message as message_module
+from test.configuration import overrides
 
 
 async def _message_gateway(event: object, messages: list[Any]) -> bool:
@@ -98,12 +99,12 @@ class DummyReplyCheckTrue:
     {"should_reply": {"type": "predicate", "probability": 0.5}},
 ])
 async def test_final_reply_gate_fails_closed_on_invalid_or_ambiguous_answers(monkeypatch, answer):
-    from utils.decision import DecisionResult
+    from core.decision import DecisionResult
 
     async def decide(self, state, questions):
         return DecisionResult(answer, "test", 0)
 
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", decide)
     assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", AsyncMock(return_value=[]))
 
 
@@ -112,7 +113,7 @@ async def test_final_reply_gate_stays_silent_on_provider_failure(monkeypatch):
     async def decide(*_args):
         raise TimeoutError("provider timed out")
 
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", decide)
     assert not await gateway_module._reply_check_should_reply(123, "帮我解释这个报错", AsyncMock(return_value=[]))
 
 
@@ -155,9 +156,9 @@ def patch_reply_check_prompt(monkeypatch, prompt_text: str) -> None:
 def clear_reply_check_state(monkeypatch, memory_engine):
     monkeypatch.setattr(gateway_module, "get_engine", lambda: memory_engine)
     monkeypatch.setattr(gateway_module.storage, "messages_db", DummyReplyCheckDb())
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
     gateway_module._reply_check_next_at.clear()
     yield
     gateway_module._reply_check_next_at.clear()
@@ -167,7 +168,7 @@ def clear_reply_check_state(monkeypatch, memory_engine):
 def memory_engine():
     from sqlalchemy import create_engine
 
-    from utils.database import GroupSettings
+    from core.infrastructure.database import GroupSettings
 
     engine = create_engine("sqlite:///:memory:")
     GroupSettings.metadata.create_all(engine, tables=[GroupSettings.__table__])
@@ -456,7 +457,7 @@ def test_message_image_length_threshold_defaults_to_500():
 
 
 def test_message_image_threshold_is_configurable_without_disabling_rich_content(monkeypatch):
-    monkeypatch.setattr(message_module.EnvConfig, "MESSAGE_IMAGE_TEXT_THRESHOLD", 4000)
+    monkeypatch.setattr(overrides(), "MESSAGE_IMAGE_TEXT_THRESHOLD", 4000)
     assert not message_module._message_should_render_as_image("字" * 500)
     assert message_module._message_should_render_as_image("字" * 4000)
     assert message_module._message_should_render_as_image("$E=mc^2$")
@@ -567,7 +568,7 @@ def test_message_text_extractors_handle_text_methods():
 @pytest.mark.asyncio
 async def test_message_http_client_uses_registry(monkeypatch):
     """验证 message 模块的 HTTP 客户端通过注册表获取。"""
-    from utils import http_client as registry
+    from core.infrastructure import http_client as registry
 
     monkeypatch.setattr(registry, "_clients", {})
     reloaded_message = importlib.reload(message_module)
@@ -601,7 +602,7 @@ async def test_message_gateway_blacklist(monkeypatch):
 
         to_me = False
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [1])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [1])
     result = await _message_gateway(DummyEvent(), [])
     assert result is False
 
@@ -625,11 +626,11 @@ async def test_message_gateway_whitelist_numeric_id(monkeypatch):
 
         to_me = True
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_GROUP_LIST", [5])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_PERSON_LIST", [12345])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_PERSON_LIST", [12345])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
     result = await _message_gateway(DummyEvent(), [])
     assert result is True
 
@@ -653,11 +654,11 @@ async def test_message_gateway_whitelist_dm_allowed(monkeypatch):
 
         to_me = True
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_GROUP_LIST", [99])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_PERSON_LIST", [12345])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_GROUP_LIST", [99])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_PERSON_LIST", [12345])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
     result = await _message_gateway(DummyEvent(), [])
     assert result is True
 
@@ -667,10 +668,10 @@ async def test_message_gateway_auto_reply_blacklist_skips_reply_check(monkeypatc
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("auto reply blacklist should skip reply check")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
     monkeypatch.setattr(gateway_module, "_reply_check_should_reply", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("这个报错怎么解决？"), [])
@@ -686,15 +687,15 @@ async def test_message_gateway_auto_reply_whitelist_controls_reply_check(monkeyp
         checked_groups.append(group_id)
         return True
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [5])
     monkeypatch.setattr(gateway_module, "_reply_check_should_reply", fake_reply_check)
 
     allowed = await _message_gateway(DummyTestGroupEvent("这个报错怎么解决？"), [])
-    gateway_module.EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST = [6]
+    overrides().AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST = [6]
     denied = await _message_gateway(DummyTestGroupEvent("这个报错怎么解决？"), [])
 
     assert allowed is True
@@ -707,12 +708,12 @@ async def test_message_gateway_auto_reply_blacklist_takes_precedence(monkeypatch
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("auto reply blacklist should take precedence")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [5])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
     monkeypatch.setattr(gateway_module, "_reply_check_should_reply", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("这个报错怎么解决？"), [])
@@ -725,12 +726,12 @@ async def test_message_gateway_auto_reply_policy_does_not_block_active_trigger(m
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("active trigger should not use automatic reply check")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [5])
     monkeypatch.setattr(gateway_module, "_reply_check_should_reply", fail_if_called)
 
     mentioned = await _message_gateway(
@@ -751,12 +752,12 @@ async def test_message_gateway_auto_reply_policy_does_not_block_active_trigger(m
 
 @pytest.mark.asyncio
 async def test_message_gateway_auto_reply_policy_does_not_block_private_chat(monkeypatch):
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [0])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [0])
 
     result = await _message_gateway(DummyDmEvent("帮我看看这个报错"), [])
 
@@ -768,10 +769,10 @@ async def test_message_gateway_group_active_trigger_can_stay_silent_for_low_info
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("low-information active trigger should not call Signal LLM")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("哈哈哈", is_tome=True, to_me=True), [])
 
@@ -783,11 +784,11 @@ async def test_message_gateway_group_wake_word_only_is_treated_as_a_call(monkeyp
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("empty wake-word trigger should not call Signal LLM")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
     monkeypatch.setattr(gateway_module, "_get_wake_words", lambda _group_id: ["HyperBot"])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("HyperBot"), [])
 
@@ -799,10 +800,10 @@ async def test_message_gateway_group_empty_mention_is_treated_as_a_call(monkeypa
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("empty mention should not call Signal LLM")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("", is_tome=True, to_me=True), [])
 
@@ -814,10 +815,10 @@ async def test_message_gateway_group_active_trigger_allows_clear_request(monkeyp
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("clear active request should not need Signal LLM")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(
         DummyTestGroupEvent("这个报错怎么解决？", is_tome=True, to_me=True),
@@ -836,10 +837,10 @@ async def test_message_gateway_group_active_trigger_allows_short_image_edit_requ
         calls += 1
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
 
     result = await _message_gateway(DummyTestGroupEvent("P一下", is_tome=True, to_me=True), [])
 
@@ -856,11 +857,11 @@ async def test_message_gateway_group_active_trigger_allows_non_low_info_without_
         calls += 1
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
     monkeypatch.setattr(gateway_module, "_get_wake_words", lambda _group_id: ["HyperBot"])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
 
     result = await _message_gateway(DummyTestGroupEvent("HyperBot 那个"), [])
 
@@ -873,11 +874,11 @@ async def test_message_gateway_group_active_trigger_blocks_stop_intent(monkeypat
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("stop-intent active trigger should not call Signal LLM")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
     monkeypatch.setattr(gateway_module, "_get_wake_words", lambda _group_id: ["HyperBot"])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(DummyTestGroupEvent("HyperBot 别回了"), [])
 
@@ -889,10 +890,10 @@ async def test_message_gateway_private_active_trigger_is_not_silenced(monkeypatc
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("private chat should not use active group reply gate")
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fail_if_called)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fail_if_called)
 
     result = await _message_gateway(DummyDmEvent("哈哈哈"), [])
 
@@ -904,10 +905,10 @@ async def test_message_gateway_test_group_reply_check_does_not_mutate_messages(m
     async def fake_signal_structured(*_args, **_kwargs):
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     patch_reply_check_prompt(monkeypatch, "{name}")
     messages = [{"role": "user", "content": "history"}]
 
@@ -926,11 +927,11 @@ async def test_message_gateway_test_group_reply_check_strips_image_data(monkeypa
         captured["user_prompt"] = user_prompt
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "BOT_NAME", "HyperBot")
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "BOT_NAME", "HyperBot")
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     patch_reply_check_prompt(monkeypatch, "bot={name}")
     messages = [
         {
@@ -961,10 +962,10 @@ async def test_message_gateway_test_group_respects_decision_on_casual_messages(m
         calls += 1
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     patch_reply_check_prompt(monkeypatch, "{name}")
 
     result = await _message_gateway(DummyTestGroupEvent("哈哈确实"), [])
@@ -996,10 +997,10 @@ async def test_qq_reply_gate_agent_eval(monkeypatch, text, mentioned, active_gro
 
     count = gateway_module.REPLY_CHECK_ACTIVE_GROUP_MESSAGE_LIMIT + 1 if active_group else 0
     monkeypatch.setattr(gateway_module.storage, "messages_db", DummyReplyCheckDb(message_count=count))
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", decide)
     event = DummyTestGroupEvent(text, is_tome=mentioned)
 
     assert await _message_gateway(event, []) is should_reply
@@ -1020,7 +1021,7 @@ async def test_reply_check_serializes_concurrent_messages_per_group(monkeypatch)
             await release.wait()
         return DummyReplyCheckTrue()
 
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", decide)
     check = gateway_module._reply_check_should_reply
     async with asyncio.TaskGroup() as tasks:
         first = tasks.create_task(check(5, "没网了", AsyncMock(return_value=[])))
@@ -1043,7 +1044,7 @@ async def test_reply_check_intervals_are_per_group_and_depend_on_decision(monkey
     async def decide(*args):
         return next(results)
 
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", decide)
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", decide)
     check = gateway_module._reply_check_should_reply
     assert not await check(5, "  ", AsyncMock(return_value=[]))
     assert not await check(5, "今天大家一起讨论了几个新的项目", AsyncMock(return_value=[]))
@@ -1067,10 +1068,10 @@ async def test_message_gateway_test_group_reply_check_has_group_cooldown(monkeyp
         calls += 1
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     monkeypatch.setattr(gateway_module.time, "monotonic", lambda: 1000.0)
     patch_reply_check_prompt(monkeypatch, "{name}")
 
@@ -1091,10 +1092,10 @@ async def test_message_gateway_test_group_active_group_suppresses_all_unsolicite
         calls += 1
         return DummyReplyCheckFalse()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     monkeypatch.setattr(
         gateway_module.storage,
         "messages_db",
@@ -1119,10 +1120,10 @@ async def test_message_gateway_test_group_does_not_use_assistant_reply_cooldown(
         calls += 1
         return DummyReplyCheckTrue()
 
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway_module.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway_module.LLMDecisionProvider, "decide", fake_signal_structured)
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(gateway_module.AcpDecisionProvider, "decide", fake_signal_structured)
     monkeypatch.setattr(gateway_module.time, "time", lambda: 2000.0)
     patch_reply_check_prompt(monkeypatch, "{name}")
 
@@ -1134,12 +1135,12 @@ async def test_message_gateway_test_group_does_not_use_assistant_reply_cooldown(
 
 class TestGetWakeWords:
     def test_returns_env_nicknames_when_no_custom_words(self, monkeypatch):
-        monkeypatch.setattr(gateway_module.EnvConfig, "BOT_NICKNAMES", ["小李子", "小栗子"])
+        monkeypatch.setattr(overrides(), "BOT_NICKNAMES", ["小李子", "小栗子"])
         words = gateway_module._get_wake_words(99999)
         assert words == ["小李子", "小栗子"]
 
     def test_returns_custom_words_from_database(self, monkeypatch, memory_engine):
-        from utils.database import GroupSettings, GroupSettingsManager
+        from core.infrastructure.database import GroupSettings, GroupSettingsManager
 
         GroupSettings.metadata.create_all(memory_engine)
         manager = GroupSettingsManager(memory_engine)
@@ -1147,12 +1148,12 @@ class TestGetWakeWords:
         manager.set(456, "wake_word", "助手")
 
         monkeypatch.setattr(gateway_module, "get_engine", lambda url=None: memory_engine)
-        monkeypatch.setattr(gateway_module.EnvConfig, "BOT_NICKNAMES", ["小李子", "小栗子"])
+        monkeypatch.setattr(overrides(), "BOT_NICKNAMES", ["小李子", "小栗子"])
 
         words = gateway_module._get_wake_words(456)
         assert sorted(words) == ["助手", "小天"]
 
     def test_returns_env_nicknames_for_dm(self, monkeypatch):
-        monkeypatch.setattr(gateway_module.EnvConfig, "BOT_NICKNAMES", ["小李子", "小栗子"])
+        monkeypatch.setattr(overrides(), "BOT_NICKNAMES", ["小李子", "小栗子"])
         words = gateway_module._get_wake_words(0)
         assert words == ["小李子", "小栗子"]

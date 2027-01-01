@@ -6,10 +6,10 @@
 
 import logging
 
-from utils.agents.artifacts import media_artifact
-from utils.http_client import get_http_client
-from utils.markdown_render import _get_browser
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.infrastructure.http_client import get_http_client
+from core.infrastructure.rendering.markdown_render import _get_browser
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 

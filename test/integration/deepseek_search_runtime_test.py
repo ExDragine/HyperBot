@@ -21,11 +21,11 @@ from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai import messages as pai
-from utils.agents.pydantic_messages import _parameters, _project
-from utils.configs import EnvConfig
-from utils.llm_factory import create_agent_model, native_web_search_tools
+from core.runtime.pydantic_messages import _parameters, _project
+from test.configuration import overrides
+from core.providers.llm_factory import create_agent_model, native_web_search_tools
 
-EnvConfig.reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "test-key"}}})
+overrides().reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "test-key"}}})
 
 def handle(request):
     assert request.url.path == "/responses"
@@ -55,7 +55,7 @@ def handle(request):
 async def main():
     provider = "deepseek_responses"
     name = "deepseek-flash"
-    from utils.providers.deepseek.agent_web import deepseek_web_calls
+    from core.providers.deepseek.agent_web import deepseek_web_calls
     async def send(client, req, **kwargs):
         response = handle(req)
         response.request = req
@@ -98,13 +98,13 @@ from unittest.mock import patch
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai import messages as pai
-from utils.agents.pydantic_messages import _parameters, _project
-from utils.agents.citations import cited_message
-from utils.configs import EnvConfig
-from utils.llm_factory import create_agent_model, native_web_search_tools
-from utils.providers.deepseek.agent_web import deepseek_web_calls
+from core.runtime.pydantic_messages import _parameters, _project
+from core.runtime.citations import cited_message
+from test.configuration import overrides
+from core.providers.llm_factory import create_agent_model, native_web_search_tools
+from core.providers.deepseek.agent_web import deepseek_web_calls
 
-EnvConfig.reload({"config_version": 2, "providers": {"deepseek": {"api_key": "test-key"}}})
+overrides().reload({"config_version": 2, "providers": {"deepseek": {"api_key": "test-key"}}})
 NAME = "deepseek-flash"
 URL = "https://example.com/source"
 DATE = "2026-11-18T10:00:00Z"
@@ -206,19 +206,19 @@ sys.path.insert(0, sys.argv[1])
 from httpx2 import AsyncClient, Response
 from unittest.mock import patch
 from pydantic_ai.exceptions import ModelRequestRejectedError
-from utils.agents.pydantic_runtime import run_pydantic
-from utils.agents.workspace import prepare_workspace
-from utils.tool_registry import tool
+from core.runtime.pydantic_runtime import run_pydantic
+from core.runtime.workspace import prepare_workspace
+from core.capabilities.tool_registry import tool
 from tools.deepseek_search import deepseek_web_fetch, deepseek_web_search
-from utils.agent_context import AgentContext
-from utils.configs import EnvConfig
-from utils.llm_factory import create_agent_model, native_web_search_middleware, native_web_search_tools
+from core.contracts.agent_context import AgentContext
+from test.configuration import overrides
+from core.providers.llm_factory import create_agent_model, native_web_search_middleware, native_web_search_tools
 
 MODEL = "deepseek-flash"
 PROVIDER = sys.argv[2]
 CHAT = PROVIDER == "deepseek"
 MESSAGES = PROVIDER == "deepseek_anthropic"
-EnvConfig.reload({"config_version": 2, "providers": {name: {"api_key": "test-key"} for name in {
+overrides().reload({"config_version": 2, "providers": {name: {"api_key": "test-key"} for name in {
     PROVIDER, "deepseek_responses",
 }}})
 HOSTED = native_web_search_tools(MODEL, PROVIDER)

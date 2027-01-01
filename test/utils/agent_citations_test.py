@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic_ai import messages as pai
 
-from utils.agent_protocol import WebCitation
-from utils.agents.citations import cited_message, wants_web_citations
-from utils.agents.pydantic_messages import _project
-from utils.decision import DecisionResult, LLMDecisionProvider
+from core.contracts import WebCitation
+from core.decision import DecisionResult, LLMDecisionProvider
+from core.runtime.citations import cited_message, wants_web_citations
+from core.runtime.pydantic_messages import _project
 
 SOURCE = "https://example.com/reports/(final)?a=1&b=2"
 LINK = f"[报告]({SOURCE})"

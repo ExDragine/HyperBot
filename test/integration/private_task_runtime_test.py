@@ -19,18 +19,20 @@ from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 from test.integration.scripted_model import answer, exercise, scripted_model, pai
 from pydantic_ai.usage import RequestUsage
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.agents.harness_controls import WeeklyQuota
-from utils.agents.private_turn import PrivateChatRun
-from utils.agents.group_turn import GroupRun
-from utils.agents.qq_tasks import GroupCheckpoint, GroupSources, QqTask
+from core.contracts.agent_context import AgentContext
+from core.contracts import ConversationRef
+from core.infrastructure.weekly_budget import WeeklyBudget
+from core.application.qq.private_turn import PrivateChatRun
+from core.application.qq.group_turn import GroupRun
+from core.application.qq.checkpoints import GroupCheckpoint
+from core.contracts.recovery import GroupSources
+from core.runtime.qq_tasks import QqTask
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, SqliteStepStore, ToolEffectRecord
-from utils.agents.qq_turn import bind_turn
-from utils.agents.tool_errors import AgentBudgetExceeded
-from utils.agents.workspace import prepare_workspace
-from utils.tool_registry import tool
-from utils.configs import EnvConfig
+from core.application.qq.qq_turn import bind_turn
+from core.runtime.tool_errors import AgentBudgetExceeded
+from core.runtime.workspace import prepare_workspace
+from core.capabilities.tool_registry import tool
+from test.configuration import overrides
 
 observed = []
 reads = []
@@ -91,6 +93,23 @@ async def document_task(chat):
     assert "compare-facts-42" in receipts["plan"], receipts
 
 async def group_tasks():
+    checkpoint = GroupCheckpoint(GroupSources(trigger_id=10, sequences={"10"}), None)
+    stale = QqTask.for_group("11", 77, "22", "", checkpoint)
+    stale.pending.mkdir(parents=True)
+    code = stale.pending / "code"
+    code.write_text("first")
+    sources = stale.pending / "sources.json"
+    sources.write_text(checkpoint.sources.model_dump_json())
+    stale._question([], "first")
+    checkpoint.record_delivery({"11"})
+    checkpoint.record_delivery({"12"})
+    assert GroupSources.model_validate_json(sources.read_bytes()).sequences == {"10", "11", "12"}
+    code.write_text("second")
+    newer = GroupSources(trigger_id=20, sequences={"20"})
+    sources.write_text(newer.model_dump_json())
+    checkpoint.record_delivery({"13"})
+    assert GroupSources.model_validate_json(sources.read_bytes()) == newer
+
     question = await group("report", [answer(tool_calls=[ask])])
     assert "发起人" in question and "ask_user_question" in observed[-1][0]
     command = re.search(r"继续任务 [a-f0-9]+", question)[0] + " PDF"
@@ -122,7 +141,7 @@ async def main():
                for p in observed[-1][1]), observed[-1]
     assert "没有" in await run(command, [])
 
-    EnvConfig.AGENT_TOOL_BUDGETS = {"search_messages": 1}
+    overrides().AGENT_TOOL_BUDGETS = {"search_messages": 1}
     assert await run("look", [answer(tool_calls=[lookup]),answer(tool_calls=[dict(lookup,id="next")]),
                               answer("limited")]) == "limited"
     assert len(reads) == 1, reads
@@ -183,6 +202,18 @@ async def main():
     # Do not fall back to an older complete step when the most recent step was interrupted.
     done = pai.ModelRequest(parts=[pai.ToolReturnPart("search_messages", "old", tool_call_id="read")])
     await store.save_snapshot(ContinuableSnapshot(run_id="main", step_index=1, messages=[done]))
+    # A late acknowledgement from another connection cannot discard the new run.
+    late = QqTask.for_chat("11", "22", "恢复任务")
+    assert await late.prepare() is None and late.recovery
+    task.active.rename(task.root / "saved-run")
+    await task.begin()
+    new_file = task.active / "steps.db"
+    new_file.write_bytes(b"new")
+    await late.clear_recovery()
+    assert new_file.read_bytes() == b"new"
+    new_file.unlink()
+    task.active.rmdir()
+    (task.root / "saved-run").rename(task.active)
     await store.save_snapshot(ContinuableSnapshot(run_id="main", step_index=2, state="interrupted", messages=[done]))
     assert "没有" in await run("恢复任务", [])
     await store.record_tool_effect(ToolEffectRecord(run_id="main", tool_call_id="send", tool_name="send_file",
@@ -194,7 +225,7 @@ async def main():
     os.utime(task.active, (old, old))
     assert "结果不明" in await run("恢复任务", [])
     os.utime(task.active, (now, now))
-    with patch("utils.agents.qq_tasks.time", return_value=now + 2 * 3600):
+    with patch("core.runtime.qq_tasks.time", return_value=now + 2 * 3600):
         assert "没有" in await run("恢复任务", [])
     assert not task.active.exists()
 
@@ -207,18 +238,18 @@ async def main():
     repeat = await run("ask again", [answer(tool_calls=[ask])])
     os.utime(task.pending / "code", (old, old))
     assert await run("继续任务", []) == repeat
-    with patch("utils.agents.qq_tasks.time", return_value=now + 3600):
+    with patch("core.runtime.qq_tasks.time", return_value=now + 3600):
         assert "没有" in await run("继续任务", [])
     assert not task.pending.exists()
     await group_tasks()
     await document_task(run)
     await document_task(group)
-    EnvConfig.PRIVATE_TASK_PERSISTENCE = False
+    overrides().PRIVATE_TASK_PERSISTENCE = False
     await run("normal", [answer("plain")])
     assert "ask_user_question" not in observed[-1][0] and not task.active.exists()
 
     # The final provider response itself can reach the 90% spent threshold.
-    EnvConfig.QQ_WEEKLY_USD_LIMIT = 100
+    overrides().QQ_WEEKLY_USD_LIMIT = 100
     root, memory = prepare_workspace("sandbox", "77")
     ctx = AgentContext("77", None, None, root, ConversationRef("qq", "11", "private", "77"))
     for tokens, low in [(89, False), (1, True), (10, False)]:
@@ -230,8 +261,8 @@ async def main():
         assert scope.low_weekly_quota is low
 
     # A billable final answer violating the tool boundary is still charged exactly once.
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 1
-    EnvConfig.AGENT_MODEL_ATTEMPT_LIMIT = 1
+    overrides().AGENT_MODEL_CALL_LIMIT = 1
+    overrides().AGENT_MODEL_ATTEMPT_LIMIT = 1
     message = answer(tool_calls=[lookup])
     message.usage = RequestUsage(input_tokens=17, output_tokens=2, cost=Decimal(19))
     reads.clear()
@@ -241,7 +272,7 @@ async def main():
         pass
     else:
         raise AssertionError("expected final tool rejection")
-    assert not reads and await WeeklyQuota("78", 100).remaining() == 81
+    assert not reads and await WeeklyBudget("78", 100).remaining() == 81
 
 asyncio.run(main())
 '''

@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.http_client import get_http_client
-from utils.markdown_render import TEMPLATES_DIR, _get_browser
-from utils.reverse_geocode import reverse_geocode
-from utils.tool_registry import ToolFailure, ToolResult, tool
-from utils.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_rendering import API_HEADERS, IMG_HEADERS, load_css, render_template
+from core.contracts import AgentArtifact
+from core.infrastructure.http_client import get_http_client
+from core.infrastructure.rendering.markdown_render import TEMPLATES_DIR, _get_browser
+from core.media import media_artifact
+from core.reverse_geocode import reverse_geocode
 
 logger = logging.getLogger(__name__)
 

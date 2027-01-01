@@ -24,14 +24,14 @@ from pydantic import BaseModel
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.exceptions import UsageLimitExceeded
 
-from utils.agents.assistant import assistant_agent
-from utils.agents.usage import collect_run_usage
-from utils.agent_context import AgentContext
-from utils.configs import EnvConfig
-from utils.decision import LLMDecisionProvider
-from utils.reverse_geocode import reverse_geocode
-from utils.signal_llm import DecisionLLM, SignalLLM
-from utils.tool_registry import ToolFailure, tool
+from core.runtime.assistant import assistant_agent
+from core.runtime.usage import collect_run_usage
+from core.contracts.agent_context import AgentContext
+from test.configuration import overrides
+from core.decision import LLMDecisionProvider
+from core.reverse_geocode import reverse_geocode
+from core.decision.decision_llm import DecisionLLM
+from core.capabilities.tool_registry import ToolFailure, tool
 
 class Answer(BaseModel):
     value: int
@@ -57,13 +57,13 @@ async def lookup(ctx: RunContext, value: int) -> str:
     return "trusted-result-" + str(value)
 
 async def main():
-    EnvConfig.DECISION_MODEL = EnvConfig.SIGNAL_MODEL = "deepseek-v4-flash"
-    EnvConfig.DECISION_MODEL_PROVIDER = EnvConfig.SIGNAL_MODEL_PROVIDER = "gate"
-    EnvConfig.BASIC_MODEL = "gpt-4o"
-    EnvConfig.BASIC_MODEL_PROVIDER = "worker"
-    EnvConfig.LLM_PROVIDERS["gate"] = {"type":"deepseek", "api_mode":"chat_completions",
+    overrides().DECISION_MODEL = "deepseek-v4-flash"
+    overrides().DECISION_MODEL_PROVIDER = "gate"
+    overrides().BASIC_MODEL = "gpt-4o"
+    overrides().BASIC_MODEL_PROVIDER = "worker"
+    overrides().LLM_PROVIDERS["gate"] = {"type":"deepseek", "api_mode":"chat_completions",
         "api_key":"fake", "decision_extra_body":{"thinking":{"type":"disabled"}}}
-    EnvConfig.LLM_PROVIDERS["worker"] = {"type":"openai", "api_mode":"chat_completions", "api_key":"fake"}
+    overrides().LLM_PROVIDERS["worker"] = {"type":"openai", "api_mode":"chat_completions", "api_key":"fake"}
     with collect_run_usage() as usage:
         decision = LLMDecisionProvider(max_retries=0)
         questions = {"reply":{"type":"choice","choices":["yes","no"]}}
@@ -78,7 +78,7 @@ async def main():
             await decision.decide("untrusted", questions)
         assert len(calls) == 2
         replies.append('```json\n{"value":7}\n```')
-        assert (await SignalLLM().structured("classify", "test", Answer)).value == 7
+        assert (await DecisionLLM().structured("classify", "test", Answer)).value == 7
         client = DecisionLLM(model="gpt-4o", provider="worker", max_retries=0)
         for method in ("json_schema","json_mode","function_calling"):
             replies.append({"value":2} if method == "function_calling" else '{"value":2}')
@@ -104,7 +104,7 @@ async def main():
         snapshot = usage.snapshot()
         assert snapshot["model_calls"] == len(calls) and snapshot["input_tokens"] == len(calls) * 10, snapshot
         assert snapshot["tool_calls"] == 1, snapshot
-        assert {"assistant","decision","signal"} <= {item["component"] for item in snapshot["models"]}
+        assert {"assistant","decision"} <= {item["component"] for item in snapshot["models"]}
         assert "untrusted" not in str(snapshot)
 
     @tool
@@ -119,7 +119,7 @@ async def main():
         assert receipt["role"] == "tool" and reason in str(receipt)
         assert "private-token" not in str(receipt)
 
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 1
+    overrides().AGENT_TOOL_CALL_LIMIT = 1
     replies.extend([{"value": 42}, {"value": 42}])
     with pytest.raises(UsageLimitExceeded):
         await assistant_agent("ask", "question", tools=[local_lookup], context=AgentContext("123"))

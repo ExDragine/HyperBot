@@ -5,9 +5,9 @@ from typing import Annotated
 
 from pydantic import Field
 
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.providers.deepseek.web import fetch_web, search_web
-from utils.tool_registry import ToolFailure, tool
+from core.capabilities.tool_registry import ToolFailure, tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
+from core.providers.deepseek.web import fetch_web, search_web
 
 
 def _receipt(result: dict) -> str:

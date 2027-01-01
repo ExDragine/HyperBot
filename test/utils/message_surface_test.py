@@ -5,9 +5,9 @@ import json
 import pytest
 from bs4 import BeautifulSoup
 
-from utils.agents.citations import cited_message
-from utils.message_catalog import build_catalog
-from utils.message_surface import compile_message
+from core.infrastructure.rendering.message_catalog import build_catalog
+from core.infrastructure.rendering.message_surface import compile_message
+from core.runtime.citations import cited_message
 
 
 def test_mixed_message_is_one_ordered_surface_with_local_render_assets():
@@ -109,7 +109,7 @@ def test_unsupported_or_oversized_authoring_is_literal_text(body):
 async def test_short_express_uses_image_and_falls_back_to_projected_text(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from utils import message
+    from core.adapters.milky import message
 
     source = '<a2ui>\nroot = Card(title="结论", children=[Text("可以。")])\n</a2ui>'
     capture = []

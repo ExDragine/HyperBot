@@ -1,8 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from utils.http_client import get_http_client
-from utils.tool_registry import LocalQuery, ToolFailure
+from core.capabilities.tool_registry import LocalQuery, ToolFailure
+from core.infrastructure.http_client import get_http_client
 
 CENC_EARTHQUAKE_CATALOG_URL = "https://www.cenc.ac.cn/prodlaunch-web-backend/open/data/catalogs"
 USGS_SIGNIFICANT_MONTH_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.geojson"

@@ -13,14 +13,14 @@ import logging
 import sys
 sys.path.insert(0, sys.argv[1])
 from test.integration.scripted_model import answer, scripted_model, exercise
-from utils.tool_registry import tool
-from utils.agents.tool_errors import ToolExecutionUncertainError
+from core.capabilities.tool_registry import tool
+from core.runtime.tool_errors import ToolExecutionUncertainError
 from nonebot.adapters.milky.exception import ActionFailed
 records, calls = [], []
 class Capture(logging.Handler):
     def emit(self, record):
         records.append(record)
-for name in ("utils.agents.tool_errors", "utils.agents.progress"):
+for name in ("core.runtime.tool_errors", "core.runtime.progress"):
     logger = logging.getLogger(name)
     logger.setLevel(logging.WARNING)
     logger.addHandler(Capture())
@@ -47,9 +47,9 @@ async def main():
     else:
         raise AssertionError("mutating tool failure must stop the turn")
     assert calls == ["private outgoing body"]
-    failures = [r.getMessage() for r in records if r.name == "utils.agents.tool_errors"]
+    failures = [r.getMessage() for r in records if r.name == "core.runtime.tool_errors"]
     assert len(failures) == 1 and "milky_retcode=1200" in failures[0] and "消息过长" in failures[0]
-    warnings = [r.getMessage() for r in records if r.name == "utils.agents.progress"]
+    warnings = [r.getMessage() for r in records if r.name == "core.runtime.progress"]
     assert not warnings
     for value in ("private outgoing body", "private-token", "private-data", "123456789"):
         assert value not in "\n".join(failures + warnings)

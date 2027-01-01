@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from utils.agent_context import AgentContext
+from core.contracts.agent_context import AgentContext
 
 
 def _config(group_id=123, user_id="456"):
@@ -22,7 +22,7 @@ def _config(group_id=123, user_id="456"):
 async def test_tool_sent_long_text_uploads_a_utf8_file_to_the_same_target(
     load_tool_module, install_milky_bot, monkeypatch, tool_name, group_id, method, target,
 ):
-    from utils import message as delivery
+    from core.adapters.milky import message as delivery
 
     async def fail_render(*_args, **_kwargs):
         pytest.fail("plain text must never enter Markdown rendering")
@@ -203,7 +203,7 @@ async def test_message_query_tools_use_context_and_format_results(load_tool_modu
 async def test_history_text_is_bound_to_runtime_peer_and_account(load_tool_module, monkeypatch, group_id, scene, peer):
     from unittest.mock import AsyncMock
 
-    from utils.agent_protocol import ConversationRef
+    from core.contracts import ConversationRef
 
     mod = load_tool_module("milky_message")
     bot = types.SimpleNamespace(get_message=AsyncMock(side_effect=lambda **kw: _echoed_message(kw)))
@@ -241,8 +241,8 @@ async def test_history_text_cannot_override_config_or_supply_missing_identity(lo
 async def test_injected_history_service_observes_recall_before_read(load_tool_module):
     from unittest.mock import AsyncMock, create_autospec
 
-    from utils.agent_protocol import ConversationRef
-    from utils.qq_services import QqServices
+    from core.contracts import ConversationRef
+    from core.contracts.qq import QqServices
 
     bot = types.SimpleNamespace(self_id="99", get_message=AsyncMock())
     host = create_autospec(QqServices, instance=True, spec_set=True)
@@ -260,8 +260,8 @@ async def test_injected_history_service_observes_recall_before_read(load_tool_mo
 
 @pytest.mark.asyncio
 async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_tool_module, monkeypatch, tmp_path):
-    from plugins.agent import historical_attachments
-    from utils.agent_protocol import ConversationRef
+    from core.adapters.milky import historical_attachments
+    from core.contracts import ConversationRef
 
     mod = load_tool_module("milky_message")
     called = []
@@ -272,7 +272,7 @@ async def test_history_attachment_read_uses_trusted_scope_and_mounted_path(load_
         called.append((actual_bot, source, seq, kwargs))
         return {"sender_user_id": 111, "attachments": [{"path": "/memory/group-123/files/pic.png"}]}
 
-    from plugins.agent import storage
+    from core.adapters.milky import storage
     monkeypatch.setattr(storage, "messages_db", object())
     monkeypatch.setattr(historical_attachments, "load_historical_attachments", load)
     context = AgentContext(

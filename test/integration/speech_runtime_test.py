@@ -21,9 +21,10 @@ nonebot.require('nonebot_plugin_alconna')
 
 from test.integration.scripted_model import answer, scripted_model, pai
 from tools import speech as speech_tool
-from utils.agents import cognitive
-from utils.configs import EnvConfig, SpeechSynthesisConfig
-from utils.speech_synthesis import SynthesizedSpeech
+from core.runtime import cognitive
+from test.configuration import overrides
+from core.infrastructure.configs import SpeechSynthesisConfig
+from core.infrastructure.media.speech_synthesis import SynthesizedSpeech
 
 calls = []
 async def synthetic_speech(text, *, settings):
@@ -32,15 +33,15 @@ async def synthetic_speech(text, *, settings):
 speech_tool.synthesize_speech = synthetic_speech
 
 async def main():
-    EnvConfig.ADVAN_MODEL = 'contract-model'
-    EnvConfig.SPEECH_SYNTHESIS = SpeechSynthesisConfig(enabled=True, backend='openai')
-    EnvConfig.PAINT_WHITELIST_MODE = False
-    EnvConfig.PAINT_BLACKLIST_PERSON_LIST = []
-    EnvConfig.PAINT_BLACKLIST_GROUP_LIST = []
-    EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 3
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 5
-    from utils.agents.pydantic_tools import native_tool
+    overrides().ADVAN_MODEL = 'contract-model'
+    overrides().SPEECH_SYNTHESIS = SpeechSynthesisConfig(enabled=True, backend='openai')
+    overrides().PAINT_WHITELIST_MODE = False
+    overrides().PAINT_BLACKLIST_PERSON_LIST = []
+    overrides().PAINT_BLACKLIST_GROUP_LIST = []
+    overrides().AGENT_JOB_TIMEOUT_SECONDS = 20
+    overrides().AGENT_MODEL_CALL_LIMIT = 3
+    overrides().AGENT_TOOL_CALL_LIMIT = 5
+    from core.runtime.pydantic_tools import native_tool
     properties = native_tool(speech_tool.get_speech, None).tool_def.parameters_json_schema['properties']
     assert set(properties) == {'text'}, properties
     model = scripted_model(responses=[
@@ -62,8 +63,8 @@ async def main():
     assert result['status'] == 'success' and len(result['artifacts']) == 1, result
     artifact = result['artifacts'][0]
     assert artifact.kind == 'audio' and artifact.data == b'\x02#!SILK_V3voice', artifact
-    from plugins.agent.adapters.qq import qq_artifact_messages
-    from utils.agents.artifacts import result_artifacts
+    from core.adapters.milky.bindings.qq import qq_artifact_messages
+    from core.runtime.artifacts import result_artifacts
     assert result_artifacts(result) == (artifact,) and artifact.caption == 'AI 合成语音'
     messages = qq_artifact_messages([artifact])
     assert len(messages) == 2 and str(messages[0]) == 'AI 合成语音', messages

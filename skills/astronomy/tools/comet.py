@@ -1,5 +1,5 @@
-from utils.http_client import get_http_client
-from utils.tool_registry import LocalQuery, ToolFailure
+from core.capabilities.tool_registry import LocalQuery, ToolFailure
+from core.infrastructure.http_client import get_http_client
 
 _COMET_BASE = "https://cobs.si/api"
 

@@ -1,17 +1,21 @@
 # ruff: noqa: S101
 
-import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.agents import cognitive
-from utils.agents.runtime_gateway import normalize_result
-from utils.agents.transcript import TurnMessage
-from utils.markdown_render import markdown_to_text
-from utils.qq_services import QqServices, ScheduledTasks
-from utils.task_list_reply import TASK_LIST_MARKER, current_task_list, result_messages, task_list_source
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.contracts.qq import QqServices, ScheduledTasks
+from core.contracts.transcript import TurnMessage
+from core.infrastructure.rendering.markdown_render import markdown_to_text
+from core.infrastructure.rendering.task_list_reply import (
+    TASK_LIST_MARKER,
+    current_task_list,
+    result_messages,
+    task_list_source,
+)
+from core.runtime import cognitive
+from core.runtime.runtime_gateway import normalize_result
 
 
 async def test_task_management_rechecks_owner_on_injected_host(load_tool_module):
@@ -41,15 +45,15 @@ async def test_owner_query_snapshot_reaches_final_reply_without_model_retyping(l
             "job-2": SimpleNamespace(archived=True, target_type="user", target_id="17"),
         }),
     )
-    stub = ModuleType("plugins.clockwork")
-    stub.__dict__["task_manager"] = manager
-    monkeypatch.setitem(sys.modules, "plugins.clockwork", stub)
+    from core.bootstrap import services
+
+    monkeypatch.setattr(services.host(), "tasks", manager)
     tool = load_tool_module("scheduled_task").list_my_scheduled_tasks
     content, artifact = await tool(True, context=AgentContext(user_id='17'))
     manager.list_tasks.assert_awaited_once_with(owner_user_id="17", include_archived=True)
     result = TurnMessage(role="tool", content=content, artifact=artifact, name="list_my_scheduled_tasks", tool_call_id="q1")
     messages = [TurnMessage(role="user", content="我的任务，包括归档的"), result, TurnMessage(role="assistant", content=TASK_LIST_MARKER)]
-    monkeypatch.setattr("utils.agents.pydantic_runtime.run_pydantic", AsyncMock(return_value={"messages": messages}))
+    monkeypatch.setattr("core.runtime.pydantic_runtime.run_pydantic", AsyncMock(return_value={"messages": messages}))
     runtime = cognitive.ChatEngine()
     returned = await runtime.chat_agent([{"role": "user", "content": "我的任务"}], user_id="17", user_name="测试")
     assert len(returned["response"]["messages"]) == 1

@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from utils.agent_protocol import AgentResponse
-from utils.agents.group_turn import group_run
-from utils.agents.private_turn import private_run
-from utils.delivery import DeliveryResult
+from core.application.qq.group_turn import group_run
+from core.application.qq.private_turn import private_run
+from core.contracts import AgentResponse
+from core.contracts.delivery import DeliveryResult
+from test.configuration import overrides
 
 pytestmark = pytest.mark.asyncio
 
@@ -21,14 +22,15 @@ def room_base(monkeypatch):
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
-    from plugins.agent import gateway, group_channel, handlers
+    from core.adapters.milky import gateway, group_channel
+    from plugins.agent import handlers
 
     monkeypatch.setattr(gateway, "_get_wake_words", lambda _: [])
-    monkeypatch.setattr(gateway.EnvConfig, "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway.EnvConfig, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
-    monkeypatch.setattr(gateway.EnvConfig, "AGENT_WHITELIST_MODE", False)
-    monkeypatch.setattr(gateway.EnvConfig, "AGENT_BLACKLIST_PERSON_LIST", [])
-    monkeypatch.setattr(gateway.EnvConfig, "AGENT_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_PERSON_LIST", [])
+    monkeypatch.setattr(overrides(), "AGENT_BLACKLIST_GROUP_LIST", [])
     data = SimpleNamespace(calls=[], sent=[], seq=0, opportunity=False)
 
     class Core:
@@ -121,7 +123,7 @@ async def test_retired_group_commands_do_not_start_a_turn(room_base):
 
 
 async def test_group_wake_word_is_addressed_even_without_milky_mention(room_base, monkeypatch):
-    from plugins.agent import gateway
+    from core.adapters.milky import gateway
 
     monkeypatch.setattr(gateway, "_get_wake_words", lambda _: ["小助手"])
     await room_base.run("小助手 请查询本周天气", addressed=False)
@@ -129,38 +131,34 @@ async def test_group_wake_word_is_addressed_even_without_milky_mention(room_base
 
 
 async def test_group_withdrawal_invalidates_a_queued_reference():
-    from plugins.agent.group_channel import GroupChannel, withdraw
+    from core.adapters.milky.group_channel import GroupChannel, withdraw
 
     event = SimpleNamespace(self_id="42", data=SimpleNamespace(segments=[]))
     ch = GroupChannel(event, 100, "7", 3, 2)
     run = AsyncMock()
     try:
         assert await ch.route(addressed=True)
-        await withdraw(42, 101, message_id="2")
+        withdraw(42, 101, message_id="2")
         assert not ch.withdrawn
-        await withdraw(42, 100, message_id="2")
+        withdraw(42, 100, message_id="2")
         assert not await ch.run_queued(run)
         run.assert_not_awaited()
     finally:
         await ch.close()
 
 
-async def test_member_departure_and_disband_only_affect_matching_bot_and_group(monkeypatch):
-    from plugins.agent import group_channel
+async def test_member_departure_and_disband_only_affect_matching_bot_and_group():
+    from core.adapters.milky import group_channel
 
-    clear = AsyncMock()
-    monkeypatch.setattr(group_channel, "clear_group_memory", clear)
     channels = [
         group_channel.GroupChannel(SimpleNamespace(self_id=bot, data=SimpleNamespace(segments=[])), 100, actor, 5, None)
         for bot, actor in [("42", "7"), ("42", "8"), ("43", "7")]
     ]
     try:
-        await group_channel.withdraw(42, 100, actor="7")
+        group_channel.withdraw(42, 100, actor="7")
         assert [ch.withdrawn for ch in channels] == [True, False, False]
-        clear.assert_not_awaited()
-        await group_channel.withdraw(42, 100, disband=True)
+        group_channel.withdraw(42, 100, disband=True)
         assert [ch.withdrawn for ch in channels] == [True, True, False]
-        clear.assert_awaited_once_with(42, 100)
     finally:
         for ch in channels:
             await ch.close()
@@ -173,8 +171,9 @@ async def test_member_departure_and_disband_only_affect_matching_bot_and_group(m
 async def test_gate_only_loads_history_for_proactive_decision_or_missing_trigger(monkeypatch, mode, limit):
     from nonebot.exception import FinishedException
 
-    from plugins.agent import gateway, handlers
-    from utils.database.qq_sessions import QqSessionKey
+    from core.adapters.milky import gateway
+    from core.contracts.sessions import QqSessionKey
+    from plugins.agent import handlers
 
     group = None if mode == "private" else 111
     direct = mode in {"private", "mention", "blacklist", "no_trigger"}
@@ -199,14 +198,14 @@ async def test_gate_only_loads_history_for_proactive_decision_or_missing_trigger
     monkeypatch.setattr(gateway, "_reply_check_group_is_active", AsyncMock(return_value=mode == "active"))
     score = AsyncMock(return_value=SimpleNamespace(should_reply=True))
     monkeypatch.setattr(gateway, "score_reply_gate", score)
-    monkeypatch.setattr(gateway, "LLMDecisionProvider", lambda: None)
-    monkeypatch.setattr(handlers.EnvConfig, "QUERY_MESSAGE_NUMBERS", 2 if mode == "short" else 20)
+    monkeypatch.setattr(gateway, "AcpDecisionProvider", lambda: None)
+    monkeypatch.setattr(overrides(), "QUERY_MESSAGE_NUMBERS", 2 if mode == "short" else 20)
     for key, value in {
         "AGENT_WHITELIST_MODE": False, "AGENT_BLACKLIST_PERSON_LIST": [],
         "AGENT_BLACKLIST_GROUP_LIST": [111] if mode == "blacklist" else [],
         "AGENT_AUTO_REPLY_WHITELIST_MODE": False, "AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST": [],
     }.items():
-        monkeypatch.setattr(gateway.EnvConfig, key, value)
+        monkeypatch.setattr(overrides(), key, value)
     async with AsyncExitStack() as stack:
         gate = handlers._gate_incoming(db, ctx, QqSessionKey(42, group, 7), stack)
         if mode in {"blacklist", "active", "cooldown"}:

@@ -6,7 +6,7 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness import DetectLoops
 from pydantic_ai_harness.detect_loops import LoopDetectedError
 
-from utils.harness_profiles import repetition_guard
+from core.runtime.harness_profiles import repetition_guard
 
 
 def test_each_turn_gets_its_own_repetition_guard():

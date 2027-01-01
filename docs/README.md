@@ -1,6 +1,6 @@
 # 文档索引
 
-本页收录 HyperBot QQ 的项目文档。项目入口和快速开始见 [README](../README.md)。`env.toml.example` 用于快速启动，完整字段由 [配置参考](configuration.md) 和 `utils/configs.py` 说明。新增 `docs/*.md` 时请同时在此登记。
+本页收录 HyperBot QQ 的项目文档。项目入口和快速开始见 [README](../README.md)。`env.toml.example` 用于快速启动，完整字段由 [配置参考](configuration.md) 和 `core/infrastructure/configs.py` 说明。新增 `docs/*.md` 时请同时在此登记。
 
 ## 入门
 
@@ -8,7 +8,9 @@
 | --- | --- |
 | [README](../README.md) | 项目入口：简介、能力概览、架构流程图、技术栈、快速开始、配置概览与文档导航。 |
 | [AGENTS.md](../AGENTS.md) | 面向 Agent 与贡献者的项目全景：请求生命周期、模块地图、关键约定、配置要点与测试方式。 |
-| [配置参考](configuration.md) | `.env`、`env.toml` 和 `mcp.json` 的职责，供应商 profile、模型路由、访问策略及 Dashboard 重载。 |
+| [本地存储](storage.md) | 目录、SQLite 升级、备份恢复、附件与投递确认。 |
+| [独立部署](deployment.md) | 双项目导出、启动、双向 TLS、容器和旧数据迁移。 |
+| [配置参考](configuration.md) | `.env`、`env.toml` 和 `mcp.json` 的职责，供应商 profile、模型路由、访问策略。 |
 | [CONTRIBUTING](../CONTRIBUTING.md) | 本地开发、提交前检查清单和提交/PR 描述约定。 |
 | [SECURITY](../SECURITY.md) | 漏洞私密报告流程，以及分享日志前必须移除的敏感数据。 |
 | [CHANGELOG](../CHANGELOG.md) | 未发布变更和按主题记录的历史实现说明。 |
@@ -48,7 +50,6 @@
 | [Milky 1.3 适配](milky-1.3.md) | Milky 1.3 协议变更对应的 HyperBot 行为与兼容性边界。 |
 | [Milky 申请事件](platform-events.md) | 四类申请事件的 `ignore/record/rule/shadow/decision` 模式、`/events` 管理和执行恢复。 |
 | [新闻插件运维](news-plugin.md) | 新闻管线的配置、投递语义、恢复与保留策略、运维命令和回滚方式（英文）。 |
-| [Dashboard 前端资源](../plugins/dashboard/web/vendor/README.md) | Dashboard 第三方脚本的本地 pinned 副本与 CDN 回退说明。 |
 | [周易 64 卦数据](../data/iching/README.md) | 易经占卜静态数据的目录结构、字段格式和使用方式。 |
 
 ## 存储与运维

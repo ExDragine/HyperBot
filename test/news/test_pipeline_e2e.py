@@ -4,23 +4,22 @@
 
 import datetime as dt
 import json
-import sys
-import types
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from plugins.news.config import NewsConfig
-from plugins.news.repository import NewsRepository
-from plugins.news.schemas import NewsPayload
+from core.adapters.news.repository import NewsRepository
+from core.application.news.config import NewsConfig
+from core.application.news.schemas import NewsPayload
+from core.runtime.runtime_gateway import HyperBotRuntime
+from test.configuration import overrides
 
 ARTICLE_TEXT = "央行今日宣布启用新型货币政策工具，受访市场人士普遍认为这释放了明确的流动性支持信号，后续观察落地节奏。"
 ARTICLE_URL = "https://example.com/news/2026/10/24/central-bank-announces-new-policy-tool.html"
 
 
-async def fake_main_agent(_runtime, request):
+async def fake_main_agent(_runtime, request, *, progress_reporter=None):
     assert request.pinned_skills == ("daily-news",)
     assert request.job_prompt == "daily-news"
     assert request.include_messages and request.allow_native_web_search
@@ -86,7 +85,8 @@ class FakeUniMessage:
 
 @pytest.fixture
 def news_e2e(monkeypatch, tmp_path):
-    from plugins.news import delivery, editor, scheduler
+    from core.adapters.news import delivery, scheduler
+    from core.providers.deepseek import news as editor
 
     monkeypatch.setenv("HYPERBOT_NEWS_DB", str(tmp_path / "news.db"))
     monkeypatch.setattr(
@@ -101,34 +101,31 @@ def news_e2e(monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "render_image", AsyncMock(return_value=b"png-bytes"))
     monkeypatch.setattr(editor, "model_supports_native_web_search", lambda *_: True)
     monkeypatch.setattr(editor, "native_web_search_tools", lambda *_: ("deepseek_web_search", "deepseek_read_url"))
-    monkeypatch.setattr(editor.HyperBotRuntime, "run", fake_main_agent)
+    monkeypatch.setattr(scheduler, "AcpRuntime", HyperBotRuntime)
+    monkeypatch.setattr(HyperBotRuntime, "_execute", fake_main_agent)
     FakeUniMessage.recorded = []
     monkeypatch.setattr(delivery, "UniMessage", FakeUniMessage)
 
-    clockwork_pkg = sys.modules.get("plugins.clockwork")
-    if clockwork_pkg is None:
-        clockwork_pkg = types.ModuleType("plugins.clockwork")
-        clockwork_pkg.__path__ = [str(Path(__file__).resolve().parents[2] / "plugins" / "clockwork")]
-        monkeypatch.setitem(sys.modules, "plugins.clockwork", clockwork_pkg)
+    from core.bootstrap import services
     manager = SimpleNamespace(get_task_groups=AsyncMock(return_value=[123]))
-    monkeypatch.setattr(clockwork_pkg, "task_manager", manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", manager)
     return scheduler
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["deepseek_responses", "deepseek", "deepseek_anthropic"])
 async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provider):
-    from plugins.news import editor
-    from utils.llm_factory import model_supports_native_web_search, native_web_search_tools
+    from core.providers.deepseek import news as editor
+    from core.providers.llm_factory import model_supports_native_web_search, native_web_search_tools
 
     scheduler = news_e2e
-    monkeypatch.setattr(editor.EnvConfig, "ADVAN_MODEL", "deepseek-flash")
-    monkeypatch.setattr(editor.EnvConfig, "ADVAN_MODEL_PROVIDER", provider)
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL", "deepseek-flash")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL_PROVIDER", provider)
     monkeypatch.setattr(editor, "model_supports_native_web_search", model_supports_native_web_search)
     monkeypatch.setattr(editor, "native_web_search_tools", native_web_search_tools)
 
     if provider == "deepseek":
-        async def run_chat_completions(runtime, request):
+        async def run_chat_completions(runtime, request, *, progress_reporter=None):
             result = await fake_main_agent(runtime, request)
             message = result["response"]["messages"][0]
             search, read, text = message.content
@@ -138,9 +135,9 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
             ]
             return result
 
-        monkeypatch.setattr(editor.HyperBotRuntime, "run", run_chat_completions)
+        monkeypatch.setattr(HyperBotRuntime, "_execute", run_chat_completions)
     elif provider == "deepseek_anthropic":
-        async def run_messages(runtime, request):
+        async def run_messages(runtime, request, *, progress_reporter=None):
             result = await fake_main_agent(runtime, request)
             message = result["response"]["messages"][0]
             search, read, text = message.content
@@ -157,7 +154,7 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
             ]
             return result
 
-        monkeypatch.setattr(editor.HyperBotRuntime, "run", run_messages)
+        monkeypatch.setattr(HyperBotRuntime, "_execute", run_messages)
 
     result = await scheduler.daily_news(job_id="daily_news")
 
@@ -185,11 +182,10 @@ async def test_daily_news_full_pipeline(news_e2e, tmp_path, monkeypatch, provide
 async def test_daily_news_repairs_draft_before_archiving_and_delivering(
     news_e2e, tmp_path, monkeypatch, missing_evidence_first,
 ):
-    from plugins.news import editor
 
     calls = []
 
-    async def generate_draft(runtime, request):
+    async def generate_draft(runtime, request, *, progress_reporter=None):
         calls.append(request.allow_native_web_search)
         data = json.loads(request.prompt)
         if request.allow_native_web_search:
@@ -227,7 +223,7 @@ async def test_daily_news_repairs_draft_before_archiving_and_delivering(
 
         return {"status": "success", "response": {"messages": [], "structured_response": draft}}
 
-    monkeypatch.setattr(editor.HyperBotRuntime, "run", generate_draft)
+    monkeypatch.setattr(HyperBotRuntime, "_execute", generate_draft)
 
     result = await news_e2e.daily_news(job_id="daily_news")
 

@@ -8,14 +8,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from plugins.agent.adapters.qq import (
+from core.adapters.milky.bindings.qq import (
     QqDelivery,
     QqHistoryStore,
     QqMessageAdapter,
     QqReplyPolicy,
-    QqToolProvider,
 )
-from utils.agent_protocol import (
+from core.contracts import (
     AgentArtifact,
     AgentResponse,
     AudioPart,
@@ -327,7 +326,7 @@ async def test_qq_delivery_converts_neutral_artifacts_at_platform_boundary(monke
         sent.extend(messages)
         return DeliveryReceipt(DeliveryStatus.DELIVERED)
 
-    from utils import message as message_module
+    from core.adapters.milky import message as message_module
 
     monkeypatch.setattr(message_module, "send_artifacts", capture)
     receipt = await QqDelivery().send(
@@ -353,7 +352,7 @@ async def test_qq_delivery_converts_neutral_artifacts_at_platform_boundary(monke
 
 @pytest.mark.asyncio
 async def test_emoji_delivery_requires_an_id_and_does_not_repeat_unknown_sends(monkeypatch):
-    from utils.alconna import UniMessage
+    from core.adapters.milky.alconna import UniMessage
 
     attempts = []
 
@@ -398,30 +397,6 @@ async def test_qq_reply_policy_accepts_injected_gate_and_has_conservative_fallba
     assert (await QqReplyPolicy().decide(current, ())).should_reply is False
 
 
-def test_qq_tool_provider_requires_platform_capability_and_filters_modules():
-    class Tool:
-        def __init__(self, name):
-            self.name = name
-
-    qq_tool = Tool("send_message")
-    group_tool = Tool("ban_member")
-    unrelated = Tool("weather")
-
-    class Registry:
-        direct_tools = (qq_tool, group_tool, unrelated)
-        tool_metadata = {
-            "send_message": {"module": "milky_message"},
-            "ban_member": {"module": "milky_group"},
-            "weather": {"module": "weather"},
-        }
-
-    provider = QqToolProvider(Registry())
-    assert provider.tools(frozenset()) == ()
-    assert provider.tools(frozenset({"qq:message"})) == (qq_tool,)
-    assert provider.tools(frozenset({"qq"})) == (qq_tool, group_tool)
-    assert provider.tools(frozenset({"platform:qq"})) == (qq_tool, group_tool)
-
-
 @pytest.mark.asyncio
 async def test_history_limit_keeps_newest_messages_in_chronological_order():
     store = QqHistoryStore(loader=lambda _query: [
@@ -433,7 +408,7 @@ async def test_history_limit_keeps_newest_messages_in_chronological_order():
 
 @pytest.mark.asyncio
 async def test_artifact_only_partial_send_preserves_partial_status():
-    from utils.delivery import DeliveryResult
+    from core.contracts.delivery import DeliveryResult
 
     async def send_artifacts(_target, _artifacts):
         return DeliveryResult(attempted=2, sent=1, errors=("second_image_failed",))

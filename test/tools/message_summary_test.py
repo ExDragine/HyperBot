@@ -3,12 +3,13 @@
 import inspect
 import json
 import types
+from dataclasses import replace
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.database import Message
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.infrastructure.database import Message
 
 
 def _context(user_id: str, group_id=None):
@@ -31,7 +32,7 @@ def _message(*, content: str = "这里提到了 Python 搜索功能", role: str 
 @pytest.mark.asyncio
 async def test_history_refs_survive_truncation_and_do_not_leak_foreign_scope(load_tool_module, monkeypatch):
     mod = load_tool_module("memory")
-    message = _message(content="很长的说明" * 100).model_copy(update={"raw_segments_json": json.dumps([
+    message = replace(_message(content="很长的说明" * 100), **{"raw_segments_json": json.dumps([
         {"type": "text", "data": {"text": "说明"}},
         {"type": "image", "data": {"resource_id": "secret-resource", "temp_url": "https://secret.test"}},
         {"type": "file", "data": {"file_name": "report.txt", "file_size": 123}},
@@ -58,8 +59,7 @@ async def test_get_recent_conversation_is_current_scope_only_and_chronological(
     mod = load_tool_module("memory")
     captured = {}
     older = _message(content="先前消息")
-    newer = _message(content="当前消息", role="assistant").model_copy(
-        update={"time": older.time + 1000, "msg_id": 89, "sender_user_id": 999}
+    newer = replace(_message(content="当前消息", role="assistant"), **{"time": older.time + 1000, "msg_id": 89, "sender_user_id": 999}
     )
 
     class DummyMessageDb:

@@ -8,12 +8,12 @@ import logging
 import time
 import zoneinfo
 
-from utils.agents.artifacts import media_artifact
-from utils.http_client import get_http_client
-from utils.markdown_render import html_to_image
-from utils.tool_registry import ToolFailure, ToolResult, tool
-from utils.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
-from utils.tool_rendering import load_css, render_template
+from core.capabilities.declarations import ToolFailure, ToolResult, tool
+from core.capabilities.tool_rendering import API_HEADERS as _COMMON_API_HEADERS
+from core.capabilities.tool_rendering import load_css, render_template
+from core.infrastructure.http_client import get_http_client
+from core.infrastructure.rendering.markdown_render import html_to_image
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 

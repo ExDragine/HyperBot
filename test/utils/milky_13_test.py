@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from nonebot.adapters.milky.event import GroupDisbandEvent
 
-from plugins.agent import gateway as gateway_module
-from plugins.agent.message_normalizer import normalize_segments
-from utils import message as message_module
-from utils.agent_context import AgentContext
-from utils.milky_tools import format_forwarded_messages, format_message
+from core.adapters.milky import gateway as gateway_module
+from core.adapters.milky import message as message_module
+from core.adapters.milky.message_normalizer import normalize_segments
+from core.application.qq.milky_tools import format_forwarded_messages, format_message
+from core.contracts.agent_context import AgentContext
 
 
 @pytest.mark.asyncio
@@ -72,7 +72,7 @@ async def test_group_disband_passes_nudge_matcher_and_is_handled_without_reply(m
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
-    from plugins.agent import group_channel
+    from core.adapters.milky import group_channel
     from plugins.agent import handlers as agent
     from plugins.playground import commands as playground
 
@@ -80,7 +80,8 @@ async def test_group_disband_passes_nudge_matcher_and_is_handled_without_reply(m
     db = SimpleNamespace(qq_lifecycle=SimpleNamespace(membership=membership))
     monkeypatch.setattr(agent.storage, "messages_db", db)
     monkeypatch.setattr(agent, "cancel_group_work", Mock())
-    monkeypatch.setattr(group_channel, "withdraw", AsyncMock())
+    monkeypatch.setattr(group_channel, "withdraw", Mock())
+    monkeypatch.setattr(agent, "clear_group_memory", AsyncMock())
     monkeypatch.setattr(agent, "send_messages", AsyncMock())
     event = GroupDisbandEvent(time=123, self_id=999, data={"group_id": 123, "operator_id": 456})
     assert not await playground._is_nudge(event)
@@ -88,7 +89,8 @@ async def test_group_disband_passes_nudge_matcher_and_is_handled_without_reply(m
     await agent.handle_session_notice(event)
     membership.assert_awaited_once_with(999, 123, 0, 123, active=False)
     agent.cancel_group_work.assert_called_once_with(999, 123, user_id=None)
-    group_channel.withdraw.assert_awaited_once_with(999, 123, actor=None, disband=True)
+    group_channel.withdraw.assert_called_once_with(999, 123, actor=None, disband=True)
+    agent.clear_group_memory.assert_awaited_once_with(999, 123)
     agent.send_messages.assert_not_awaited()
 
 

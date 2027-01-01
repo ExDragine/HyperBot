@@ -4,7 +4,7 @@ import types
 import pytest
 from nonebot import get_driver
 
-from utils.agent_context import AgentContext
+from core.contracts.agent_context import AgentContext
 
 _GROUP = types.SimpleNamespace(group_id=123, group_name="群", member_count=3, max_member_count=500)
 _MEMBER = types.SimpleNamespace(user_id=456, nickname="Bob", card="小鲍", role="member")

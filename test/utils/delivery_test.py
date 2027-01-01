@@ -7,9 +7,9 @@ import pytest
 from nonebot import logger
 from nonebot.adapters.milky.exception import ActionFailed
 
-from utils import message
-from utils.alconna import Image, Text, UniMessage
-from utils.delivery import DeliveryResult
+from core.adapters.milky import message
+from core.adapters.milky.alconna import Image, Text, UniMessage
+from core.contracts.delivery import DeliveryResult
 
 
 @pytest.mark.asyncio

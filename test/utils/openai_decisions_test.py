@@ -5,10 +5,11 @@ import json
 import httpx2
 import pytest
 
-from utils.agents.capture import detect_browser_capture_intent
-from utils.configs import EnvConfig, parse_config
-from utils.decision import LLMDecisionProvider
-from utils.providers.openai import decisions
+from core.decision import LLMDecisionProvider
+from core.infrastructure.configs import parse_config
+from core.providers.openai import decisions
+from core.runtime.capture import detect_browser_capture_intent
+from test.configuration import overrides
 
 
 @pytest.fixture
@@ -21,9 +22,9 @@ def native_decisions(monkeypatch):
         "native_decisions": True,
         "decision_extra_body": {"reasoning": {"effort": "none"}},
     }
-    monkeypatch.setattr(EnvConfig, "LLM_PROVIDERS", {"openai": profile})
-    monkeypatch.setattr(EnvConfig, "DECISION_MODEL", "gpt-6-luna")
-    monkeypatch.setattr(EnvConfig, "DECISION_MODEL_PROVIDER", "openai")
+    monkeypatch.setattr(overrides(), "LLM_PROVIDERS", {"openai": profile})
+    monkeypatch.setattr(overrides(), "DECISION_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(overrides(), "DECISION_MODEL_PROVIDER", "openai")
     return profile
 
 

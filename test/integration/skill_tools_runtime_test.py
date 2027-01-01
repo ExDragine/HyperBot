@@ -23,17 +23,18 @@ sys.path.insert(0, sys.argv[1])
 
 import yaml
 from test.integration.scripted_model import answer, exercise, scripted_model
-from utils.tool_registry import LocalQuery
-from utils.agents.group_turn import GroupRun
-from utils.agents.private_turn import PrivateChatRun
-from utils.agents.pydantic_runtime import run_pydantic
-from utils.agents.qq_turn import bind_turn
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.qq_services import QqServices
-from tools import ModuleTools, _QQ_SKILLS
-from utils.agents.workspace import prepare_workspace
-from utils.providers.deepseek.tools import balance, ocr
+from core.capabilities.tool_registry import LocalQuery
+from core.application.qq.group_turn import GroupRun
+from core.application.qq.private_turn import PrivateChatRun
+from core.runtime.pydantic_runtime import run_pydantic
+from core.application.qq.qq_turn import bind_turn
+from core.contracts.agent_context import AgentContext
+from core.contracts import ConversationRef
+from core.contracts.qq import QqServices
+from tools import ModuleTools
+from core.application.qq.tool_policy import QQ_SKILLS
+from core.runtime.workspace import prepare_workspace
+from core.providers.deepseek.tools import balance, ocr
 
 TARGET = "get_china_earthquake"
 SKILL = "weather-hazards"
@@ -61,8 +62,8 @@ for manifest in (Path(sys.argv[1]) / "skills").glob("*/SKILL.md"):
         manifests[frontmatter["name"]] = set(names)
 
 direct, deferred = registry.split_qq_tools(registry.direct_tools_for(frozenset({"platform:qq"})))
-for name in set(_QQ_SKILLS.values()):
-    assert manifests.pop(name) == {t.name for t in deferred if _QQ_SKILLS[registry.tool_metadata[t.name]["module"]] == name}
+for name in set(QQ_SKILLS.values()):
+    assert manifests.pop(name) == {t.name for t in deferred if QQ_SKILLS[registry.tool_metadata[t.name]["module"]] == name}
 assert {"get_message", "search_messages", "send_plain_text"} <= {t.name for t in direct}
 quota = next(t for t in direct if t.name == "get_weekly_quota")
 assert registry.is_read_only_tool(quota)

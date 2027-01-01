@@ -1,5 +1,6 @@
 # ruff: noqa: S101
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,8 +9,8 @@ from nonebot.adapters.milky.bot import Bot
 from nonebot.adapters.milky.event import MessageEvent
 from nonebot.adapters.milky.message import Message
 
+from core.infrastructure.database.tasks import ScheduledTaskMetadata, TaskConfig, TaskExecutionHistory
 from plugins.clockwork import task_commands
-from plugins.clockwork.task_models import ScheduledTaskMetadata, TaskConfig, TaskExecutionHistory
 
 
 @pytest.fixture
@@ -132,7 +133,7 @@ async def test_operation_and_empty_messages_stay_plain(
 async def test_long_task_list_paginates_without_repeating_or_dropping_rows(monkeypatch, manager, command_card_texts):
     task = manager.list_tasks.return_value[0]
     manager.list_tasks.return_value = [
-        task.model_copy(update={"name": f"任务-{i:02}", "job_id": f"id-{i:02}"}) for i in range(41)
+        replace(task, **{"name": f"任务-{i:02}", "job_id": f"id-{i:02}"}) for i in range(41)
     ]
     await dispatch("/task my", "17")
     assert len(command_card_texts) == 3
@@ -147,7 +148,7 @@ async def test_long_task_list_paginates_without_repeating_or_dropping_rows(monke
 async def test_card_delivery_sends_png_or_literal_fields(monkeypatch, render_fails):
     from unittest.mock import Mock
 
-    from utils import alconna, command_cards
+    from core.adapters.milky import alconna, command_cards
 
     transport = Mock()
     transport.image.return_value.send = AsyncMock()
@@ -170,7 +171,7 @@ async def test_card_delivery_sends_png_or_literal_fields(monkeypatch, render_fai
 async def test_ambiguous_image_send_never_replays_as_text(monkeypatch):
     from unittest.mock import Mock
 
-    from utils import alconna, command_cards
+    from core.adapters.milky import alconna, command_cards
 
     transport = Mock()
     transport.image.return_value.send = AsyncMock(side_effect=TimeoutError)
@@ -186,7 +187,7 @@ async def test_ambiguous_image_send_never_replays_as_text(monkeypatch):
 async def test_manual_run_reports_failure_to_qq(manager, unimessage_text_sends):
     import nonebot_plugin_alconna
 
-    from plugins.clockwork.task_models import TaskRunResult
+    from core.contracts.tasks import TaskRunResult
 
     sent = unimessage_text_sends(nonebot_plugin_alconna)
     manager.run_task_now.return_value = TaskRunResult(status="failed")

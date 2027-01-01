@@ -1,9 +1,8 @@
 from nonebot import get_driver, logger, require
 
-from utils.configs import EnvConfig
-from utils.database import get_engine
-from utils.database.engine import _run_database
-from utils.http_client import register_http_shutdown
+from core.adapters.scheduler.task_manager import NEWS_HANDLER_MODULE, migrate_news_handler
+from core.infrastructure.database import get_engine
+from core.infrastructure.http_client import register_http_shutdown
 
 driver = get_driver()
 register_http_shutdown(driver)
@@ -11,23 +10,9 @@ require("nonebot_plugin_apscheduler")
 require("nonebot_plugin_alconna")
 from nonebot_plugin_apscheduler import scheduler  # noqa: E402
 
-from .task_manager import TaskExecutor, TaskManager  # noqa: E402
-from .task_models import ScheduledTaskMetadata, TaskConfig  # noqa: E402
-
-engine = get_engine()
-task_manager_instance = TaskManager(scheduler, engine)
-task_executor = TaskExecutor(task_manager_instance)
-task_manager_instance.set_job_func(task_executor.execute)
+from core.bootstrap.services import configure_tasks, host  # noqa: E402
 
 from . import agent_task_handler, task_commands, task_handlers  # noqa: E402, F401, I001
-
-task_manager: TaskManager = task_manager_instance
-
-
-def _initialize_schema() -> None:
-    # All task models share SQLModel metadata.
-    TaskConfig.metadata.create_all(engine)
-    task_manager.ensure_schema()
 
 
 @driver.on_startup
@@ -35,23 +20,13 @@ async def init_task_system():
     """启动时初始化任务系统"""
     logger.info("正在初始化定时任务管理系统...")
 
-    await _run_database(engine, _initialize_schema)
-    logger.info("数据库表创建完成")
+    config = host(driver).configuration()
+    task_manager = configure_tasks(scheduler, get_engine())
+    await task_manager.store.prepare()
+    await migrate_news_handler(task_manager)
+    await task_manager.restore()
 
-    tasks = await task_manager.list_tasks()
-    logger.info(f"发现 {len(tasks)} 个已存在的任务配置")
-
-    for task in tasks:
-        try:
-            task_manager.add_job_to_scheduler(task)
-            status = "已暂停" if not task.enabled else "已启用"
-            logger.info(f"任务 {task.job_id} ({task.name}) 已注册到调度器（{status}）")
-        except Exception as e:
-            logger.error(f"注册任务 {task.job_id} 到调度器失败: {e}")
-
-    await task_manager.initialize()
-
-    try:
+    if await task_manager.get_task("nrc_merchant_alert") is None:
         await task_manager.register_task(
             job_id="nrc_merchant_alert",
             name="远行商人商品提醒推送",
@@ -59,37 +34,30 @@ async def init_task_system():
             handler_function="nrc_merchant_alert",
             trigger_type="cron",
             trigger_args={"hour": "8,12,16,20", "minute": "10"},
-            group_ids=[int(group_id) for group_id in EnvConfig.NRC_MERCHANT_GROUP_ID],
+            group_ids=[int(group_id) for group_id in config.NRC_MERCHANT_GROUP_ID],
             description="每天定时检测远行商人是否上架目标商品（国王球、棱镜球、炫彩精灵蛋、祝福项坠、首领血脉秘药），有则推送提醒",
-            metadata=ScheduledTaskMetadata(
-                job_id="nrc_merchant_alert",
-                owner_user_id="system",
-                target_type="group",
-                target_id=",".join(str(g) for g in EnvConfig.NRC_MERCHANT_GROUP_ID)
-                if EnvConfig.NRC_MERCHANT_GROUP_ID
-                else "0",
-                prompt="",
-                created_from="system",
-            ),
+            metadata={
+                "owner_user_id": "system",
+                "target_type": "group",
+                "target_id": ",".join(str(g) for g in config.NRC_MERCHANT_GROUP_ID) or "0",
+                "prompt": "",
+                "created_from": "system",
+            },
         )
         logger.info("NRC 远行商人商品提醒推送已注册（cron: 8,12,16,20:10 Asia/Shanghai）")
-    except Exception as exc:
-        logger.warning(f"注册 NRC 远行商人任务失败（可能已存在）: {exc}")
 
     try:
         existing_news = await task_manager.get_task("daily_news")
         if existing_news is None:
             await task_manager.register_task(
-                job_id="daily_news", name="每日新闻", handler_module="plugins.news.scheduler",
+                job_id="daily_news", name="每日新闻", handler_module=NEWS_HANDLER_MODULE,
                 handler_function="daily_news", trigger_type="cron",
                 trigger_args={"hour": "9,21", "minute": "0", "timezone": "Asia/Shanghai"},
-                group_ids=[int(group_id) for group_id in EnvConfig.NEWS_SUMMARY_GROUP_ID],
+                group_ids=[int(group_id) for group_id in config.NEWS_SUMMARY_GROUP_ID],
                 description="调用主 Agent 的每日新闻技能，证据校验与归档后逐目标投递",
                 misfire_grace_time=900,
             )
-        elif (existing_news.handler_module, existing_news.handler_function) != ("plugins.news.scheduler", "daily_news"):
-            await task_manager.update_task_handler("daily_news", "plugins.news.scheduler", "daily_news")
-        logger.info("每日新闻任务已接入 plugins.news；已有时间、启停状态和群组保持不变")
+        logger.info("每日新闻任务已接入日报调度器；已有时间、启停状态和群组保持不变")
     except Exception as exc:
         logger.warning(f"初始化每日新闻任务失败: {exc}")
 

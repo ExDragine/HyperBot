@@ -8,16 +8,17 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from utils import paint_service
-from utils.providers.openai import images
+from core.infrastructure.media import paint_service
+from core.providers.openai import images
+from test.configuration import overrides
 
 
 def _set_paint_config(monkeypatch, *, base_url: str = "https://media.example.com/v1", api_mode: str = "responses") -> None:
     monkeypatch.setattr(images, "DefaultAsyncHttpxClient", lambda **kwargs: kwargs)
-    monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL", "gpt-image-test")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL_PROVIDER", "media")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_SIZE", "1536x1024")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_QUALITY", "high")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL", "gpt-image-test")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL_PROVIDER", "media")
+    monkeypatch.setattr(overrides(), "PAINT_SIZE", "1536x1024")
+    monkeypatch.setattr(overrides(), "PAINT_QUALITY", "high")
     monkeypatch.setattr(
         images,
         "get_provider_profile",
@@ -209,7 +210,7 @@ async def test_paint_returns_none_on_client_error_and_closes(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_paint_returns_none_when_model_empty(monkeypatch):
-    monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL", "")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL", "")
 
     assert await paint_service.paint("a crystal fox") is None
 
@@ -307,8 +308,8 @@ async def test_images_api_edits_all_references_as_png_files(monkeypatch):
 @pytest.mark.asyncio
 async def test_images_api_keeps_auto_size_with_blank_legacy_size_and_quality(monkeypatch):
     calls = _install_images_client(monkeypatch, result={"data": []})
-    monkeypatch.setattr(images.EnvConfig, "PAINT_SIZE", " ")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_QUALITY", "")
+    monkeypatch.setattr(overrides(), "PAINT_SIZE", " ")
+    monkeypatch.setattr(overrides(), "PAINT_QUALITY", "")
 
     assert await paint_service.paint("a fox") is None
     assert calls["generate"]["size"] == "auto"
@@ -340,7 +341,7 @@ async def test_images_api_downloads_provider_url_with_public_fetcher(monkeypatch
     sentinel = object()
     monkeypatch.setattr(images, "PublicFetcher", Fetcher)
     monkeypatch.setattr(images, "get_http_client", lambda name: sentinel if name == "paint_service" else None)
-    monkeypatch.setattr(images.EnvConfig, "MESSAGE_MEDIA_FAKE_IP_FALLBACK", True)
+    monkeypatch.setattr(overrides(), "MESSAGE_MEDIA_FAKE_IP_FALLBACK", True)
 
     assert await paint_service.paint("a fox") == _tiny_png_bytes()
     assert calls["download"] == ("https://cdn.example/image.png?sig=private", 20_000_000)
@@ -376,7 +377,7 @@ async def test_official_image_26_native_gif_and_svg(monkeypatch):
     gif = out.getvalue()
     calls = _install_images_client(monkeypatch, result={"data": [{"b64_json": base64.b64encode(gif).decode()}]})
     _set_paint_config(monkeypatch, base_url="https://api.openai.com/v1")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL", "gpt-image-2.6-flare")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL", "gpt-image-2.6-flare")
     options = images.ImageOptions(output_format="gif", complexity="low", frame_count=4, frame_duration_ms=300)
     assert await paint_service.paint("animate", options=options) == gif
     assert {key: calls["generate"][key] for key in ("output_format", "complexity", "frame_count", "frame_duration_ms")} == {
@@ -394,7 +395,7 @@ async def test_official_image_markup_is_a_separate_upload(monkeypatch):
     png = _tiny_png_bytes()
     calls = _install_images_client(monkeypatch, result={"data": [{"b64_json": base64.b64encode(png).decode()}]})
     _set_paint_config(monkeypatch, base_url="https://api.openai.com/v1")
-    monkeypatch.setattr(images.EnvConfig, "PAINT_MODEL", "gpt-image-2.5-sunburst")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL", "gpt-image-2.5-sunburst")
     assert await paint_service.paint("edit the marked area", [png, png], options=images.ImageOptions(use_markup=True)) == png
     assert len(calls["edit"]["image"]) == 1
     assert calls["edit"]["markup"][0] == "reference-2.png"

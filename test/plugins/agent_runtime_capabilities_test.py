@@ -8,7 +8,8 @@ from typing import Any, cast
 
 import pytest
 
-from utils.agent_protocol import ConversationRef, Participant
+from core.contracts import ConversationRef, Participant
+from test.configuration import overrides
 
 
 def _context(agent):
@@ -35,21 +36,17 @@ async def test_qq_handler_passes_neutral_identity_and_capabilities(monkeypatch):
 
     captured = {}
 
-    from utils.agents.runtime_gateway import AgentRuntimeResult
+    from core.contracts.runtime import AgentRuntimeResult
 
     class Runtime:
-        def __init__(self, cognitive):
-            captured["cognitive"] = cognitive
-
         async def prompt(self, request, *, progress_reporter=None):
             captured["request"] = request
             captured["progress_reporter"] = progress_reporter
             return AgentRuntimeResult(text="", status="silent")
 
-    monkeypatch.setattr(agent, "HyperBotRuntime", Runtime)
+    monkeypatch.setattr(agent, "prompt_runtime", Runtime())
     monkeypatch.setattr(agent.storage, "messages_db", SimpleNamespace())
-    monkeypatch.setattr(agent.EnvConfig, "QQ_TEXT_CANARY_ENABLED", False)
-    monkeypatch.setattr(agent, "chat_engine", object())
+    monkeypatch.setattr(overrides(), "QQ_TEXT_CANARY_ENABLED", False)
 
     context = _context(agent)
     assert await agent._process_agent_request(context, history_messages=[]) is False

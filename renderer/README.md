@@ -24,7 +24,7 @@ checks exercise actual public sources separately.
 ## Components and styles
 
 The agent writes Markdown, component blocks and fenced configurations as before.
-`utils/message_surface.py` compiles the entire reply to one `createSurface`
+`core/infrastructure/rendering/message_surface.py` compiles the entire reply to one `createSurface`
 message. Its flat components reference children by ID. The same ordered surface
 drives the Python plain-text projection and the Chromium screenshot. In the
 browser, `src/message-surface.tsx` registers the local

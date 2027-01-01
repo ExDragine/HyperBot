@@ -94,7 +94,7 @@ async def test_typhoon_partial_render_failure_preserves_order_and_overlay(load_t
 
 @pytest.mark.parametrize("parameters", [{"p1": 9}, {"p3": 9}, {"p5": 9}, {"p4": 99}, {"p1": 6, "bio_annot": 9}])
 async def test_professional_ens_rejects_invalid_options_before_browser(load_tool_module, parameters):
-    from utils.ens_gate import _ens_prefix
+    from core.contracts.ens_gate import _ens_prefix
 
     module = load_tool_module("ens_professional", skill="ens-weather")
     token = _ens_prefix.set("vep")
@@ -170,7 +170,7 @@ async def test_ens_batch_keeps_successful_media_when_another_query_fails(
     ],
 )
 async def test_ens_batch_all_failed_is_a_redacted_failure(load_tool_module, monkeypatch, queries, failure, attempts):
-    from utils.tool_registry import ToolFailure
+    from core.capabilities.tool_registry import ToolFailure
 
     module = load_tool_module("ens_normal", skill="ens-weather")
     calls = 0

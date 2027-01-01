@@ -42,9 +42,9 @@ def scripted_model(responses, *, observe=None):
 
 
 async def exercise(model, tools, *, prompt="test", context=None, policies=None, memory=None, document=None):
-    from utils.agent_context import AgentContext
-    from utils.agents.pydantic_runtime import run_pydantic
-    from utils.agents.workspace import prepare_workspace
+    from core.contracts.agent_context import AgentContext
+    from core.runtime.pydantic_runtime import run_pydantic
+    from core.runtime.workspace import prepare_workspace
 
     if context is None:
         root, memory = prepare_workspace("sandbox", "test")

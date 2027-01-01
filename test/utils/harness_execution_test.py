@@ -10,13 +10,14 @@ from pydantic_ai.exceptions import ModelRequestTimeout, ModelServerError, RetryM
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.wrap_up_at_limits import DEFAULT_WRAP_UP_PROMPT
 
+from core.application.qq.private_turn import PrivateChatRun
+from core.application.qq.qq_turn import bind_turn
+from core.providers.web_search import WebSearch
+from core.runtime import pydantic_auxiliary, pydantic_runtime
+from core.runtime.execution import failure_code
+from core.runtime.usage import collect_run_usage
+from test.configuration import overrides
 from test.integration.scripted_model import OfflineModel, answer, exercise, scripted_model
-from utils.agents import pydantic_auxiliary, pydantic_runtime
-from utils.agents.execution import failure_code
-from utils.agents.private_turn import PrivateChatRun
-from utils.agents.qq_turn import bind_turn
-from utils.agents.usage import collect_run_usage
-from utils.providers.web_search import WebSearch
 
 pytestmark = pytest.mark.asyncio
 
@@ -58,8 +59,8 @@ async def test_model_redirect_uses_the_serving_model_once(monkeypatch, component
 @pytest.mark.parametrize(("logical", "physical"), [(1, 4), (4, 1), (1, 1)])
 async def test_one_wrap_up_prompt_without_local_or_hosted_tools(monkeypatch, logical, physical):
     seen = []
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_MODEL_CALL_LIMIT", logical)
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_MODEL_ATTEMPT_LIMIT", physical)
+    monkeypatch.setattr(overrides(), "AGENT_MODEL_CALL_LIMIT", logical)
+    monkeypatch.setattr(overrides(), "AGENT_MODEL_ATTEMPT_LIMIT", physical)
     model = scripted_model([answer("done")], observe=lambda names, parts: seen.append((names, parts)))
     with collect_run_usage() as usage:
         await exercise(model, [], policies=[WebSearch()])
@@ -81,7 +82,7 @@ async def test_private_request_timeout_cancels_the_model_once(monkeypatch):
             attempts.append("closed")
         return answer("late")
 
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_LLM_TIMEOUT_SECONDS", 0.08)
+    monkeypatch.setattr(overrides(), "AGENT_LLM_TIMEOUT_SECONDS", 0.08)
     with bind_turn(PrivateChatRun("test")), collect_run_usage() as usage, pytest.raises(ModelRequestTimeout) as exc:
         await exercise(FunctionModel(blocked), [])
     assert failure_code(exc.value) == "ModelTimeoutError"
@@ -98,7 +99,7 @@ async def test_private_retry_uses_the_remaining_model_deadline(monkeypatch):
             raise ModelServerError("test", "transient", retry_after=0.02)
         return answer("done")
 
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_LLM_TIMEOUT_SECONDS", 30)
+    monkeypatch.setattr(overrides(), "AGENT_LLM_TIMEOUT_SECONDS", 30)
     model = OfflineModel(respond, settings={"request_timeout": 10})
     with bind_turn(PrivateChatRun("test")):
         await exercise(model, [])
@@ -135,8 +136,8 @@ async def test_receipt_is_published_once_when_a_model_attempt_retries(monkeypatc
 
 async def test_last_physical_attempt_after_transient_error_has_no_tools(monkeypatch):
     seen = []
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_MODEL_CALL_LIMIT", 5)
-    monkeypatch.setattr(pydantic_runtime.EnvConfig, "AGENT_MODEL_ATTEMPT_LIMIT", 2)
+    monkeypatch.setattr(overrides(), "AGENT_MODEL_CALL_LIMIT", 5)
+    monkeypatch.setattr(overrides(), "AGENT_MODEL_ATTEMPT_LIMIT", 2)
 
     def transient(messages, info):
         raise ModelServerError("contract-model", "transient", retry_after=0)

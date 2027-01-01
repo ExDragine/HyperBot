@@ -13,8 +13,8 @@ from nonebot import get_driver, logger, on_command
 from nonebot.adapters.milky.event import MessageEvent
 from nonebot.permission import SUPERUSER
 
-from utils.alconna import Target, UniMessage
-from utils.configs import EnvConfig
+from core.adapters.milky.alconna import Target, UniMessage
+from core.bootstrap.services import bot_config
 
 driver = get_driver()
 
@@ -75,7 +75,7 @@ def collect_update_commits(old_head: str, new_head: str) -> list[CommitInfo]:
 
 
 async def _call_assistant_agent(*args, **kwargs):
-    from utils.agents import assistant_agent
+    from core.bridge.client import assistant_agent
 
     return await assistant_agent(*args, **kwargs)
 
@@ -170,7 +170,7 @@ async def on_bot_connect():
         with open(".lock", encoding="utf-8") as f:
             lock_info = read_update_lock(f.read())
         os.remove(".lock")
-        for group_id in EnvConfig.ANNOUNCE_GROUP_ID:
+        for group_id in bot_config().ANNOUNCE_GROUP_ID:
             try:
                 await UniMessage.text(f"✅ 更新完成！ 用时{int(time.time() - lock_info.start_time)}秒").send(
                     target=Target.group(str(group_id))

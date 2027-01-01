@@ -5,10 +5,10 @@
 import json
 
 import pytest
-from sqlmodel import create_engine
+from sqlalchemy import create_engine
 
-from utils import database as db_module
-from utils.database import MessageDatabase
+from core.infrastructure import database as db_module
+from core.infrastructure.database import MessageDatabase
 
 
 @pytest.fixture

@@ -8,14 +8,14 @@ import pytest
 from nonebot import get_driver
 from pydantic_ai.workspaces import Workspace
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef, Participant
-from utils.agents.group_turn import GroupRun
-from utils.agents.harness_workspace import HarnessWorkspace
-from utils.agents.private_turn import SCHEDULED_SCOPES, PrivateChatRun, PrivateRun
-from utils.agents.qq_turn import bind_turn
-from utils.providers.deepseek.tools import balance, ocr
-from utils.tool_registry import ToolFailure
+from core.application.qq.group_turn import GroupRun
+from core.application.qq.private_turn import SCHEDULED_SCOPES, PrivateChatRun, PrivateRun
+from core.application.qq.qq_turn import bind_turn
+from core.capabilities.tool_registry import ToolFailure
+from core.contracts import ConversationRef, Participant
+from core.contracts.agent_context import AgentContext
+from core.providers.deepseek.tools import balance, ocr
+from core.runtime.harness_workspace import HarnessWorkspace
 
 
 @pytest.mark.asyncio

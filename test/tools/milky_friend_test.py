@@ -3,7 +3,7 @@ import types
 
 import pytest
 
-from utils.agent_context import AgentContext
+from core.contracts.agent_context import AgentContext
 
 
 def _config(user_id="456"):

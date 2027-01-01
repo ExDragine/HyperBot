@@ -6,20 +6,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.providers.deepseek import web
+from core.contracts.agent_context import AgentContext
+from core.providers.deepseek import web
+from test.configuration import overrides
 
 
 @pytest.fixture(autouse=True)
 def active_config(monkeypatch):
-    from utils.configs import EnvConfig
+    pass
 
-    monkeypatch.setattr(web, "EnvConfig", EnvConfig)
 
 
 @pytest.fixture
 def configured(monkeypatch):
-    web.EnvConfig.reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "sk-search-test"}}})
+    overrides().reload({"config_version": 2, "providers": {"deepseek_responses": {"api_key": "sk-search-test"}}})
 
     async def no_wait(operation):
         pass
@@ -124,9 +124,9 @@ async def test_invalid_search_never_uses_network(configured, monkeypatch, kwargs
 @pytest.mark.asyncio
 async def test_body_previews_keep_all_results_and_full_files(configured, monkeypatch, tmp_path):
     monkeypatch.setattr(
-        web.EnvConfig,
+        overrides(),
         "SEARCH",
-        web.EnvConfig.SEARCH.model_copy(update={"content_preview_chars": 256, "max_content_chars": 256}),
+        overrides().SEARCH.model_copy(update={"content_preview_chars": 256, "max_content_chars": 256}),
     )
     bodies = ["第一页" * 300, "第二页" * 300, "第三页" * 300]
     install(monkeypatch, (200, {"results": [result(i, content=body) for i, body in enumerate(bodies)]}))
@@ -220,17 +220,17 @@ async def test_malformed_results_are_errors_not_empty(configured, monkeypatch, r
 
 
 def test_configuration_and_key_selection_do_not_follow_main_model(configured, monkeypatch):
-    monkeypatch.setattr(web.EnvConfig, "ADVAN_MODEL", "another-model")
-    monkeypatch.setattr(web.EnvConfig, "ADVAN_MODEL_PROVIDER", "google")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL", "another-model")
+    monkeypatch.setattr(overrides(), "ADVAN_MODEL_PROVIDER", "google")
     assert web.deepseek_search_available()
     assert web._credentials() == ("https://api.deepseek.com", "sk-search-test")
     monkeypatch.setattr(
-        web.EnvConfig,
+        overrides(),
         "SEARCH",
-        web.EnvConfig.SEARCH.model_copy(update={"base_url": "https://proxy.example/deepseek/v1/"}),
+        overrides().SEARCH.model_copy(update={"base_url": "https://proxy.example/deepseek/v1/"}),
     )
     assert web._api_base() == "https://proxy.example/deepseek"
-    monkeypatch.setattr(web.EnvConfig, "SEARCH", web.EnvConfig.SEARCH.model_copy(update={"enabled": False}))
+    monkeypatch.setattr(overrides(), "SEARCH", overrides().SEARCH.model_copy(update={"enabled": False}))
     assert not web.deepseek_search_available()
 
 
@@ -289,9 +289,9 @@ async def test_agent_search_uses_one_retry_budget_and_honors_stop(configured, mo
     from pydantic_ai import ToolFailed
     from pydantic_ai.usage import RunUsage
 
-    from utils.agents import tool_errors
-    from utils.agents.pydantic_tools import native_tool
-    from utils.agents.tool_errors import ReadFailure
+    from core.runtime import tool_errors
+    from core.runtime.pydantic_tools import native_tool
+    from core.runtime.tool_errors import ReadFailure
 
     async def no_delay(_):
         pass

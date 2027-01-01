@@ -1,7 +1,4 @@
-from pydantic_ai import RunContext
-
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.milky_tools import (
+from core.application.qq.milky_tools import (
     MessageScene,
     binary_kwargs_from_uri,
     format_key_values,
@@ -10,8 +7,9 @@ from utils.milky_tools import (
     require_group_id,
     require_qq_bot,
 )
-from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import LocalQuery, tool
+from core.application.qq.platform_authorization import require_bot_owner
+from core.capabilities.declarations import PlatformQuery, QueryContext, tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 
 
 @tool
@@ -94,8 +92,8 @@ async def get_group_info(
     return format_key_values(group)
 
 
-@LocalQuery.with_context(get_group_info)
-async def _get_group_info(ctx: RunContext[AgentContext], group_id: int | None = None, no_cache: bool = False) -> str:
+@PlatformQuery.with_context(get_group_info)
+async def _get_group_info(ctx: QueryContext, group_id: int | None = None, no_cache: bool = False) -> str:
     return await get_group_info(group_id=group_id, no_cache=no_cache, context=ctx.deps)
 
 
@@ -115,9 +113,9 @@ async def get_group_member_list(
     return format_records(f"群 {resolved_group_id} 成员", members, ("user_id", "nickname", "card", "title", "role"))
 
 
-@LocalQuery.with_context(get_group_member_list)
+@PlatformQuery.with_context(get_group_member_list)
 async def _get_group_member_list(
-    ctx: RunContext[AgentContext], group_id: int | None = None, no_cache: bool = False,
+    ctx: QueryContext, group_id: int | None = None, no_cache: bool = False,
 ) -> str:
     return await get_group_member_list(group_id=group_id, no_cache=no_cache, context=ctx.deps)
 
@@ -140,9 +138,9 @@ async def get_group_member_info(
     return format_key_values(member)
 
 
-@LocalQuery.with_context(get_group_member_info)
+@PlatformQuery.with_context(get_group_member_info)
 async def _get_group_member_info(
-    ctx: RunContext[AgentContext], user_id: int, group_id: int | None = None, no_cache: bool = False,
+    ctx: QueryContext, user_id: int, group_id: int | None = None, no_cache: bool = False,
 ) -> str:
     return await get_group_member_info(user_id=user_id, group_id=group_id, no_cache=no_cache, context=ctx.deps)
 

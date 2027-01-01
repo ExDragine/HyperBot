@@ -2,13 +2,7 @@ import logging
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from pydantic_ai import RunContext
-
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.agent_files import resolve_context_file
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.milky_tools import (
+from core.application.qq.milky_tools import (
     BinarySource,
     input_error_text,
     require_group_id,
@@ -16,8 +10,12 @@ from utils.milky_tools import (
     require_user_id,
     validate_url,
 )
-from utils.qq_services import services_for
-from utils.tool_registry import LocalQuery, ToolFailure, ToolResult, tool
+from core.application.qq.qq_services import services_for
+from core.capabilities.declarations import PlatformQuery, QueryContext, ToolFailure, ToolResult, tool
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
+from core.file_paths import resolve_context_file
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 
@@ -45,15 +43,13 @@ def _resolve_message_source(source: str, context: AgentContext) -> tuple[Path | 
 
 async def get_weekly_quota(context: AgentContext = EMPTY_CONTEXT) -> str:
     """查询当前 QQ 发言者本周聊天费用额度的剩余百分比和进度条。只查本人，原样返回结果。"""
-    from utils.agents.harness_controls import weekly_quota_text
-
     if not context.bot_user_id or not context.user_id:
         return ToolFailure("需要当前 QQ 会话的发言者身份才能查询周额度。")
-    return await weekly_quota_text(context.user_id)
+    return await services_for(context).weekly_quota_text(context.user_id)
 
 
-@LocalQuery.with_context(get_weekly_quota)
-async def _weekly_quota_tool(ctx: RunContext[AgentContext]) -> str:
+@PlatformQuery.with_context(get_weekly_quota)
+async def _weekly_quota_tool(ctx: QueryContext) -> str:
     return await get_weekly_quota(ctx.deps)
 
 

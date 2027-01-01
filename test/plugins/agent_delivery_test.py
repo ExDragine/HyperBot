@@ -8,10 +8,12 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 
-from plugins.agent.attachments import StagedMessageFile
-from utils.agent_protocol import AgentArtifact
-from utils.agents.transcript import TurnMessage
-from utils.delivery import DeliveryResult
+from core.adapters.milky.attachments import StagedMessageFile
+from core.contracts import AgentArtifact
+from core.contracts.delivery import DeliveryResult
+from core.contracts.transcript import TurnMessage
+from core.runtime.runtime_gateway import HyperBotRuntime
+from test.configuration import overrides
 
 
 def _context(agent):
@@ -35,10 +37,10 @@ async def test_delivered_reply_can_be_quoted_as_original_text(monkeypatch, group
     import nonebot
 
     monkeypatch.setattr(nonebot, "require", lambda *_args, **_kwargs: None)
+    from core.adapters.milky.reply_context import build_reply_context
+    from core.infrastructure import database as db_module
+    from core.infrastructure.database import MessageDatabase
     from plugins.agent import handlers as agent
-    from plugins.agent.reply_context import build_reply_context
-    from utils import database as db_module
-    from utils.database import MessageDatabase
 
     monkeypatch.setattr(db_module, "DATABASE_FILE", "sqlite://")
     database = MessageDatabase()
@@ -46,7 +48,7 @@ async def test_delivered_reply_can_be_quoted_as_original_text(monkeypatch, group
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": [original]}, "uni_messages": []}
+            return {"response": {"messages": [original]}, "artifacts": []}
 
     async def send(*_args):
         return DeliveryResult(attempted=1, sent=1, message_ids=(900,))
@@ -54,7 +56,7 @@ async def test_delivered_reply_can_be_quoted_as_original_text(monkeypatch, group
     async def reject(*_args, **_kwargs):
         raise AssertionError("stored assistant source must not fetch or read rendered media")
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     monkeypatch.setattr(agent.storage, "messages_db", database)
     monkeypatch.setattr(agent, "send_messages", send)
     event = SimpleNamespace(self_id="1", data=SimpleNamespace(
@@ -87,7 +89,7 @@ async def test_history_only_records_delivered_response_after_send(monkeypatch, d
 
     class Cognitive:
         async def chat_agent(self, *_args, **_kwargs):
-            return {"response": {"messages": ["answer"]}, "uni_messages": []}
+            return {"response": {"messages": ["answer"]}, "artifacts": []}
 
     class Database:
         async def insert(self, **kwargs):
@@ -97,7 +99,7 @@ async def test_history_only_records_delivered_response_after_send(monkeypatch, d
         calls.append(("send", "answer"))
         return DeliveryResult(attempted=1, sent=1) if delivered else DeliveryResult(attempted=1, errors=("fail",))
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", send)
     context = _context(agent)
@@ -145,10 +147,10 @@ async def test_qq_native_web_references_are_delivered_as_plain_text(monkeypatch,
         calls.append(("links", text))
         return DeliveryResult(attempted=1, sent=1, message_ids=(901,)) if links_delivered else DeliveryResult(attempted=1)
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     monkeypatch.setattr(agent.storage, "messages_db", Database())
     monkeypatch.setattr(agent, "send_messages", body_sender)
-    monkeypatch.setattr("utils.message.send_plain_message", sources_sender)
+    monkeypatch.setattr("core.adapters.milky.message.send_plain_message", sources_sender)
 
     context = replace(_context(agent), text=request_text, reply_to={"content": "请标注来源"})
     assert await agent._process_agent_request(context) is links_delivered
@@ -170,7 +172,7 @@ async def test_artifact_only_failure_is_not_retried_or_persisted(monkeypatch):
         async def chat_agent(self, *_args, **_kwargs):
             return {
                 "response": {"messages": []},
-                "uni_messages": [AgentArtifact(kind="image", data=b"artifact", mime_type="image/png")],
+                "artifacts": [AgentArtifact(kind="image", data=b"artifact", mime_type="image/png")],
             }
 
     stored = []
@@ -185,9 +187,9 @@ async def test_artifact_only_failure_is_not_retried_or_persisted(monkeypatch):
         sent.append("unexpected text")
         return DeliveryResult(attempted=1, sent=1)
 
-    monkeypatch.setattr(agent, "chat_engine", Cognitive())
+    monkeypatch.setattr(agent, "prompt_runtime", HyperBotRuntime(Cognitive()))
     monkeypatch.setattr(agent.storage, "messages_db", Database())
-    monkeypatch.setattr("utils.message.send_artifacts", send_artifacts)
+    monkeypatch.setattr("core.adapters.milky.message.send_artifacts", send_artifacts)
     monkeypatch.setattr(agent, "send_messages", send_messages)
 
     assert await agent._process_agent_request(_context(agent)) is False
@@ -219,7 +221,7 @@ async def test_duplicate_event_stops_before_gateway_and_media_download(monkeypat
     monkeypatch.setattr(agent.common, "finish", finish)
     monkeypatch.setattr(agent, "message_gateway", reject)
     monkeypatch.setattr(agent, "download_media", reject)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "AGENT_MODULE_ENABLED", True)
     event = SimpleNamespace(
         self_id="1",
         get_user_id=lambda: "2",
@@ -318,7 +320,7 @@ async def test_delivery_queue_timeout_never_starts_expired_request(monkeypatch):
 
     monkeypatch.setattr(agent, "_process_agent_request", process)
     monkeypatch.setattr(agent, "send_messages", send)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
     reaction = AsyncMock()
     bot = SimpleNamespace(send_group_message_reaction=reaction)
     holder = asyncio.create_task(agent.run_serialized("delivery:group-4", block))
@@ -349,8 +351,8 @@ async def test_private_queue_has_its_own_deadline_through_delivery_lock(monkeypa
 
     monkeypatch.setattr(agent, "_process_agent_request", process)
     monkeypatch.setattr(agent, "send_messages", send)
-    monkeypatch.setattr(agent.EnvConfig, "PRIVATE_QUEUE_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 10)
+    monkeypatch.setattr(overrides(), "PRIVATE_QUEUE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 10)
     key = f"delivery:{agent._agent_workspace_key(context.user_id, None)}"
     await agent.run_serialized(key, lambda: agent._process_queued_agent_request(context, [], bot=object()))
     assert not started and "等待处理超时" in str(send.await_args)
@@ -382,7 +384,7 @@ async def test_processing_deadline_cancels_work_and_releases_delivery_lock(monke
 
     monkeypatch.setattr(agent, "_process_agent_request", process)
     monkeypatch.setattr(agent, "send_messages", send)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
 
     context = replace(_context(agent), group_id=group_id)
     reaction = AsyncMock()
@@ -439,7 +441,7 @@ async def test_slow_reaction_cleanup_does_not_send_timeout_after_delivery(monkey
     notice = AsyncMock()
     monkeypatch.setattr(agent, "_process_agent_request", AsyncMock(return_value=True))
     monkeypatch.setattr(agent, "send_messages", notice)
-    monkeypatch.setattr(agent.EnvConfig, "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(overrides(), "AGENT_JOB_TIMEOUT_SECONDS", 0.01)
 
     await agent._process_queued_agent_request(_context(agent), [], bot=SimpleNamespace(send_group_message_reaction=react))
 

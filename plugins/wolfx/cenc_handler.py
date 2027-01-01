@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from nonebot import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from utils.alconna import Target, UniMessage
-from utils.configs import EnvConfig
-from utils.database import EventDatabase
-from utils.markdown_render import playwright_render
-from utils.timeutil import SHANGHAI
+from core.adapters.milky.alconna import Target, UniMessage
+from core.bootstrap.services import bot_config
+from core.infrastructure.database import EventDatabase
+from core.infrastructure.rendering.markdown_render import playwright_render
+from core.timeutil import SHANGHAI
 
 CENC_EVENT_NAME = "eq_cenc"
 CENC_MINIMUM_MAGNITUDE = 3.0
@@ -170,7 +170,7 @@ async def process_cenc_event(
 
         message = UniMessage().image(raw=image)
         groups_sent: list[int] = []
-        for group in EnvConfig.EARTHQUAKE_GROUP_ID:
+        for group in bot_config().EARTHQUAKE_GROUP_ID:
             try:
                 await message.send(target=Target.group(str(group)))
                 groups_sent.append(int(group))

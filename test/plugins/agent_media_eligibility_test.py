@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.agents.message_envelope import content_for_persisted_images
+from core.contracts.message_envelope import content_for_persisted_images
 
 
 @pytest.fixture

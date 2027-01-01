@@ -23,7 +23,7 @@ def _run(tmp_path, script):
 def test_message_components_import_without_registering_plugins(tmp_path):
     _run(tmp_path, """
 import sys
-from plugins.agent import attachments, gateway, message_normalizer, reply_context
+from core.adapters.milky import attachments, gateway, message_normalizer, reply_context
 import plugins.toolbox
 assert 'plugins.agent.handlers' not in sys.modules
 assert 'plugins.toolbox.settings' not in sys.modules
@@ -50,12 +50,41 @@ assert nonebot.require('plugins.news') is plugin.module
 """)
 
 
+def test_nonebot_starts_offline_without_loading_harness(tmp_path):
+    _run(tmp_path, """
+import asyncio
+import os
+import sys
+from pathlib import Path
+import nonebot
+
+os.environ['HYPERBOT_DB_DIR'] = os.getcwd()
+os.environ['HYPERBOT_LOGFIRE_ENABLED'] = 'false'
+Path('mcp.json').write_text('{}')
+nonebot.init(driver='nonebot.drivers.fastapi:Driver', log_level='WARNING')
+assert nonebot.load_plugin('plugins.agent') is not None
+
+from plugins.agent import handlers
+async def check():
+    await handlers.on_startup()
+    try:
+        assert handlers.worker.conn is None
+        assert not [m for m in sys.modules if m.startswith(('core.runtime', 'pydantic_ai_harness', 'core.bridge.worker', 'core.bridge.operations'))]
+    finally:
+        await handlers.on_shutdown()
+    assert handlers.worker.conn is None
+
+asyncio.run(check())
+""")
+
+
 @pytest.mark.parametrize("first,second", [
     ("plugins.agent", "plugins.toolbox"),
     ("plugins.toolbox", "plugins.agent"),
 ])
 def test_nonebot_registers_moved_commands_in_either_order(tmp_path, first, second):
     _run(tmp_path, f"""
+import sys
 import nonebot
 nonebot.init(driver='nonebot.drivers.fastapi:Driver', log_level='WARNING')
 assert nonebot.load_plugin({first!r}) is not None
@@ -72,4 +101,5 @@ assert all(command in toolbox.matcher for command in (
 assert nonebot.require('plugins.agent') is agent.module
 assert nonebot.require('plugins.toolbox') is toolbox.module
 assert nonebot.get_plugin('acp') is None
+assert not [m for m in sys.modules if m.startswith(('core.runtime', 'pydantic_ai_harness', 'core.bridge.worker', 'core.bridge.operations'))]
 """)

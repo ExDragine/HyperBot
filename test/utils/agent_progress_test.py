@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from utils.agents.progress import ProgressEvent, emit_progress
+from core.runtime.progress import ProgressEvent, emit_progress
 
 
 @pytest.mark.asyncio

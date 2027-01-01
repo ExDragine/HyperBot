@@ -14,6 +14,27 @@ import pytest
 
 
 @pytest.fixture
+def scripted_acp():
+    """Let offline model spies observe both ACP endpoints without spawning a child."""
+    from acp.experimental.v2 import schema
+
+    from core.bridge.client import AcpClient, AcpRuntime
+    from core.bridge.wire import META
+    from core.bridge.worker import HarnessAgent
+    from plugins.agent.handlers import milky_services
+
+    class ScriptedProcess(AcpClient):
+        async def connection(self):
+            if self.conn is None:
+                self.conn = HarnessAgent()
+                self.conn.on_connect(self.host)
+                await self.conn.initialize(protocol_version=2, capabilities=schema.ClientCapabilities(field_meta={META: True}))
+            return self.conn, self.host
+
+    return AcpRuntime(milky_services, client=ScriptedProcess())
+
+
+@pytest.fixture
 def unimessage_text_sends(monkeypatch: pytest.MonkeyPatch):
     """Install a ``UniMessage`` stand-in that records the text it is asked to send.
 
@@ -46,7 +67,7 @@ def unimessage_text_sends(monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture
 def command_card_texts(monkeypatch):
     """Capture the actual A2UI pages emitted by a matcher, before Chromium opens."""
-    from utils import command_cards
+    from core.adapters.milky import command_cards
 
     sent = []
 

@@ -5,19 +5,19 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlmodel import create_engine
+from sqlalchemy import create_engine
 
-from plugins.agent import attachments as attachments_module
-from plugins.agent.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
-from plugins.agent.reply_context import (
+from core.adapters.milky import attachments as attachments_module
+from core.adapters.milky.message_normalizer import NORMALIZED_VERSION, segments_to_raw_json
+from core.adapters.milky.reply_context import (
     _format_quote,
     build_reply_context,
     hydrate_recent_media_context,
     requests_recent_media,
 )
-from utils import database as db_module
-from utils.configs import EnvConfig
-from utils.database import Message, MessageAttachment, MessageDatabase
+from core.infrastructure import database as db_module
+from core.infrastructure.database import Message, MessageAttachment, MessageDatabase
+from test.configuration import overrides
 
 
 async def _async_result(value):
@@ -79,7 +79,7 @@ def test_requests_recent_media_is_deterministic(text, expected):
 
 @pytest.mark.asyncio
 async def test_hydrate_recent_media_context_reuses_reply_hydrator(monkeypatch, tmp_path):
-    from plugins.agent import reply_context
+    from core.adapters.milky import reply_context
 
     calls = {}
 
@@ -302,7 +302,7 @@ async def test_fetched_private_assistant_quote_separates_scope_and_sender():
     assert inserted["role"] == "assistant"
     assert quote_payload is not None
     assert quote_payload["sender"]["user_id"] == "999"
-    assert quote_payload["sender"]["display_name"] == EnvConfig.BOT_NAME
+    assert quote_payload["sender"]["display_name"] == overrides().BOT_NAME
 
 
 @pytest.mark.asyncio
@@ -644,7 +644,7 @@ async def test_build_reply_context_marks_unavailable_unindexed_image():
 
 @pytest.mark.asyncio
 async def test_build_reply_context_restores_image_directly_from_raw_milky_segments(monkeypatch):
-    from plugins.agent import reply_context
+    from core.adapters.milky import reply_context
 
     cached = {}
 
@@ -702,7 +702,7 @@ async def test_build_reply_context_restores_image_directly_from_raw_milky_segmen
         return types.SimpleNamespace(content=b"restored-image")
 
     monkeypatch.setattr(reply_context.get_http_client("reply_context"), "get", fake_get)
-    monkeypatch.setattr(EnvConfig, "IMAGE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "IMAGE_ENABLED", True)
     event = types.SimpleNamespace(
         self_id="999",
         reply=None,
@@ -719,7 +719,7 @@ async def test_build_reply_context_restores_image_directly_from_raw_milky_segmen
 
 @pytest.mark.asyncio
 async def test_reply_image_cache_failure_keeps_markers_and_still_uses_fetched_image(monkeypatch):
-    from plugins.agent import reply_context
+    from core.adapters.milky import reply_context
 
     class DummyMessagesDb:
         async def select_by_msg_id(self, *, msg_id, group_id, bot_user_id):
@@ -759,7 +759,7 @@ async def test_reply_image_cache_failure_keeps_markers_and_still_uses_fetched_im
         "_extract_milky_message_content",
         lambda *_args, **_kwargs: _async_result(("[图片:照片]", [b"fetched-image"], 0)),
     )
-    monkeypatch.setattr(EnvConfig, "IMAGE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "IMAGE_ENABLED", True)
     event = types.SimpleNamespace(
         self_id="1",
         reply=None,
@@ -776,7 +776,7 @@ async def test_reply_image_cache_failure_keeps_markers_and_still_uses_fetched_im
 
 @pytest.mark.asyncio
 async def test_partial_reply_image_cache_is_not_overwritten_by_remote_subset(monkeypatch):
-    from plugins.agent import reply_context
+    from core.adapters.milky import reply_context
 
     insert_called = False
 

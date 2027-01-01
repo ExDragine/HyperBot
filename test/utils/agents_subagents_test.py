@@ -1,8 +1,9 @@
 # ruff: noqa: S101
 
 
-from utils.agents.subagents import document
-from utils.agents.tool_errors import read_only_error_message
+from core.runtime.subagents import document
+from core.runtime.tool_errors import read_only_error_message
+from test.configuration import overrides
 
 
 def test_search_rate_limit_stops_retrying():
@@ -29,11 +30,11 @@ def test_build_document_spec_configures_media_policy(monkeypatch):
 
     subagent = document.build_document_spec()
 
-    assert captured["model_kwargs"]["model"] == document.EnvConfig.BASIC_MODEL
+    assert captured["model_kwargs"]["model"] == overrides().BASIC_MODEL
     assert subagent["name"] == "document-agent"
     assert subagent["model"] == "basic-llm"
     [policy] = subagent["middleware"]
-    assert policy.model == document.EnvConfig.BASIC_MODEL
+    assert policy.model == overrides().BASIC_MODEL
     assert policy.role == "basic"
-    assert policy.max_images == document.EnvConfig.MAX_INLINE_IMAGES
-    assert policy.max_bytes == document.EnvConfig.MAX_INLINE_MEDIA_BYTES
+    assert policy.max_images == overrides().MAX_INLINE_IMAGES
+    assert policy.max_bytes == overrides().MAX_INLINE_MEDIA_BYTES

@@ -1,0 +1,35 @@
+"""HyperBot QQ agent API with lazy imports for lightweight protocol startup."""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+_EXPORTS = {
+    "AgentContext": ("..contracts.agent_context", "AgentContext"),
+    "AgentState": ("..contracts.agent_context", "AgentState"),
+    "ChatEngine": (".cognitive", "ChatEngine"),
+    "HyperBotRuntime": (".runtime_gateway", "HyperBotRuntime"),
+    "ProgressEvent": (".progress", "ProgressEvent"),
+    "ProgressReporter": (".progress", "ProgressReporter"),
+    "conversation_workspace_key": ("..concurrency", "conversation_workspace_key"),
+    "assistant_agent": (".assistant", "assistant_agent"),
+    "run_serialized": ("..concurrency", "run_serialized"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _EXPORTS:
+        module_name, attribute = _EXPORTS[name]
+        value = getattr(import_module(module_name, __name__), attribute)
+        globals()[name] = value
+        return value
+    try:
+        return import_module(f".{name}", __name__)
+    except ModuleNotFoundError as exc:
+        if exc.name == f"{__name__}.{name}":
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+        raise
+
+
+__all__ = list(_EXPORTS)

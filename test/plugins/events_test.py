@@ -14,12 +14,12 @@ def test_plain_package_import_does_not_register_runtime():
 @pytest.mark.asyncio
 async def test_event_plugin_lifecycle_and_real_request_normalization(monkeypatch, tmp_path):
     from nonebot.adapters.milky.event import FriendRequestEvent
-    from sqlmodel import create_engine
+    from sqlalchemy import create_engine
 
+    from core.application.event_orchestration import EventOrchestrator
+    from core.application.event_policy import EventConfig
+    from core.infrastructure.database.platform_events import PlatformEventStore
     from plugins.events import runtime
-    from utils.database.platform_events import PlatformEventStore
-    from utils.event_orchestration import EventOrchestrator
-    from utils.event_policy import EventConfig
 
     engine = create_engine(f"sqlite:///{tmp_path / 'inbox.db'}", connect_args={"check_same_thread": False})
     store = PlatformEventStore(engine)

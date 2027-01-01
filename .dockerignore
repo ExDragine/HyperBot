@@ -33,4 +33,10 @@ env.toml
 news.toml
 mcp.json
 acp.json
+**/acp.env
+acp-certs
+**/*.pem
+**/*.key
+**/.venv
 configs/backups
+state

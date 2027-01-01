@@ -16,13 +16,17 @@ from nonebot.adapters.milky.message import Message
 from nonebot.params import CommandArg
 from nonebot.permission import SUPERUSER
 
-from utils.configs import EnvConfig
-from utils.database.platform_events import PlatformEventStore
-from utils.event_orchestration import EventOrchestrator
-from utils.platform_event import normalize_request
+from core.adapters.milky.milky_event_executor import MilkyEventExecutor
+from core.application.event_orchestration import EventOrchestrator
+from core.application.platform_event import normalize_request
+from core.bootstrap.services import bot_config
+from core.bridge.client import propose_event_action
+from core.infrastructure.database.platform_events import PlatformEventStore
 
 store = PlatformEventStore()
-orchestrator = EventOrchestrator(store, lambda: EnvConfig.settings.events, lambda bot_id: get_bot(bot_id))
+orchestrator = EventOrchestrator(
+    store, lambda: bot_config().settings.events, lambda bot_id: MilkyEventExecutor(get_bot(bot_id)), propose_event_action,
+)
 tasks: list[asyncio.Task] = []
 ready = asyncio.Event()
 
@@ -40,10 +44,9 @@ async def receive(event: RequestEvent):
     await orchestrator.ingest(normalize_request(event))
 
 
-async def worker():
+async def worker(cfg):
     while True:
         try:
-            cfg = EnvConfig.settings.events
             bots = [key for key, bot in get_bots().items() if isinstance(bot, Bot)]
             row = await store.claim(bots, cfg.timeout_seconds + 150) if cfg.enabled else None
             if row:
@@ -57,11 +60,11 @@ async def worker():
             await asyncio.sleep(5)
 
 
-async def maintenance():
+async def maintenance(retention_days):
     while True:
         try:
             await store.recover()
-            await store.cleanup(EnvConfig.settings.events.retention_days)
+            await store.cleanup(retention_days)
             bots = [key for key, bot in get_bots().items() if isinstance(bot, Bot)]
             for row in await store.unknown(bots):
                 try:
@@ -82,8 +85,9 @@ async def startup():
     await store.initialize()
     await store.recover()
     ready.set()
-    tasks.extend(asyncio.create_task(worker(), name=f"milky-event-{index}") for index in range(EnvConfig.settings.events.workers))
-    tasks.append(asyncio.create_task(maintenance(), name="milky-event-maintenance"))
+    cfg = bot_config().settings.events
+    tasks.extend(asyncio.create_task(worker(cfg), name=f"milky-event-{index}") for index in range(cfg.workers))
+    tasks.append(asyncio.create_task(maintenance(cfg.retention_days), name="milky-event-maintenance"))
 
 
 @get_driver().on_shutdown

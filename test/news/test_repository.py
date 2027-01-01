@@ -4,12 +4,12 @@ import time
 
 import pytest
 
-from plugins.news.repository import NewsRepository
+from core.adapters.news.repository import NewsRepository
 
 
 async def seed_report(repository, now):
     await repository._run(
-        lambda database: database.execute(
+        lambda database: database.exec_driver_sql(
             "INSERT INTO news_reports"
             "(id,board,namespace,scheduled_at,status,stage,evidence,updated_at) "
             "VALUES('r','g','published',?,'ready','complete','[]',?)",

@@ -5,18 +5,19 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 
-from utils import video_service
-from utils.providers.openai import videos
+from core.infrastructure.media import video_service
+from core.providers.openai import videos
+from test.configuration import overrides
 
 
 def _set_video_config(monkeypatch) -> None:
     monkeypatch.setattr(videos, "DefaultAsyncHttpxClient", lambda **kwargs: kwargs)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_MODEL", "sora-test", raising=False)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_MODEL_PROVIDER", "media", raising=False)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_SIZE", "1280x720", raising=False)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_SECONDS", "8", raising=False)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_POLL_INTERVAL_SECONDS", 0, raising=False)
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_POLL_TIMEOUT_SECONDS", 30, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODEL", "sora-test", raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODEL_PROVIDER", "media", raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_SIZE", "1280x720", raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_SECONDS", "8", raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_POLL_INTERVAL_SECONDS", 0, raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_POLL_TIMEOUT_SECONDS", 30, raising=False)
     monkeypatch.setattr(
         videos,
         "get_provider_profile",
@@ -346,6 +347,6 @@ async def test_video_gateway_sdk_streams_content_without_following_redirects(mon
 
 @pytest.mark.asyncio
 async def test_generate_video_returns_none_when_model_empty(monkeypatch):
-    monkeypatch.setattr(videos.EnvConfig, "VIDEO_MODEL", "", raising=False)
+    monkeypatch.setattr(overrides(), "VIDEO_MODEL", "", raising=False)
 
     assert await video_service.generate_video("a video") is None

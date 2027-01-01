@@ -8,7 +8,7 @@
 
 import logging
 
-from utils.tool_registry import LocalQuery, ToolFailure, tool
+from core.capabilities.tool_registry import LocalQuery, ToolFailure, tool
 
 from ._iching_reader import (
     IChingReader,

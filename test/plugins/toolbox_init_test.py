@@ -3,6 +3,7 @@
 
 import types
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from nonebot.adapters.milky.event import MessageEvent
@@ -14,6 +15,7 @@ from nonebug import App
 from plugins.toolbox import settings as toolbox
 from plugins.toolbox import update as toolbox_update
 from plugins.toolbox.update import on_startup
+from test.configuration import overrides
 
 
 def _group_message_event(text: str, *, role: str = "member", sender_id: int = 456) -> MessageEvent:
@@ -108,16 +110,15 @@ async def test_on_startup_creates_files(monkeypatch, tmp_path):
 )
 async def test_handle_model_default(monkeypatch, command_card_texts, paint_enabled, video_enabled, expected_lines):
     sent = command_card_texts
-    monkeypatch.setattr(toolbox.EnvConfig, "ADVAN_MODEL", "advanced-test")
-    monkeypatch.setattr(toolbox.EnvConfig, "ADVAN_MODEL_PROVIDER", "advanced-provider")
-    monkeypatch.setattr(toolbox.EnvConfig, "BASIC_MODEL", "basic-test")
-    monkeypatch.setattr(toolbox.EnvConfig, "BASIC_MODEL_PROVIDER", "basic-provider")
-    monkeypatch.setattr(toolbox.EnvConfig, "PAINT_MODEL", "paint-test")
-    monkeypatch.setattr(toolbox.EnvConfig, "PAINT_MODEL_PROVIDER", "paint-provider")
-    monkeypatch.setattr(toolbox.EnvConfig, "VIDEO_MODEL", "video-test")
-    monkeypatch.setattr(toolbox.EnvConfig, "VIDEO_MODEL_PROVIDER", "video-provider")
-    monkeypatch.setattr(toolbox.EnvConfig, "PAINT_MODULE_ENABLED", paint_enabled)
-    monkeypatch.setattr(toolbox.EnvConfig, "VIDEO_MODULE_ENABLED", video_enabled)
+    monkeypatch.setattr(
+        "core.bridge.client.worker.operation", AsyncMock(return_value={"advanced": "advanced-test", "basic": "basic-test"}),
+    )
+    monkeypatch.setattr(overrides(), "PAINT_MODEL", "paint-test")
+    monkeypatch.setattr(overrides(), "PAINT_MODEL_PROVIDER", "paint-provider")
+    monkeypatch.setattr(overrides(), "VIDEO_MODEL", "video-test")
+    monkeypatch.setattr(overrides(), "VIDEO_MODEL_PROVIDER", "video-provider")
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", paint_enabled)
+    monkeypatch.setattr(overrides(), "VIDEO_MODULE_ENABLED", video_enabled)
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
@@ -164,7 +165,7 @@ def test_model_command_is_public():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["/额度", "/周额度", "/quota"])
 async def test_quota_command_uses_sender_even_when_exhausted(monkeypatch, unimessage_text_sends, command):
-    from utils.agents import harness_controls
+    from core.adapters.milky import quota as quota_module
 
     sent = unimessage_text_sends(toolbox)
 
@@ -172,7 +173,7 @@ async def test_quota_command_uses_sender_even_when_exhausted(monkeypatch, unimes
         assert user_id == "456"
         return "剩余 0%"
 
-    monkeypatch.setattr(harness_controls, "weekly_quota_text", report)
+    monkeypatch.setattr(quota_module, "weekly_quota_text", report)
     async with App().test_matcher(toolbox.quota_cmd) as ctx:
         bot = ctx.create_bot(adapter=ctx.create_adapter(), self_id="1", auto_connect=False)
         ctx.receive_event(bot, _group_message_event(command, sender_id=456))
@@ -185,7 +186,7 @@ async def test_quota_command_uses_sender_even_when_exhausted(monkeypatch, unimes
 @pytest.mark.parametrize("message_scene", ["group", "friend"])
 async def test_model_command_accepts_non_superuser(monkeypatch, command_card_texts, command, message_scene):
     sent = command_card_texts
-    monkeypatch.setattr(toolbox, "_current_model_rows", lambda: [toolbox.CardRow("model summary")])
+    monkeypatch.setattr(toolbox, "_current_model_rows", AsyncMock(return_value=[toolbox.CardRow("model summary")]))
     if message_scene == "group":
         event = _group_message_event(command, sender_id=456)
     else:
@@ -313,7 +314,7 @@ async def test_set_invalid_subcommand_routes_to_context_menu(monkeypatch, comman
 @pytest.mark.asyncio
 async def test_set_model_routes_to_shared_model_summary(monkeypatch, command_card_texts):
     sent = command_card_texts
-    monkeypatch.setattr(toolbox, "_current_model_rows", lambda: [toolbox.CardRow("model summary")])
+    monkeypatch.setattr(toolbox, "_current_model_rows", AsyncMock(return_value=[toolbox.CardRow("model summary")]))
 
     async with App().test_matcher() as ctx:
         adapter = ctx.create_adapter()
@@ -540,7 +541,7 @@ async def test_on_bot_connect_sends_pending_changelog_to_trigger_group(monkeypat
         encoding="utf-8",
     )
     monkeypatch.setattr(toolbox_update, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(toolbox_update.EnvConfig, "ANNOUNCE_GROUP_ID", [456])
+    monkeypatch.setattr(overrides(), "ANNOUNCE_GROUP_ID", [456])
     monkeypatch.setattr(toolbox_update.time, "time", lambda: 110)
     monkeypatch.setattr(toolbox_update, "Repo", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(toolbox_update, "_current_head", lambda _repo: "new")
@@ -582,7 +583,7 @@ async def test_on_bot_connect_sends_changelog_when_announce_group_send_fails(mon
         encoding="utf-8",
     )
     monkeypatch.setattr(toolbox_update, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(toolbox_update.EnvConfig, "ANNOUNCE_GROUP_ID", [456])
+    monkeypatch.setattr(overrides(), "ANNOUNCE_GROUP_ID", [456])
     monkeypatch.setattr(toolbox_update.time, "time", lambda: 110)
     monkeypatch.setattr(toolbox_update, "Repo", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(toolbox_update, "_current_head", lambda _repo: "new")

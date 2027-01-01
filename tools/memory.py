@@ -1,17 +1,21 @@
 import datetime
 import zoneinfo
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Sequence
+from typing import Literal
 
-from pydantic_ai import RunContext
-
-from utils.agent_context import AgentContext
-from utils.attachment_refs import format_attachment_refs, message_segments
-from utils.milky_tools import ToolInputError, format_messages, input_error_text, require_peer, require_qq_bot
-from utils.qq_services import services_for
-from utils.tool_registry import LocalQuery, ToolFailure
-
-if TYPE_CHECKING:
-    from utils.database import Message
+from core.application.qq.milky_tools import (
+    ToolInputError,
+    format_messages,
+    input_error_text,
+    require_peer,
+    require_qq_bot,
+)
+from core.application.qq.qq_services import services_for
+from core.attachment_refs import format_attachment_refs, message_segments
+from core.capabilities.declarations import PlatformQuery, QueryContext, ToolFailure
+from core.contracts.agent_context import AgentContext
+from core.contracts.qq import HistoryMessage as Message
+from core.contracts.qq import resolve_message_sender_user_id
 
 _SHANGHAI = zoneinfo.ZoneInfo("Asia/Shanghai")
 _MAX_PAGE_SIZE = 200
@@ -98,8 +102,6 @@ def _truncate_content(content: str, limit: int) -> str:
 
 
 def _format_message_line(msg: Message, content_max_chars: int, current_group_id: int | None) -> str:
-    from utils.database import resolve_message_sender_user_id
-
     timestamp = datetime.datetime.fromtimestamp(msg.time / 1000, tz=_SHANGHAI).strftime("%Y-%m-%d %H:%M:%S")
     scope = f"群{msg.group_id}" if msg.group_id is not None else "私聊"
     message_id = msg.msg_id if msg.msg_id is not None else "无"
@@ -115,7 +117,7 @@ def _format_message_line(msg: Message, content_max_chars: int, current_group_id:
 
 
 def _format_search_results(
-    messages: list[Message],
+    messages: Sequence[Message],
     *,
     sort: str,
     offset: int,
@@ -134,7 +136,7 @@ def _format_search_results(
 
 
 def _format_recent_conversation(
-    messages: list[Message], *, content_max_chars: int, current_group_id: int | None = None,
+    messages: Sequence[Message], *, content_max_chars: int, current_group_id: int | None = None,
 ) -> str:
     lines = [f"当前会话最近 {len(messages)} 条消息（按时间从早到晚）："]
     lines.extend(_format_message_line(msg, content_max_chars, current_group_id) for msg in reversed(messages))
@@ -182,9 +184,9 @@ async def get_recent_conversation(
     return _format_recent_conversation(messages, content_max_chars=max_chars, current_group_id=group_id)
 
 
-@LocalQuery.with_context(get_recent_conversation)
+@PlatformQuery.with_context(get_recent_conversation)
 async def _get_recent_conversation(
-    ctx: RunContext[AgentContext], limit: int = 10, content_max_chars: int = 400,
+    ctx: QueryContext, limit: int = 10, content_max_chars: int = 400,
 ) -> str:
     return await get_recent_conversation(ctx.deps, limit=limit, content_max_chars=content_max_chars)
 
@@ -273,9 +275,9 @@ async def search_messages(
     )
 
 
-@LocalQuery.with_context(search_messages)
+@PlatformQuery.with_context(search_messages)
 async def _search_messages(
-    ctx: RunContext[AgentContext],
+    ctx: QueryContext,
     query: str | None = None,
     target_user_id: int | None = None,
     target_user_name: str | None = None,
@@ -327,8 +329,8 @@ async def get_history_messages(
     return format_messages("当前会话历史消息", messages, next_message_seq)
 
 
-@LocalQuery.with_context(get_history_messages)
+@PlatformQuery.with_context(get_history_messages)
 async def _get_history_messages(
-    ctx: RunContext[AgentContext], start_message_seq: int | None = None, limit: int = 10,
+    ctx: QueryContext, start_message_seq: int | None = None, limit: int = 10,
 ) -> str:
     return await get_history_messages(ctx.deps, start_message_seq=start_message_seq, limit=limit)

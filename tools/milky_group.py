@@ -1,9 +1,6 @@
 from typing import Any, Literal
 
-from pydantic_ai import RunContext
-
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.milky_tools import (
+from core.application.qq.milky_tools import (
     ToolInputError,
     binary_kwargs_from_uri,
     dump_model,
@@ -12,8 +9,9 @@ from utils.milky_tools import (
     require_qq_bot,
     truncate_text,
 )
-from utils.platform_authorization import require_bot_owner
-from utils.tool_registry import LocalQuery, ToolFailure, tool
+from core.application.qq.platform_authorization import require_bot_owner
+from core.capabilities.declarations import PlatformQuery, QueryContext, ToolFailure, tool
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
 
 _GroupRequestType = Literal["join_request", "invited_join_request"]
 _REACTION_TYPES = {"face", "emoji"}
@@ -314,8 +312,8 @@ async def get_group_announcements(
     return _format_announcements(resolved_group_id, announcements)
 
 
-@LocalQuery.with_context(get_group_announcements)
-async def _get_group_announcements(ctx: RunContext[AgentContext], group_id: int | None = None) -> str:
+@PlatformQuery.with_context(get_group_announcements)
+async def _get_group_announcements(ctx: QueryContext, group_id: int | None = None) -> str:
     return await get_group_announcements(group_id=group_id, context=ctx.deps)
 
 
@@ -386,9 +384,9 @@ async def get_group_essence_messages(
     return _format_essence_messages(resolved_group_id, response, page_index)
 
 
-@LocalQuery.with_context(get_group_essence_messages)
+@PlatformQuery.with_context(get_group_essence_messages)
 async def _get_group_essence_messages(
-    ctx: RunContext[AgentContext], page_index: int = 0, page_size: int = 20, group_id: int | None = None,
+    ctx: QueryContext, page_index: int = 0, page_size: int = 20, group_id: int | None = None,
 ) -> str:
     return await get_group_essence_messages(
         page_index=page_index, page_size=page_size, group_id=group_id, context=ctx.deps,

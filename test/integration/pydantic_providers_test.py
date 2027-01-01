@@ -20,7 +20,7 @@ async def test_deepseek_messages_preserves_signed_history_and_maps_in_band_error
     from pydantic_ai.providers.anthropic import AnthropicProvider
     from pydantic_ai.tools import ToolDefinition
 
-    from utils.providers.deepseek.pydantic_messages import DeepSeekMessagesModel
+    from core.providers.deepseek.pydantic_messages import DeepSeekMessagesModel
 
     payloads = []
 
@@ -81,16 +81,16 @@ from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 
 import httpx2
-from utils.agent_context import AgentContext
-from utils.tool_registry import LocalQuery, ToolSpec, tool
+from core.contracts.agent_context import AgentContext
+from core.capabilities.tool_registry import LocalQuery, ToolSpec, tool
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.models import Model
 from tools import ModuleTools
-from utils.agents import cognitive
-from utils.agents.pydantic_tools import native_tool
-from utils.configs import EnvConfig
-from utils.llm_factory import create_agent_model
-from utils.providers.deepseek.agent_web import deepseek_web_calls
+from core.runtime import cognitive
+from core.runtime.pydantic_tools import native_tool
+from test.configuration import overrides
+from core.providers.llm_factory import create_agent_model
+from core.providers.deepseek.agent_web import deepseek_web_calls
 
 calls, executions = [], []
 source = {"type":"url","url":"https://example.org/article", "snippet":"search evidence", "title":"article"}
@@ -190,8 +190,8 @@ async def main():
                 assert item.function.__doc__ == original.__doc__, item.name
                 required = {key for key, p in params.items() if p.default is inspect.Parameter.empty}
                 assert set(definition.parameters_json_schema.get("required", ())) == required, item.name
-    EnvConfig.ADVAN_MODEL_PROVIDER = "offline"
-    EnvConfig.ADVANCED_REASONING_EFFORT = "medium"
+    overrides().ADVAN_MODEL_PROVIDER = "offline"
+    overrides().ADVANCED_REASONING_EFFORT = "medium"
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.agent_tools = SimpleNamespace(restricted_tools=[])
     agent = object.__new__(cognitive.ChatEngine)
@@ -210,11 +210,11 @@ async def main():
         calls.clear()
         executions.clear()
         agent.tools = [Tool(native_lookup, name="lookup")] if host == "proxy.example" else [lookup]
-        EnvConfig.ADVAN_MODEL = name
+        overrides().ADVAN_MODEL = name
         base = "https://" + host + ("/v1" if kind == "openai" and host != "api.deepseek.com" else "")
-        EnvConfig.LLM_PROVIDERS["offline"] = {"type":kind, "api_mode":mode, "base_url":base, "api_key":"test-key"}
+        overrides().LLM_PROVIDERS["offline"] = {"type":kind, "api_mode":mode, "base_url":base, "api_key":"test-key"}
         if host == "proxy.example":
-            del EnvConfig.LLM_PROVIDERS["offline"]["api_key"]
+            del overrides().LLM_PROVIDERS["offline"]["api_key"]
         native = create_agent_model(name, "offline", hosted_web=True)
         assert isinstance(native, Model), (name, type(native))
         result = await agent.chat_agent([{"role":"user", "content":"current question"}], user_id="123", user_name="Test", include_messages=True)
@@ -253,8 +253,8 @@ async def main():
 
     # The web-only fallback must use the same SDK, identity and route.
     calls.clear()
-    EnvConfig.ADVAN_MODEL = "deepseek-flash"
-    EnvConfig.LLM_PROVIDERS["offline"] = {"type":"deepseek","api_mode":"chat_completions",
+    overrides().ADVAN_MODEL = "deepseek-flash"
+    overrides().LLM_PROVIDERS["offline"] = {"type":"deepseek","api_mode":"chat_completions",
                                           "base_url":"https://api.deepseek.com", "api_key":"test-key"}
     result = await agent.chat_agent([{"role":"user", "content":"check news"}], user_id="123", user_name="Test")
     assert result["status"] == "success", result
@@ -265,7 +265,7 @@ async def main():
     assert result["usage"]["model_calls"] == 2 and result["usage"]["model_errors"] == 1
 
     calls.clear()
-    EnvConfig.ADVAN_MODEL = "deepseek-v4-flash"
+    overrides().ADVAN_MODEL = "deepseek-v4-flash"
     result = await agent.chat_agent([{"role":"user", "content":"test refusal"}], user_id="123", user_name="Test")
     assert result["error"] == "ModelInvalidRequestError", result
     assert len(calls) == 1, len(calls)
@@ -274,7 +274,7 @@ async def main():
     # A guessed name cannot grant access, even if registered with the Agent.
     calls.clear()
     executions.clear()
-    EnvConfig.ADVAN_MODEL = "deepseek-v4-flash"
+    overrides().ADVAN_MODEL = "deepseek-v4-flash"
     agent.tools = [Tool(native_lookup, name="deepseek_web_fetch")]
     result = await agent.chat_agent([{"role":"user", "content":"guess"}], user_id="123", user_name="Test")
     assert result["status"] == "success", result

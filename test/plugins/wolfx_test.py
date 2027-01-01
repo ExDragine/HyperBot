@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from test.configuration import overrides
+
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "plugins"
 
 plugins_pkg = types.ModuleType("plugins")
@@ -205,7 +207,7 @@ async def test_cenc_event_is_sent_once_and_continues_after_group_error(monkeypat
     monkeypatch.setattr(cenc_handler, "playwright_render", fake_render)
     monkeypatch.setattr(cenc_handler, "Target", DummyTarget)
     monkeypatch.setattr(cenc_handler, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(cenc_handler.EnvConfig, "EARTHQUAKE_GROUP_ID", [101, 202])
+    monkeypatch.setattr(overrides(), "EARTHQUAKE_GROUP_ID", [101, 202])
 
     first = await cenc_handler.process_cenc_event(_cenc_payload())
     duplicate = await cenc_handler.process_cenc_event(
@@ -243,7 +245,7 @@ async def test_cenc_low_magnitude_can_be_promoted_by_later_report(monkeypatch):
     monkeypatch.setattr(cenc_handler, "event_database", database)
     monkeypatch.setattr(cenc_handler, "playwright_render", fake_render)
     monkeypatch.setattr(cenc_handler, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(cenc_handler.EnvConfig, "EARTHQUAKE_GROUP_ID", [])
+    monkeypatch.setattr(overrides(), "EARTHQUAKE_GROUP_ID", [])
 
     below_threshold = await cenc_handler.process_cenc_event(_cenc_payload(magnitude=2.9))
     promoted = await cenc_handler.process_cenc_event(
@@ -277,7 +279,7 @@ async def test_cenc_snapshot_freshness_and_invalid_payload(monkeypatch):
     monkeypatch.setattr(cenc_handler, "event_database", database)
     monkeypatch.setattr(cenc_handler, "playwright_render", fake_render)
     monkeypatch.setattr(cenc_handler, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(cenc_handler.EnvConfig, "EARTHQUAKE_GROUP_ID", [])
+    monkeypatch.setattr(overrides(), "EARTHQUAKE_GROUP_ID", [])
 
     stale = await cenc_handler.process_cenc_event(
         _cenc_payload(event_id="stale", report_time="2026-07-21 12:00:00"),
@@ -324,7 +326,7 @@ async def test_cenc_dedup_history_blocks_late_revision_after_another_event(monke
     monkeypatch.setattr(cenc_handler, "event_database", database)
     monkeypatch.setattr(cenc_handler, "playwright_render", fake_render)
     monkeypatch.setattr(cenc_handler, "UniMessage", DummyUniMessage)
-    monkeypatch.setattr(cenc_handler.EnvConfig, "EARTHQUAKE_GROUP_ID", [])
+    monkeypatch.setattr(overrides(), "EARTHQUAKE_GROUP_ID", [])
 
     await cenc_handler.process_cenc_event(_cenc_payload(event_id="event-a"))
     await cenc_handler.process_cenc_event(_cenc_payload(event_id="event-b"))

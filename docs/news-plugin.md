@@ -2,9 +2,11 @@
 
 The production path is:
 
-Clockwork -> `plugins.news.scheduler` -> main Agent with the `daily-news` Skill -> DeepSeek server-side search and URL reading -> evidence validation -> `news.db` archive -> render -> per-target delivery.
+Clockwork -> `core.adapters.news.scheduler` -> main Agent with the `daily-news` Skill -> DeepSeek server-side search and URL reading -> evidence validation -> `news.db` archive -> render -> per-target delivery.
 
 For a chat request, the main Agent loads the `daily-news` Skill on demand and returns the briefing in the current conversation. The scheduler and `/news preview` pin the same Skill when invoking the main Agent. The application validates verbatim quotes against DeepSeek's server-side search snippets and uses page metadata to supplement publication dates.
+
+The [editor and archive interfaces](../core/application/news/ports.py) keep provider and storage details outside the application. The [DeepSeek adapter](../core/adapters/news/deepseek.py) checks route support and extracts research evidence. The editor requests research and revisions through [PromptRuntime](../core/contracts/runtime.py).
 
 ## Configuration
 

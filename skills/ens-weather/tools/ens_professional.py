@@ -8,31 +8,26 @@ import logging
 import re
 import time as _time
 
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.browser_capture import record_video, screenshot
-from utils.ens_common import (
+from core.capabilities.ens_common import (
     CITY_COORDS,
     build_earth_url,
     build_return_text,
     earth_capture_options,
     match_coord_entry,
 )
-from utils.ens_common import format_time_text as _format_time_text
-from utils.ens_gate import _ens_prefix
-from utils.tool_helpers import tool_timer
-from utils.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.ens_common import format_time_text as _format_time_text
+from core.capabilities.tool_helpers import tool_timer
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.contracts import AgentArtifact
+from core.contracts.ens_gate import _ens_prefix
+from core.infrastructure.browser_capture import record_video, screenshot
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 
 _ens_cache: dict = {}
 _ENS_CACHE_TTL = 1800
 
-
-def clear_ens_cache():
-    """清理 ENS 专业模式内存缓存，由 shutdown hook 调用。"""
-    _ens_cache.clear()
-    logger.info("ENS 专业模式缓存已清理")
 
 _MODE_NAMES = {1: "大气", 2: "海洋", 3: "大气化学", 4: "颗粒物", 5: "空间天气", 6: "生物"}
 

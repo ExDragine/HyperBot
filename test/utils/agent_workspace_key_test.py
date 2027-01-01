@@ -2,7 +2,7 @@
 
 # ruff: noqa: S101
 
-from utils.agents.runtime import conversation_workspace_key, normalize_workspace_key
+from core.concurrency import conversation_workspace_key, normalize_workspace_key
 
 
 def test_safe_workspace_key_is_preserved() -> None:

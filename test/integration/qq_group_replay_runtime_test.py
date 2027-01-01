@@ -38,16 +38,16 @@ def _questions(parts):
 
 
 async def replay(live):
-    from plugins.agent.adapters import QqMessageAdapter
+    from core.adapters.milky.bindings import QqMessageAdapter
+    from core.application.neutral_core import HyperBotCore
+    from core.contracts import AgentRequest
+    from core.contracts.sessions import QqSessionKey
+    from core.infrastructure.database import MessageDatabase
+    from core.runtime import cognitive
+    from core.runtime.context_tokens import message_tokens
+    from core.runtime.runtime_gateway import HyperBotRuntime
+    from test.configuration import overrides
     from test.integration.scripted_model import answer, scripted_model
-    from utils.agent_protocol import AgentRequest
-    from utils.agents import cognitive
-    from utils.agents.context_tokens import message_tokens
-    from utils.agents.neutral_core import HyperBotCore
-    from utils.agents.runtime_gateway import HyperBotRuntime
-    from utils.configs import EnvConfig
-    from utils.database import MessageDatabase
-    from utils.database.qq_sessions import QqSessionKey
 
     captured = []
 
@@ -56,7 +56,9 @@ async def replay(live):
 
     if not live:
         cognitive.create_agent_model = lambda **_: scripted_model([answer("offline")], observe=observe)
-    EnvConfig.SYSTEM_PROMPT = "你是测试群的助手。按群里约定的虚构事实回答。"
+    overrides().SYSTEM_PROMPT = "你是测试群的助手。按群里约定的虚构事实回答。"
+    from core.bootstrap.services import configure_milky
+    configure_milky()
     db = MessageDatabase()
     adapter = QqMessageAdapter(99)
 

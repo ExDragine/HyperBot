@@ -9,7 +9,7 @@ from typing import get_args
 
 from openai import APIStatusError, OpenAIError
 
-from utils.providers.openai.platform import BatchEndpoint, CompletionWindow, openai_platform
+from core.providers.openai.platform import BatchEndpoint, CompletionWindow, openai_platform
 
 
 def _parser() -> argparse.ArgumentParser:

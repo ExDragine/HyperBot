@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import update
-from sqlmodel import create_engine
+from sqlalchemy import create_engine, update
 
-from utils.database.platform_events import PlatformEventStore, actions, events
-from utils.event_orchestration import EventOrchestrator
-from utils.event_policy import EventConfig, EventRule
-from utils.platform_event import InboundEvent, normalize_request
+from core.adapters.milky.milky_event_executor import MilkyEventExecutor
+from core.application.event_orchestration import EventOrchestrator
+from core.application.event_policy import EventConfig, EventRule
+from core.application.platform_event import InboundEvent, normalize_request
+from core.infrastructure.database.platform_events import PlatformEventStore, actions, events
 
 
 @pytest_asyncio.fixture
@@ -88,7 +88,7 @@ async def run_one(store, orchestrator):
 async def test_four_requests_execute_only_once_with_bound_target(store, kind):
     event = inbound(kind)
     bot = Bot(event)
-    runner = EventOrchestrator(store, lambda: config(kind), lambda _: bot)
+    runner = EventOrchestrator(store, lambda: config(kind), lambda _: MilkyEventExecutor(bot))
     assert await runner.ingest(event)
     assert not await runner.ingest(event)
     row = await run_one(store, runner)
@@ -125,7 +125,7 @@ async def test_friend_request_reject_action_is_downgraded_to_defer(store):
     cfg = EventConfig(rules={
         "friend_request": EventRule(mode="rule", actions=("reject",), action="reject"),
     })
-    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot)
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: MilkyEventExecutor(bot))
     await runner.ingest(event)
     row = await run_one(store, runner)
     assert row["status"] == "deferred"
@@ -145,7 +145,7 @@ async def test_shadow_and_decision_are_tool_free_and_constrain_actions(store, mo
         assert choices == ("accept", "defer")
         return "accept"
 
-    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot, propose)
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: MilkyEventExecutor(bot), propose)
     await runner.ingest(event)
     row = await run_one(store, runner)
     assert row["status"] == ("shadow" if mode == "shadow" else "succeeded")
@@ -169,7 +169,7 @@ async def test_preflight_prevents_writes(store, failure):
         bot.row = lambda: {**original(), "is_filtered": True}
     else:
         cfg = config(event.kind, initiator_ids=(999,))
-    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot)
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: MilkyEventExecutor(bot))
     await runner.ingest(event)
     assert (await run_one(store, runner))["status"] == "deferred"
     assert not bot.writes
@@ -186,7 +186,7 @@ async def test_policy_reload_during_decision_prevents_execution(store):
         cfg = EventConfig(enabled=False)
         return "accept"
 
-    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot, propose)
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: MilkyEventExecutor(bot), propose)
     await runner.ingest(event)
     row = await run_one(store, runner)
     assert row["detail"] == "policy_changed"
@@ -197,7 +197,7 @@ async def test_policy_reload_during_decision_prevents_execution(store):
 async def test_uncertain_write_never_retries_and_can_be_reconciled(store):
     event = inbound()
     bot = Bot(event, fail=True)
-    runner = EventOrchestrator(store, lambda: config(), lambda _: bot)
+    runner = EventOrchestrator(store, lambda: config(), lambda _: MilkyEventExecutor(bot))
     await runner.ingest(event)
     row = await run_one(store, runner)
     assert row["status"] == "unknown"
@@ -252,7 +252,7 @@ def test_normalization_deduplicates_redelivery_but_not_new_friend_request():
 def test_config_defaults_group_override_and_invalid_mode():
     from pydantic import ValidationError
 
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     settings = parse_config({"config_version": 2, "events": {
         "groups": {"123": {"group_join_request": {"mode": "shadow", "actions": ["accept", "defer"]}}},
@@ -272,8 +272,8 @@ def test_config_defaults_group_override_and_invalid_mode():
     ({"type": "refusal", "reason": "insufficient evidence"}, "defer"),
 ])
 async def test_event_decision_uses_validated_choices(answer, expected):
-    from utils.agents.event_agent import propose_event_action
-    from utils.decision import DecisionResult
+    from core.decision import DecisionResult
+    from core.runtime.event_agent import propose_event_action
 
     async def decide(state, questions):
         assert questions["action"]["choices"] == ["accept", "defer"]
@@ -296,7 +296,7 @@ async def test_bad_or_failed_decision_stays_pending_for_operator(store, reply):
         return reply
 
     cfg = EventConfig(rules={event.kind: EventRule(mode="decision", actions=("accept",))})
-    runner = EventOrchestrator(store, lambda: cfg, lambda _: bot, propose)
+    runner = EventOrchestrator(store, lambda: cfg, lambda _: MilkyEventExecutor(bot), propose)
     await runner.ingest(event)
     assert (await run_one(store, runner))["status"] == "deferred"
     assert not bot.writes
@@ -313,7 +313,7 @@ async def test_cancellation_after_platform_call_begins_is_unknown(store):
         await asyncio.Event().wait()
 
     bot.accept_friend_request = send
-    runner = EventOrchestrator(store, lambda: config(), lambda _: bot)
+    runner = EventOrchestrator(store, lambda: config(), lambda _: MilkyEventExecutor(bot))
     await runner.ingest(event)
     row = await store.claim(["100"], 180)
     task = asyncio.create_task(runner.process(row))
@@ -329,7 +329,7 @@ async def test_cancellation_after_platform_call_begins_is_unknown(store):
 async def test_old_invitation_is_not_automatically_executed(store):
     event = inbound("group_invitation").model_copy(update={"occurred_at": int(time.time()) - 70})
     bot = Bot(event)
-    runner = EventOrchestrator(store, lambda: config(event.kind), lambda _: bot)
+    runner = EventOrchestrator(store, lambda: config(event.kind), lambda _: MilkyEventExecutor(bot))
     await runner.ingest(event)
     assert (await run_one(store, runner))["status"] == "deferred"
     assert not bot.writes

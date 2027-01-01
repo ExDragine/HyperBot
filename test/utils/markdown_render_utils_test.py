@@ -2,7 +2,8 @@
 
 import pytest
 
-from utils import browser_runtime, markdown_render
+from core.infrastructure import browser_runtime
+from core.infrastructure.rendering import markdown_render
 
 
 class _MarkdownDummyPage:

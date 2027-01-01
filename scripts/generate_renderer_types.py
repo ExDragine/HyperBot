@@ -13,9 +13,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from a2ui.inference_formats.express import ExpressFormat  # noqa: E402
 from a2ui.skill import SkillGenerator  # noqa: E402
 
-from utils.markdown_rich import UIBlock  # noqa: E402
-from utils.message_authoring import author_catalog  # noqa: E402
-from utils.message_catalog import build_catalog  # noqa: E402
+from core.infrastructure.rendering.markdown_rich import UIBlock  # noqa: E402
+from core.infrastructure.rendering.message_authoring import author_catalog  # noqa: E402
+from core.infrastructure.rendering.message_catalog import build_catalog  # noqa: E402
 
 OUTPUT = PROJECT_ROOT / "renderer" / "src" / "message-schema.ts"
 

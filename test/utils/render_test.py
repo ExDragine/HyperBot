@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from utils import markdown_render as render
+from core.infrastructure.rendering import markdown_render as render
 
 
 class _HtmlCapturePage:

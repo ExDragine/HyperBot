@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from utils.database import (
+from core.infrastructure.database import (
     cleanup_task_execution_history,
     get_database_diagnostics,
     get_engine,

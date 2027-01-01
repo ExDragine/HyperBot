@@ -3,18 +3,19 @@
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import AgentArtifact
-from utils.configs import SpeechSynthesisConfig
-from utils.media_access import MEDIA_ACCESS_DENIED
-from utils.speech_synthesis import SpeechSynthesisError, SynthesizedSpeech
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import AgentContext
+from core.infrastructure.configs import SpeechSynthesisConfig
+from core.infrastructure.media.media_access import MEDIA_ACCESS_DENIED
+from core.infrastructure.media.speech_synthesis import SpeechSynthesisError, SynthesizedSpeech
+from test.configuration import overrides
 
 
 @pytest.fixture
 def speech_tool(load_tool_module, monkeypatch):
     module = load_tool_module("speech")
-    monkeypatch.setattr(module.EnvConfig, "SPEECH_SYNTHESIS", SpeechSynthesisConfig(enabled=True))
-    monkeypatch.setattr(module.EnvConfig, "PAINT_WHITELIST_MODE", False)
+    monkeypatch.setattr(overrides(), "SPEECH_SYNTHESIS", SpeechSynthesisConfig(enabled=True))
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_MODE", False)
     return module
 
 
@@ -32,7 +33,7 @@ async def test_voice_is_an_automatic_artifact_without_an_extra_platform_send(
         assert text == "你好" and settings.enabled
         return SynthesizedSpeech(b"wav", silk, 0.2, 0.3)
 
-    monkeypatch.setattr(speech_tool.EnvConfig, "SPEECH_SYNTHESIS", SpeechSynthesisConfig(enabled=True, backend=backend))
+    monkeypatch.setattr(overrides(), "SPEECH_SYNTHESIS", SpeechSynthesisConfig(enabled=True, backend=backend))
     monkeypatch.setattr(speech_tool, "synthesize_speech", synthesize)
     message, artifact = await speech_tool.get_speech("你好", context=AgentContext(user_id='123'))
     assert "自动发送" in message
@@ -45,14 +46,14 @@ async def test_disabled_and_untrusted_identity_never_infer(speech_tool, monkeypa
         pytest.fail("denied or disabled synthesis must not run")
 
     monkeypatch.setattr(speech_tool, "synthesize_speech", unexpected)
-    monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_MODE", True)
-    monkeypatch.setattr(speech_tool.EnvConfig, "PAINT_WHITELIST_PERSON_LIST", [123])
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_MODE", True)
+    monkeypatch.setattr(overrides(), "PAINT_WHITELIST_PERSON_LIST", [123])
     text, artifact = await speech_tool.get_speech(
         "你好",
         context=AgentContext("456"),
     )
     assert text == MEDIA_ACCESS_DENIED and artifact is None
-    monkeypatch.setattr(speech_tool.EnvConfig, "SPEECH_SYNTHESIS", SpeechSynthesisConfig())
+    monkeypatch.setattr(overrides(), "SPEECH_SYNTHESIS", SpeechSynthesisConfig())
     assert (await speech_tool.get_speech("你好"))[1] is None
 
 
@@ -76,7 +77,7 @@ async def test_voice_has_its_own_user_rate_limit(speech_tool, monkeypatch):
 
     monkeypatch.setattr(speech_tool, "synthesize_speech", synthesize)
     monkeypatch.setattr(
-        speech_tool.EnvConfig,
+        overrides(),
         "SPEECH_SYNTHESIS",
         SpeechSynthesisConfig(
             enabled=True,
@@ -89,6 +90,6 @@ async def test_voice_has_its_own_user_rate_limit(speech_tool, monkeypatch):
 
 
 def test_model_cannot_set_identity_context_or_model_paths(speech_tool):
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
     properties = native_tool(speech_tool.get_speech, None).tool_def.parameters_json_schema["properties"]
     assert not {"context", "user_id", "group_id", "model_dir"} & properties.keys()

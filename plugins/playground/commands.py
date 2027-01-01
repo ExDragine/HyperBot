@@ -11,12 +11,12 @@ from nonebot.params import CommandArg
 
 require("nonebot_plugin_alconna")
 
-from utils.alconna import UniMessage
-from utils.configs import EnvConfig
-from utils.media_access import MEDIA_ACCESS_DENIED, has_media_permission
-from utils.message import download_media, message_extract
-from utils.paint_service import PaintRateLimiter, paint
-from utils.video_service import generate_video
+from core.adapters.milky.alconna import UniMessage
+from core.adapters.milky.message import download_media, message_extract
+from core.bootstrap.services import bot_config
+from core.infrastructure.media.media_access import MEDIA_ACCESS_DENIED, has_media_permission
+from core.infrastructure.media.paint_service import PaintRateLimiter, paint
+from core.infrastructure.media.video_service import generate_video
 
 PAINT_COMMAND = "paint"
 PAINT_ALIASES = ("画图", "绘图")
@@ -53,12 +53,13 @@ async def handle_notice(bot: Bot, event: FriendNudgeEvent | GroupNudgeEvent):
 def _has_media_permission(event: MessageEvent) -> bool:
     user_id = event.get_user_id()
     group_id = event.data.group.group_id if event.data.group else None
-    return has_media_permission(user_id, group_id, policy=EnvConfig)
+    return has_media_permission(user_id, group_id, policy=bot_config())
 
 
 @paint_entry.handle()
 async def handle_paint_entry(event: MessageEvent, arguments: Annotated[Message, CommandArg()]):
-    if EnvConfig.PAINT_MODULE_ENABLED is False:
+    snapshot = bot_config()
+    if snapshot.PAINT_MODULE_ENABLED is False:
         await UniMessage.text("绘画功能未启用").send()
         return
     if not _has_media_permission(event):
@@ -73,8 +74,8 @@ async def handle_paint_entry(event: MessageEvent, arguments: Annotated[Message, 
     rate_limit = paint_rate_limiter.check(
         event.get_user_id(),
         now=time.time(),
-        max_requests=EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS,
-        window_seconds=EnvConfig.PAINT_RATE_LIMIT_WINDOW_SECONDS,
+        max_requests=snapshot.PAINT_RATE_LIMIT_MAX_REQUESTS,
+        window_seconds=snapshot.PAINT_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
         await UniMessage.text(f"画得太快了，{rate_limit.retry_after_seconds} 秒后再试吧").send()
@@ -91,7 +92,8 @@ async def handle_paint_entry(event: MessageEvent, arguments: Annotated[Message, 
 
 @video_entry.handle()
 async def handle_video_entry(event: MessageEvent, arguments: Annotated[Message, CommandArg()]):
-    if EnvConfig.VIDEO_MODULE_ENABLED is False:
+    snapshot = bot_config()
+    if snapshot.VIDEO_MODULE_ENABLED is False:
         await UniMessage.text("视频功能没开").send()
         return
     if not _has_media_permission(event):
@@ -106,8 +108,8 @@ async def handle_video_entry(event: MessageEvent, arguments: Annotated[Message, 
     rate_limit = video_rate_limiter.check(
         event.get_user_id(),
         now=time.time(),
-        max_requests=EnvConfig.VIDEO_RATE_LIMIT_MAX_REQUESTS,
-        window_seconds=EnvConfig.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
+        max_requests=snapshot.VIDEO_RATE_LIMIT_MAX_REQUESTS,
+        window_seconds=snapshot.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
         await UniMessage.text(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧").send()

@@ -5,9 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import AgentArtifact
-from utils.tool_registry import ToolFailure
+from core.capabilities.tool_registry import ToolFailure
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import AgentContext
+from test.configuration import overrides
 
 
 def _tiny_png_data_url(raw: bytes = b"current-image") -> str:
@@ -23,14 +24,14 @@ async def test_media_tool_distinguishes_missing_configuration_from_missing_resul
     submit = AsyncMock(return_value=None)
     run = getattr(mod, f"get_{module}")
     monkeypatch.setattr(mod, service, submit)
-    monkeypatch.setattr(mod.EnvConfig, f"{module.upper()}_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), f"{module.upper()}_MODULE_ENABLED", True)
     model = f"{module.upper()}_MODEL"
-    monkeypatch.setattr(mod.EnvConfig, model, "")
+    monkeypatch.setattr(overrides(), model, "")
     failure, attachment = await run("draw", context=AgentContext("10001"))
     assert isinstance(failure, ToolFailure) and failure.cause is None and attachment is None
     submit.assert_not_awaited()
 
-    monkeypatch.setattr(mod.EnvConfig, model, "offline")
+    monkeypatch.setattr(overrides(), model, "offline")
     failure, attachment = await run("draw", context=AgentContext("10001"))
     assert isinstance(failure, ToolFailure) and failure.cause is not None and attachment is None
     submit.assert_awaited_once()
@@ -47,7 +48,7 @@ async def test_get_paint_generate_uses_shared_paint_service(load_tool_module, mo
         return b"img"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True, raising=False)
     text, artifact = await mod.get_paint("a cat")
 
     assert captured == {"prompt": "a cat", "reference_images": []}
@@ -63,7 +64,7 @@ async def test_get_paint_returns_direct_artifact(load_tool_module, monkeypatch):
         return b"img"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_paint("a cat")
 
@@ -109,7 +110,7 @@ async def test_get_paint_edit_uses_images_from_latest_user_message(load_tool_mod
         return b"edited"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_paint("watercolor style", mode="edit", context=AgentContext("10001"), state=state)
 
@@ -141,7 +142,7 @@ async def test_get_paint_automatically_edits_attached_images(load_tool_module, m
         return b"edited"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True)
 
     text, artifact = await mod.get_paint("change only the background", context=AgentContext("10001"), state=state)
 
@@ -159,7 +160,7 @@ async def test_get_paint_explicit_edit_prefers_all_original_inputs(load_tool_mod
         return b"edited"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True)
     text, artifact = await mod.get_paint("edit", mode="edit", context=AgentContext("10001"), state={
         "image_inputs": [b"current-original", b"quoted-original"],
         "messages": [{"role": "user", "content": [{
@@ -181,7 +182,7 @@ async def test_get_paint_explicit_generation_can_ignore_attachments(load_tool_mo
         return b"new"
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True)
     text, artifact = await mod.get_paint("a separate new image", mode="generate", context=AgentContext("10001"), state={
         "image_inputs": [b"attachment"], "messages": [],
     })
@@ -198,7 +199,7 @@ async def test_get_paint_edit_without_images_fails_before_service_call(load_tool
         raise AssertionError("paint should not be called without reference images")
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True, raising=False)
 
     text, artifact = await mod.get_paint("watercolor style", mode="edit", context=AgentContext("10001"), state={"messages": []})
 
@@ -214,7 +215,7 @@ async def test_get_paint_respects_disabled_paint_module(load_tool_module, monkey
         raise AssertionError("paint should not be called while disabled")
 
     monkeypatch.setattr(mod, "paint", fake_paint)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", False, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", False, raising=False)
 
     text, artifact = await mod.get_paint("a cat")
 
@@ -238,9 +239,9 @@ async def test_get_paint_rate_limits_by_injected_user_id(load_tool_module, monke
 
     monkeypatch.setattr(mod, "paint", fake_paint)
     monkeypatch.setattr(mod, "paint_rate_limiter", DenyLimiter())
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_MODULE_ENABLED", True, raising=False)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_RATE_LIMIT_MAX_REQUESTS", 3, raising=False)
-    monkeypatch.setattr(mod.EnvConfig, "PAINT_RATE_LIMIT_WINDOW_SECONDS", 600, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_MODULE_ENABLED", True, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_RATE_LIMIT_MAX_REQUESTS", 3, raising=False)
+    monkeypatch.setattr(overrides(), "PAINT_RATE_LIMIT_WINDOW_SECONDS", 600, raising=False)
 
     text, artifact = await mod.get_paint("a cat", context=AgentContext("10001"), state={"messages": []})
 
@@ -251,7 +252,7 @@ async def test_get_paint_rate_limits_by_injected_user_id(load_tool_module, monke
 
 def test_get_paint_tool_schema_hides_injected_state(load_tool_module):
     mod = load_tool_module("paint")
-    from utils.agents.pydantic_tools import native_tool
+    from core.runtime.pydantic_tools import native_tool
     args = native_tool(mod.get_paint, None).tool_def.parameters_json_schema["properties"]
 
     assert "prompt" in args

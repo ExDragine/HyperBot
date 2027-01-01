@@ -42,7 +42,7 @@ action = "accept"
 
 模式：`ignore` 不落库；`record` 只记录；`rule` 执行配置的固定 action；`shadow` 只记录模型建议；
 `decision` 判断后执行。好友申请只允许 `accept` 或 `defer`，不会自动拒绝。`defer` 始终可选；发起者不在允许范围或过滤请求未获授权时只能 defer。
-修改规则通过现有 `EnvConfig.reload()` 生效，执行前再次核对配置；workers 数量在重启时调整。
+修改规则或 workers 数量后重启 Bot。执行前再次核对当前实例的规则。
 配置改动不会自动重放已记录、已评估或待人工处理的事件。
 
 ## 管理
@@ -75,5 +75,5 @@ action = "accept"
 Milky 当前没有“邀请机器人入群”的状态查询接口。这类自动操作只接受发生后 60 秒内的新鲜事件；
 旧邀请转为待处理，执行结果不确定时必须人工核实，不自动重试。
 
-受限决策入口 `utils/agents/event_agent.py` 复用配置中的 Decision 模型。启用 OpenAI profile 的 `native_decisions` 后，事件判断通过官方 Decisions API 调用，见 [配置参考](configuration.md#供应商-profile)。
+受限决策入口 `core/runtime/event_agent.py` 复用配置中的 Decision 模型。启用 OpenAI profile 的 `native_decisions` 后，事件判断通过官方 Decisions API 调用，见 [配置参考](configuration.md#供应商-profile)。
 生产建议一个 HyperBot 进程拥有同一 Bot 与数据库；跨进程数据库领取有条件保护，但不会协调聊天工具中的人工操作。

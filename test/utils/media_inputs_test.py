@@ -8,18 +8,18 @@ import pytest
 from PIL import Image
 from pydantic_ai import messages as pai
 
-from plugins.agent.adapters.qq import QqMessageAdapter
-from utils.agent_protocol import AgentRequest
-from utils.agents.media_inputs import MediaInputs
-from utils.agents.neutral_core import _current_message
-from utils.agents.pydantic_messages import input_messages
-from utils.agents.transcript import TurnMessage
-from utils.media import resolve_media, standard_media_block
+from core.adapters.milky.bindings.qq import QqMessageAdapter
+from core.application.neutral_core import _current_message
+from core.contracts import AgentRequest
+from core.contracts.transcript import TurnMessage
+from core.media import resolve_media, standard_media_block
+from core.runtime.media_inputs import MediaInputs
+from core.runtime.pydantic_messages import input_messages
 
 
 @pytest.fixture(autouse=True)
 def _support_media(monkeypatch):
-    monkeypatch.setattr("utils.agents.inputs.model_supports", lambda *args, **kwargs: True)
+    monkeypatch.setattr("core.runtime.inputs.model_supports", lambda *args, **kwargs: True)
 
 
 def _png(color, size=2):

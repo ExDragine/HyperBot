@@ -2,18 +2,18 @@ import logging
 import time
 from typing import Literal
 
-from utils.agent_context import EMPTY_CONTEXT, AgentContext
-from utils.agent_protocol import AgentArtifact
-from utils.configs import EnvConfig
-from utils.media import detect_mime_type
-from utils.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
-from utils.paint_service import PaintRateLimiter
-from utils.paint_service import PaintRateLimitResult as PaintRateLimitResult
-from utils.tool_helpers import ToolStateView
-from utils.tool_registry import ToolFailure, ToolResult, tool
-from utils.video_service import MediaReference as MediaReference
-from utils.video_service import VideoGenerationResult as VideoGenerationResult
-from utils.video_service import generate_video
+from core.capabilities.tool_helpers import ToolStateView
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.contracts import AgentArtifact
+from core.contracts.agent_context import EMPTY_CONTEXT, AgentContext
+from core.infrastructure.configs import current_config
+from core.infrastructure.media.media_access import MEDIA_ACCESS_DENIED, has_media_tool_permission
+from core.infrastructure.media.paint_service import PaintRateLimiter
+from core.infrastructure.media.paint_service import PaintRateLimitResult as PaintRateLimitResult
+from core.infrastructure.media.video_service import MediaReference as MediaReference
+from core.infrastructure.media.video_service import VideoGenerationResult as VideoGenerationResult
+from core.infrastructure.media.video_service import generate_video
+from core.media import detect_mime_type
 
 logger = logging.getLogger(__name__)
 
@@ -54,19 +54,20 @@ async def get_video(
     start_time = time.time()
     logger.info("🛠️ 调用工具: video, input_type=%s, prompt_length=%s", input_type, len(prompt))
 
-    if EnvConfig.VIDEO_MODULE_ENABLED is False:
+    snapshot = current_config()
+    if snapshot.VIDEO_MODULE_ENABLED is False:
         return ToolResult(ToolFailure("视频功能没开"), None)
-    if not has_media_tool_permission(context, policy=EnvConfig):
+    if not has_media_tool_permission(context, policy=snapshot):
         return ToolResult(ToolFailure(MEDIA_ACCESS_DENIED), None)
-    if not EnvConfig.VIDEO_MODEL:
+    if not snapshot.VIDEO_MODEL:
         return ToolResult(ToolFailure("还没有配置视频模型，本次未提交。"), None)
 
     state_view = ToolStateView(state)
     rate_limit = video_rate_limiter.check(
         context.user_id or "tool",
         now=time.time(),
-        max_requests=EnvConfig.VIDEO_RATE_LIMIT_MAX_REQUESTS,
-        window_seconds=EnvConfig.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
+        max_requests=snapshot.VIDEO_RATE_LIMIT_MAX_REQUESTS,
+        window_seconds=snapshot.VIDEO_RATE_LIMIT_WINDOW_SECONDS,
     )
     if not rate_limit.allowed:
         return ToolResult(ToolFailure(f"视频生成得太快了，{rate_limit.retry_after_seconds} 秒后再试吧"), None)

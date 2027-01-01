@@ -7,12 +7,13 @@ from dataclasses import dataclass
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session
+from sqlalchemy.orm import Session
 
-from utils.database import Message, MessageDatabase, get_engine
-from utils.database.qq_group_history import QqGroupExchange
-from utils.database.qq_lifecycle import QqGroupReplyRef
-from utils.database.qq_sessions import QqSessionKey, QqSessionTurn
+from core.contracts.sessions import QqSessionKey
+from core.infrastructure.database import Message, MessageDatabase, get_engine
+from core.infrastructure.database.qq_group_history import QqGroupExchange
+from core.infrastructure.database.qq_lifecycle import QqGroupReplyRef
+from core.infrastructure.database.qq_sessions import QqSessionTurn
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ def selected(context, quote=None):
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    from utils.database import store
+    from core.infrastructure.database import store
 
     engine = get_engine(f"sqlite:///{tmp_path / 'replay.db'}")
     monkeypatch.setattr(store, "get_engine", lambda: engine)
@@ -194,6 +195,8 @@ async def test_existing_database_upgrade_and_indexed_group_lookup(db):
     seed, _ = await ask(db, 1, "个人历史", 1000)
     await deliver(db, seed, 2, "早期回复", 1100)
     with db.engine.begin() as conn:
+        # Simulate a pre-Alembic deployment, before group history tables existed.
+        conn.exec_driver_sql("DROP TABLE alembic_version")
         QqGroupReplyRef.__table__.drop(conn)
         QqGroupExchange.__table__.drop(conn)
     reopened = MessageDatabase()
@@ -228,11 +231,14 @@ async def test_existing_database_upgrade_and_indexed_group_lookup(db):
         if "FROM qq_group_exchanges JOIN" in sql:
             statements.append((sql, parameters))
 
-    event.listen(reopened.engine, "before_cursor_execute", track)
+    from core.infrastructure.async_sqlite import _async_engine
+
+    reader = _async_engine(reopened.engine.url).sync_engine
+    event.listen(reader, "before_cursor_execute", track)
     try:
         _, context = await ask(reopened, 7000, "继续", 7000, speaker=12)
     finally:
-        event.remove(reopened.engine, "before_cursor_execute", track)
+        event.remove(reader, "before_cursor_execute", track)
     assert [turn.question for turn in selected(context)] == ["6006", "6008"]
     [(sql, parameters)] = statements
     with reopened.engine.connect() as conn:
@@ -241,7 +247,7 @@ async def test_existing_database_upgrade_and_indexed_group_lookup(db):
 
 
 async def test_quote_and_media_selection_use_the_bot_account_in_a_shared_group(db):
-    from plugins.agent import reply_context
+    from core.adapters.milky import reply_context
 
     for bot in (99, 100):
         await db.insert(bot * 1000, 901, 10, 20, "甲", "user", f"账号 {bot} 的图片",
@@ -272,8 +278,9 @@ async def test_ordinary_group_quote_appears_only_in_the_current_input(db):
 @pytest.mark.parametrize("sort", ["time", "relevance"])
 async def test_multipart_recall_filters_fts_before_pagination(db, sort):
     query = "uniquephrase"
-    if not db._can_use_fts(query):
-        pytest.skip("FTS5 unavailable")
+    with Session(db.engine) as session:
+        if not db._can_use_fts(session, query):
+            pytest.skip("FTS5 unavailable")
     await db.insert(500, 700, 10, 20, "user", "user", query, bot_user_id=99)
     trigger, _ = await ask(db, 701, "question", 1000)
     await deliver(db, trigger, 703, query, 2000, refs=("702", "703"))

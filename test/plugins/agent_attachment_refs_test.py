@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from plugins.agent.adapters.qq import QqMessageAdapter
-from utils.agent_protocol import AgentRequest, AudioPart, FilePart, ImagePart, TextPart, VideoPart
-from utils.agents import inputs
-from utils.agents.neutral_core import _current_message
+from core.adapters.milky.bindings.qq import QqMessageAdapter
+from core.application.neutral_core import _current_message
+from core.contracts import AgentRequest, AudioPart, FilePart, ImagePart, TextPart, VideoPart
+from core.runtime import inputs
 
 
 @pytest.mark.parametrize("kind,part_type", [("image", ImagePart), ("audio", AudioPart), ("video", VideoPart)])

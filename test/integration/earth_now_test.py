@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 
-from utils.http_client import AsyncClient, HTTPError
+from core.infrastructure.http_client import AsyncClient, HTTPError
 
 current_dir = Path(__file__).resolve().parent
 

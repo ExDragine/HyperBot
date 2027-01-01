@@ -12,12 +12,12 @@ import pytest
 from openai import AsyncOpenAI
 from openai.types.responses.tool_param import FunctionShellToolParam
 
-from utils.configs import SpeechRecognitionConfig, SpeechSynthesisConfig
-from utils.providers.openai import audio
-from utils.providers.openai.platform import OpenAIPlatform
-from utils.speech_codec import pcm_to_wav
-from utils.speech_recognition import SpeechRecognitionError, transcribe_audio
-from utils.speech_synthesis import SpeechSynthesisError, synthesize_speech
+from core.infrastructure.configs import SpeechRecognitionConfig, SpeechSynthesisConfig
+from core.infrastructure.media.speech_codec import pcm_to_wav
+from core.infrastructure.media.speech_recognition import SpeechRecognitionError, transcribe_audio
+from core.infrastructure.media.speech_synthesis import SpeechSynthesisError, synthesize_speech
+from core.providers.openai import audio
+from core.providers.openai.platform import OpenAIPlatform
 
 
 @pytest.mark.asyncio

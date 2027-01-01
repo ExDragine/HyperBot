@@ -26,9 +26,9 @@ nonebot.require('nonebot_plugin_alconna')
 from test.integration.scripted_model import answer, scripted_model, pai
 from PIL import Image
 from tools import paint as paint_tool
-from utils.agents import cognitive, inputs
-from utils.configs import EnvConfig
-from utils.media import inline_media_bytes, resolve_media, standard_media_block
+from core.runtime import cognitive, inputs
+from test.configuration import overrides
+from core.media import inline_media_bytes, resolve_media, standard_media_block
 
 supports_vision, mode = sys.argv[2] == 'True', sys.argv[3]
 inputs.model_supports = lambda *args, **kwargs: supports_vision
@@ -52,15 +52,15 @@ def observe(names, parts):
     seen.append(parts)
 
 async def main():
-    EnvConfig.ADVAN_MODEL = 'contract-model'
-    EnvConfig.PAINT_MODULE_ENABLED = True
-    EnvConfig.PAINT_WHITELIST_MODE = False
-    EnvConfig.PAINT_BLACKLIST_PERSON_LIST = []
-    EnvConfig.PAINT_BLACKLIST_GROUP_LIST = []
-    EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS = 100
-    EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 3
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 5
+    overrides().ADVAN_MODEL = 'contract-model'
+    overrides().PAINT_MODULE_ENABLED = True
+    overrides().PAINT_WHITELIST_MODE = False
+    overrides().PAINT_BLACKLIST_PERSON_LIST = []
+    overrides().PAINT_BLACKLIST_GROUP_LIST = []
+    overrides().PAINT_RATE_LIMIT_MAX_REQUESTS = 100
+    overrides().AGENT_JOB_TIMEOUT_SECONDS = 20
+    overrides().AGENT_MODEL_CALL_LIMIT = 3
+    overrides().AGENT_TOOL_CALL_LIMIT = 5
     args = {'prompt': 'change only the background'}
     if mode == 'edit':
         args['mode'] = 'edit'

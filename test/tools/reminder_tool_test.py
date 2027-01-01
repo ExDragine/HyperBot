@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
 
 
 def _make_clockwork_task_manager_stub():
@@ -30,10 +30,10 @@ def future_time() -> str:
 @pytest.fixture
 def reminder_mod(load_tool_module, monkeypatch):
     """Load reminder module with clockwork task_manager stubbed out."""
-    clockwork_stub = types.ModuleType("plugins.clockwork")
+    from core.bootstrap import services
+
     mock_tm = _make_clockwork_task_manager_stub()
-    clockwork_stub.__dict__["task_manager"] = mock_tm
-    monkeypatch.setitem(sys.modules, "plugins.clockwork", clockwork_stub)
+    monkeypatch.setattr(services.host(), "tasks", mock_tm)
 
     tools_stub = types.ModuleType("tools")
     tools_stub.__path__ = [str(Path(__file__).resolve().parents[2] / "tools")]

@@ -22,16 +22,16 @@ nonebot.init(driver='~fastapi', log_level='ERROR')
 nonebot.require('nonebot_plugin_alconna')
 
 from test.integration.scripted_model import answer, scripted_model, pai
-from utils.tool_registry import tool
+from core.capabilities.tool_registry import tool
 from nonebot.adapters.milky import Adapter, Bot
 from nonebot.adapters.milky.config import ClientInfo
 from PIL import Image
-from plugins.agent.adapters.qq import qq_artifact_messages
+from core.adapters.milky.bindings.qq import qq_artifact_messages
 from tools import adapter, milky_file, paint as paint_tool, video as video_tool
-from utils.agents import cognitive
-from utils.agents.artifacts import result_artifacts
-from utils.alconna import Target
-from utils.configs import EnvConfig
+from core.runtime import cognitive
+from core.runtime.artifacts import result_artifacts
+from core.adapters.milky.alconna import Target
+from test.configuration import overrides
 
 buffer = io.BytesIO()
 Image.new('RGB', (4, 4), 'blue').save(buffer, format='PNG')
@@ -48,7 +48,7 @@ class CaptureProgress(logging.Handler):
     def emit(self, record):
         progress_warnings.append(record.getMessage())
 
-progress_logger = logging.getLogger('utils.agents.progress')
+progress_logger = logging.getLogger('core.runtime.progress')
 progress_logger.setLevel(logging.WARNING)
 progress_logger.addHandler(CaptureProgress())
 
@@ -97,15 +97,15 @@ async def run(extra=None, *, output_format=None):
                                   user_name='Contract')
 
 async def main():
-    EnvConfig.ADVAN_MODEL = 'contract-model'
-    EnvConfig.PAINT_MODULE_ENABLED = True
-    EnvConfig.PAINT_WHITELIST_MODE = False
-    EnvConfig.PAINT_BLACKLIST_PERSON_LIST = []
-    EnvConfig.PAINT_BLACKLIST_GROUP_LIST = []
-    EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS = 100
-    EnvConfig.AGENT_JOB_TIMEOUT_SECONDS = 20
-    EnvConfig.AGENT_MODEL_CALL_LIMIT = 5
-    EnvConfig.AGENT_TOOL_CALL_LIMIT = 10
+    overrides().ADVAN_MODEL = 'contract-model'
+    overrides().PAINT_MODULE_ENABLED = True
+    overrides().PAINT_WHITELIST_MODE = False
+    overrides().PAINT_BLACKLIST_PERSON_LIST = []
+    overrides().PAINT_BLACKLIST_GROUP_LIST = []
+    overrides().PAINT_RATE_LIMIT_MAX_REQUESTS = 100
+    overrides().AGENT_JOB_TIMEOUT_SECONDS = 20
+    overrides().AGENT_MODEL_CALL_LIMIT = 5
+    overrides().AGENT_TOOL_CALL_LIMIT = 10
 
     assert '自动发送' in paint_tool.get_paint.description
     assert '无需再调用 send_image' in paint_tool.get_paint.description

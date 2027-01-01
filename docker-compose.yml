@@ -1,48 +1,53 @@
+x-service: &service
+  init: true
+  shm_size: "1gb"
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777,size=512M
+
 services:
   hyperbot-qq:
-    build:
-      context: .
-      target: ${HYPERBOT_DOCKER_TARGET:-runtime}
-    container_name: hyperbot-qq
-    init: true
-    shm_size: "1gb"
-    ports:
-      - "3000:8080"
-    env_file:
-      - .env
+    <<: *service
+    build: ./dist/bot
+    ports: ["3000:8080"]
+    env_file: ./dist/bot/.env
     environment:
+      HYPERBOT_STATE_DIR: /app/cache
       HOST: 0.0.0.0
-      HYPERBOT_CONFIG_READ_ONLY: "1"
+      PORT: "8080"
       HYPERBOT_DB_DIR: /app/cache
-      HYPERBOT_NEWS_DB: ${HYPERBOT_NEWS_DB:-/app/cache/news.db}
-    restart: unless-stopped
-    # Security hardening
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    # Resource limits (adjust based on your server)
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-        reservations:
-          memory: 512M
-    # Read-only root filesystem with writable volumes
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777,size=256M
+      HYPERBOT_NEWS_DB: /app/cache/news.db
+      ACP_HOST: harness
+      ACP_PORT: "8765"
+      ACP_TLS_CA: /run/acp/ca.pem
+      ACP_TLS_CERT: /run/acp/bot.pem
+      ACP_TLS_KEY: /run/acp/bot.key
     volumes:
-      - ./env.toml:/app/env.toml:ro
-      - ./mcp.json:/app/mcp.json:ro
+      - ./dist/bot/env.toml:/app/env.toml:ro
+      - ./dist/bot/news.toml:/app/news.toml:ro
+      - ./acp-certs/bot:/run/acp:ro
       - hyperbot_cache:/app/cache
-      # Preserve the old host file. SQLite creates WAL siblings in the persistent
-      # parent volume. Use docker-compose.data.yml to keep all files together.
-      - type: bind
-        source: ${HYPERBOT_DB_FILE:-./hyperbot.db}
-        target: /app/cache/hyperbot.db
-        bind:
-          create_host_path: false
+
+  harness:
+    <<: *service
+    build: ./dist/harness
+    env_file: ./dist/harness/.env
+    environment:
+      HYPERBOT_STATE_DIR: /app/cache
+      ACP_HOST: 0.0.0.0
+      ACP_PORT: "8765"
+      ACP_TLS_CA: /run/acp/ca.pem
+      ACP_TLS_CERT: /run/acp/harness.pem
+      ACP_TLS_KEY: /run/acp/harness.key
+    volumes:
+      - ./dist/harness/env.toml:/app/env.toml:ro
+      - ./dist/harness/mcp.json:/app/mcp.json:ro
+      - ./acp-certs/harness:/run/acp:ro
+      - harness_cache:/app/cache
 
 volumes:
   hyperbot_cache: {}
+  harness_cache: {}

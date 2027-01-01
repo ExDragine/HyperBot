@@ -7,7 +7,7 @@ import pytest
 
 def test_http_client_uses_httpx2_backend_and_exports_compatibility_types():
     """HTTP 后端切到 httpx2，但业务侧只依赖本地兼容导出。"""
-    from utils import http_client as registry
+    from core.infrastructure import http_client as registry
 
     assert registry.HTTP_BACKEND_NAME == "httpx2"
     assert registry.AsyncClient.__module__.startswith("httpx2")
@@ -27,7 +27,7 @@ def test_http_client_uses_httpx2_backend_and_exports_compatibility_types():
     ],
 )
 def test_tool_import_defers_http_client_creation(load_tool_module, skill, module_name, monkeypatch):
-    from utils import http_client as registry
+    from core.infrastructure import http_client as registry
 
     monkeypatch.setattr(registry, "_clients", {})
     mod = load_tool_module(module_name, skill=skill)
@@ -36,8 +36,8 @@ def test_tool_import_defers_http_client_creation(load_tool_module, skill, module
 
 
 def test_deepseek_balance_client_uses_registry():
-    from utils.http_client import get_http_client
-    from utils.providers.deepseek import balance
+    from core.infrastructure.http_client import get_http_client
+    from core.providers.deepseek import balance
 
     assert balance.get_http_client is get_http_client
 
@@ -45,7 +45,7 @@ def test_deepseek_balance_client_uses_registry():
 @pytest.mark.asyncio
 async def test_http_client_aclose_all_unifies_lifecycle(monkeypatch):
     """验证 aclose_all() 统一关闭所有注册客户端。"""
-    from utils import http_client as registry
+    from core.infrastructure import http_client as registry
 
     monkeypatch.setattr(registry, "_clients", {})
 
@@ -66,7 +66,7 @@ async def test_http_client_aclose_all_unifies_lifecycle(monkeypatch):
     assert replacement.is_closed
 
 def test_shared_shutdown_is_registered_once_per_driver():
-    from utils import http_client as registry
+    from core.infrastructure import http_client as registry
 
     first, second = Mock(), Mock()
     registry.register_http_shutdown(first)

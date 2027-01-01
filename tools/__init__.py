@@ -5,22 +5,24 @@ from functools import cache
 from pathlib import Path
 from typing import cast
 
-from utils.ens_gate import _ens_prefix
-from utils.providers import provider_tools
-from utils.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
-from utils.providers.deepseek.web import deepseek_search_available
-from utils.qq_services import BROAD_QQ_CAPABILITIES, QQ_MODULE_CAPABILITIES, QQ_TOOL_MODULES
-from utils.tool_registry import (
-    PLATFORM_ARTIFACT_QUERIES,
-    PLATFORM_QUERIES,
-    QQ_TOOL_NAMES,
-    REVIEWED_TOOLS,
+from core.application.qq.tool_policy import (
+    BROAD_QQ_CAPABILITIES,
+    QQ_MODULE_CAPABILITIES,
+    QQ_POLICY_MODULES,
+    QQ_SKILLS,
+    validate_qq_tool,
+)
+from core.capabilities.declarations import PlatformQuery
+from core.capabilities.tool_registry import (
     LocalQuery,
     NamedTool,
     ToolSpec,
 )
-
-_EXCLUDED_MODULES = {"__init__", "mcp_client"}
+from core.contracts.ens_gate import _ens_prefix
+from core.contracts.tools import PLATFORM_QUERIES, QQ_TOOL_NAMES
+from core.providers import provider_tools
+from core.providers.deepseek.web import TOOL_NAMES as DEEPSEEK_SEARCH_TOOLS
+from core.providers.deepseek.web import deepseek_search_available
 
 _ALL_TOOL_GROUPS = ("main", "skills", "restricted")
 
@@ -39,29 +41,14 @@ _SKILL_QUERIES = {
     ("weather-hazards", "radar"): frozenset({"get_available_china_radar_areas"}),
 }
 
-_QQ_POLICY_MODULES = (
-    QQ_TOOL_MODULES | frozenset(PLATFORM_QUERIES)
-    | frozenset(PLATFORM_ARTIFACT_QUERIES) | {"reminder"}
-)
-_QQ_SKILLS = {
-    "milky_group": "qq-group",
-    "milky_file": "qq-files",
-    "milky_friend": "qq-account",
-    "milky_system": "qq-account",
-    "paint": "qq-media",
-    "video": "qq-media",
-    "speech": "qq-media",
-    "scheduled_task": "qq-tasks",
-    "reminder": "qq-tasks",
-}
-
-
 def _module_tools(name: str, package: str | None = None) -> Iterator[NamedTool]:
     module = importlib.import_module(name, package=package)
     from pydantic_ai import Tool
 
     for item in vars(module).values():
-        if isinstance(item, (ToolSpec, Tool)):
+        if isinstance(item, PlatformQuery):
+            yield LocalQuery.platform(item)
+        elif isinstance(item, (ToolSpec, Tool)):
             yield item
 
 
@@ -93,16 +80,11 @@ def _discover_tools(*, include_qq: bool = True) -> tuple[
         tool_metadata[tool.name] = {"group": group, **metadata}
 
     for mod_info in pkgutil.iter_modules([str(tools_dir)]):
-        if mod_info.name in _EXCLUDED_MODULES or (not include_qq and mod_info.name in _QQ_POLICY_MODULES):
+        if mod_info.name == "__init__" or (not include_qq and mod_info.name in QQ_POLICY_MODULES):
             continue
         group = "restricted" if mod_info.name in _RESTRICTED_TOOL_MODULES else "main"
         for tool in _module_tools(f".{mod_info.name}", __package__):
-            if mod_info.name in _QQ_POLICY_MODULES and (
-                tool.name not in PLATFORM_QUERIES.get(mod_info.name, ())
-                and tool.name not in PLATFORM_ARTIFACT_QUERIES.get(mod_info.name, ())
-                and tool.name not in REVIEWED_TOOLS
-            ):
-                raise ValueError(f"Missing QQ tool policy: {mod_info.name}.{tool.name}")
+            validate_qq_tool(mod_info.name, tool.name)
             register(
                 tool, group, module=mod_info.name,
                 platform="qq" if mod_info.name in QQ_MODULE_CAPABILITIES else None,
@@ -131,7 +113,7 @@ class ModuleTools:
         }
 
     async def native_toolsets(self, reserved: set[str]) -> list:
-        from .mcp_client import native_mcp_toolsets
+        from core.capabilities.mcp_client import native_mcp_toolsets
 
         return await native_mcp_toolsets(reserved.union(self.tool_metadata, QQ_TOOL_NAMES))
 
@@ -191,7 +173,7 @@ class ModuleTools:
         deferred, direct = [], []
         for tool in tools:
             module = self.tool_metadata.get(tool.name, {}).get("module")
-            target = deferred if self._registered_tools.get(tool.name) is tool and module in _QQ_SKILLS else direct
+            target = deferred if self._registered_tools.get(tool.name) is tool and module in QQ_SKILLS else direct
             target.append(tool)
         return direct, deferred
 

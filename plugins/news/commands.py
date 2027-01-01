@@ -5,9 +5,9 @@ from nonebot.params import CommandArg
 from nonebot.permission import SUPERUSER
 from nonebot_plugin_alconna import UniMessage
 
-from .delivery import deliver
-from .rendering import render_text
-from .scheduler import context, generate
+from core.adapters.news.delivery import deliver
+from core.adapters.news.rendering import render_text
+from core.adapters.news.scheduler import context, generate
 
 news = on_command("news", permission=SUPERUSER, priority=5, block=True)
 

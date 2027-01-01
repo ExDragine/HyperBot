@@ -2,42 +2,32 @@
 
 import asyncio
 import importlib
-import sys
 import threading
 import types
-from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import event
-from sqlmodel import Session, create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session
 
-from utils.agent_context import AgentContext
-from utils.agent_protocol import AgentArtifact, ConversationRef
+from core.adapters.scheduler.dispatch import HandlerDispatcher
+from core.bootstrap import services
+from core.contracts import AgentArtifact, ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.contracts.tasks import TaskRunResult
+from core.runtime.runtime_gateway import HyperBotRuntime
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "plugins"
-
-plugins_pkg = types.ModuleType("plugins")
-plugins_pkg.__path__ = [str(PACKAGE_ROOT)]
-sys.modules.setdefault("plugins", plugins_pkg)
-
-clockwork_pkg = types.ModuleType("plugins.clockwork")
-clockwork_pkg.__path__ = [str(PACKAGE_ROOT / "clockwork")]
-sys.modules.setdefault("plugins.clockwork", clockwork_pkg)
-
-task_manager_module = importlib.import_module("plugins.clockwork.task_manager")
-task_models_module = importlib.import_module("plugins.clockwork.task_models")
+task_manager_module = importlib.import_module("core.adapters.scheduler.task_manager")
+task_models_module = importlib.import_module("core.infrastructure.database.tasks")
 agent_task_handler_module = importlib.import_module("plugins.clockwork.agent_task_handler")
 
-TaskExecutor = task_manager_module.TaskExecutor
-TaskManager = task_manager_module.TaskManager
+make_manager = task_manager_module.build_task_manager
 TaskConfig = task_models_module.TaskConfig
 TaskExecutionHistory = task_models_module.TaskExecutionHistory
 TaskGroupMapping = task_models_module.TaskGroupMapping
 ScheduledTaskMetadata = task_models_module.ScheduledTaskMetadata
-TaskRunResult = task_models_module.TaskRunResult
 
 
 def test_task_schema_rejects_missing_output_summary(tmp_path):
@@ -45,9 +35,9 @@ def test_task_schema_rejects_missing_output_summary(tmp_path):
     TaskExecutionHistory.__table__.create(engine)
     with engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE taskexecutionhistory DROP COLUMN output_summary")
-    manager = TaskManager(DummyScheduler(), engine)
+    manager = make_manager(DummyScheduler(), engine)
     with pytest.raises(RuntimeError, match="缺少列 output_summary"):
-        manager.ensure_schema()
+        manager.store.ensure_schema()
     with engine.connect() as conn:
         columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(taskexecutionhistory)")}
     assert "output_summary" not in columns
@@ -56,7 +46,6 @@ def test_task_schema_rejects_missing_output_summary(tmp_path):
 def test_cenc_is_not_a_clockwork_task_anymore():
     task_handlers_module = importlib.import_module("plugins.clockwork.task_handlers")
 
-    assert "eq_cenc" not in TaskManager.JOB_ID_TO_CONFIG_KEY
     assert not hasattr(task_handlers_module, "eq_cenc")
 
 
@@ -106,7 +95,7 @@ def task_manager(tmp_path):
     TaskExecutionHistory.metadata.create_all(engine)
     ScheduledTaskMetadata.metadata.create_all(engine)
     scheduler = DummyScheduler()
-    manager = TaskManager(cast(AsyncIOScheduler, scheduler), engine)
+    manager = make_manager(cast(AsyncIOScheduler, scheduler), engine)
     manager.set_job_func(lambda job_id: None)
     return manager
 
@@ -123,7 +112,7 @@ async def test_register_and_update_task(task_manager):
         group_ids=[1, 1, 2],
     )
     assert task.job_id == "job1"
-    assert "job1" in task_manager.scheduler.jobs
+    assert "job1" in task_manager.schedule.scheduler.jobs
 
     duplicate = await task_manager.register_task(
         job_id="job1",
@@ -200,9 +189,9 @@ async def test_task_executor_execute_paths(monkeypatch, task_manager):
         group_ids=[],
     )
 
-    executor = TaskExecutor(task_manager)
+    executor = services.task_executor(task_manager)
 
-    monkeypatch.setattr(executor, "_load_handler", lambda m, f: handler)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda m, f: handler)
     await executor.execute("job3")
     assert handler_called["count"] == 1
     stats = await task_manager.get_task_statistics("job3")
@@ -211,7 +200,7 @@ async def test_task_executor_execute_paths(monkeypatch, task_manager):
     async def failing_handler(**kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(executor, "_load_handler", lambda m, f: failing_handler)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda m, f: failing_handler)
     await executor.execute("job3")
     history = await task_manager.get_execution_history("job3")
     assert history[0].status in {"failed", "success"}
@@ -237,15 +226,15 @@ async def test_date_scheduled_task_archives_after_success(monkeypatch, task_mana
         target_id="1",
     )
 
-    executor = TaskExecutor(task_manager)
-    monkeypatch.setattr(executor, "_load_handler", lambda m, f: handler)
+    executor = services.task_executor(task_manager)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda m, f: handler)
     await executor.execute("scheduled_date")
 
     metadata = await task_manager.get_task_metadata("scheduled_date")
     task = await task_manager.get_task("scheduled_date")
     assert metadata is not None and metadata.archived is True
     assert task is not None and task.enabled is False
-    assert "scheduled_date" not in task_manager.scheduler.jobs
+    assert "scheduled_date" not in task_manager.schedule.scheduler.jobs
 
 
 @pytest.mark.asyncio
@@ -265,12 +254,12 @@ async def test_agent_failure_is_not_delivered_or_archived(monkeypatch, task_mana
     async def unexpected_delivery(*_args):
         pytest.fail("An unsuccessful task must not deliver a success response")
 
-    monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", task_manager)
     monkeypatch.setattr(agent_task_handler_module, "resolve_qq_bot", {"99": object()}.__getitem__)
-    monkeypatch.setattr(agent_task_handler_module, "ChatEngine", FailingCognitive)
+    monkeypatch.setattr(agent_task_handler_module, "AcpRuntime", lambda: HyperBotRuntime(FailingCognitive()))
     monkeypatch.setattr(agent_task_handler_module, "_send_final_text", unexpected_delivery)
-    executor = TaskExecutor(task_manager)
-    monkeypatch.setattr(executor, "_load_handler", lambda *_args: agent_task_handler_module.run_agent_task)
+    executor = services.task_executor(task_manager)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_args: agent_task_handler_module.run_agent_task)
     await executor.execute("failed_date")
     metadata = await task_manager.get_task_metadata("failed_date")
     assert metadata is not None and not metadata.archived
@@ -289,34 +278,38 @@ async def test_cancelled_task_is_recorded_and_cancellation_propagates(monkeypatc
     async def cancelled(**kwargs):
         raise asyncio.CancelledError
 
-    executor = TaskExecutor(task_manager)
-    monkeypatch.setattr(executor, "_load_handler", lambda *_args: cancelled)
+    executor = services.task_executor(task_manager)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_args: cancelled)
     with pytest.raises(asyncio.CancelledError):
         await executor.execute("cancelled")
     history = await task_manager.get_execution_history("cancelled")
     assert history[0].status == "cancelled"
 
 
-def test_daily_news_legacy_handler_is_a_compatibility_wrapper():
-    task_handlers_module = importlib.import_module("plugins.clockwork.task_handlers")
-
-    assert callable(task_handlers_module.daily_news)
-
-
 @pytest.mark.asyncio
-async def test_clockwork_daily_news_delegates_to_news_plugin(monkeypatch):
-    task_handlers_module = importlib.import_module("plugins.clockwork.task_handlers")
-    scheduler_module = importlib.import_module("plugins.news.scheduler")
+@pytest.mark.parametrize(("job_id", "legacy"), [
+    ("daily_news", "plugins.clockwork.task_handlers"),
+    ("daily_news", "plugins.news.scheduler"),
+    ("custom_news", "hyperbot.adapters.news.scheduler"),
+])
+async def test_daily_news_handler_migrates_before_restore(task_manager, monkeypatch, job_id, legacy):
+    task = await task_manager.register_task(
+        job_id=job_id, name="News", handler_module=legacy, handler_function="daily_news",
+        trigger_type="cron", trigger_args={"hour": "17"}, group_ids=[202], enabled=False,
+    )
+    await task_manager_module.migrate_news_handler(task_manager)
+    await task_manager_module.migrate_news_handler(task_manager)
+    restored = await task_manager.get_task(job_id)
+    assert restored.handler_module == "core.adapters.news.scheduler"
+    assert not restored.enabled and restored.trigger_args == task.trigger_args
+    assert await task_manager.get_task_groups(job_id) == [202]
+    scheduler_module = importlib.import_module(restored.handler_module)
     expected = TaskRunResult(groups_sent=[202], messages_sent=1, output_summary="news ready")
-
-    async def fake_news(**kwargs):
-        assert kwargs == {"job_id": "daily_news"}
-        return expected
-
-    monkeypatch.setattr(scheduler_module, "daily_news", fake_news)
-
-    result = await task_handlers_module.daily_news(job_id="daily_news")
-
+    run = AsyncMock(return_value=expected)
+    monkeypatch.setattr(scheduler_module, "daily_news", run)
+    await task_manager.enable_task(job_id)
+    result = await services.task_executor(task_manager).execute(job_id)
+    run.assert_awaited_once_with(job_id=job_id, group_ids=(202,))
     assert result is expected
 
 
@@ -329,13 +322,13 @@ async def test_agent_task_final_group_delivery_mentions_owner(monkeypatch, task_
         owner_user_id="456", prompt="提醒我喝水", trigger_type="date", bot_user_id="99",
         trigger_args={"run_date": "2099-01-01T00:00:00+08:00"},
     )
-    task_manager.set_job_func(TaskExecutor(task_manager).execute)
+    task_manager.set_job_func(services.task_executor(task_manager).execute)
 
     class DummyCognitive:
         async def chat_agent(self, *_args, **kwargs):
             agent_calls.append(kwargs)
             return {
-                "uni_messages": [],
+                "artifacts": [],
                 "response": {"messages": [types.SimpleNamespace(text="该喝水了")]},
             }
 
@@ -344,8 +337,8 @@ async def test_agent_task_final_group_delivery_mentions_owner(monkeypatch, task_
             calls.append(kwargs)
             return types.SimpleNamespace(message_seq=77)
 
-    monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
-    monkeypatch.setattr(agent_task_handler_module, "ChatEngine", lambda: DummyCognitive())
+    monkeypatch.setattr(services.host(), "tasks", task_manager)
+    monkeypatch.setattr(agent_task_handler_module, "AcpRuntime", lambda: HyperBotRuntime(DummyCognitive()))
     monkeypatch.setattr(agent_task_handler_module, "resolve_qq_bot", {"99": DummyBot()}.__getitem__)
 
     result = await agent_task_handler_module.run_agent_task("scheduled_1")
@@ -369,8 +362,8 @@ async def test_handler_failed_delivery_is_recorded_as_failure(monkeypatch, task_
         job_id="news_partial", name="News", handler_module="module", handler_function="func",
         trigger_type="interval", trigger_args={"minutes": 1}, group_ids=[9, 10],
     )
-    executor = TaskExecutor(task_manager)
-    monkeypatch.setattr(executor, "_load_handler", lambda m, f: handler)
+    executor = services.task_executor(task_manager)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda m, f: handler)
     await executor.execute("news_partial")
     stats = await task_manager.get_task_statistics("news_partial")
     assert stats["failed_runs"] == 1
@@ -386,8 +379,8 @@ async def test_handler_failed_delivery_is_recorded_as_failure(monkeypatch, task_
 async def test_news_scheduler_reports_persisted_delivery_outcome(monkeypatch, delivered, expected):
     from unittest.mock import AsyncMock
 
-    from plugins.news import scheduler
-    from plugins.news.config import NewsConfig
+    from core.adapters.news import scheduler
+    from core.application.news.config import NewsConfig
 
     repository = types.SimpleNamespace(deliveries=AsyncMock(return_value=[
         {"target": str(group), "state": "sent" if group in delivered else "failed"}
@@ -398,7 +391,7 @@ async def test_news_scheduler_reports_persisted_delivery_outcome(monkeypatch, de
     )))
     monkeypatch.setattr(scheduler, "deliver", AsyncMock(return_value=[]))
     manager = types.SimpleNamespace(get_task_groups=AsyncMock(return_value=[9, 10]))
-    monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", manager)
     result = await scheduler.daily_news()
     assert result.status == expected
     assert result.messages_sent == 0
@@ -412,11 +405,26 @@ async def _register_once(manager, job_id="once", *, target_type="group", account
     )
 
 
-async def test_automatic_group_update_changes_context_media_final_send_and_history(task_manager, monkeypatch):
-    from plugins.dashboard.api.tasks_routes import GroupsUpdate, get_task, update_groups
+async def test_claim_is_an_immutable_snapshot_and_delivery_still_rechecks_storage(task_manager):
+    from dataclasses import FrozenInstanceError
 
+    from core.contracts.tasks import ScheduledJob, TaskClaim
+
+    await _register_once(task_manager)
+    claim = (await task_manager.claim_execution("once", 60))
+    assert isinstance(claim, TaskClaim)
+    assert claim.metadata == ScheduledJob("10", "group", "20", "test", "final", False)
+    assert claim.is_agent and claim.bot_user_id == "99"
+    with pytest.raises(FrozenInstanceError):
+        claim.metadata.target_id = "30"
+    await task_manager.disable_task("once")
+    with pytest.raises(RuntimeError, match="执行权或投递目标"):
+        await task_manager.begin_agent_delivery("once", claim.token, "group", "20")
+
+
+async def test_automatic_group_update_changes_context_media_final_send_and_history(task_manager, monkeypatch):
     await _register_once(task_manager, account="99")
-    task_manager.set_job_func(TaskExecutor(task_manager).execute)
+    task_manager.set_job_func(services.task_executor(task_manager).execute)
     receipt = AgentArtifact("image", b"chart", "image/png")
     chat = AsyncMock(return_value={
         "response": {"messages": [types.SimpleNamespace(text="ok")]},
@@ -433,17 +441,17 @@ async def test_automatic_group_update_changes_context_media_final_send_and_histo
     assert await task_manager.get_task_groups("once") == [20]
     assert (await task_manager.get_task_metadata("once")).target_id == "20"
     module = agent_task_handler_module
-    monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", task_manager)
     monkeypatch.setattr(module, "resolve_qq_bot", {"99": bot}.__getitem__)
-    monkeypatch.setattr(module, "ChatEngine", lambda: types.SimpleNamespace(chat_agent=chat))
+    monkeypatch.setattr(module, "AcpRuntime", lambda: HyperBotRuntime(types.SimpleNamespace(chat_agent=chat)))
     def build_messages(artifacts):
         assert artifacts == (receipt,)
         return [artifact]
 
     monkeypatch.setattr(module, "qq_artifact_messages", build_messages)
-    await update_groups("once", GroupsUpdate(group_ids=[30, 30]), task_manager=task_manager)
-    detail = await get_task("once", task_manager=task_manager)
-    assert detail["metadata"]["target_id"] == "30" and detail["groups"] == [30]
+    assert await task_manager.update_task_groups("once", [30, 30])
+    assert (await task_manager.get_task_metadata("once")).target_id == "30"
+    assert await task_manager.get_task_groups("once") == [30]
     result = await task_manager.run_task_now("once")
     assert result.status == "success" and result.messages_sent == 2
     assert chat.await_args.kwargs["group_id"] == 30
@@ -465,12 +473,12 @@ async def test_invalid_automatic_targets_do_not_corrupt_mappings_or_run(task_man
     assert not await task_manager.update_task_groups("dm", [30])
     assert await task_manager.get_task_groups("dm") == []
     assert await task_manager.get_task_groups("once") == [20]
-    with Session(task_manager.engine) as session:
+    with Session(task_manager.store.engine) as session:
         session.add(TaskGroupMapping(job_id="once", group_id=30))
         session.commit()
-    executor = TaskExecutor(task_manager)
+    executor = services.task_executor(task_manager)
     handler = AsyncMock()
-    monkeypatch.setattr(executor, "_load_handler", lambda *_: handler)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_: handler)
     result = await executor.execute("once")
     assert result.status == "failed" and "目标不一致" in result.message
     handler.assert_not_called()
@@ -482,7 +490,7 @@ async def test_retarget_failure_rolls_back_both_target_and_mapping(task_manager,
     monkeypatch.setattr(task_manager, "_can_reach_group", AsyncMock(return_value=True))
     await _register_once(task_manager)
 
-    @event.listens_for(task_manager.engine, "commit", once=True)
+    @event.listens_for(task_manager.store.engine, "commit", once=True)
     def fail_commit(connection):
         raise RuntimeError("simulated failed commit")
 
@@ -505,10 +513,10 @@ async def test_system_metadata_does_not_restrict_multi_group_tasks(task_manager)
 
 async def test_scheduled_and_manual_runs_share_a_database_claim(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'race.db'}"
-    first, second = [TaskManager(DummyScheduler(), create_engine(url)) for _ in range(2)]
-    TaskConfig.metadata.create_all(first.engine)
+    first, second = [make_manager(DummyScheduler(), create_engine(url)) for _ in range(2)]
+    TaskConfig.metadata.create_all(first.store.engine)
     for manager in (first, second):
-        manager.set_job_func(TaskExecutor(manager).execute)
+        manager.set_job_func(services.task_executor(manager).execute)
     await _register_once(first)
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -518,9 +526,9 @@ async def test_scheduled_and_manual_runs_share_a_database_claim(tmp_path, monkey
         return TaskRunResult(messages_sent=1, groups_sent=[20])
 
     handler = AsyncMock(side_effect=run)
-    monkeypatch.setattr(TaskExecutor, "_load_handler", lambda *_: handler)
+    monkeypatch.setattr(HandlerDispatcher, "_load_handler", lambda *_: handler)
     async with asyncio.timeout(5), asyncio.TaskGroup() as jobs:
-        scheduled = jobs.create_task(first.scheduler.jobs["once"]["func"]("once"))
+        scheduled = jobs.create_task(first.schedule.scheduler.jobs["once"]["func"]("once"))
         await entered.wait()
         assert (await second.run_task_now("once")).status == "busy"
         assert not await second.update_task_groups("once", [30])
@@ -531,28 +539,23 @@ async def test_scheduled_and_manual_runs_share_a_database_claim(tmp_path, monkey
     assert (await second.get_task("once")).success_runs == 1
     assert (await second.run_task_now("once")).status == "skipped"
     handler.assert_awaited_once()
-    first.engine.dispose()
-    second.engine.dispose()
+    first.store.engine.dispose()
+    second.store.engine.dispose()
 
 
-@pytest.mark.parametrize("outcome,code", [("skipped", 409), ("failed", 502), ("timeout", 504), ("raised", 502)])
-async def test_manual_run_propagates_actual_result(task_manager, monkeypatch, outcome, code):
-    from fastapi import HTTPException
-
-    from plugins.dashboard.api.tasks_routes import run_task
-
+@pytest.mark.parametrize("outcome", ["skipped", "failed", "timeout", "raised"])
+async def test_manual_run_propagates_actual_result(task_manager, monkeypatch, outcome):
     await _register_once(task_manager)
-    executor = TaskExecutor(task_manager)
+    executor = services.task_executor(task_manager)
     task_manager.set_job_func(executor.execute)
     handler = AsyncMock(return_value=TaskRunResult(status="failed"))
     if outcome == "skipped":
         await task_manager.disable_task("once")
     elif outcome in ("timeout", "raised"):
         handler.side_effect = TimeoutError() if outcome == "timeout" else ValueError("internal")
-    monkeypatch.setattr(executor, "_load_handler", lambda *_: handler)
-    with pytest.raises(HTTPException) as exc:
-        await run_task("once", task_manager=task_manager)
-    assert exc.value.status_code == code and "internal" not in exc.value.detail
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_: handler)
+    result = await task_manager.run_task_now("once")
+    assert result.status == ("failed" if outcome == "raised" else outcome)
     history = await task_manager.get_execution_history("once")
     assert history[0].status == ("failed" if outcome == "raised" else outcome)
     assert not (await task_manager.get_task_metadata("once")).archived
@@ -561,7 +564,7 @@ async def test_manual_run_propagates_actual_result(task_manager, monkeypatch, ou
 async def test_frozen_clock_does_not_merge_scheduled_tasks(task_manager, load_tool_module, monkeypatch):
     tool = load_tool_module("scheduled_task")
     monkeypatch.setattr(tool, "time", types.SimpleNamespace(time=lambda: 123.0))
-    monkeypatch.setattr(sys.modules["plugins.clockwork"], "task_manager", task_manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", task_manager)
     for target in (20, 30):
         await tool.create_scheduled_task_record(
             name=str(target), prompt=f"to {target}", trigger_type="interval", trigger_args={"minutes": 5},
@@ -570,17 +573,15 @@ async def test_frozen_clock_does_not_merge_scheduled_tasks(task_manager, load_to
         )
     metadata = await task_manager.get_task_metadata_map()
     assert {(m.target_id, m.prompt) for m in metadata.values()} == {("20", "to 20"), ("30", "to 30")}
-    assert len(task_manager.scheduler.jobs) == 2
+    assert len(task_manager.schedule.scheduler.jobs) == 2
 
 
 @pytest.mark.parametrize("size", [20, 100])
-async def test_dashboard_list_is_batched_off_loop_and_keeps_system_tasks(tmp_path, size):
-    from plugins.dashboard.api.tasks_routes import get_task, list_tasks
-
+async def test_task_list_is_batched_off_loop_and_keeps_system_tasks(tmp_path, size):
     engine = create_engine(f"sqlite:///{tmp_path / 'list.db'}")
     TaskConfig.metadata.create_all(engine)
-    manager = TaskManager(DummyScheduler(), engine)
-    manager.set_job_func(TaskExecutor(manager).execute)
+    manager = make_manager(DummyScheduler(), engine)
+    manager.set_job_func(services.task_executor(manager).execute)
     for i in range(size):
         await _register_once(manager, f"job_{i}")
     await manager.archive_task("job_1")
@@ -594,20 +595,20 @@ async def test_dashboard_list_is_batched_off_loop_and_keeps_system_tasks(tmp_pat
     def record(conn, cursor, statement, *args):
         sql_threads.append(threading.get_ident())
 
-    payload = await list_tasks(task_manager=manager)
-    assert payload["count"] == size
+    rows = await manager.list_task_details()
+    assert len(rows) == size
     assert len(sql_threads) <= 3 and threading.get_ident() not in sql_threads
-    tasks = {task["job_id"]: task for task in payload["tasks"]}
-    assert tasks["system"]["groups"] == [2, 3] and tasks["system"]["metadata"] is None
-    assert tasks["job_2"]["groups"] == [20] and "job_1" not in tasks
-    assert (await list_tasks(keyword="job_", include_archived=True, task_manager=manager))["count"] == size
-    assert (await list_tasks(keyword="missing", task_manager=manager))["count"] == 0
+    tasks = {task.job_id: (groups, metadata) for task, groups, metadata in rows}
+    assert tasks["system"] == ([2, 3], None)
+    assert tasks["job_2"][0] == [20] and "job_1" not in tasks
+    assert len(await manager.list_task_details(keyword="job_", include_archived=True)) == size
+    assert not await manager.list_task_details(keyword="missing")
     assert len(await manager.list_tasks(owner_user_id="10")) == size - 1
     sql_threads.clear()
-    assert (await get_task("job_1", task_manager=manager))["metadata"]["archived"]
+    assert (await manager.list_task_details(job_id="job_1", include_archived=True))[0][2].archived
     assert len(sql_threads) <= 3 and threading.get_ident() not in sql_threads
     sql_threads.clear()
-    assert (await list_tasks(keyword="system", task_manager=manager))["count"] == 1
+    assert len(await manager.list_task_details(keyword="system")) == 1
     assert len(sql_threads) <= 3 and threading.get_ident() not in sql_threads
     engine.dispose()
 
@@ -615,11 +616,11 @@ async def test_dashboard_list_is_batched_off_loop_and_keeps_system_tasks(tmp_pat
 @pytest.mark.parametrize("outcome", ["timeout", "cancelled", "partial", "unknown"])
 async def test_date_does_not_replay_after_uncertain_delivery(task_manager, monkeypatch, outcome):
     await _register_once(task_manager)
-    executor = TaskExecutor(task_manager)
+    executor = services.task_executor(task_manager)
     task_manager.set_job_func(executor.execute)
 
     async def deliver(job_id, claim_token, **kwargs):
-        task_manager.begin_agent_delivery(job_id, claim_token, "group", "20")
+        await task_manager.begin_agent_delivery(job_id, claim_token, "group", "20")
         if outcome == "timeout":
             raise TimeoutError
         if outcome == "cancelled":
@@ -627,7 +628,7 @@ async def test_date_does_not_replay_after_uncertain_delivery(task_manager, monke
         return TaskRunResult(status=outcome, messages_sent=int(outcome == "partial"))
 
     handler = AsyncMock(side_effect=deliver)
-    monkeypatch.setattr(executor, "_load_handler", lambda *_: handler)
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_: handler)
     expected = "partial" if outcome == "partial" else "unknown"
     if outcome == "cancelled":
         with pytest.raises(asyncio.CancelledError):
@@ -637,7 +638,7 @@ async def test_date_does_not_replay_after_uncertain_delivery(task_manager, monke
     assert (await task_manager.get_execution_history("once"))[0].status == expected
     assert not (await task_manager.get_task("once")).enabled
     assert not (await task_manager.get_task_metadata("once")).archived
-    assert "once" not in task_manager.scheduler.jobs
+    assert "once" not in task_manager.schedule.scheduler.jobs
     assert (await task_manager.run_task_now("once")).status == "skipped"
     handler.assert_awaited_once()
 
@@ -647,14 +648,14 @@ async def test_unbound_legacy_task_refuses_to_guess_account(task_manager, monkey
         await _register_once(task_manager, account="")
     assert await task_manager.get_task("once") is None
     await _register_once(task_manager)
-    with Session(task_manager.engine) as session, session.begin():
+    with Session(task_manager.store.engine) as session, session.begin():
         session.delete(session.get(task_models_module.ScheduledTaskAccount, "once"))
     assert not await task_manager.update_task_groups("once", [30])
     module = agent_task_handler_module
-    monkeypatch.setattr(clockwork_pkg, "task_manager", task_manager, raising=False)
+    monkeypatch.setattr(services.host(), "tasks", task_manager)
     monkeypatch.setattr(module, "resolve_qq_bot", lambda *_: pytest.fail("Unbound account lookup"))
-    monkeypatch.setattr(module, "ChatEngine", lambda: pytest.fail("Wrong account"))
-    result = await TaskExecutor(task_manager).execute("once")
+    monkeypatch.setattr(module, "AcpRuntime", lambda: pytest.fail("Wrong account"))
+    result = await services.task_executor(task_manager).execute("once")
     assert result.status == "failed"
     assert "未绑定机器人账号" in (await task_manager.get_execution_history("once"))[0].error_message
 
@@ -664,20 +665,20 @@ async def test_stale_runner_cannot_send_or_settle_and_uncertain_send_is_never_re
     claim = task_models_module.TaskExecutionClaim
 
     def expire():
-        with Session(task_manager.engine) as session, session.begin():
+        with Session(task_manager.store.engine) as session, session.begin():
             session.get(claim, "once").expires_at = 0
 
-    _, _, old, _ = task_manager.claim_execution("once", 60)
+    old = (await task_manager.claim_execution("once", 60)).token
     expire()
-    _, _, current, _ = task_manager.claim_execution("once", 60)
+    current = (await task_manager.claim_execution("once", 60)).token
     assert old != current
     with pytest.raises(RuntimeError, match="执行权"):
-        task_manager.begin_agent_delivery("once", old, "group", "20")
+        await task_manager.begin_agent_delivery("once", old, "group", "20")
     with pytest.raises(RuntimeError, match="执行权"):
         await task_manager.log_execution("once", "success", 1000, claim_token=old)
-    task_manager.begin_agent_delivery("once", current, "group", "20")
+    await task_manager.begin_agent_delivery("once", current, "group", "20")
     expire()
-    assert task_manager.claim_execution("once", 60).status == "unknown"
+    assert (await task_manager.claim_execution("once", 60)).status == "unknown"
     assert not await task_manager.get_execution_history("once")
 
 
@@ -686,9 +687,9 @@ async def test_manual_task_without_receipt_does_not_claim_configured_groups(task
         job_id="legacy", name="legacy", handler_module="other_module", handler_function="legacy",
         trigger_type="interval", trigger_args={"minutes": 5}, group_ids=[20, 30],
     )
-    executor = TaskExecutor(task_manager)
+    executor = services.task_executor(task_manager)
     task_manager.set_job_func(executor.execute)
-    monkeypatch.setattr(executor, "_load_handler", lambda *_: AsyncMock(return_value=None))
+    monkeypatch.setattr(executor.dispatch, "_load_handler", lambda *_: AsyncMock(return_value=None))
     result = await task_manager.run_task_now("legacy")
     assert result.status == "unknown" and not result
     record = (await task_manager.get_execution_history("legacy"))[0]
@@ -715,6 +716,6 @@ async def test_earth_now_cannot_report_success_for_empty_image(task_manager, mon
         job_id="earth_now", name="Earth", handler_module="plugins.clockwork.task_handlers",
         handler_function="earth_now", trigger_type="interval", trigger_args={"minutes": 5}, group_ids=[20],
     )
-    task_manager.set_job_func(TaskExecutor(task_manager).execute)
+    task_manager.set_job_func(services.task_executor(task_manager).execute)
     result = await task_manager.run_task_now("earth_now")
     assert result.status == "failed" and result.messages_sent == 0

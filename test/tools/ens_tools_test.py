@@ -6,7 +6,7 @@ import pytest
 @pytest.fixture
 def vep_prefix():
     """模拟由 ``vep`` 前缀触发专业 ENS 工具。"""
-    from utils.ens_gate import _ens_prefix
+    from core.contracts.ens_gate import _ens_prefix
 
     token = _ens_prefix.set("vep")
     try:

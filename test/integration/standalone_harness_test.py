@@ -25,8 +25,8 @@ blocked = []
 
 class NoTransport:
     def find_spec(self, name, path=None, target=None):
-        if name.startswith(("nonebot", "plugins.", "tools.milky_", "utils.providers.deepseek.tools")) or name in {
-            "plugins", "utils.alconna", "utils.message", "utils.milky_tools", "tools.memory", "tools.adapter",
+        if name.startswith(("nonebot", "plugins.", "tools.milky_", "core.providers.deepseek.tools")) or name in {
+            "plugins", "core.adapters.milky.alconna", "core.adapters.milky.message", "core.application.qq.milky_tools", "tools.memory", "tools.adapter",
             "tools.scheduled_task", "tools.reminder",
         }:
             blocked.append(name)
@@ -35,11 +35,13 @@ class NoTransport:
 sys.meta_path.insert(0, NoTransport())
 
 from test.integration.scripted_model import answer, scripted_model
-from utils.agent_protocol import ConversationRef, Participant
-from utils.agents import cognitive
-from utils.agents.runtime_gateway import AgentRuntimeRequest, HyperBotRuntime
-from utils.agents.subagents import document
-from utils.tool_registry import QQ_TOOL_NAMES, tool
+from core.contracts import ConversationRef, Participant
+from core.runtime import cognitive
+from core.contracts.runtime import AgentRuntimeRequest
+from core.runtime.runtime_gateway import HyperBotRuntime
+from core.runtime.subagents import document
+from core.contracts.tools import QQ_TOOL_NAMES
+from core.capabilities.tool_registry import tool
 
 seen, events = [], []
 

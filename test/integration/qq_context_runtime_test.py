@@ -17,14 +17,14 @@ import nonebot
 nonebot.init(driver="~fastapi", log_level="ERROR")
 nonebot.require("nonebot_plugin_alconna")
 from test.integration.scripted_model import answer, scripted_model, pai
-from utils.agents import cognitive
-from utils.agents.session_context import QQ_TRIGGER_ID_PREFIX
-from utils.configs import EnvConfig
-from utils.database import MessageDatabase
+from core.runtime import cognitive
+from core.runtime.session_context import QQ_TRIGGER_ID_PREFIX
+from test.configuration import overrides
+from core.infrastructure.database import MessageDatabase
 from tools import agent_tools
 from unittest.mock import Mock
 from nonebot.adapters.milky import Bot
-from plugins.agent.adapters.milky_services import MilkyServices
+from core.adapters.milky.bindings.milky_services import MilkyServices
 bot = Mock(spec=Bot)
 bot.self_id = "99"
 host = MilkyServices()
@@ -39,7 +39,7 @@ async def no_capture(_):
 
 async def main():
     MessageDatabase()
-    EnvConfig.ADVAN_MODEL = "contract-model"
+    overrides().ADVAN_MODEL = "contract-model"
     cognitive.detect_browser_capture_intent = no_capture
     cognitive.build_document_spec = lambda: None
     load = {"name": "load_capability", "args": {"id": "qq-group"}, "id": "read"}

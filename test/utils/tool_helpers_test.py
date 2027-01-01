@@ -4,11 +4,11 @@ import base64
 
 import pytest
 
-from utils.agents.transcript import TurnMessage
+from core.contracts.transcript import TurnMessage
 
 
 def test_tool_state_view_decodes_media():
-    from utils.tool_helpers import ToolStateView
+    from core.capabilities.tool_helpers import ToolStateView
 
     image_payload = b"image-bytes"
     video_payload = b"video-bytes"
@@ -38,7 +38,7 @@ def test_tool_state_view_decodes_media():
 
 
 def test_tool_state_view_prefers_injected_binary_inputs():
-    from utils.tool_helpers import ToolStateView
+    from core.capabilities.tool_helpers import ToolStateView
 
     view = ToolStateView({"image_inputs": [b"first", b"latest"]})
 
@@ -50,7 +50,7 @@ def test_tool_state_view_prefers_injected_binary_inputs():
 
 
 def test_tool_state_view_decodes_standard_media_blocks():
-    from utils.tool_helpers import ToolStateView
+    from core.capabilities.tool_helpers import ToolStateView
 
     state = {
         "messages": [
@@ -80,7 +80,7 @@ def test_tool_state_view_decodes_standard_media_blocks():
 
 @pytest.mark.parametrize("as_object", [False, True])
 def test_tool_state_view_skips_pinned_skill_instructions(as_object):
-    from utils.tool_helpers import ToolStateView
+    from core.capabilities.tool_helpers import ToolStateView
 
     messages = [
         {"role": "user", "content": [{
@@ -96,7 +96,7 @@ def test_tool_state_view_skips_pinned_skill_instructions(as_object):
 
 
 def test_tool_state_view_does_not_reuse_images_from_an_older_request():
-    from utils.tool_helpers import ToolStateView
+    from core.capabilities.tool_helpers import ToolStateView
 
     view = ToolStateView({"messages": [
         {"role": "user", "content": [{

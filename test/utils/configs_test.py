@@ -8,19 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 
-def test_dashboard_default_and_published_placeholder_use_the_same_local_key(tmp_path, monkeypatch):
-    from utils.configs import DashboardConfig, _runtime_dashboard_secret
-
-    monkeypatch.chdir(tmp_path)
-    assert DashboardConfig().jwt_secret == ""
-    generated = _runtime_dashboard_secret("")
-    assert generated and generated != "frontier-dashboard-default-secret"
-    assert _runtime_dashboard_secret("frontier-dashboard-default-secret") == generated
-    assert _runtime_dashboard_secret("configured-key") == "configured-key"
-
-
 def test_agent_runtime_defaults_to_native_and_rejects_typos():
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     assert parse_config({"config_version": 2}).agent.runtime == "pydantic_ai"
     assert parse_config({"config_version": 2, "agent": {"runtime": "pydantic_ai"}}).agent.runtime == "pydantic_ai"
@@ -30,8 +19,20 @@ def test_agent_runtime_defaults_to_native_and_rejects_typos():
         parse_config({"config_version": 2, "agent": {"runtime": "pyndatic"}})
 
 
+def test_removed_dashboard_settings_do_not_survive_in_runtime_config():
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
+
+    config = {"config_version": 2, "dashboard": {"password": "unused", "jwt_secret": "retired"}}
+    settings = parse_config(config)
+    assert "dashboard" not in settings.model_dump()
+    assert not any(key.startswith("DASHBOARD_") for key in vars(overrides()))
+    assert config["dashboard"]["jwt_secret"] == "retired"
+
+
 def test_retired_settings_are_ignored_without_mutating_existing_config():
-    from utils.configs import EnvConfig, parse_config
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
 
     retired = {
         "agent": {
@@ -64,94 +65,96 @@ def test_retired_settings_are_ignored_without_mutating_existing_config():
         assert fields.keys().isdisjoint(parsed.model_dump())
         for key in fields:
             assert not hasattr(parsed, key)
-            assert not hasattr(EnvConfig, key.upper())
+            assert not hasattr(overrides(), key.upper())
 
 
 @pytest.mark.parametrize("section", ["features", "limits", "agent"])
 def test_unknown_config_fields_remain_strict(section):
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     with pytest.raises(ValidationError, match="extra_forbidden"):
         parse_config({"config_version": 2, section: {"unknown_setting": True}})
 
 
 def test_env_config_defaults(monkeypatch):
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
     monkeypatch.setenv("ZENMUX_API_KEY", "unused-old-key")
-    EnvConfig.reload({"config_version": 2})
-    assert EnvConfig.settings.config_version == 2
-    assert EnvConfig.BASIC_MODEL_PROVIDER == ""
-    assert EnvConfig.BASIC_MODEL_CAPABILITIES == []
-    assert EnvConfig.BASIC_REASONING_EFFORT == ""
-    assert EnvConfig.ADVAN_MODEL_PROVIDER == ""
-    assert EnvConfig.AGENT_CAPABILITY == "medium"
-    assert EnvConfig.DECISION_MODEL == "deepseek-flash"
-    assert EnvConfig.DECISION_MODEL_PROVIDER == "deepseek"
-    assert EnvConfig.DECISION_MODEL_CAPABILITIES == ["text"]
-    assert EnvConfig.SIGNAL_MODEL == "deepseek-flash"
-    assert EnvConfig.SIGNAL_MODEL_PROVIDER == "deepseek"
-    assert EnvConfig.SIGNAL_MODEL_CAPABILITIES == ["text"]
-    assert EnvConfig.DAILY_NEWS_MODEL_PROVIDER == "deepseek_responses"
-    assert EnvConfig.LLM_PROVIDERS["openai"]["api_mode"] == "responses"
-    assert EnvConfig.LLM_PROVIDERS["deepseek"]["type"] == "deepseek"
-    assert EnvConfig.LLM_PROVIDERS["deepseek_responses"]["type"] == "openai"
-    assert EnvConfig.LLM_PROVIDERS["deepseek_responses"]["base_url"] == "https://api.deepseek.com"
-    assert EnvConfig.LLM_PROVIDERS["deepseek_anthropic"]["api_mode"] == "messages"
-    assert EnvConfig.PAINT_MODEL_PROVIDER == EnvConfig.VIDEO_MODEL_PROVIDER == "openai"
-    assert EnvConfig.LLM_PROVIDERS["openai"]["api_key"] == ""
-    assert "paint" not in EnvConfig.LLM_PROVIDERS
-    assert "video" not in EnvConfig.LLM_PROVIDERS
-    assert EnvConfig.VIDEO_MODEL == ""
-    assert EnvConfig.PAINT_SIZE == "auto"
-    assert EnvConfig.PAINT_QUALITY == "auto"
-    assert EnvConfig.VIDEO_SIZE == "1280x720"
-    assert EnvConfig.VIDEO_SECONDS == "8"
-    assert EnvConfig.VIDEO_RATE_LIMIT_MAX_REQUESTS == 1
-    assert EnvConfig.MEDIA_TTL_DAYS == EnvConfig.IMAGE_TTL_DAYS == 30
-    assert EnvConfig.MAX_INLINE_IMAGES == 4
-    assert EnvConfig.MAX_INLINE_MEDIA_BYTES == 20 * 1024 * 1024
-    assert EnvConfig.QQ_TEXT_CANARY_ENABLED is False
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE is False
-    assert EnvConfig.MESSAGE_IMAGE_TEXT_THRESHOLD == 500
-    assert EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK is True
+    overrides().reload({"config_version": 2})
+    assert overrides().settings.config_version == 2
+    assert overrides().BASIC_MODEL_PROVIDER == ""
+    assert overrides().BASIC_MODEL_CAPABILITIES == []
+    assert overrides().BASIC_REASONING_EFFORT == ""
+    assert overrides().ADVAN_MODEL_PROVIDER == ""
+    assert overrides().AGENT_CAPABILITY == "medium"
+    assert overrides().DECISION_MODEL == "deepseek-flash"
+    assert overrides().DECISION_MODEL_PROVIDER == "deepseek"
+    assert overrides().DECISION_MODEL_CAPABILITIES == ["text"]
+    assert overrides().DECISION_MODEL == "deepseek-flash"
+    assert overrides().DECISION_MODEL_PROVIDER == "deepseek"
+    assert overrides().DECISION_MODEL_CAPABILITIES == ["text"]
+    assert overrides().DAILY_NEWS_MODEL_PROVIDER == "deepseek_responses"
+    assert overrides().LLM_PROVIDERS["openai"]["api_mode"] == "responses"
+    assert overrides().LLM_PROVIDERS["deepseek"]["type"] == "deepseek"
+    assert overrides().LLM_PROVIDERS["deepseek_responses"]["type"] == "openai"
+    assert overrides().LLM_PROVIDERS["deepseek_responses"]["base_url"] == "https://api.deepseek.com"
+    assert overrides().LLM_PROVIDERS["deepseek_anthropic"]["api_mode"] == "messages"
+    assert overrides().PAINT_MODEL_PROVIDER == overrides().VIDEO_MODEL_PROVIDER == "openai"
+    assert overrides().LLM_PROVIDERS["openai"]["api_key"] == ""
+    assert "paint" not in overrides().LLM_PROVIDERS
+    assert "video" not in overrides().LLM_PROVIDERS
+    assert overrides().VIDEO_MODEL == ""
+    assert overrides().PAINT_SIZE == "auto"
+    assert overrides().PAINT_QUALITY == "auto"
+    assert overrides().VIDEO_SIZE == "1280x720"
+    assert overrides().VIDEO_SECONDS == "8"
+    assert overrides().VIDEO_RATE_LIMIT_MAX_REQUESTS == 1
+    assert overrides().MEDIA_TTL_DAYS == overrides().IMAGE_TTL_DAYS == 30
+    assert overrides().MAX_INLINE_IMAGES == 4
+    assert overrides().MAX_INLINE_MEDIA_BYTES == 20 * 1024 * 1024
+    assert overrides().QQ_TEXT_CANARY_ENABLED is False
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_MODE is False
+    assert overrides().MESSAGE_IMAGE_TEXT_THRESHOLD == 500
+    assert overrides().MESSAGE_MEDIA_FAKE_IP_FALLBACK is True
 
 
 def test_media_fake_ip_fallback_can_be_disabled():
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
-    EnvConfig.reload({"config_version": 2, "agent": {"message_media_fake_ip_fallback": False}})
-    assert EnvConfig.MESSAGE_MEDIA_FAKE_IP_FALLBACK is False
+    overrides().reload({"config_version": 2, "agent": {"message_media_fake_ip_fallback": False}})
+    assert overrides().MESSAGE_MEDIA_FAKE_IP_FALLBACK is False
 
 
 def test_search_defaults_reload_and_validation():
-    from utils.configs import EnvConfig, parse_config
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
 
-    EnvConfig.reload({"config_version": 2})
-    assert EnvConfig.SEARCH.enabled and EnvConfig.SEARCH.provider == "deepseek_responses"
-    assert EnvConfig.SEARCH.base_url == "https://api.deepseek.com"
-    EnvConfig.reload({"config_version": 2, "search": {"provider": "custom", "content_preview_chars": 1000}})
-    assert EnvConfig.SEARCH.provider == "custom" and EnvConfig.SEARCH.content_preview_chars == 1000
+    overrides().reload({"config_version": 2})
+    assert overrides().SEARCH.enabled and overrides().SEARCH.provider == "deepseek_responses"
+    assert overrides().SEARCH.base_url == "https://api.deepseek.com"
+    overrides().reload({"config_version": 2, "search": {"provider": "custom", "content_preview_chars": 1000}})
+    assert overrides().SEARCH.provider == "custom" and overrides().SEARCH.content_preview_chars == 1000
     for patch in [{"timeout_seconds": 0}, {"max_content_chars": 0}, {"provider": ""}, {"unknown": True}]:
         with pytest.raises(ValidationError):
             parse_config({"config_version": 2, "search": patch})
 
 
 def test_message_image_threshold_reloads_and_rejects_invalid_lengths():
-    from utils.configs import EnvConfig, parse_config
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
 
-    EnvConfig.reload({"config_version": 2, "agent": {"message_image_text_threshold": 2000}})
-    assert EnvConfig.MESSAGE_IMAGE_TEXT_THRESHOLD == 2000
+    overrides().reload({"config_version": 2, "agent": {"message_image_text_threshold": 2000}})
+    assert overrides().MESSAGE_IMAGE_TEXT_THRESHOLD == 2000
     for value in (0, -1):
         with pytest.raises(ValidationError):
             parse_config({"config_version": 2, "agent": {"message_image_text_threshold": value}})
 
 
 def test_env_config_reload_updates_runtime_sections():
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
-    before = EnvConfig.REVISION
-    EnvConfig.reload({
+    before = overrides().REVISION
+    overrides().reload({
         "config_version": 2,
         "auto_reply_policy": {
             "whitelist_mode": True,
@@ -162,26 +165,26 @@ def test_env_config_reload_updates_runtime_sections():
         "features": {"qq_text_canary_enabled": True},
         "models": {"signal_model_provider": "deepseek_responses"},
     })
-    assert EnvConfig.REVISION - before == 1
-    assert EnvConfig.IMAGE_ENABLED is False
-    assert EnvConfig.MEDIA_TTL_DAYS == EnvConfig.IMAGE_TTL_DAYS == 9
-    assert EnvConfig.IMAGE_AUTO_CLEANUP is False
-    assert EnvConfig.QQ_TEXT_CANARY_ENABLED is True
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE is True
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == [1001]
-    assert EnvConfig.AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST == [1002]
-    assert EnvConfig.SIGNAL_MODEL_PROVIDER == "deepseek_responses"
+    assert overrides().REVISION - before == 1
+    assert overrides().IMAGE_ENABLED is False
+    assert overrides().MEDIA_TTL_DAYS == overrides().IMAGE_TTL_DAYS == 9
+    assert overrides().IMAGE_AUTO_CLEANUP is False
+    assert overrides().QQ_TEXT_CANARY_ENABLED is True
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_MODE is True
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == [1001]
+    assert overrides().AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST == [1002]
+    assert overrides().DECISION_MODEL_PROVIDER == "deepseek_responses"
 
-    EnvConfig.reload({"config_version": 2})
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_MODE is False
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == []
-    assert EnvConfig.AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST == []
-    assert EnvConfig.SIGNAL_MODEL_PROVIDER == "deepseek"
-    assert EnvConfig.QQ_TEXT_CANARY_ENABLED is False
+    overrides().reload({"config_version": 2})
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_MODE is False
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == []
+    assert overrides().AGENT_AUTO_REPLY_BLACKLIST_GROUP_LIST == []
+    assert overrides().DECISION_MODEL_PROVIDER == "deepseek"
+    assert overrides().QQ_TEXT_CANARY_ENABLED is False
 
 
 def test_removed_laya_settings_are_ignored_in_existing_config():
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     current = {"config_version": 2, "features": {"agent_enabled": False}}
     legacy = {
@@ -199,10 +202,10 @@ def test_removed_laya_settings_are_ignored_in_existing_config():
     assert parse_config(legacy) == parse_config(current)
 
 
-def test_decision_model_fields_are_canonical_and_old_aliases_follow():
-    from utils.configs import EnvConfig
+def test_decision_model_fields_are_canonical():
+    from test.configuration import overrides
 
-    EnvConfig.reload(
+    overrides().reload(
         {
             "config_version": 2,
             "models": {
@@ -220,17 +223,17 @@ def test_decision_model_fields_are_canonical_and_old_aliases_follow():
         }
     )
 
-    assert EnvConfig.DECISION_MODEL == EnvConfig.SIGNAL_MODEL == "decision-v1"
-    assert EnvConfig.DECISION_MODEL_PROVIDER == EnvConfig.SIGNAL_MODEL_PROVIDER == "decision-provider"
-    assert EnvConfig.LLM_PROVIDERS["decision-provider"]["decision_extra_body"] == {
+    assert overrides().DECISION_MODEL == "decision-v1"
+    assert overrides().DECISION_MODEL_PROVIDER == "decision-provider"
+    assert overrides().LLM_PROVIDERS["decision-provider"]["decision_extra_body"] == {
         "thinking": {"type": "disabled"}
     }
 
 
 def test_media_models_use_explicit_profiles():
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
-    EnvConfig.reload({
+    overrides().reload({
         "config_version": 2,
         "models": {
             "paint_model": "paint",
@@ -246,21 +249,21 @@ def test_media_models_use_explicit_profiles():
         "features": {"video_enabled": False},
         "limits": {"video_rate_limit_max_requests": 2, "agent_llm_timeout_seconds": 1234},
     })
-    assert EnvConfig.PAINT_SIZE == "2048x1152"
-    assert EnvConfig.PAINT_MODEL_PROVIDER == "images"
-    assert EnvConfig.LLM_PROVIDERS["images"]["api_key"] == "sk-paint"
-    assert EnvConfig.LLM_PROVIDERS["images"]["api_mode"] == "chat_completions"
-    assert EnvConfig.VIDEO_MODEL == "custom-video"
-    assert EnvConfig.VIDEO_MODEL_PROVIDER == "videos"
-    assert EnvConfig.LLM_PROVIDERS["videos"]["base_url"] == "https://video.example.com"
-    assert EnvConfig.VIDEO_MODULE_ENABLED is False
-    assert EnvConfig.VIDEO_RATE_LIMIT_MAX_REQUESTS == 2
-    assert EnvConfig.AGENT_LLM_TIMEOUT_SECONDS == 1234
+    assert overrides().PAINT_SIZE == "2048x1152"
+    assert overrides().PAINT_MODEL_PROVIDER == "images"
+    assert overrides().LLM_PROVIDERS["images"]["api_key"] == "sk-paint"
+    assert overrides().LLM_PROVIDERS["images"]["api_mode"] == "chat_completions"
+    assert overrides().VIDEO_MODEL == "custom-video"
+    assert overrides().VIDEO_MODEL_PROVIDER == "videos"
+    assert overrides().LLM_PROVIDERS["videos"]["base_url"] == "https://video.example.com"
+    assert overrides().VIDEO_MODULE_ENABLED is False
+    assert overrides().VIDEO_RATE_LIMIT_MAX_REQUESTS == 2
+    assert overrides().AGENT_LLM_TIMEOUT_SECONDS == 1234
 
 
 @pytest.mark.parametrize("version", [None, 1, 3, True, "2"])
 def test_config_requires_current_version(version):
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     config = {} if version is None else {"config_version": version}
     with pytest.raises(ValueError, match="仅支持 config_version = 2"):
@@ -271,13 +274,13 @@ def test_config_requires_current_version(version):
     "information", "endpoint", "llm_endpoints", "function", "message", "database", "image_memory", "memory",
 ])
 def test_retired_config_sections_are_rejected_without_runtime_changes(section):
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
-    before = EnvConfig.settings, EnvConfig.REVISION
+    before = overrides().settings, overrides().REVISION
     config = {"config_version": 2, section: {}, "features": {"agent_enabled": False}}
     with pytest.raises(ValueError, match="不支持的配置段"):
-        EnvConfig.reload(config)
-    assert (EnvConfig.settings, EnvConfig.REVISION) == before
+        overrides().reload(config)
+    assert (overrides().settings, overrides().REVISION) == before
     assert config[section] == {}
 
 
@@ -289,7 +292,7 @@ def test_retired_config_sections_are_rejected_without_runtime_changes(section):
     {"type": "deepseek", "use_responses_api": True},
 ])
 def test_retired_provider_fields_are_rejected(profile):
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     with pytest.raises(ValueError):
         parse_config({"config_version": 2, "providers": {"retired": profile}})
@@ -301,17 +304,17 @@ def test_retired_provider_fields_are_rejected(profile):
     {"basic_model_use_responses_api": True},
 ])
 def test_retired_model_fields_are_rejected(fields):
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     with pytest.raises(ValueError):
         parse_config({"config_version": 2, "models": fields})
 
 
 def test_v2_config_loads_new_sections_and_keeps_keys_in_toml(monkeypatch):
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
     monkeypatch.setenv("NICKNAME", '["EnvBot", "小助手", "EnvBot", ""]')
-    EnvConfig.reload(
+    overrides().reload(
         {
             "config_version": 2,
             "bot": {"system_prompt": "你是 {name}"},
@@ -360,61 +363,61 @@ def test_v2_config_loads_new_sections_and_keeps_keys_in_toml(monkeypatch):
             "limits": {"agent_llm_timeout_seconds": 120},
             "notifications": {"earth_now_group_id": [1003]},
             "storage": {"query_message_numbers": 20, "image_enabled": False},
-            "dashboard": {"password": "password", "jwt_secret": "v2-secret"},
         }
     )
 
-    assert EnvConfig.BOT_NAME == "EnvBot"
-    assert EnvConfig.BOT_NICKNAMES == ["EnvBot", "小助手"]
-    assert EnvConfig.SYSTEM_PROMPT == "你是 {name}"
-    assert EnvConfig.BASIC_MODEL == "gpt-5-mini"
-    assert EnvConfig.BASIC_MODEL_PROVIDER == "openai_chat"
-    assert EnvConfig.DECISION_MODEL == "gpt-5-nano"
-    assert EnvConfig.DECISION_MODEL_PROVIDER == "openai"
-    assert EnvConfig.ADVAN_MODEL == "gpt-5.4"
-    assert EnvConfig.ADVAN_MODEL_CAPABILITIES == ["text", "vision"]
-    assert EnvConfig.DAILY_NEWS_MODEL == "deepseek-v4-pro"
-    assert EnvConfig.DAILY_NEWS_MODEL_PROVIDER == "deepseek_responses"
-    assert EnvConfig.LLM_PROVIDERS["openai_chat"]["api_mode"] == "chat_completions"
-    assert EnvConfig.LLM_PROVIDERS["openai"]["api_mode"] == "responses"
-    assert EnvConfig.LLM_PROVIDERS["openai"]["native_web_search"] is True
-    assert EnvConfig.LLM_PROVIDERS["openai"]["api_key"] == "sk-v2"
-    assert EnvConfig.LLM_PROVIDERS["openai_chat"]["signal_extra_body"] == {"thinking": {"type": "disabled"}}
-    assert EnvConfig.PAINT_MODEL_PROVIDER == "openai"
-    assert EnvConfig.PAINT_SIZE == "1536x1024"
-    assert EnvConfig.PAINT_QUALITY == "high"
-    assert EnvConfig.VIDEO_MODEL_PROVIDER == "openai"
-    assert EnvConfig.VIDEO_SIZE == "1280x720"
-    assert EnvConfig.VIDEO_SECONDS == "12"
-    assert EnvConfig.AGENT_CAPABILITY == "high"
-    assert EnvConfig.AGENT_BLACKLIST_GROUP_LIST == [1001]
-    assert EnvConfig.AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == [1002]
-    assert EnvConfig.AGENT_LLM_TIMEOUT_SECONDS == 120
-    assert EnvConfig.EARTH_NOW_GROUP_ID == [1003]
-    assert EnvConfig.QUERY_MESSAGE_NUMBERS == 20
-    assert EnvConfig.IMAGE_ENABLED is False
+    assert overrides().BOT_NAME == "EnvBot"
+    assert overrides().BOT_NICKNAMES == ["EnvBot", "小助手"]
+    assert overrides().SYSTEM_PROMPT == "你是 {name}"
+    assert overrides().BASIC_MODEL == "gpt-5-mini"
+    assert overrides().BASIC_MODEL_PROVIDER == "openai_chat"
+    assert overrides().DECISION_MODEL == "gpt-5-nano"
+    assert overrides().DECISION_MODEL_PROVIDER == "openai"
+    assert overrides().ADVAN_MODEL == "gpt-5.4"
+    assert overrides().ADVAN_MODEL_CAPABILITIES == ["text", "vision"]
+    assert overrides().DAILY_NEWS_MODEL == "deepseek-v4-pro"
+    assert overrides().DAILY_NEWS_MODEL_PROVIDER == "deepseek_responses"
+    assert overrides().LLM_PROVIDERS["openai_chat"]["api_mode"] == "chat_completions"
+    assert overrides().LLM_PROVIDERS["openai"]["api_mode"] == "responses"
+    assert overrides().LLM_PROVIDERS["openai"]["native_web_search"] is True
+    assert overrides().LLM_PROVIDERS["openai"]["api_key"] == "sk-v2"
+    assert "signal_extra_body" not in overrides().LLM_PROVIDERS["openai_chat"]
+    assert overrides().LLM_PROVIDERS["openai_chat"]["decision_extra_body"] == {"thinking": {"type": "disabled"}}
+    assert overrides().PAINT_MODEL_PROVIDER == "openai"
+    assert overrides().PAINT_SIZE == "1536x1024"
+    assert overrides().PAINT_QUALITY == "high"
+    assert overrides().VIDEO_MODEL_PROVIDER == "openai"
+    assert overrides().VIDEO_SIZE == "1280x720"
+    assert overrides().VIDEO_SECONDS == "12"
+    assert overrides().AGENT_CAPABILITY == "high"
+    assert overrides().AGENT_BLACKLIST_GROUP_LIST == [1001]
+    assert overrides().AGENT_AUTO_REPLY_WHITELIST_GROUP_LIST == [1002]
+    assert overrides().AGENT_LLM_TIMEOUT_SECONDS == 120
+    assert overrides().EARTH_NOW_GROUP_ID == [1003]
+    assert overrides().QUERY_MESSAGE_NUMBERS == 20
+    assert overrides().IMAGE_ENABLED is False
 
 
 def test_model_reasoning_efforts_are_independent_on_reload():
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
     config = {
         "config_version": 2,
         "agent": {"reasoning_effort": "high"},
         "models": {"advanced_reasoning_effort": "xhigh", "basic_reasoning_effort": "low"},
     }
-    EnvConfig.reload(config)
-    assert EnvConfig.AGENT_CAPABILITY == "xhigh"
-    assert EnvConfig.ADVANCED_REASONING_EFFORT == "xhigh"
-    assert EnvConfig.BASIC_REASONING_EFFORT == "low"
+    overrides().reload(config)
+    assert overrides().AGENT_CAPABILITY == "xhigh"
+    assert overrides().ADVANCED_REASONING_EFFORT == "xhigh"
+    assert overrides().BASIC_REASONING_EFFORT == "low"
 
-    EnvConfig.reload({**config, "models": {"advanced_reasoning_effort": ""}})
-    assert EnvConfig.AGENT_CAPABILITY == "high"
-    assert EnvConfig.BASIC_REASONING_EFFORT == ""
+    overrides().reload({**config, "models": {"advanced_reasoning_effort": ""}})
+    assert overrides().AGENT_CAPABILITY == "high"
+    assert overrides().BASIC_REASONING_EFFORT == ""
 
 
 def test_model_reasoning_effort_names_keep_earlier_configs_readable():
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     settings = parse_config({"config_version": 2, "models": {
         "advanced_model_reasoning_effort": "high",
@@ -427,11 +430,11 @@ def test_model_reasoning_effort_names_keep_earlier_configs_readable():
 
 
 def test_reload_validation_is_atomic():
-    from utils.configs import EnvConfig
+    from test.configuration import overrides
 
-    before = (EnvConfig.BOT_NAME, EnvConfig.AGENT_LLM_TIMEOUT_SECONDS)
+    before = (overrides().BOT_NAME, overrides().AGENT_LLM_TIMEOUT_SECONDS)
     with pytest.raises(ValidationError):
-        EnvConfig.reload(
+        overrides().reload(
             {
                 "config_version": 2,
                 "bot": {"system_prompt": "ShouldNotApply"},
@@ -439,12 +442,12 @@ def test_reload_validation_is_atomic():
             }
         )
 
-    after = (EnvConfig.BOT_NAME, EnvConfig.AGENT_LLM_TIMEOUT_SECONDS)
+    after = (overrides().BOT_NAME, overrides().AGENT_LLM_TIMEOUT_SECONDS)
     assert after == before
 
 
 def test_env_toml_example_is_valid_v2_config():
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     example_path = Path(__file__).resolve().parents[2] / "env.toml.example"
     with example_path.open("rb") as file:
@@ -530,51 +533,53 @@ def test_env_toml_example_is_valid_v2_config():
     ],
 )
 def test_v2_rejects_fields_moved_between_models_and_providers(config, message):
-    from utils.configs import parse_config
+    from core.infrastructure.configs import parse_config
 
     with pytest.raises(ValueError, match=message):
         parse_config(config)
 
 
 def test_nickname_requires_non_empty_environment_value():
-    from utils.configs import load_nicknames
+    from core.infrastructure.configs import load_nicknames
 
     with pytest.raises(ValueError, match="至少一个非空 NICKNAME"):
         load_nicknames("")
 
 
 def test_nickname_rejects_non_string_array_items():
-    from utils.configs import load_nicknames
+    from core.infrastructure.configs import load_nicknames
 
     with pytest.raises(ValueError, match="每一项"):
         load_nicknames('["HyperBot", 1]')
 
 
 def test_hosted_service_sections_name_a_credentials_profile():
-    from utils.configs import EnvConfig, parse_config
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
 
-    EnvConfig.reload({"config_version": 2, "speech_recognition": {"credentials_profile": "deepseek_responses"}})
-    assert EnvConfig.SPEECH_RECOGNITION.credentials_profile == "deepseek_responses"
-    assert EnvConfig.SPEECH_SYNTHESIS.credentials_profile == "deepseek"
+    overrides().reload({"config_version": 2, "speech_recognition": {"credentials_profile": "deepseek_responses"}})
+    assert overrides().SPEECH_RECOGNITION.credentials_profile == "deepseek_responses"
+    assert overrides().SPEECH_SYNTHESIS.credentials_profile == "deepseek"
     for section in ("document_parsing", "speech_recognition", "speech_synthesis"):
         with pytest.raises(ValidationError, match="extra_forbidden"):
             parse_config({"config_version": 2, section: {"provider": "deepseek"}})
-    EnvConfig.reload({"config_version": 2})
+    overrides().reload({"config_version": 2})
 
 
 def test_vendor_profile_fields_must_be_tables():
-    from utils.configs import EnvConfig, parse_config
+    from core.infrastructure.configs import parse_config
+    from test.configuration import overrides
 
-    EnvConfig.reload({"config_version": 2})
-    assert EnvConfig.LLM_PROVIDERS["deepseek"]["safety_check"] == {"level": "high"}
-    assert "safety_check" not in EnvConfig.LLM_PROVIDERS["openai"]
+    overrides().reload({"config_version": 2})
+    assert overrides().LLM_PROVIDERS["deepseek"]["safety_check"] == {"level": "high"}
+    assert "safety_check" not in overrides().LLM_PROVIDERS["openai"]
     with pytest.raises((ValidationError, ValueError), match="必须是 table"):
         parse_config({"config_version": 2, "providers": {"deepseek": {"safety_check": "high"}}})
 
 
 
 def test_harness_tool_budgets_and_private_tasks():
-    from utils.configs import LimitConfig
+    from core.infrastructure.configs import LimitConfig
 
     assert LimitConfig().agent_tool_budgets["delegate_task"] == 4
     assert LimitConfig(agent_tool_budgets={}).agent_tool_budgets == {}

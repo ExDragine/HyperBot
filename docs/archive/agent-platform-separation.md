@@ -10,15 +10,15 @@
 
 ## 迁移记录（2026-10-03）
 
-- P0 已落地：`utils/agent_protocol/` 提供平台无关值对象、Agent 请求/结果和应用端口，并有导入边界测试。
+- P0 已落地：`core/contracts/` 提供平台无关值对象、Agent 请求/结果和应用端口，并有导入边界测试。
 - P1 已落地：`AgentRuntimeRequest`、`AgentContext` 和 `ChatEngine` 接受中性会话、参与者、能力和 workspace key，兼容旧的 QQ 调用形状。
-- P2 已落地：`ConversationOrchestrator` 定义中立的历史→门控→Agent→投递生命周期；`plugins/agent/adapters/qq.py` 提供可注入的 QQ message、history、reply policy、delivery 和 tool facade，并已接入 QQ 生产入口。
+- P2 已落地：`ConversationOrchestrator` 定义中立的历史→门控→Agent→投递生命周期；`core/adapters/milky/bindings/qq.py` 提供可注入的 QQ message、history、reply policy、delivery 和 tool facade，并已接入 QQ 生产入口。
 - P3 已落地：工具注册器为 QQ/Milky 模块声明 capability，`ChatEngine` 按显式能力筛选 direct 工具快照（原 direct/PTC 双通道已随 quickjs 解释器一同移除）；QQ 入口声明中性会话、参与者、workspace 和 `platform:qq` 能力。`HyperBotCore` 将中性 `AgentRequest` 桥接到现有 runtime；群聊和私聊的文本、已下载媒体、当前已暂存文件、已解析引用、已完成 hydration 的近期媒体和 session 统一进入编排层。旧 `qq_text_canary_enabled` 字段只保留配置兼容性，不再控制路由。
-- 飞书参考实现已从主干移除（`plugins/agent/adapters/feishu*.py`、`feishu_http.py`、`feishu_lifecycle.py` 及 `[platforms.feishu]` 配置），需要时可从 git 历史恢复。下文的飞书内容保留为第二平台的设计参考，不代表当前代码。
+- 飞书参考实现已从主干移除（`core/adapters/milky/bindings/feishu*.py`、`feishu_http.py`、`feishu_lifecycle.py` 及 `[platforms.feishu]` 配置），需要时可从 git 历史恢复。下文的飞书内容保留为第二平台的设计参考，不代表当前代码。
 
 目标：在保留 QQ/Milky 现有行为的前提下，把 Agent 执行和平台接入拆开，使飞书等新平台可以复用同一套 Agent、工具编排、workspace、memory、session 和执行控制。
 
-本文是 HyperBot 的目标架构和迁移约束。它不要求一次性重写现有 `plugins/agent`、`utils/database.py` 或工具注册器。
+本文是 HyperBot 的目标架构和迁移约束。它不要求一次性重写现有 `plugins/agent`、`core/infrastructure/database.py` 或工具注册器。
 
 ## 0. 渐进式执行流程
 
@@ -35,7 +35,7 @@
 
 ## 1. 背景与当前边界
 
-当前项目已经有一个可复用的运行入口：[`utils/agents/runtime_gateway.py`](../../utils/agents/runtime_gateway.py)。但请求模型仍包含 `group_id`、`group_member_role` 等 QQ 概念，Agent 输出还会转换为 `UniMessage`。
+当前项目已经有一个可复用的运行入口：[`core/runtime/runtime_gateway.py`](../../core/runtime/runtime_gateway.py)。但请求模型仍包含 `group_id`、`group_member_role` 等 QQ 概念，Agent 输出还会转换为 `UniMessage`。
 
 QQ 入口 [`plugins/agent/handlers.py`](../../plugins/agent/handlers.py) 同时负责：
 
@@ -45,7 +45,7 @@ QQ 入口 [`plugins/agent/handlers.py`](../../plugins/agent/handlers.py) 同时�
 - 历史读取、Agent 执行、session 租约；
 - 文本/媒体投递以及已送达消息落库。
 
-消息发送逻辑 [`utils/message.py`](../../utils/message.py) 也同时包含 Markdown 渲染、内容安全、`UniMessage` 构造和 Milky 投递。
+消息发送逻辑 [`core/adapters/milky/message.py`](../../core/adapters/milky/message.py) 也同时包含 Markdown 渲染、内容安全、`UniMessage` 构造和 Milky 投递。
 
 这使得增加飞书时容易出现以下问题：
 
@@ -403,7 +403,7 @@ get_bot()
 MessageDatabase
 ```
 
-当前 [`utils/agents/cognitive.py`](../../utils/agents/cognitive.py) 中的多媒体工件提取产生 `AgentArtifact`，由 QQ/飞书 Delivery 负责把内联字节、URL 或本地路径转换为平台消息。
+当前 [`core/runtime/cognitive.py`](../../core/runtime/cognitive.py) 中的多媒体工件提取产生 `AgentArtifact`，由 QQ/飞书 Delivery 负责把内联字节、URL 或本地路径转换为平台消息。
 
 ## 8. 工具和能力注册
 
@@ -444,7 +444,7 @@ class ToolSpec:
 目标布局可以先以兼容方式增加，不要求一次性移动现有代码：
 
 ```text
-utils/agent_protocol/
+core/contracts/
   models.py
   ports.py
   identity.py
@@ -475,16 +475,16 @@ plugins/agent/feishu/
 | 当前模块 | 目标职责 |
 | --- | --- |
 | `plugins/agent/handlers.py` | QQ Adapter + Orchestrator 调用入口 |
-| `plugins/agent/gateway.py` | `QqReplyPolicy` |
-| `plugins/agent/reply_context.py` | QQ 消息和引用转换 |
-| `plugins/agent/attachments.py` | `QqMediaResolver` |
-| `utils/message.py` | 共享渲染能力 + `QqDelivery`，逐步拆开 |
-| `utils/agent_orchestration.py` | 过渡期 `ConversationOrchestrator`，稳定后可移到 application 层 |
-| `plugins/agent/adapters/qq.py` | `QqMessageAdapter`、`QqReplyPolicy`、`QqHistoryStore`、`QqDelivery`、`QqToolProvider` facade |
-| `utils/agents/runtime_gateway.py` | Agent Service 的兼容入口 |
-| `utils/agent_context.py` | 通用 `AgentRuntimeContext` |
+| `core/adapters/milky/gateway.py` | `QqReplyPolicy` |
+| `core/adapters/milky/reply_context.py` | QQ 消息和引用转换 |
+| `core/adapters/milky/attachments.py` | `QqMediaResolver` |
+| `core/adapters/milky/message.py` | 共享渲染能力 + `QqDelivery`，逐步拆开 |
+| `core/application/orchestration.py` | 过渡期 `ConversationOrchestrator`，稳定后可移到 application 层 |
+| `core/adapters/milky/bindings/qq.py` | `QqMessageAdapter`、`QqReplyPolicy`、`QqHistoryStore`、`QqDelivery`、`QqToolProvider` facade |
+| `core/runtime/runtime_gateway.py` | Agent Service 的兼容入口 |
+| `core/contracts/agent_context.py` | 通用 `AgentRuntimeContext` |
 | `tools/milky_*` | QQ `PlatformToolProvider` |
-| `utils/database/` | QQ `HistoryStore` 的底层实现 |
+| `core/infrastructure/database/` | QQ `HistoryStore` 的底层实现 |
 
 ## 10. 配置边界
 
@@ -518,9 +518,9 @@ Agent Core 不读取 `AGENT_WHITELIST_GROUP_LIST` 这类 QQ 专属配置。
 新增：
 
 ```text
-utils/agent_protocol/models.py
-utils/agent_protocol/ports.py
-utils/agent_protocol/identity.py
+core/contracts/models.py
+core/contracts/ports.py
+core/contracts/identity.py
 ```
 
 完成统一模型、端口和导入边界测试。不改变 QQ 行为。
@@ -619,7 +619,7 @@ test_history_scope_isolation
 
 ### 12.3 静态依赖检查
 
-CI 增加导入边界检查，禁止 `utils/agents/**` 引入：
+CI 增加导入边界检查，禁止 `core/runtime/**` 引入：
 
 ```text
 nonebot
@@ -642,7 +642,7 @@ MessageDatabase
 
 第一阶段不做：
 
-- 一次性重写 `utils/database.py`；
+- 一次性重写 `core/infrastructure/database.py`；
 - 把所有平台能力抽象成一个万能 API；
 - 把原始平台事件放进 Agent prompt；
 - 让 Agent Core 直接发送消息；
@@ -655,11 +655,11 @@ MessageDatabase
 
 第一份 PR 只做以下内容：
 
-1. 新增 `utils/agent_protocol/models.py`；
-2. 新增 `utils/agent_protocol/ports.py`；
-3. 新增 `utils/agent_protocol/identity.py`，集中处理 workspace key 的安全归一化；
+1. 新增 `core/contracts/models.py`；
+2. 新增 `core/contracts/ports.py`；
+3. 新增 `core/contracts/identity.py`，集中处理 workspace key 的安全归一化；
 4. 定义 `ConversationRef`、`Participant`、`MessageRef`、`InboundMessage`、`AgentRequest`、`AgentArtifact`、`AgentResponse`；
-5. 让 `utils/agents/runtime_gateway.py` 能接受新模型，同时保留旧调用方式；
+5. 让 `core/runtime/runtime_gateway.py` 能接受新模型，同时保留旧调用方式；
 6. 增加 fake delivery 和核心协议测试；
 7. 增加 CI 导入边界检查；
 8. 不改变 QQ 的实际发送、历史和工具行为。

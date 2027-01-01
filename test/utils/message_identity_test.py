@@ -5,12 +5,12 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect
-from sqlmodel import Session, select
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session
 
-from plugins.agent.message_normalizer import DerivedMessage
-from utils import database as db_module
-from utils.database import Message, MessageAttachment, MessageDatabase
+from core.adapters.milky.message_normalizer import DerivedMessage
+from core.infrastructure import database as db_module
+from core.infrastructure.database import Message, MessageAttachment, MessageDatabase
 
 
 @pytest.mark.parametrize("table,definition", [
@@ -82,7 +82,7 @@ async def test_platform_duplicates_are_atomic_and_scoped(isolated_database):
         result = await database.insert(1000, 7, peer, group, "Alice", "user", "distinct event", bot_user_id=bot)
         assert result.inserted
     with Session(database.engine) as session:
-        assert len(session.exec(select(Message)).all()) == 5
+        assert len(session.scalars(select(Message)).all()) == 5
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_explicit_identity_rejects_media_from_another_scope(isolated_datab
     with pytest.raises(ValueError, match="conversation"):
         await database.insert_images(1000, 10, 456, [b"wrong group"], message_id=stored.message_id)
     with Session(database.engine) as session:
-        assert session.exec(select(MessageAttachment)).all() == []
+        assert session.scalars(select(MessageAttachment)).all() == []
 
 
 @pytest.mark.asyncio
@@ -143,5 +143,5 @@ async def test_derived_replacement_targets_parent_identity(isolated_database):
         user_id=10, group_id=123, role="user", normalized_version=2, derived_messages=[],
     )
     with Session(database.engine) as session:
-        children = session.exec(select(Message).where(Message.source_type == "forward_node")).all()
+        children = session.scalars(select(Message).where(Message.source_type == "forward_node")).all()
     assert [(child.content, child.parent_message_id) for child in children] == [("child B", second.message_id)]

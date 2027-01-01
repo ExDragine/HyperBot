@@ -6,8 +6,8 @@
 
 ## 1. 改造前行为与设计约束
 
-- [cognitive.py](../../utils/agents/cognitive.py) 每轮创建图，尚未传入 `checkpointer`；已有 `thread_id` 不会自动产生跨轮记忆。
-- [runtime.py](../../utils/agents/runtime.py) 的 thread ID 按“群＋用户”划分，workspace 和 QQ 投递锁按群共享。接入状态前须明确这两种身份的关系。
+- [cognitive.py](../../core/runtime/cognitive.py) 每轮创建图，尚未传入 `checkpointer`；已有 `thread_id` 不会自动产生跨轮记忆。
+- [runtime.py](../../core/concurrency.py) 的 thread ID 按“群＋用户”划分，workspace 和 QQ 投递锁按群共享。接入状态前须明确这两种身份的关系。
 - 原 `chat_context.py` 曾拼接历史与当前请求，现行流程见[消息与投递](../message_flow.md)。启用 checkpointer 后不能继续无条件追加整段历史。
 - [message_flow.md](../message_flow.md) 规定历史是消息到达时的快照。排队后的新问题、以及用户发送请求时尚未看到的助手回复，不得混入该请求。
 - QQ 最终回复在审核、发送成功后才写入数据库；图生成完成不等于用户已经收到。
@@ -33,7 +33,7 @@
 
 ## 3. 会话身份与最小数据结构
 
-建议新增 `utils/agents/sessions.py`，管理以下数据，不保存模型对象、密钥或完整请求日志：
+建议新增 `core/runtime/sessions.py`，管理以下数据，不保存模型对象、密钥或完整请求日志：
 
 | 对象 | 必要字段与职责 |
 | --- | --- |
@@ -120,7 +120,7 @@ DB 历史查询须同时保证机器人和会话范围隔离。对于无法确�
 
 ### 6.1 官方 saver 外的适配层
 
-建议新增 `utils/agents/checkpoints.py`，代理官方 saver 的读写与整线程删除接口，统计 checkpoint、pending writes 和序列化负载；不自行实现状态恢复协议，不直接修改 saver 的内部字典。
+建议新增 `core/runtime/checkpoints.py`，代理官方 saver 的读写与整线程删除接口，统计 checkpoint、pending writes 和序列化负载；不自行实现状态恢复协议，不直接修改 saver 的内部字典。
 
 第一阶段验证同步／异步调用链，避免同一次写入被重复计数。容量指标明确标注为序列化占用或保守上界，不能声称等于 Python 对象大小或进程 RSS。删除 thread 后同时释放其计数和所有代次元数据。
 

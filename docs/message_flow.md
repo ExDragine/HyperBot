@@ -6,7 +6,7 @@ QQ 消息先归一化、存储并判断回复网关，再下载当前图片、�
 
 ## 事件与会话的交接
 
-[准入模块](../plugins/agent/session_admission.py)在消息落库时登记清理回调。取消命令和重复消息在下载前结束。网关通过后才安排持久轮次，群通道释放原始事件。媒体准备完成后，入口向 [QqTurnService](../plugins/agent/qq_orchestration.py) 传递 [QqRequest](../plugins/agent/qq_request.py) 和宿主回调。
+[准入模块](../core/application/qq/session_admission.py)在消息落库时登记清理回调。取消命令和重复消息在下载前结束。网关通过后才安排持久轮次，群通道释放原始事件。媒体准备完成后，入口向 [QqTurnService](../core/application/qq/qq_orchestration.py) 传递 [QqRequest](../core/application/qq/qq_request.py) 和宿主回调。
 
 请求保留网关给出的 `GateDecision`，编排器不会再次调用 Decision。发言者原文与补充的媒体说明分开保存。AskUser 和步骤恢复只读取发言者原文。QQ 工具通过当轮注入的服务操作平台，发送端把中性工件转换成 QQ 消息。见[通讯、会话编排与 Harness](agent-boundaries.md)。
 
@@ -18,9 +18,9 @@ Milky 可能在解析时移除昵称。QQ 入口从原始消息恢复单独的�
 
 在群里 @ 机器人或用唤醒词提问。引用已送达的回答可以继续追问，其他成员也可以接着问。可见范围和选择顺序见[群聊共享问答](agent-sessions.md#群聊共享问答)。
 
-- [回复网关](../plugins/agent/gateway.py) 先检查访问名单和停止回复的表达。仅 @ 其他成员时跳过主动回复。未点名的普通消息按主动回复策略筛选，再由 Decision 判断是否参与。判断失败时保持沉默。
+- [回复网关](../core/adapters/milky/gateway.py) 先检查访问名单和停止回复的表达。仅 @ 其他成员时跳过主动回复。未点名的普通消息按主动回复策略筛选，再由 Decision 判断是否参与。判断失败时保持沉默。
 - 群聊可以查询本群资料，只读访问工作区。明确点名时可以按需使用领域和媒体工具。Harness 按机器人账号和群号隔离笔记，历史和笔记不授予工具权限。群聊不开放群管理写操作、账号敏感操作、私聊工具或 MCP。
-- [GroupChannel](../plugins/agent/group_channel.py) 跟踪触发与引用。撤回消息、成员离开或群解散时，取消受影响的请求。引用本人触发消息发送 `/cancel` 也可停止排队或执行中的请求。
+- [GroupChannel](../core/adapters/milky/group_channel.py) 跟踪触发与引用。撤回消息、成员离开或群解散时，取消受影响的请求。引用本人触发消息发送 `/cancel` 也可停止排队或执行中的请求。
 - 群内定时发送由 [Clockwork](../README.md#自动任务与投递) 单独管理。
 
 ## 当前请求与历史
@@ -35,7 +35,7 @@ QQ 适配器将当前消息和历史分别交给中性 Core，后者保留历史
 
 QQ 在同一位用户两次触发的数据库主键之间读取补充消息及有界群聊背景，合成一条模型输入。历史从该用户的持久轮次回读。所有群聊都可沿引用或近期确认送达的公开问答跨成员接话。排队期间送达的个人上一轮回复仍标明送达时序。参见[群聊共享问答](agent-sessions.md#群聊共享问答)。
 
-主 Agent 和文档子代理的 [MediaInputs](../utils/agents/media_inputs.py) 在每次模型调用前检查 SDK 保留的用户提示和工具返回。内联附件以 `BinaryContent` 计入共享的 `max_inline_images` 和 `max_inline_media_bytes` 预算，图片按规范化后的实际字节数扣减。按提示或工具结果从新到旧分配，每个提示或结果内部按附件原顺序处理。`read_file` 返回的图片和 PDF 也占用预算。无法核实大小的远程 URL 和已上传文件句柄只保留省略说明，不在模型输入边界下载。被压缩掉的附件不占额度，重试重新计算预算，原始工件和持久化消息保持不变。
+主 Agent 和文档子代理的 [MediaInputs](../core/runtime/media_inputs.py) 在每次模型调用前检查 SDK 保留的用户提示和工具返回。内联附件以 `BinaryContent` 计入共享的 `max_inline_images` 和 `max_inline_media_bytes` 预算，图片按规范化后的实际字节数扣减。按提示或工具结果从新到旧分配，每个提示或结果内部按附件原顺序处理。`read_file` 返回的图片和 PDF 也占用预算。无法核实大小的远程 URL 和已上传文件句柄只保留省略说明，不在模型输入边界下载。被压缩掉的附件不占额度，重试重新计算预算，原始工件和持久化消息保持不变。
 
 ## 执行与投递检查
 

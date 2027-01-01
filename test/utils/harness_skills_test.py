@@ -9,14 +9,14 @@ from pydantic_ai import RunContext, Tool
 from pydantic_ai import messages as pai
 from pydantic_ai.models.function import FunctionModel
 
+from core.application.qq.private_turn import PrivateChatRun
+from core.application.qq.qq_turn import bind_turn
+from core.capabilities.tool_registry import tool
+from core.contracts import ConversationRef
+from core.contracts.agent_context import AgentContext
+from core.runtime import harness_workspace
+from core.runtime.pydantic_runtime import run_pydantic
 from test.integration.scripted_model import answer
-from utils.agent_context import AgentContext
-from utils.agent_protocol import ConversationRef
-from utils.agents import harness_workspace
-from utils.agents.private_turn import PrivateChatRun
-from utils.agents.pydantic_runtime import run_pydantic
-from utils.agents.qq_turn import bind_turn
-from utils.tool_registry import tool
 
 pytestmark = pytest.mark.asyncio
 

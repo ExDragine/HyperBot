@@ -22,23 +22,23 @@ import nonebot
 nonebot.init(driver="nonebot.drivers.fastapi:Driver", log_level="WARNING")
 nonebot.require("nonebot_plugin_alconna")
 from openai import AsyncOpenAI
-from utils.tool_registry import tool
-from plugins.agent.adapters.qq import qq_artifact_messages
-from utils.agent_context import AgentContext
-from utils.agents.cognitive import ChatEngine
-from utils.configs import EnvConfig
-from utils.llm_factory import provider_hosted_tools_middleware, native_web_search_middleware
-from utils.paint_service import agent_paint_rate_limiter
+from core.capabilities.tool_registry import tool
+from core.adapters.milky.bindings.qq import qq_artifact_messages
+from core.contracts.agent_context import AgentContext
+from core.runtime.cognitive import ChatEngine
+from test.configuration import overrides
+from core.providers.llm_factory import provider_hosted_tools_middleware, native_web_search_middleware
+from core.infrastructure.media.paint_service import agent_paint_rate_limiter
 
 name = "gpt-5.4"
 provider = "official"
-EnvConfig.reload({"config_version": 2, "providers": {provider: {
+overrides().reload({"config_version": 2, "providers": {provider: {
     "type": "openai", "api_mode": "responses", "base_url": "https://api.openai.com/v1",
     "api_key": "test-key", "file_search_vector_stores": {"group-123": ["vs_this"], "group-9": ["vs_other"]},
 }}})
-EnvConfig.PAINT_WHITELIST_MODE = False
-EnvConfig.PAINT_RATE_LIMIT_MAX_REQUESTS = 1
-EnvConfig.PAINT_BLACKLIST_PERSON_LIST = ["denied"]
+overrides().PAINT_WHITELIST_MODE = False
+overrides().PAINT_RATE_LIMIT_MAX_REQUESTS = 1
+overrides().PAINT_BLACKLIST_PERSON_LIST = ["denied"]
 
 @tool
 def lookup() -> str:
@@ -96,8 +96,8 @@ async def main():
         native_web_search_middleware(name, provider),
         middleware,
     ]
-    from utils.agents.pydantic_runtime import run_pydantic
-    from utils.agents.workspace import prepare_workspace
+    from core.runtime.pydantic_runtime import run_pydantic
+    from core.runtime.workspace import prepare_workspace
     async def invoke(request, context):
         _, memory_dir = prepare_workspace("sandbox", "group-123")
         return await run_pydantic(
@@ -128,7 +128,7 @@ async def main():
         assert len(downloads) == 1
         for _ in range(2):
             await invoke(request, context=AgentContext("text-only", 123, None, "workspace"))
-        from utils.agents.tool_errors import ToolExecutionUncertainError
+        from core.runtime.tool_errors import ToolExecutionUncertainError
         disconnect = True
         before = len(calls)
         try:

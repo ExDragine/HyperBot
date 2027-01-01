@@ -7,13 +7,13 @@ API 数据 → Jinja2 模板渲染 HTML → Playwright 截图 → QQ 发送。
 
 import logging
 
-from utils.agent_protocol import AgentArtifact
-from utils.agents.artifacts import media_artifact
-from utils.http_client import get_http_client
-from utils.markdown_render import html_to_image
-from utils.nrc_eggs import get_danzu_color, parse_danzu_id_set, parse_danzu_names
-from utils.tool_registry import ToolFailure, ToolResult, tool
-from utils.tool_rendering import API_HEADERS, load_css, render_template
+from core.capabilities.nrc_eggs import get_danzu_color, parse_danzu_id_set, parse_danzu_names
+from core.capabilities.tool_registry import ToolFailure, ToolResult, tool
+from core.capabilities.tool_rendering import API_HEADERS, load_css, render_template
+from core.contracts import AgentArtifact
+from core.infrastructure.http_client import get_http_client
+from core.infrastructure.rendering.markdown_render import html_to_image
+from core.media import media_artifact
 
 logger = logging.getLogger(__name__)
 
