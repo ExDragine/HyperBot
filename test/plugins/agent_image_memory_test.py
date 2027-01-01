@@ -1962,7 +1962,7 @@ async def test_agent_startup_cleans_cached_files_and_schedules_daily_job(monkeyp
 
     database = DummyMessagesDb()
     start = AsyncMock()
-    monkeypatch.setattr(agent.worker, "connection", start)
+    monkeypatch.setattr(agent.worker, "start", start)
     monkeypatch.setattr(agent.storage, "messages_db", database)
     monkeypatch.setattr(agent, "scheduler", DummyScheduler())
     monkeypatch.setattr(overrides(), "IMAGE_AUTO_CLEANUP", True)
@@ -1970,7 +1970,7 @@ async def test_agent_startup_cleans_cached_files_and_schedules_daily_job(monkeyp
     await agent.on_startup()
 
     database.qq_sessions.interrupt.assert_awaited_once()
-    start.assert_not_awaited()
+    start.assert_awaited_once_with(overrides())
     assert calls[0] == "attachments"
     func, trigger, kwargs = calls[1]
     assert func is agent.run_daily_cache_cleanup

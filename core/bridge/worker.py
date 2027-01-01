@@ -1,7 +1,11 @@
 """Standalone ACP service. Run with python -m core.bridge.worker."""
 
+import argparse
 import asyncio
+import json
 import logging
+import os
+import sys
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -353,17 +357,37 @@ class HarnessAgent:
         return await run_operation(method, params)
 
 
-async def serve(*, ready=None, config: RuntimeConfig | None = None):
+async def serve(*, ready=None, config: RuntimeConfig | None = None, stdio=False):
     with config_scope(config or current_config()):
-        await _serve(ready=ready)
+        await _serve(ready=ready, stdio=stdio)
 
 
-async def _serve(*, ready=None):
+async def _handle(socket=None):
+    agent = HarnessAgent()
+
+    async def expire():
+        await asyncio.sleep(15)
+        if socket is not None and not agent.initialized:
+            await socket.close(1008, "ACP initialization required")
+
+    timeout = asyncio.create_task(expire()) if socket is not None else None
+    try:
+        if socket is None:
+            await v2.run_agent(agent, stdio_buffer_limit_bytes=LIMIT)
+        else:
+            await v2.run_agent(agent, WebSocketTransport(socket))
+    finally:
+        if timeout:
+            timeout.cancel()
+            await asyncio.gather(timeout, return_exceptions=True)
+        for sid in set(agent.pending) | set(agent.running) | set(agent.accepted):
+            await agent.close_session(sid)
+
+
+async def _serve(*, ready=None, stdio=False):
     from core.infrastructure.browser_capture import close_browser
     from core.infrastructure.http_client import aclose_all
     from core.runtime.monitoring import start_monitoring, stop_monitoring
-
-    endpoint = Endpoint.load(server=True)
 
     def check_path(socket, request):
         if request.path != ACP_PATH:
@@ -374,30 +398,17 @@ async def _serve(*, ready=None):
             return response
         return None
 
-    async def handle(socket):
-        agent = HarnessAgent()
-
-        async def expire():
-            await asyncio.sleep(15)
-            if not agent.initialized:
-                await socket.close(1008, "ACP initialization required")
-
-        timeout = asyncio.create_task(expire())
-        try:
-            await v2.run_agent(agent, WebSocketTransport(socket))
-        finally:
-            timeout.cancel()
-            await asyncio.gather(timeout, return_exceptions=True)
-            for sid in set(agent.pending) | set(agent.running) | set(agent.accepted):
-                await agent.close_session(sid)
-
     async with AsyncExitStack() as cleanup:
         start_monitoring()
         cleanup.push_async_callback(stop_monitoring)
         cleanup.push_async_callback(aclose_all)
         cleanup.push_async_callback(close_browser)
+        if stdio:
+            await _handle()
+            return
+        endpoint = Endpoint.load(server=True, remote=current_config().HARNESS.remote)
         async with serve_websocket(
-            handle, endpoint.host, endpoint.port, ssl=endpoint.tls, max_size=LIMIT,
+            _handle, endpoint.host, endpoint.port, ssl=endpoint.tls, max_size=LIMIT,
             compression=None, origins=[None], process_request=check_path, close_timeout=3,
         ) as server:
             port = server.sockets[0].getsockname()[1]
@@ -407,6 +418,20 @@ async def _serve(*, ready=None):
             await server.serve_forever()
 
 
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stdio", action="store_true", help="Managed by the Agent plugin")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    if args.stdio:
+        # ACP uses stdout.buffer (Windows) or stdout.fileno() (POSIX). Keep text logs off the wire.
+        cast(Any, sys.stdout).write = sys.stderr.write
+        config = RuntimeConfig.from_mapping(json.loads(os.environ.pop("HYPERBOT_WORKER_CONFIG")))
+    else:
+        config = RuntimeConfig.load()
+        os.environ.setdefault("HYPERBOT_STATE_DIR", config.HARNESS.state_dir)
+    asyncio.run(serve(config=config, stdio=args.stdio))
+
+
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    asyncio.run(serve())
+    main()

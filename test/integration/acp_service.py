@@ -1,4 +1,4 @@
-"""Process control belongs to the test fixture, never to NoneBot."""
+"""Isolated server fixture for the remote WSS transport."""
 
 import asyncio
 import os

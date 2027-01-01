@@ -279,7 +279,26 @@ class DebugConfig(_FrozenConfig):
     agent_debug_mode: bool = False
 
 
+class RemoteHarnessConfig(_FrozenConfig):
+    host: str = "127.0.0.1"
+    port: int = Field(default=8765, ge=1, le=65535)
+    ca: str = ""
+    cert: str = ""
+    key: str = ""
+    token: SecretStr = SecretStr("")
+
+
+class HarnessConfig(_FrozenConfig):
+    mode: Literal["local", "remote", "disabled"] = "local"
+    auto_start: bool = True
+    auto_restart: bool = True
+    startup_timeout_seconds: int = Field(default=60, ge=1, le=600)
+    state_dir: str = Field(default="state/harness", min_length=1)
+    remote: RemoteHarnessConfig = Field(default_factory=RemoteHarnessConfig)
+
+
 class HyperBotSettings(_FrozenConfig):
+    harness: HarnessConfig = Field(default_factory=HarnessConfig)
     config_version: int = Field(default=CONFIG_VERSION, ge=CONFIG_VERSION, le=CONFIG_VERSION)
     bot: BotConfig = Field(default_factory=BotConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
@@ -561,6 +580,8 @@ class RuntimeConfig:
     """A validated snapshot for one application instance. Never mutated on reload."""
 
     _settings: HyperBotSettings
+    HARNESS: HarnessConfig
+    worker_config: SecretStr
     SPEECH_RECOGNITION: SpeechRecognitionConfig
     SPEECH_SYNTHESIS: SpeechSynthesisConfig
 
@@ -685,7 +706,19 @@ class RuntimeConfig:
         model = settings.models
         keys = settings.keys
         providers = _provider_profiles(settings)
+        # The SDK supplies a trimmed subprocess environment. Only model-side sections cross it.
+        projected = {key: config[key] for key in (
+            "config_version", "bot", "models", "providers", "search", "speech_synthesis",
+            "paint_policy", "limits", "sessions", "storage",
+        ) if key in config}
+        projected["bot"] = {**config.get("bot", {}), "name": nicknames[0]}
+        projected["key"] = {"nasa_api_key": settings.keys.nasa_api_key.get_secret_value()}
+        projected["agent"] = settings.agent.model_dump(mode="json")
+        projected["features"] = {"paint_enabled": settings.features.paint_enabled,
+                                 "video_enabled": settings.features.video_enabled}
         values: dict[str, Any] = {
+            "HARNESS": settings.harness,
+            "worker_config": SecretStr(json.dumps(projected, ensure_ascii=False)),
             "SESSIONS": settings.sessions,
             "SEARCH": settings.search,
             "DOCUMENT_PARSING": settings.document_parsing,

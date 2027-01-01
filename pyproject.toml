@@ -1,7 +1,7 @@
 [project]
-name = "hyperbot-development"
+name = "hyperbot-qq"
 version = "0.1.3"
-description = "Development and integration tests for HyperBot QQ and Harness."
+description = "HyperBot QQ with managed ACP v2 Harness."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -64,10 +64,6 @@ builtin_plugins = []
 nonebot-adapter-milky = [
   { name = "nonebot-adapter-milky", module_name = "nonebot.adapters.milky" },
 ]
-
-[tool.uv.workspace]
-members = []
-exclude = ["projects/*", "dist/*"]
 
 [tool.ruff]
 exclude = [

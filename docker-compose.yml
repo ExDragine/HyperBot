@@ -11,43 +11,20 @@ x-service: &service
 services:
   hyperbot-qq:
     <<: *service
-    build: ./dist/bot
+    build: .
     ports: ["3000:8080"]
-    env_file: ./dist/bot/.env
+    env_file: .env
     environment:
-      HYPERBOT_STATE_DIR: /app/cache
+      HYPERBOT_STATE_DIR: /app/state/bot
       HOST: 0.0.0.0
       PORT: "8080"
-      HYPERBOT_DB_DIR: /app/cache
-      HYPERBOT_NEWS_DB: /app/cache/news.db
-      ACP_HOST: harness
-      ACP_PORT: "8765"
-      ACP_TLS_CA: /run/acp/ca.pem
-      ACP_TLS_CERT: /run/acp/bot.pem
-      ACP_TLS_KEY: /run/acp/bot.key
     volumes:
-      - ./dist/bot/env.toml:/app/env.toml:ro
-      - ./dist/bot/news.toml:/app/news.toml:ro
-      - ./acp-certs/bot:/run/acp:ro
-      - hyperbot_cache:/app/cache
-
-  harness:
-    <<: *service
-    build: ./dist/harness
-    env_file: ./dist/harness/.env
-    environment:
-      HYPERBOT_STATE_DIR: /app/cache
-      ACP_HOST: 0.0.0.0
-      ACP_PORT: "8765"
-      ACP_TLS_CA: /run/acp/ca.pem
-      ACP_TLS_CERT: /run/acp/harness.pem
-      ACP_TLS_KEY: /run/acp/harness.key
-    volumes:
-      - ./dist/harness/env.toml:/app/env.toml:ro
-      - ./dist/harness/mcp.json:/app/mcp.json:ro
-      - ./acp-certs/harness:/run/acp:ro
-      - harness_cache:/app/cache
+      - ./env.toml:/app/env.toml:ro
+      - ./news.toml:/app/news.toml:ro
+      - ./mcp.json:/app/mcp.json:ro
+      - hyperbot_state:/app/state
+      - hyperbot_runtime_cache:/app/cache
 
 volumes:
-  hyperbot_cache: {}
-  harness_cache: {}
+  hyperbot_state: {}
+  hyperbot_runtime_cache: {}

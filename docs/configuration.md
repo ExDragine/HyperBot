@@ -1,12 +1,12 @@
 # 配置参考
 
-[Bot 配置示例](../projects/bot/env.toml.example)和 [Harness 配置示例](../projects/harness/env.toml.example)分别列出各端常用字段。各自工作目录中的 `.env`、`env.toml` 和 `acp.env` 独立生效。只为使用相应能力的项目提供凭据。本文汇总所有配置项。
+根目录的 [env.toml 模板](../env.toml.example)统一管理模型、平台和 Harness。模式与连接字段见[部署指南](deployment.md)。
 
 本页描述当前实现；字段校验以 `core/infrastructure/configs.py` 为准，能力与路由以 `core/providers/llm_factory.py` 和各服务代码为准。
 
 ## 配置生命周期
 
-Bot 和 Harness 分别在启动时校验本地配置，修改后重启对应进程。配置模块导入时不会打开 `env.toml` 或把 `.env` 写入进程环境。配置路径按显式参数、进程变量 `HYPERBOT_CONFIG`、本地 `.env` 同名项、工作目录 `env.toml` 的顺序选择。ACP 连接配置仍由各端的 `acp.env` 和环境变量提供。
+Bot 启动时读取配置并给本地子进程传入筛选后的快照。修改后重启 Bot。远程服务另行加载本机配置。配置模块导入时不会打开 `env.toml` 或把 `.env` 写入进程环境。配置路径按显式参数、进程变量 `HYPERBOT_CONFIG`、本地 `.env` 同名项、工作目录 `env.toml` 的顺序选择。远程连接使用 `[harness.remote]` 和进程环境变量。
 
 自定义入口可调用 `RuntimeConfig.load(path)` 或 `RuntimeConfig.from_mapping(data)` 创建快照，并用 `with config_scope(snapshot):` 限定使用范围。`snapshot.updated(data)` 校验完整输入并返回新对象。测试和插件不得覆盖生产配置类的属性。详见[配置生命周期](architecture.md#配置生命周期)。
 
@@ -17,11 +17,11 @@ Bot 和 Harness 分别在启动时校验本地配置，修改后重启对应进�
 - **聊天入口**　升级后私聊和群聊直接使用原生 Harness。旧版 Atlas 开关、独立核验与群话题并发配置会被忽略。旧任务数据保留在原位置，机器人不再调度、恢复或投递这些任务。QQ 历史、附件和原生笔记按部署说明分别迁移。Clockwork 定时任务仍由 `/task` 管理。
 - **环境变量**　把 `FRONTIER_` 前缀改为 `HYPERBOT_`。需要检查的变量有 `HYPERBOT_CONFIG`、`HYPERBOT_NEWS_CONFIG`、`HYPERBOT_NEWS_DB`、`HYPERBOT_TOKENIZER_JSON`。未设置时使用各项默认值。
 - **模型请求**　模型供应商侧的匿名用户标识和提示缓存键使用新前缀，首次请求可能无法命中旧缓存。
-- **本地数据库**　新版独立项目模板使用各自的 `HYPERBOT_STATE_DIR=state`，详见[本地存储](storage.md)。下文的 `cache/` 持久路径按旧布局描述。未设置时直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
+- **本地数据库**　模板使用 `HYPERBOT_STATE_DIR=state/bot` 和 `[harness].state_dir = "state/harness"`，详见[本地存储](storage.md)。下文的 `cache/` 持久路径按旧布局描述。未设置时直接启动优先使用 `hyperbot.db`。若工作目录只有 `frontier.db`，宿主继续打开原库。两个文件同时存在时使用 `hyperbot.db`。启动不会移动或合并文件。
 
-### 从合并版升级
+### 从旧版升级
 
-请先按[部署和迁移说明](deployment.md)备份旧数据，将 QQ 消息、模型额度和工作区分开，再启动两端。原有单容器和私有 stdio 的部署方式已退役。
+请先按[部署和迁移说明](deployment.md)备份旧数据，将 QQ 消息、模型额度和工作区分开，再启动 Bot。本地使用 ACP SDK 的标准 stdio 传输。
 
 ## 配置文件
 
@@ -48,7 +48,7 @@ Bot 和 Harness 分别在启动时校验本地配置，修改后重启对应进�
 
 ## Logfire 请求监控
 
-[Harness 服务](agent-boundaries.md#acp-进程边界)使用自己的环境变量。随包的 `.env.example` 显式关闭 Logfire。它追踪 Pydantic AI 的 Agent 运行、模型请求和工具调用，包括经 Pydantic AI 调用的辅助模型和决策模型。直连供应商的独立接口（如 OpenAI Decisions、绘图和视频）以及底层 HTTP 重试不单独追踪。
+[Harness 服务](agent-boundaries.md#acp-进程边界)使用自己的环境变量。本地子进程接收宿主筛选的监控变量。它追踪 Pydantic AI 的 Agent 运行、模型请求和工具调用，包括经 Pydantic AI 调用的辅助模型和决策模型。直连供应商的独立接口（如 OpenAI Decisions、绘图和视频）以及底层 HTTP 重试不单独追踪。
 
 每次模型请求结束后，Harness 以 `INFO` 级别向标准错误输出一条摘要，包含供应商、模型、状态、毫秒耗时和输入输出 Token 数。缺失值显示为 `-`。主对话轮次内的调用可用 `hyperbot.run_id` 对照 [用量记录](agent-execution-controls.md#用量统计)中的 `run_id`。
 

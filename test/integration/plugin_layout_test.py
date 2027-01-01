@@ -50,7 +50,7 @@ assert nonebot.require('plugins.news') is plugin.module
 """)
 
 
-def test_nonebot_starts_offline_without_loading_harness(tmp_path):
+def test_nonebot_manages_local_harness_without_importing_it(tmp_path):
     _run(tmp_path, """
 import asyncio
 import os
@@ -68,11 +68,14 @@ from plugins.agent import handlers
 async def check():
     await handlers.on_startup()
     try:
-        assert handlers.worker.conn is None
+        assert handlers.worker.conn is not None
+        process = handlers.worker.process
+        assert process and process.returncode is None
+        await handlers.worker.operation("model/info")
         assert not [m for m in sys.modules if m.startswith(('core.runtime', 'pydantic_ai_harness', 'core.bridge.worker', 'core.bridge.operations'))]
     finally:
         await handlers.on_shutdown()
-    assert handlers.worker.conn is None
+    assert handlers.worker.conn is None and process.returncode is not None
 
 asyncio.run(check())
 """)

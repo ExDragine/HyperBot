@@ -58,7 +58,7 @@ QQ 通过 AgentCore 和 DeliveryPort 执行并结算。定时任务和日报使�
 | 日报 → 研究和归档 | [Editor、ResearchEvidence、ReportArchive](../core/application/news/ports.py) | 适配器解析供应商的搜索结果，应用层按日期和原文校验引证。 |
 | 申请事件 → 收件箱和执行器 | [EventInbox、EventExecutor](../core/application/event_orchestration.py) | 申请入库、决策和执行分开，执行前重新校验。 |
 
-[事件入口](../plugins/agent/handlers.py)按需连接独立 Harness 服务。两端使用 [ACP v2 Preview / WSS 连接](deployment.md)。平台工具在宿主按当轮身份复核，回调只能引用当前会话。辅助模型、门控、事件建议、周额度和群笔记清理也通过 ACP 扩展执行。断线后禁止重试整轮。Milky 负责 QQ 通信，MCP 接入外部工具。详见 [ACP 进程边界](agent-boundaries.md#acp-进程边界)。
+[事件入口](../plugins/agent/handlers.py)托管本地 Harness 子进程或连接远端。两端使用 [ACP v2 Preview，支持 stdio 和 WSS](deployment.md)。平台工具在宿主按当轮身份复核，回调只能引用当前会话。辅助模型、门控、事件建议、周额度和群笔记清理也通过 ACP 扩展执行。断线后禁止重试整轮。Milky 负责 QQ 通信，MCP 接入外部工具。详见 [ACP 进程边界](agent-boundaries.md#acp-进程边界)。
 
 ### 应用层隔离
 
@@ -135,7 +135,7 @@ MCP 接入统一为 Streamable HTTP：每项必须提供 HTTP(S) `url`，`transp
 
 ## 配置生命周期
 
-Bot 在 NoneBot driver 上持有 `BotServices`，Harness 在 `serve(config=...)` 绑定独立快照。两端各自校验本地文件。配置、凭据和数据库连接不经 ACP 传递。调度器派发任务时使用注册执行器时捕获的快照，`ChatEngine(config=...)` 在运行期间固定模型、预算和工具配置。更换快照后，下一轮重新构建依赖配置版本的组件。
+Bot 在 NoneBot driver 上持有 `BotServices`，Harness 在 `serve(config=...)` 绑定独立快照。本地子进程校验宿主提供的配置子集，远程服务自行加载配置。配置、凭据和数据库连接不经 ACP 传递。调度器派发任务时使用注册执行器时捕获的快照，`ChatEngine(config=...)` 在运行期间固定模型、预算和工具配置。更换快照后，下一轮重新构建依赖配置版本的组件。
 
 应用服务只接收需要的值和协议实现。SDK 回调和工具通过 `config_scope` 继承当前执行上下文，退出、取消或抛错时恢复上层绑定。后台 ACP 收包循环在空白上下文中仅绑定配置，避免继承首次调用者的 QQ 身份。单独调用 Python 工具时，未显式绑定的上下文会在首次使用时加载本地配置。并发运行多套配置时，应分别传入快照或显式建立作用域。
 

@@ -24,18 +24,11 @@ jobs:
           python-version: '3.14'
       - name: Install the locked dependency baseline
         run: uv sync --locked --group dev
-      - name: Verify independent Bot and Harness environments over ACP
+      - name: Verify managed stdio and remote WSS
+        run: uv run --locked --group dev python scripts/check_deployments.py
+      - name: Validate Compose configuration
         run: |
-          uv sync --locked --no-dev --project projects/bot
-          uv sync --locked --no-dev --project projects/harness
-          uv run --locked --group dev python scripts/check_deployments.py
-      - name: Validate both source distributions and Compose configuration
-        run: |
-          for role in bot harness; do
-            uv run --locked python scripts/export_project.py "$role" "dist/$role" --archive "dist/hyperbot-$role.zip"
-            uv lock --project "dist/$role" --check
-            cp "dist/$role/.env.example" "dist/$role/.env"
-          done
+          cp .env.example .env
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.data.yml config --quiet
       - name: Lint

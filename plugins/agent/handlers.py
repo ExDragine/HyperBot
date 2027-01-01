@@ -340,6 +340,7 @@ async def on_startup():
             logger.warning("消息附件维护失败: {}: {}", type(exc).__name__, exc)
 
     add_daily_job(scheduler, CACHE_CLEANUP_JOB_ID, run_daily_cache_cleanup)
+    await worker.start(config)
 
 
 async def run_daily_cache_cleanup() -> None:
@@ -588,6 +589,8 @@ async def _handle_common(bot: Bot, event: MessageEvent, scope: AsyncExitStack):
     db = storage.get_database()
     msg_time = time.time_ns() // 1_000_000
     snapshot = current_config()
+    if snapshot.HARNESS.mode == "disabled":
+        return
     if snapshot.AGENT_MODULE_ENABLED is False:
         await common.finish(f"{snapshot.BOT_NAME}飞升了,暂时不可用")
 

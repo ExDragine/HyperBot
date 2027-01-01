@@ -1,20 +1,24 @@
-"""One multiplexed connection to an independently managed ACP endpoint. A failed turn is never submitted twice."""
+"""One multiplexed ACP v2 connection, over managed stdio or remote WSS. Never replay a turn."""
 
 import asyncio
 import logging
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from pathlib import Path
 from uuid import uuid4
 
 import acp
 from acp.experimental import v2
 from acp.experimental.v2 import schema
+from acp.transports import spawn_stdio_transport
 from websockets.asyncio.client import connect
 
 from core.concurrency import remaining_agent_time
 from core.contracts import ProgressEvent
 from core.contracts.qq import QqServices
 from core.contracts.runtime import AgentRuntimeRequest, AgentRuntimeResult
-from core.infrastructure.configs import config_context, current_config
+from core.infrastructure.configs import RuntimeConfig, config_context, current_config
+from core.infrastructure.paths import deployment_option, state_dir
 
 from .endpoint import Endpoint, WebSocketTransport
 from .platform import Turn
@@ -117,15 +121,91 @@ class AcpClient:
         self.conn = None
         self.host = Host()
 
+        self.config: RuntimeConfig | None = None
+        self.process: asyncio.subprocess.Process | None = None
+        self.monitor: asyncio.Task | None = None
+        self.closed = False
+        self.attempted = False
+
+    @property
+    def local(self):
+        return self.config is not None and self.config.HARNESS.mode == "local"
+
+    async def start(self, config: RuntimeConfig):
+        await self.close()
+        self.config = config
+        self.closed = self.attempted = False
+        if self.local and config.HARNESS.auto_start:
+            try:
+                await self.connection()
+            except Exception as exc:
+                logger.error("Local Harness startup failed (%s). Other plugins remain available.", type(exc).__name__)
+
+    def _watch(self, process, host):
+        if not self.closed and (self.monitor is None or self.monitor.done()):
+            self.monitor = asyncio.create_task(self._supervise(process, host), name="harness-supervisor",
+                                               context=config_context(self.config or current_config()))
+
+    async def _supervise(self, process, host):
+        delay = 1
+        while not self.closed:
+            if process is not None:
+                started = asyncio.get_running_loop().time()
+                await process.wait()
+                host.revoke()
+                if asyncio.get_running_loop().time() - started > 60:
+                    delay = 1
+            if not self.config or not self.config.HARNESS.auto_restart:
+                return
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
+            try:
+                await self.connection()
+            except Exception as exc:
+                logger.warning("Harness restart failed (%s)", type(exc).__name__)
+                process = None
+            else:
+                process, host = self.process, self.host
+
+    async def _stdio(self, stack, config):
+        storage = Path(config.HARNESS.state_dir).resolve()
+        bot = state_dir().resolve()
+        if storage.is_relative_to(bot) or bot.is_relative_to(storage):
+            raise ValueError("Harness state must be separate from Bot attachments")
+        env = {
+            "PYTHONUTF8": "1", "PYTHON_DOTENV_DISABLED": "1",
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+            "HYPERBOT_STATE_DIR": str(storage),
+            "HYPERBOT_WORKER_CONFIG": config.worker_config.get_secret_value(),
+        }
+        for key in ("PLAYWRIGHT_BROWSERS_PATH", "HYPERBOT_TOKENIZER_JSON", "HYPERBOT_LOGFIRE_ENABLED",
+                    "LOGFIRE_TOKEN", "LOGFIRE_SERVICE_NAME", "LOGFIRE_SEND_TO_LOGFIRE",
+                    "OPENAI_BASE_URL", "OPENAI_API_BASE", "DEEPSEEK_API_BASE", "HARNESS_BUDGET_DB",
+                    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE"):
+            if value := deployment_option(key):
+                env[key] = value
+        return await stack.enter_async_context(spawn_stdio_transport(
+            sys.executable, "-P", "-u", "-m", "core.bridge.worker", "--stdio",
+            env=env, limit=LIMIT, shutdown_timeout=5,
+        ))
+
     async def _connect(self):
         host = Host()
-        endpoint = self.endpoint or Endpoint.load()
-        async with AsyncExitStack() as stack, asyncio.timeout(15):
-            socket = await stack.enter_async_context(_Connect(
-                endpoint.url, ssl=endpoint.tls, proxy=None, additional_headers=endpoint.headers,
-                max_size=LIMIT, compression=None, close_timeout=3,
-            ))
-            conn = await stack.enter_async_context(v2.connect_to_agent(host, WebSocketTransport(socket, host.revoke)))
+        config = self.config
+        process = None
+        timeout = config.HARNESS.startup_timeout_seconds if self.local and config else 15
+        async with AsyncExitStack() as stack, asyncio.timeout(timeout):
+            if self.local and config:
+                reader, writer, process = await self._stdio(stack, config)
+                connection = v2.connect_to_agent(host, writer, reader)
+            else:
+                endpoint = self.endpoint or Endpoint.load(remote=config.HARNESS.remote if config else None)
+                socket = await stack.enter_async_context(_Connect(
+                    endpoint.url, ssl=endpoint.tls, proxy=None, additional_headers=endpoint.headers,
+                    max_size=LIMIT, compression=None, close_timeout=3,
+                ))
+                connection = v2.connect_to_agent(host, WebSocketTransport(socket, host.revoke))
+            conn = await stack.enter_async_context(connection)
             response = await conn.initialize(
                 protocol_version=v2.PROTOCOL_VERSION, info=schema.Implementation(name="hyperbot-qq", version="0.2.0"),
                 capabilities=schema.ClientCapabilities(field_meta={META: True}),
@@ -136,23 +216,46 @@ class AcpClient:
             prompt = caps.session.prompt
             if not prompt or not (prompt.image and prompt.audio and prompt.embedded_context):
                 raise RuntimeError("Incompatible Harness service")
+            if self.closed:
+                raise ConnectionError("Harness stopped during initialization")
             self.stack = stack.pop_all()
-            self.host, self.conn = host, conn
+            self.host, self.conn, self.process = host, conn, process
+            if process is not None:
+                self._watch(process, host)
 
     async def connection(self):
         async with self.lock:
-            if self.host.disconnected or self.conn is None:
+            if self.closed or (self.config and self.config.HARNESS.mode == "disabled"):
+                raise ConnectionError("Harness disabled or stopped")
+            if self.host.disconnected or self.conn is None or (self.process and self.process.returncode is not None):
                 await self._stop()
+                if self.local and self.attempted and self.config and not self.config.HARNESS.auto_restart:
+                    raise ConnectionError("Local Harness restart disabled")
+                self.attempted = True
                 # Do not retain the first caller's QQ grants in the SDK receive loop.
-                await asyncio.create_task(self._connect(), context=config_context(current_config()))
+                try:
+                    await asyncio.create_task(self._connect(), context=config_context(self.config or current_config()))
+                except asyncio.CancelledError:
+                    # Cancellation before a handshake is not a failed worker or a replay.
+                    self.attempted = False
+                    raise
+                except Exception:
+                    if self.local:
+                        self._watch(None, None)
+                    raise
             return self.conn, self.host
 
     async def _stop(self):
-        self.conn = None
+        self.conn = self.process = None
         self.host.revoke()
         await self.stack.aclose()
 
     async def close(self):
+        self.closed = True
+        if self.monitor:
+            self.monitor.cancel()
+            await asyncio.gather(self.monitor, return_exceptions=True)
+            self.monitor = None
         async with self.lock:
             await self._stop()
 
@@ -221,6 +324,7 @@ class AcpClient:
 
 
 worker = AcpClient()
+worker.closed = True
 
 
 class AcpRuntime:

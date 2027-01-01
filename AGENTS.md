@@ -6,9 +6,9 @@ HyperBot QQ 是基于 NoneBot2 和 Milky 适配器的 AI QQ 聊天机器人。�
 
 **技术栈**: Python 3.14+、NoneBot2/FastAPI、nonebot-adapter-milky、nonebot_plugin_alconna、Pydantic AI/Harness、SQLAlchemy/aiosqlite/SQLite FTS、APScheduler、Playwright、Pillow。
 
-**配置入口**: Bot 与 Harness 独立加载本地 `env.toml`。通过 `RuntimeConfig.load()` 创建快照，应用层只接收值和协议。测试使用临时配置与独立作用域。
+**配置入口**: Bot 加载根目录 `env.toml`，本地 Harness 接收筛选后的快照，远端加载所在机器的配置。通过 `RuntimeConfig.load()` 创建快照，应用层只接收值和协议。测试使用临时配置与独立作用域。
 
-**独立部署** 见 [双项目部署](docs/deployment.md)。`projects/bot` 和 `projects/harness` 的依赖、锁文件和模板分别维护。改动协议和打包清单后运行 `scripts/check_deployments.py`。禁止共用配置、数据库或附件目录。
+**部署** 见[单项目双进程部署](docs/deployment.md)。共用根目录的依赖、锁文件和模板。Agent 插件托管本地 Harness。改动协议和启动方式后运行 `scripts/check_deployments.py`。禁止共用数据库或附件目录。
 
 **Bot 运行入口**:  `pyproject.toml` 声明 `plugins/` 为 NoneBot 插件目录；`run.sh` / `run.ps1` 最终通过 `uv run nb run` 启动。
 
@@ -52,7 +52,7 @@ Milky MessageEvent → NoneBot on_message(priority=10)
        等待同一成员的前序请求，群聊按机器人和群号排队，私聊独占 delivery
        QqRequest → QqTurnService.queue → process 开始 QQ 会话轮次并准备历史 → run
        → ConversationOrchestrator → QqConversation（私聊或群聊策略）→ HyperBotCore
-       → AcpRuntime.prompt → ACP v2 / WSS → HarnessAgent（独立服务）
+       → AcpRuntime.prompt → ACP v2（stdio 或 WSS） → HarnessAgent（独立服务）
        → HyperBotRuntime.prompt → ChatEngine.chat_agent → EntryPolicy
        managed_agent_turn 在 workspace 锁内管理初始化、超时、取消和结果
        run_pydantic → Agent.run → 工具调用 → extract_artifacts → send_artifacts/send_messages
@@ -200,7 +200,7 @@ Prompt 加载链：
 
 ## Data & Persistence
 
-独立发行包使用各自的 HYPERBOT_STATE_DIR，见[存储说明](docs/storage.md)。以下路径使用历史布局。未设置时默认使用 `sqlite:///hyperbot.db`。只有旧库 `frontier.db` 时继续使用它。`core/infrastructure/database/` 包会：
+Bot 与 Harness 默认分别使用 state/bot 和 state/harness，见[存储说明](docs/storage.md)。以下路径使用历史布局。未设置时默认使用 `sqlite:///hyperbot.db`。只有旧库 `frontier.db` 时继续使用它。`core/infrastructure/database/` 包会：
 - 开启 SQLite WAL、busy timeout、cache/mmap、FTS5 支持和面向查询形状的索引。
 - 纯 SQL 仓储使用异步连接，含文件操作的事务在线程中完成，内存库复用原连接。
 - 存储普通消息、合并转发 derived messages、图片/附件索引、群级 key-value 设置。

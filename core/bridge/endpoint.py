@@ -8,7 +8,6 @@ import ssl
 from dataclasses import dataclass, field
 
 from acp import RequestError
-from dotenv import dotenv_values
 from websockets.exceptions import ConnectionClosed
 
 ACP_PATH = "/acp"
@@ -40,8 +39,12 @@ class Endpoint:
         return scheme.lower() == "bearer" and token.isascii() and secrets.compare_digest(self.token, token)
 
     @classmethod
-    def load(cls, *, server: bool = False):
-        options = {**dotenv_values("acp.env", interpolate=False), **os.environ}
+    def load(cls, *, server: bool = False, remote=None):
+        options = {}
+        if remote is not None:
+            options.update(ACP_HOST=remote.host, ACP_PORT=str(remote.port), ACP_TLS_CA=remote.ca,
+                           ACP_TLS_CERT=remote.cert, ACP_TLS_KEY=remote.key, ACP_TOKEN=remote.token.get_secret_value())
+        options.update(os.environ)
         host = options.get("ACP_HOST") or "127.0.0.1"
         port = int(options.get("ACP_PORT") or "8765")
         ca, cert, key = (options.get(f"ACP_TLS_{name}") for name in ("CA", "CERT", "KEY"))

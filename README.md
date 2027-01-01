@@ -54,7 +54,7 @@ message_gateway 门控（黑白名单 / @ / 唤醒词 / Decision LLM）
   ↓
 ConversationOrchestrator → QqConversation（核对身份，绑定本轮权限）
   ↓
-HyperBotCore → AcpRuntime → ACP v2 Preview / WSS → Harness 服务
+HyperBotCore → AcpRuntime → ACP v2 Preview（本地 stdio 或远程 WSS） → Harness 服务
   ↓
 HyperBotRuntime.prompt → ChatEngine.chat_agent() → EntryPolicy
   ↓
@@ -63,7 +63,7 @@ Pydantic AI Agent.run → Harness 技能、工作区、记忆、规划与子代�
 QqDelivery → UniMessage 文本、图片、视频或文件回复 → 回执结算
 ```
 
-NoneBot2 和 Pydantic AI Harness 独立运行。两端只通过 ACP 通信。Bot 保存 QQ 身份、工具授权、消息和送达记录，Harness 管理模型、工作区、记忆和周额度。断线后下一次请求按需重连，结果未知的轮次不重放。见[独立部署与升级](docs/deployment.md)和[协议与权限边界](docs/agent-boundaries.md)。
+NoneBot2 和 Pydantic AI Harness 独立运行。两端只通过 ACP 通信。Bot 保存 QQ 身份、工具授权、消息和送达记录，Harness 管理模型、工作区、记忆和周额度。断线后下一次请求按需重连，结果未知的轮次不重放。见[部署与升级](docs/deployment.md)和[协议与权限边界](docs/agent-boundaries.md)。
 
 - 先存储、后门控、再下载媒体，未触发回复的图片和视频不会被下载。
 - 群聊主动回复判断按需读取最多 4 条历史，私聊和直接点名跳过这次查询。
@@ -109,29 +109,24 @@ QQ 平台工具使用 `core.capabilities.declarations` 声明。Harness 通过 `
 
 ## 快速开始
 
-开发仓库集中维护源码和集成测试。两个发布项目各有自己的 Python 3.14 环境、依赖锁、配置模板、启动脚本和 Dockerfile。先在仓库根目录导出到两个空目录。
+本地使用一个项目、一个 Python 环境和两个进程。Agent 插件通过 ACP v2 stdio 启动 Harness，无需额外开端口或签发证书。
 
-```sh
-python scripts/export_project.py bot dist/bot
-python scripts/export_project.py harness dist/harness
+安装 uv 和 PowerShell 7，在仓库根目录执行。从旧单进程版原地升级时，请先停机备份，将初始化命令换为 `pwsh -File ./setup.ps1 -MigrateFrom .`。详见[迁移说明](docs/deployment.md#迁移已有数据)。
+
+```powershell
+pwsh -File ./setup.ps1
+# 在 .env 配置 MILKY_CLIENTS 和 SUPERUSERS，在 env.toml 填写模型与供应商密钥
+pwsh -File ./start.ps1
 ```
 
-分别在两个目录执行 `uv sync --locked --no-dev` 和 `uv run --locked playwright install chromium --only-shell`。复制各自的 `.env.example`、`env.toml.example`、`acp.env.example`，去掉 `.example` 后缀。Bot 端配置 Milky，Harness 端配置模型和密钥。两端通过 `wss://<host>:8765/acp` 通信，同机也需要双向 TLS 证书。标准 ACP v2 客户端可使用受限基础对话，QQ 操作需要双方协商 `hyperbot.qq/v3`。详见[独立部署、Docker 和数据迁移](docs/deployment.md)。
-
-| 项目 | 工作目录 | 启动命令 |
-| --- | --- | --- |
-| [Harness](projects/harness/README.md) | `dist/harness` | `uv run --locked --no-dev python -m core.bridge.worker` |
-| [NoneBot2](projects/bot/README.md) | `dist/bot` | `uv run --locked --no-dev nb run` |
-
-两个目录均可单独复制到其他主机。根目录的 `pyproject.toml` 和 `uv.lock` 供开发与集成测试使用。
+日常只运行启动脚本。其他系统、Docker、远程 WSS 和故障恢复见[部署指南](docs/deployment.md)。
 
 ## 配置概览
 
 | 文件 | 用途 |
 | --- | --- |
-| `.env` | Bot 的 NoneBot 运行参数，或 Harness 的额度库与[请求监控](docs/configuration.md#logfire-请求监控) |
-| `env.toml` | 两个项目分别配置本地启用的功能、模型、供应商和限额 |
-| `acp.env` | 本端连接地址、端口和认证材料路径 |
+| `.env` | NoneBot、Milky、Bot 状态目录与监控选项 |
+| `env.toml` | Harness 模式、远程连接、权限、模型、供应商和限额 |
 | `mcp.json` | Harness 的外部工具定义 |
 | `news.toml` | Bot 的日报配置 |
 
@@ -185,9 +180,7 @@ hyperbot-qq/
 ├── renderer/           # Markdown 本地图表/公式/代码高亮前端源码
 ├── templates/          # 共享渲染模板；插件专属模板随插件保存
 ├── data/               # 易经、塔罗等静态数据
-├── projects/bot/       # Bot 依赖锁、发布清单、配置模板和镜像
-├── projects/harness/   # Harness 依赖锁、发布清单、配置模板和镜像
-├── scripts/            # 独立打包、部署验收与维护脚本
+├── scripts/            # 初始化、迁移、部署验收与维护脚本
 ├── test/               # pytest / nonebug 测试
 ├── docs/               # 设计文档、配置参考、文档索引与历史归档
 ├── cache/              # 运行时缓存和 sandbox

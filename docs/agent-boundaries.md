@@ -1,6 +1,6 @@
 # 通讯、会话编排与 Harness
 
-NoneBot2 和 Milky 负责收发消息，Pydantic AI Harness 作为独立的 ACP 服务执行。两端各自安装依赖、读取本地配置和持久化数据。部署与迁移见[独立部署](deployment.md)。
+NoneBot2 和 Milky 负责收发消息，Pydantic AI Harness 作为独立的 ACP 服务执行。同一项目管理依赖与配置，两端隔离持久化数据。详见[部署与迁移](deployment.md)。
 
 | 层次 | 入口 | 输入与职责 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ NoneBot2 和 Milky 负责收发消息，Pydantic AI Harness 作为独立的 ACP 
 
 ## ACP 进程边界
 
-[客户端](../core/bridge/client.py)使用官方 `agent-client-protocol` SDK 按需连接[服务端](../core/bridge/worker.py)。每个 Bot 复用一条可并发执行多轮任务的 WSS 连接。每条连接有独立的会话和回调表。只接受 `/acp` 上的 WebSocket 升级，始终验证双方证书，拒绝带浏览器 Origin 的请求。每条 JSON-RPC 消息作为一条 WebSocket 文本消息发送。凭据代表可信 QQ 宿主身份，不能发给普通用户。
+[客户端](../core/bridge/client.py)使用官方 `agent-client-protocol` SDK 连接[服务端](../core/bridge/worker.py)。每个 Bot 复用一条可并发执行多轮任务的 ACP 连接。每条连接有独立的会话和回调表。本地由 Agent 插件通过 SDK 创建进程和私有 stdio 管道，在关闭时回收进程。远程只接受 `/acp` 上的 WebSocket 升级，始终验证双方证书，拒绝带浏览器 Origin 的请求。每条 JSON-RPC 消息作为一条 WebSocket 文本消息发送。凭据代表可信 QQ 宿主身份，不能发给普通用户。
 
 1. 双方通过 `initialize` 协商 ACP v2 Preview 和 `hyperbot.qq/v3` 扩展。双方固定使用官方 Python SDK 的 `acp.experimental.v2`，拒绝 v1。每轮新建 `session/new`，会话只接受一条新消息。相同幂等键再次提交只返回原 `messageId`，不会重新执行。正文、图片、音频、嵌入资源和链接使用 ACP 内容块。已确认历史、可信授权和期限经 [版本化元数据](../core/bridge/wire.py) 传递。仅允许已登记的日报输出模型，工具函数、模型类和平台实例不能序列化进请求。
 2. [平台回调](../core/bridge/platform.py) 按会话号查找宿主保存的身份。Harness 通过 `_qq/tool` 请求已登记的 QQ 工具。宿主复核群目标和权限，重新构造上下文，敏感操作沿用实时校验。定时任务和日报没有平台回调权。额外的 `_model/*` 和 `_quota/*` 请求分别处理辅助模型和额度操作。
@@ -32,7 +32,7 @@ NoneBot2 和 Milky 负责收发消息，Pydantic AI Harness 作为独立的 ACP 
 
 持有可信凭据的客户端可直接使用 ACP v2。一轮对话从 `initialize`、`session/new` 到 `session/prompt`，收到 `state_update` 的 `idle` 终态后用 `session/close` 关闭。普通会话支持文本、图片、音频，服务端生成隔离会话标识，禁用本地工具、原生联网和 QQ 扩展。一次会话只插入一条用户消息，后续使用新会话。模型请求仍可能产生费用。不要把宿主证书分发给第三方。
 
-Bot 与 Harness 在 `initialize` 的 `capabilities._meta` 中双向确认 `hyperbot.qq/v3`。扩展标记用于协商能力，身份认证始终在 WSS 层完成。QQ 工具、撤回、历史授权、用量结算和送达回执经已协商的扩展处理。可选进度通过 `session/update` 的 `notice` 通知，仅交给主动订阅的调用方。
+Bot 与 Harness 在 `initialize` 的 `capabilities._meta` 中双向确认 `hyperbot.qq/v3`。扩展标记用于协商能力，本地依靠宿主持有的子进程管道确定对端，远程通过 WSS 双向 TLS 认证。QQ 工具、撤回、历史授权、用量结算和送达回执经已协商的扩展处理。可选进度通过 `session/update` 的 `notice` 通知，仅交给主动订阅的调用方。
 
 | 业务数据 | ACP 载体 |
 | --- | --- |

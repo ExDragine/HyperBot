@@ -346,3 +346,4 @@ temp
 news.toml
 /agent-systems-*.zip
 /state/
+.env.pre-migration

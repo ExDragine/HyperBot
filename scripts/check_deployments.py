@@ -1,4 +1,4 @@
-"""Offline acceptance test for two exported projects in different interpreters and working directories."""
+"""Offline acceptance for one project running managed stdio or remote mTLS WSS."""
 
 import asyncio
 import os
@@ -7,19 +7,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-from export_project import ROOT, export
 from init_acp_tls import issue
 
-SERVICE = r"""
+ROOT = Path(__file__).resolve().parents[1]
+
+FIXTURE = r"""
 import asyncio, sys, os
 from pathlib import Path
-from importlib.util import find_spec
-assert not any(find_spec(name) for name in ['nonebot', 'plugins', 'core.bridge.client', 'sqlmodel'])
+
 from core.bridge.worker import serve
 from core.runtime import cognitive, harness_controls
 from core.runtime.monitoring import start_monitoring
 from pydantic_ai.messages import ToolReturnPart
-from scripted_model import answer, scripted_model
+from test.integration.scripted_model import answer, scripted_model
 from unittest.mock import AsyncMock
 
 cognitive.detect_browser_capture_intent = AsyncMock(return_value=set())
@@ -42,6 +42,10 @@ def model(**kwargs):
     ])
 cognitive.create_agent_model = model
 
+assert not any(n in sys.modules for n in ("nonebot", "plugins.agent", "core.bridge.client"))
+"""
+
+SERVICE = FIXTURE + r"""
 async def main():
     service = asyncio.create_task(serve(ready=lambda port: print("READY", port, flush=True)))
     stop = asyncio.create_task(asyncio.to_thread(sys.stdin.buffer.read, 1))
@@ -50,17 +54,24 @@ async def main():
         await service
     service.cancel()
     await asyncio.gather(service, return_exceptions=True)
-    assert not Path("state/hyperbot.db").exists() and not Path("hyperbot.db").exists()
-    assert Path("state/budget.db").is_file()
-    assert not Path("state/sandbox/memory/dm-42/images/test.png").exists()
+    assert not Path("state/harness/hyperbot.db").exists() and not Path("hyperbot.db").exists()
+    assert Path("state/harness/budget.db").is_file()
+    assert not Path("state/harness/sandbox/memory/dm-42/images/test.png").exists()
 asyncio.run(main())
 """
 
 BOT = r"""
 import asyncio, os
 from pathlib import Path
-from importlib.util import find_spec
-assert not any(find_spec(name) for name in ['pydantic_ai', 'pydantic_ai_harness', 'core.runtime', 'core.bridge.worker'])
+import os,sys
+from core.bridge import client
+local = os.getenv("CHECK_LOCAL") == "1"
+if local:
+    spawn = client.spawn_stdio_transport
+    def offline(python, *args, **kwargs):
+        assert "MILKY_CLIENTS" not in kwargs["env"] and "SUPERUSERS" not in kwargs["env"]
+        return spawn(python, "-P", "-u", "-c", os.environ["CHECK_SCRIPT"], "--stdio", **kwargs)
+    client.spawn_stdio_transport = offline
 import nonebot
 nonebot.init(driver='nonebot.drivers.fastapi:Driver', log_level="WARNING")
 for name in ("agent", "clockwork", "news", "toolbox", "events", "wolfx", "playground"):
@@ -73,12 +84,13 @@ from core.contracts.runtime import AgentRuntimeRequest
 
 async def check():
     await handlers.on_startup()
-    assert not handlers.worker.conn
-    assert Path("state/hyperbot.db").is_file() and not Path("hyperbot.db").exists()
+    assert bool(handlers.worker.conn) == local
+    assert not any(n in sys.modules for n in ("core.runtime", "core.bridge.worker", "pydantic_ai_harness"))
+    assert Path("state/bot/hyperbot.db").is_file() and not Path("hyperbot.db").exists()
     try:
         info = await handlers.worker.operation("model/info")
         assert info["advanced"] == "offline-harness", info
-        source = Path("state/sandbox/memory/dm-42/images/test.png")
+        source = Path("state/bot/sandbox/memory/dm-42/images/test.png")
         source.parent.mkdir(parents=True, exist_ok=True)
         raw = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 512
         source.write_bytes(raw)
@@ -108,62 +120,71 @@ async def check():
         assert await scope.file_verifier.current()
         await scope.delivery_hooks.delivered({"1"}, True)
         await scope.delivery_hooks.close()
-        assert not Path("state/budget.db").exists()
+        assert not Path("state/bot/budget.db").exists()
+        assert Path("state/harness/budget.db").exists()
+        assert not Path("state/harness/sandbox/memory/dm-42/images/test.png").exists()
     finally:
         await handlers.on_shutdown()
 asyncio.run(check())
 """
 
 
-def interpreter(role):
-    python = ROOT / "projects" / role / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    if not python.is_file():
-        raise FileNotFoundError(f"Run uv sync --locked --project projects/{role}")
-    return python
-
-
-async def check(root: Path):
-    env = {k: v for k, v in os.environ.items() if k in {
-        "SystemRoot", "SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "LANG", "APPDATA", "LOCALAPPDATA",
+async def check(root: Path, local: bool):
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "LANG", "APPDATA", "LOCALAPPDATA",
     }}
-    env.update(PYTHONUTF8="1", HYPERBOT_LOGFIRE_ENABLED="false", ACP_PORT="0")
-    issue(root / "certs", "127.0.0.1")
-    for role in ("bot", "harness"):
-        project = root / role
-        export(role, project)
-        shutil.copytree(root / "certs" / role, project / "certs")
-        shutil.copy2(project / "acp.env.example", project / "acp.env")
-        shutil.copy2(project / ".env.example", project / ".env")
-        config = (project / "env.toml.example").read_text(encoding="utf8")
-        if role == "harness":
-            config = config.replace('advanced_model = ""', 'advanced_model = "offline-harness"')
-            (project / "mcp.json").write_text("{}", encoding="utf8")
-            shutil.copy2(ROOT / "test/integration/scripted_model.py", project)
-        (project / "env.toml").write_text(config, encoding="utf8")
-    service = await asyncio.create_subprocess_exec(
-        interpreter("harness"), "-s", "-u", "-c", SERVICE, cwd=root / "harness", env=env,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-    )
+    env.update(PYTHONUTF8="1", HYPERBOT_LOGFIRE_ENABLED="false", PYTHONPATH=str(ROOT),
+               CHECK_LOCAL=str(int(local)), NICKNAME='["Test"]')
+    root.mkdir()
+    config = (ROOT / "env.toml.example").read_text(encoding="utf8").replace('advanced_model = ""', 'advanced_model = "offline-harness"')
+    if not local:
+        config = config.replace('mode = "local"', 'mode = "remote"')
+    (root / "env.toml").write_text(config, encoding="utf8")
+    (root / "mcp.json").write_text("{}", encoding="utf8")
+    shutil.copy2(ROOT / ".env.example", root / ".env")
+    service = None
     try:
-        async with asyncio.timeout(90):
-            while line := await service.stdout.readline():
-                if line.startswith(b"READY "):
-                    env["ACP_PORT"] = line.split()[1].decode()
-                    break
-            else:
-                raise RuntimeError("Service failed to start")
-        bot = await asyncio.create_subprocess_exec(
-            interpreter("bot"), "-s", "-u", "-c", BOT, cwd=root / "bot", env=env,
-        )
-        if await asyncio.wait_for(bot.wait(), 120):
-            raise RuntimeError("Bot acceptance check failed")
+        if local:
+            env["CHECK_SCRIPT"] = FIXTURE + "\nfrom core.bridge.worker import main; main()"
+        else:
+            issue(root / "certs", "127.0.0.1")
+            env.update(ACP_PORT="0", ACP_TLS_CA="certs/harness/ca.pem", ACP_TLS_CERT="certs/harness/harness.pem",
+                       ACP_TLS_KEY="certs/harness/harness.key", HYPERBOT_STATE_DIR="state/harness")
+            service = await asyncio.create_subprocess_exec(
+                sys.executable, "-s", "-u", "-c", SERVICE, cwd=root, env=env,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            )
+            async with asyncio.timeout(90):
+                while line := await service.stdout.readline():
+                    if line.startswith(b"READY "):
+                        env["ACP_PORT"] = line.split()[1].decode()
+                        break
+                else:
+                    raise RuntimeError("Service failed to start")
+            # Exercise the Bot's TOML configuration independently of server overrides.
+            config = config.replace("port = 8765", f"port = {env['ACP_PORT']}", 1)
+            for field, filename in (("ca", "ca.pem"), ("cert", "bot.pem"), ("key", "bot.key")):
+                config = config.replace(f'{field} = ""', f'{field} = "certs/bot/{filename}"', 1)
+            (root / "env.toml").write_text(config, encoding="utf8")
+            env = {key: value for key, value in env.items() if not key.startswith("ACP_")}
+            env["HYPERBOT_STATE_DIR"] = "state/bot"
+        bot = await asyncio.create_subprocess_exec(sys.executable, "-s", "-u", "-c", BOT, cwd=root, env=env)
+        try:
+            if await asyncio.wait_for(bot.wait(), 120):
+                raise RuntimeError("Bot acceptance check failed")
+        finally:
+            if bot.returncode is None:
+                bot.kill()
+                await bot.wait()
     finally:
-        service.stdin.close()
-        if await asyncio.wait_for(service.wait(), 30):
-            raise RuntimeError("Service acceptance check failed")
-    print("Independent deployments passed.")
+        if service:
+            service.stdin.close()
+            if await asyncio.wait_for(service.wait(), 30):
+                raise RuntimeError("Service acceptance check failed")
+    print(f"{root.name} passed.")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        asyncio.run(check(Path(directory)))
+        for mode in ("stdio", "wss"):
+            asyncio.run(check(Path(directory) / mode, mode == "stdio"))

@@ -9,7 +9,7 @@
 | [README](../README.md) | 项目入口：简介、能力概览、架构流程图、技术栈、快速开始、配置概览与文档导航。 |
 | [AGENTS.md](../AGENTS.md) | 面向 Agent 与贡献者的项目全景：请求生命周期、模块地图、关键约定、配置要点与测试方式。 |
 | [本地存储](storage.md) | 目录、SQLite 升级、备份恢复、附件与投递确认。 |
-| [独立部署](deployment.md) | 双项目导出、启动、双向 TLS、容器和旧数据迁移。 |
+| [部署与迁移](deployment.md) | 本地托管、远程 WSS、双向 TLS、容器和旧数据迁移。 |
 | [配置参考](configuration.md) | `.env`、`env.toml` 和 `mcp.json` 的职责，供应商 profile、模型路由、访问策略。 |
 | [CONTRIBUTING](../CONTRIBUTING.md) | 本地开发、提交前检查清单和提交/PR 描述约定。 |
 | [SECURITY](../SECURITY.md) | 漏洞私密报告流程，以及分享日志前必须移除的敏感数据。 |

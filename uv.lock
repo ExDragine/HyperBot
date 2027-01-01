@@ -1176,7 +1176,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hyperbot-development"
+name = "hyperbot-qq"
 version = "0.1.3"
 source = { virtual = "." }
 default-groups = []
