@@ -9,6 +9,7 @@ from typing import Any
 from nonebot.adapters.milky.event import MessageEvent
 
 from core.adapters.milky import storage
+from core.adapters.milky.group_access import agent_group_allowed
 from core.application.qq.qq_request import ACTIVE_TRIGGER_STRIP_CHARS
 from core.bridge.client import AcpDecisionProvider
 from core.decision.reply_gate import score_reply_gate
@@ -128,9 +129,7 @@ def _message_gateway_user_id(event: MessageEvent) -> int | str:
 
 
 def _message_gateway_blocked_by_access_policy(config: RuntimeConfig, group_id: int, user_id: int | str) -> bool:
-    if group_id != 0 and config.AGENT_WHITELIST_MODE and group_id not in config.AGENT_WHITELIST_GROUP_LIST:
-        return True
-    if group_id in config.AGENT_BLACKLIST_GROUP_LIST:
+    if not agent_group_allowed(config, group_id):
         return True
     if config.AGENT_WHITELIST_MODE and user_id not in config.AGENT_WHITELIST_PERSON_LIST:
         return True

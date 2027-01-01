@@ -54,3 +54,11 @@ class APSchedule:
             job_id=event.job_id, status="missed", execution_time=int(time.time()),
             scheduled_time=int(when.timestamp()) if when else None,
         ))
+
+
+def schedule_preparation(scheduler, job_id, when, callback, manager):
+    """A transient cache warmup has no delivery or durable task state."""
+    scheduler.add_job(
+        func=callback, trigger="date", run_date=when, args=[manager], id=f"{job_id}_prepare",
+        misfire_grace_time=3, replace_existing=True,
+    )

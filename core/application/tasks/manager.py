@@ -21,7 +21,9 @@ class ScheduleRejected(RuntimeError):
 
 
 class TaskManager:
-    def __init__(self, store: TaskRepository, schedule: Schedule, can_reach_group, *, clock=time.time):
+    def __init__(self, store: TaskRepository, schedule: Schedule, can_reach_group, *, clock=time.time,
+                 windows: dict[str, rules.OneShotWindow] | None = None):
+        self._windows = dict(windows or {})
         self.store = store
         self.schedule = schedule
         self._can_reach_group = can_reach_group
@@ -177,6 +179,8 @@ class TaskManager:
         )
 
     async def update_task_trigger(self, job_id, trigger_type, trigger_args):
+        if job_id in self._windows:
+            return False
         try:
             async with self._change(job_id) as state:
                 if not state.task or rules.active(state, self._clock()):
@@ -189,6 +193,8 @@ class TaskManager:
             return False
 
     async def update_task_groups(self, job_id, group_ids):
+        if job_id in self._windows:
+            return False
         groups = sorted(set(group_ids))
         if any(group <= 0 for group in groups):
             return False
@@ -212,6 +218,9 @@ class TaskManager:
     async def _enable(self, job_id, enabled):
         try:
             async with self._change(job_id) as state:
+                window = self._windows.get(job_id)
+                if enabled and window and self._clock() >= window.start:
+                    return False
                 if not state.task or (enabled and state.metadata and state.metadata.archived):
                     return False
                 state.task = replace(state.task, enabled=enabled, updated_at=int(self._clock()))
@@ -251,7 +260,7 @@ class TaskManager:
 
     async def claim_execution(self, job_id, timeout):
         async with self.store.edit(job_id) as state:
-            return rules.claim(state, uuid.uuid4().hex, timeout, self._clock())
+            return rules.claim(state, uuid.uuid4().hex, timeout, self._clock(), self._windows.get(job_id))
 
     async def begin_agent_delivery(self, job_id, token, target_type, target_id):
         async with self.store.edit(job_id) as state:

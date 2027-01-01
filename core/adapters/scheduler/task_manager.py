@@ -7,6 +7,7 @@ from core.application.tasks.manager import TaskManager
 from core.infrastructure.database.task_repository import SqlTaskRepository
 
 from .apscheduler import APSchedule
+from .calendar import JOB_ID, WINDOW
 
 NEWS_HANDLER_MODULE = "core.adapters.news.scheduler"
 
@@ -24,7 +25,7 @@ async def _can_reach_group(account, groups):
 
 def build_task_manager(scheduler, engine):
     schedule = APSchedule(scheduler)
-    manager = TaskManager(SqlTaskRepository(engine), schedule, _can_reach_group)
+    manager = TaskManager(SqlTaskRepository(engine), schedule, _can_reach_group, windows={JOB_ID: WINDOW})
     schedule.bind(manager.run_task_now, manager.log_execution)
     return manager
 

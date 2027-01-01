@@ -12,7 +12,7 @@ from nonebot_plugin_apscheduler import scheduler  # noqa: E402
 
 from core.bootstrap.services import configure_tasks, host  # noqa: E402
 
-from . import agent_task_handler, task_commands, task_handlers  # noqa: E402, F401, I001
+from . import agent_task_handler, new_year, task_commands, task_handlers  # noqa: E402, F401, I001
 
 
 @driver.on_startup
@@ -25,6 +25,11 @@ async def init_task_system():
     await task_manager.store.prepare()
     await migrate_news_handler(task_manager)
     await task_manager.restore()
+
+    try:
+        await new_year.register(task_manager, scheduler)
+    except Exception:
+        logger.exception("注册元旦祝福任务失败")
 
     if await task_manager.get_task("nrc_merchant_alert") is None:
         await task_manager.register_task(

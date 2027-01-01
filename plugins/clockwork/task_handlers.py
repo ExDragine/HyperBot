@@ -5,7 +5,7 @@ import datetime
 from importlib import import_module
 from io import BytesIO
 
-from nonebot import get_bots, logger
+from nonebot import logger
 from nonebot.adapters.milky import Bot
 from nonebot_plugin_alconna import Image, Target, Text, UniMessage
 from PIL import Image as PILImage
@@ -152,14 +152,8 @@ async def eq_usgs(**kwargs):
 
 
 async def happy_new_year(**kwargs):
-    """新年贺词 - 2026年2月16日23:59:59发送"""
-    message = UniMessage().text("新年快乐！祝大家在新的一年里身体健康，万事如意！🎉🎊")
-    accounts = [bot for bot in get_bots().values() if isinstance(bot, Bot)]
-    if len(accounts) != 1:
-        raise RuntimeError("无法确定新年贺词的发送账号")
-    milky_bot = accounts[0]
-    group_list = await milky_bot.get_group_list()
-    return await _send_to_groups([message], [group.group_id for group in group_list], bot=milky_bot)
+    """Keep retired 2026 database entries inert."""
+    return TaskRunResult(status="skipped", reason="旧版春节任务已过期")
 
 
 async def _send_merchant_alert(image: bytes, hit_names: str, groups) -> TaskRunResult:

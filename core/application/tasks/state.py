@@ -1,10 +1,19 @@
 """Task state transitions. The caller owns persistence and the clock."""
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from core.contracts.tasks import Execution, Lease, ScheduledJob, Task, TaskClaim, TaskRunResult, TaskState
 
 AGENT_MODULE = "plugins.clockwork.agent_task_handler"
 AGENT_FUNCTION = "run_agent_task"
+
+
+@dataclass(frozen=True, slots=True)
+class OneShotWindow:
+    start: float
+    end: float
+
+    def due(self, now: float) -> bool:
+        return self.start <= now < self.end
 
 
 def agent_task(task: Task) -> bool:
@@ -23,7 +32,8 @@ def active(state: TaskState, now: float) -> bool:
     return state.lease is not None and state.lease.expires_at > now
 
 
-def claim(state: TaskState, token: str, timeout: float, now: float) -> TaskClaim | TaskRunResult:
+def claim(state: TaskState, token: str, timeout: float, now: float,
+          window: OneShotWindow | None = None) -> TaskClaim | TaskRunResult:
     task, meta = state.task, state.metadata
     if not task:
         return TaskRunResult(status="skipped", reason="任务不存在")
@@ -37,6 +47,12 @@ def claim(state: TaskState, token: str, timeout: float, now: float) -> TaskClaim
         return TaskRunResult(status="unknown")
     if agent_task(task) and not matches_target(meta, state.groups):
         return TaskRunResult(status="failed", reason="自动任务目标不一致，请核对目标后重新设置")
+    if window is not None:
+        if not window.due(now):
+            return TaskRunResult(status="skipped", reason="不在任务投递时间内")
+        # Consume before dispatch. A crashed sender must never be retried.
+        task.enabled = False
+        task.next_run_time = None
     state.lease = Lease(job_id=task.job_id, token=token, expires_at=now + timeout + 60)
     job = ScheduledJob(meta.owner_user_id, meta.target_type, meta.target_id, meta.prompt,
                        meta.delivery_mode, meta.archived) if meta else None
